@@ -1,5 +1,5 @@
 import 'server-only';
-import { and, eq, inArray, isNull } from 'drizzle-orm';
+import { and, eq, isNull } from 'drizzle-orm';
 import { getServerConfig } from '@/lib/config/server';
 import { getDb, type Database } from '@/lib/db/client';
 import {
@@ -16,6 +16,14 @@ import { chunkDocument, type DocumentChunk } from './chunking';
 import { parseDocument } from './document_parser';
 import { MAX_CHUNK_OVERLAP, MAX_CHUNK_SIZE, MIN_CHUNK_SIZE } from './validation';
 import { createPrivateObjectStorage } from './storage';
+import {
+  markEditedChunkRebuildFailed,
+  parseReindexSnapshot,
+  restoreDocumentReindexState,
+  type ChunkRebuildSnapshot,
+  type DocumentReindexSnapshot,
+  type ReindexSnapshot,
+} from './reindex';
 import type { ImportJobStage, ImportJobStatus } from './validation';
 
 type ImportTx = Parameters<Parameters<Database['transaction']>[0]>[0];
@@ -71,8 +79,11 @@ interface JobSnapshot {
   documentFormat: string;
   documentType: string;
   ossKey: string;
+  rawText: string;
   documentTags: string[];
   parseConfig: unknown;
+  reindexSnapshot: ReindexSnapshot | null;
+  chunkRebuild: (ChunkRebuildSnapshot & { text: string }) | null;
 }
 
 function cancelledError(): ImportJobCancelledError {
@@ -161,6 +172,16 @@ async function startAttempt(
     if (input.signal.aborted) {
       throw cancelledError();
     }
+    const reindexSnapshot =
+      job.sourceType === 'reindex' ? parseReindexSnapshot(job.reindexSnapshotJson) : null;
+    if (job.sourceType === 'reindex' && !reindexSnapshot) {
+      throw new AppError({
+        code: 'IMPORT_FAILED',
+        message: '重建任务状态快照缺失',
+        status: 422,
+        details: { reason: 'snapshot_missing', retryable: false },
+      });
+    }
     const [doc] = await tx
       .select()
       .from(documentsTable)
@@ -204,6 +225,70 @@ async function startAttempt(
     }
     const now = new Date();
     const retryCount = Math.max(0, Math.min(2, input.attempt));
+
+    if (reindexSnapshot?.mode === 'chunk') {
+      const [chunk] = await tx
+        .select()
+        .from(chunksTable)
+        .where(
+          and(
+            eq(chunksTable.id, reindexSnapshot.chunk_id),
+            eq(chunksTable.userId, job.userId),
+            eq(chunksTable.documentId, doc.id),
+            isNull(chunksTable.deletedAt),
+          ),
+        )
+        .limit(1)
+        .for('update');
+      if (
+        !chunk ||
+        chunk.indexStatus !== 'stale' ||
+        chunk.contentHash !== reindexSnapshot.content_hash
+      ) {
+        await tx
+          .update(importJobsTable)
+          .set({
+            status: 'cancelled',
+            errorCode: null,
+            errorMessage: '分块内容已再次变更，旧重建任务已跳过',
+            finishedAt: now,
+          })
+          .where(and(eq(importJobsTable.id, job.id), eq(importJobsTable.userId, job.userId)));
+        return { kind: 'skipped' as const };
+      }
+      await tx
+        .update(importJobsTable)
+        .set({
+          status: 'running',
+          stage: 'embed',
+          progress: 10,
+          retryCount,
+          errorCode: null,
+          errorMessage: null,
+          startedAt: job.startedAt ?? now,
+          finishedAt: null,
+        })
+        .where(and(eq(importJobsTable.id, job.id), eq(importJobsTable.userId, job.userId)));
+      return {
+        kind: 'started' as const,
+        snapshot: {
+          id: job.id,
+          userId: job.userId,
+          kbId: job.kbId,
+          documentId: doc.id,
+          documentName: doc.name,
+          documentFormat: doc.format,
+          documentType: doc.docType,
+          ossKey: doc.ossKey ?? '',
+          rawText: doc.rawText ?? '',
+          documentTags: Array.isArray(doc.tags) ? doc.tags : [],
+          parseConfig: doc.parseConfigJson,
+          reindexSnapshot,
+          chunkRebuild: { ...reindexSnapshot, text: chunk.text },
+        },
+      };
+    }
+
     await tx
       .update(importJobsTable)
       .set({
@@ -232,8 +317,11 @@ async function startAttempt(
         documentFormat: doc.format,
         documentType: doc.docType,
         ossKey: doc.ossKey ?? '',
+        rawText: doc.rawText ?? '',
         documentTags: Array.isArray(doc.tags) ? doc.tags : [],
         parseConfig: doc.parseConfigJson,
+        reindexSnapshot,
+        chunkRebuild: null,
       },
     };
   });
@@ -379,6 +467,84 @@ async function commitSuccess(input: {
   });
 }
 
+async function commitChunkRebuildSuccess(input: {
+  jobId: string;
+  userId: string;
+  chunkId: string;
+  contentHash: string;
+  embedding: number[];
+}): Promise<'committed' | 'superseded'> {
+  return getDb().transaction(async (tx: ImportTx) => {
+    const [job] = await tx
+      .select()
+      .from(importJobsTable)
+      .where(and(eq(importJobsTable.id, input.jobId), eq(importJobsTable.userId, input.userId)))
+      .limit(1)
+      .for('update');
+    if (!job || job.deletedAt || job.status !== 'running') {
+      throw cancelledError();
+    }
+    const snapshot = parseReindexSnapshot(job.reindexSnapshotJson);
+    if (
+      !snapshot ||
+      snapshot.mode !== 'chunk' ||
+      snapshot.chunk_id !== input.chunkId ||
+      snapshot.content_hash !== input.contentHash
+    ) {
+      throw cancelledError();
+    }
+    const [chunk] = await tx
+      .select()
+      .from(chunksTable)
+      .where(
+        and(
+          eq(chunksTable.id, input.chunkId),
+          eq(chunksTable.userId, input.userId),
+          isNull(chunksTable.deletedAt),
+        ),
+      )
+      .limit(1)
+      .for('update');
+    if (!chunk) {
+      throw new AppError({
+        code: 'IMPORT_FAILED',
+        message: '分块不存在或已被删除',
+        status: 422,
+        details: { reason: 'chunk_missing', retryable: false },
+      });
+    }
+    const now = new Date();
+    if (chunk.contentHash !== input.contentHash || chunk.indexStatus !== 'stale') {
+      await tx
+        .update(importJobsTable)
+        .set({
+          status: 'cancelled',
+          errorCode: null,
+          errorMessage: '分块内容已再次变更，旧重建任务已跳过',
+          finishedAt: now,
+        })
+        .where(and(eq(importJobsTable.id, input.jobId), eq(importJobsTable.userId, input.userId)));
+      return 'superseded' as const;
+    }
+    await tx
+      .update(chunksTable)
+      .set({ embedding: input.embedding, indexStatus: 'indexed' })
+      .where(and(eq(chunksTable.id, input.chunkId), eq(chunksTable.userId, input.userId)));
+    await tx
+      .update(importJobsTable)
+      .set({
+        status: 'succeeded',
+        stage: 'index',
+        progress: 100,
+        errorCode: null,
+        errorMessage: null,
+        finishedAt: now,
+      })
+      .where(and(eq(importJobsTable.id, input.jobId), eq(importJobsTable.userId, input.userId)));
+    return 'committed' as const;
+  });
+}
+
 function sanitizeMessage(message: string): string {
   return (
     message
@@ -452,33 +618,58 @@ async function recordFailure(input: {
   const now = new Date();
   const retryCount = Math.min(2, finalAttempt ? input.attempt : input.attempt + 1);
   const allowedStatuses = input.fromStatuses ?? ['running'];
-  await getDb()
-    .update(importJobsTable)
-    .set({
-      ...(finalAttempt ? { status: 'failed' as ImportJobStatus, finishedAt: now } : {}),
-      retryCount,
-      errorCode: 'IMPORT_FAILED',
-      errorMessage: input.failure.message,
-    })
-    .where(
-      and(
-        eq(importJobsTable.id, input.jobId),
-        eq(importJobsTable.userId, input.userId),
-        inArray(importJobsTable.status, [...allowedStatuses]),
-      ),
-    );
-  if (finalAttempt && input.documentId) {
-    await getDb()
+  await getDb().transaction(async (tx: ImportTx) => {
+    const [job] = await tx
+      .select()
+      .from(importJobsTable)
+      .where(and(eq(importJobsTable.id, input.jobId), eq(importJobsTable.userId, input.userId)))
+      .limit(1)
+      .for('update');
+    if (!job || job.deletedAt || !allowedStatuses.includes(job.status as ImportJobStatus)) {
+      return;
+    }
+    await tx
+      .update(importJobsTable)
+      .set({
+        ...(finalAttempt ? { status: 'failed' as ImportJobStatus, finishedAt: now } : {}),
+        retryCount,
+        errorCode: 'IMPORT_FAILED',
+        errorMessage: input.failure.message,
+      })
+      .where(and(eq(importJobsTable.id, job.id), eq(importJobsTable.userId, job.userId)));
+    if (!finalAttempt || !job.documentId) {
+      return;
+    }
+    if (job.sourceType === 'reindex') {
+      const snapshot = parseReindexSnapshot(job.reindexSnapshotJson);
+      if (snapshot?.mode === 'document') {
+        await restoreDocumentReindexState(tx, {
+          userId: job.userId,
+          documentId: job.documentId,
+          snapshot: snapshot as DocumentReindexSnapshot,
+          jobErrorCode: 'IMPORT_FAILED',
+          jobErrorMessage: input.failure.message,
+        });
+      } else if (snapshot?.mode === 'chunk') {
+        await markEditedChunkRebuildFailed(tx, {
+          userId: job.userId,
+          chunkId: snapshot.chunk_id,
+          contentHash: snapshot.content_hash,
+        });
+      }
+      return;
+    }
+    await tx
       .update(documentsTable)
       .set({ status: 'failed', errorCode: 'IMPORT_FAILED', errorMessage: input.failure.message })
       .where(
         and(
-          eq(documentsTable.id, input.documentId),
-          eq(documentsTable.userId, input.userId),
+          eq(documentsTable.id, job.documentId),
+          eq(documentsTable.userId, job.userId),
           isNull(documentsTable.deletedAt),
         ),
       );
-  }
+  });
   getLogger().warn({
     event: finalAttempt ? 'import.job_failed' : 'import.job_retry_scheduled',
     msg: finalAttempt ? 'import job failed after allowed attempts' : 'import attempt failed',
@@ -495,6 +686,71 @@ async function recordFailure(input: {
     finalAttempt,
     causeCode: input.failure.causeCode,
   });
+}
+
+/** Persists a final safe failure state when BullMQ fails outside the worker body. */
+export async function finalizeFallbackFailure(jobId: string): Promise<void> {
+  try {
+    await getDb().transaction(async (tx: ImportTx) => {
+      const [job] = await tx
+        .select()
+        .from(importJobsTable)
+        .where(and(eq(importJobsTable.id, jobId), isNull(importJobsTable.deletedAt)))
+        .limit(1)
+        .for('update');
+      if (!job || (job.status !== 'queued' && job.status !== 'running')) {
+        return;
+      }
+      const message = '导入处理失败，请稍后重试';
+      await tx
+        .update(importJobsTable)
+        .set({
+          status: 'failed',
+          errorCode: 'IMPORT_FAILED',
+          errorMessage: message,
+          finishedAt: new Date(),
+        })
+        .where(and(eq(importJobsTable.id, jobId), eq(importJobsTable.userId, job.userId)));
+      if (!job.documentId) {
+        return;
+      }
+      if (job.sourceType === 'reindex') {
+        const snapshot = parseReindexSnapshot(job.reindexSnapshotJson);
+        if (snapshot?.mode === 'document') {
+          await restoreDocumentReindexState(tx, {
+            userId: job.userId,
+            documentId: job.documentId,
+            snapshot: snapshot as DocumentReindexSnapshot,
+            jobErrorCode: 'IMPORT_FAILED',
+            jobErrorMessage: message,
+          });
+        } else if (snapshot?.mode === 'chunk') {
+          await markEditedChunkRebuildFailed(tx, {
+            userId: job.userId,
+            chunkId: snapshot.chunk_id,
+            contentHash: snapshot.content_hash,
+          });
+        }
+        return;
+      }
+      await tx
+        .update(documentsTable)
+        .set({ status: 'failed', errorCode: 'IMPORT_FAILED', errorMessage: message })
+        .where(
+          and(
+            eq(documentsTable.id, job.documentId),
+            eq(documentsTable.userId, job.userId),
+            isNull(documentsTable.deletedAt),
+          ),
+        );
+    });
+  } catch {
+    getLogger().error({
+      event: 'import.failure_persist_failed',
+      msg: 'failed to persist final import failure state',
+      job_id: jobId,
+    });
+  }
 }
 
 /**
@@ -516,6 +772,60 @@ export async function processImportJob(
     }
     snapshot = started.snapshot;
     const { snapshot: job } = started;
+
+    if (job.chunkRebuild) {
+      const rebuild = job.chunkRebuild;
+      await updateStage({
+        jobId: job.id,
+        userId: job.userId,
+        stage: 'embed',
+        progress: 60,
+        signal: input.signal,
+      });
+      const embeddings = await ModelGateway.embedTexts(job.userId, [rebuild.text], {
+        signal: input.signal,
+      });
+      const vector = embeddings[0];
+      if (
+        embeddings.length !== 1 ||
+        !vector ||
+        vector.length !== EMBEDDING_DIMENSION ||
+        !vector.every((value) => typeof value === 'number' && Number.isFinite(value))
+      ) {
+        throw new AppError({
+          code: 'MODEL_CONFIG_INVALID',
+          message: 'Embedding 响应维度或数值不合法',
+          status: 400,
+          details: { retryable: false },
+        });
+      }
+      await updateStage({
+        jobId: job.id,
+        userId: job.userId,
+        stage: 'index',
+        progress: 90,
+        signal: input.signal,
+      });
+      const committed = await commitChunkRebuildSuccess({
+        jobId: job.id,
+        userId: job.userId,
+        chunkId: rebuild.chunk_id,
+        contentHash: rebuild.content_hash,
+        embedding: vector,
+      });
+      if (committed === 'superseded') {
+        return { status: 'skipped' };
+      }
+      getLogger().info({
+        event: 'chunk.rebuild_succeeded',
+        msg: 'edited chunk re-embedded and atomically restored to indexed',
+        request_id: input.requestId,
+        job_id: job.id,
+        document_id: job.documentId,
+        chunk_id: rebuild.chunk_id,
+      });
+      return { status: 'succeeded', chunkCount: 1 };
+    }
 
     // Image files are archived only; OCR/image indexing is explicitly out of scope.
     if (job.documentType === 'image') {
@@ -545,14 +855,6 @@ export async function processImportJob(
       return { status: 'succeeded', chunkCount: 0 };
     }
 
-    if (!job.ossKey) {
-      throw new AppError({
-        code: 'IMPORT_FAILED',
-        message: '资料原始文件不存在',
-        status: 422,
-        details: { reason: 'source_missing', retryable: false },
-      });
-    }
     await updateStage({
       jobId: job.id,
       userId: job.userId,
@@ -560,14 +862,38 @@ export async function processImportJob(
       progress: 10,
       signal: input.signal,
     });
-    const storage = createPrivateObjectStorage(getServerConfig());
-    const buffer = await storage.getObject(job.ossKey);
-    await assertNotCancelled(job.id, input.signal);
-
-    const parsed = await parseDocument({
-      format: job.documentFormat as Parameters<typeof parseDocument>[0]['format'],
-      buffer,
-    });
+    let cleanedText: string;
+    let parsedBlocks: Parameters<typeof chunkDocument>[0]['blocks'];
+    if (job.reindexSnapshot?.mode === 'document' && !job.ossKey) {
+      if (!job.rawText.trim()) {
+        throw new AppError({
+          code: 'IMPORT_FAILED',
+          message: '资料原始文件不存在',
+          status: 422,
+          details: { reason: 'source_missing', retryable: false },
+        });
+      }
+      cleanedText = job.rawText;
+      parsedBlocks = [{ text: job.rawText, metadata: {} }];
+    } else {
+      if (!job.ossKey) {
+        throw new AppError({
+          code: 'IMPORT_FAILED',
+          message: '资料原始文件不存在',
+          status: 422,
+          details: { reason: 'source_missing', retryable: false },
+        });
+      }
+      const storage = createPrivateObjectStorage(getServerConfig());
+      const buffer = await storage.getObject(job.ossKey);
+      await assertNotCancelled(job.id, input.signal);
+      const parsed = await parseDocument({
+        format: job.documentFormat as Parameters<typeof parseDocument>[0]['format'],
+        buffer,
+      });
+      cleanedText = parsed.cleanedText;
+      parsedBlocks = parsed.blocks;
+    }
     await assertNotCancelled(job.id, input.signal);
 
     await updateStage({
@@ -577,7 +903,6 @@ export async function processImportJob(
       progress: 25,
       signal: input.signal,
     });
-    const cleanedText = parsed.cleanedText;
 
     await updateStage({
       jobId: job.id,
@@ -587,10 +912,13 @@ export async function processImportJob(
       signal: input.signal,
     });
     const chunkConfig = resolveChunkConfig(job.parseConfig);
-    const docChunks = chunkDocument(parsed, {
-      chunk_size: chunkConfig.chunkSize,
-      chunk_overlap: chunkConfig.chunkOverlap,
-    });
+    const docChunks = chunkDocument(
+      { blocks: parsedBlocks },
+      {
+        chunk_size: chunkConfig.chunkSize,
+        chunk_overlap: chunkConfig.chunkOverlap,
+      },
+    );
     if (docChunks.length === 0) {
       throw new AppError({
         code: 'IMPORT_FAILED',

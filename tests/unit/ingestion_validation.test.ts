@@ -3,8 +3,11 @@ import { AppError } from '@/lib/errors/app_error';
 import { sanitizeUploadFileName, validateUploadBuffer } from '@/lib/ingestion/file_validation';
 import {
   parseBatchDocumentInput,
+  parseChunkListQuery,
   parseDocumentListQuery,
   parseIdempotencyKey,
+  parseReindexDocumentInput,
+  parseUpdateChunkPatch,
   parseUpdateDocumentPatch,
   parseUploadForm,
 } from '@/lib/ingestion/validation';
@@ -400,5 +403,84 @@ describe('upload form, query, patch and batch validation', () => {
       'VALIDATION_FAILED',
       400,
     );
+  });
+});
+
+describe('chunk edit and reindex input validation', () => {
+  it('validates pagination, patch bodies and reindex chunk options', () => {
+    expect(parseChunkListQuery(new URL('http://localhost/chunks'))).toEqual({
+      page: 1,
+      page_size: 20,
+    });
+    expect(parseChunkListQuery(new URL('http://localhost/chunks?page=2&page_size=100'))).toEqual({
+      page: 2,
+      page_size: 100,
+    });
+    expectAppError(
+      () => parseChunkListQuery(new URL('http://localhost/chunks?page=0')),
+      'VALIDATION_FAILED',
+      400,
+    );
+    expectAppError(
+      () => parseChunkListQuery(new URL('http://localhost/chunks?page_size=101')),
+      'VALIDATION_FAILED',
+      400,
+    );
+
+    expect(
+      parseUpdateChunkPatch({
+        text: '  新的分块文本  ',
+        enabled: false,
+        tags: ['校对', '校对', '重点'],
+      }),
+    ).toEqual({ text: '新的分块文本', enabled: false, tags: ['校对', '重点'] });
+    expect(parseUpdateChunkPatch({ enabled: true })).toEqual({ enabled: true });
+    expectAppError(() => parseUpdateChunkPatch({}), 'VALIDATION_FAILED', 400);
+    expectAppError(() => parseUpdateChunkPatch({ text: '   ' }), 'VALIDATION_FAILED', 400);
+    expectAppError(
+      () => parseUpdateChunkPatch({ text: 'x'.repeat(10_001) }),
+      'VALIDATION_FAILED',
+      400,
+    );
+    expectAppError(
+      () => parseUpdateChunkPatch({ index_status: 'indexed' }),
+      'VALIDATION_FAILED',
+      400,
+    );
+    expectAppError(() => parseUpdateChunkPatch({ tags: [''] }), 'VALIDATION_FAILED', 400);
+    expectAppError(() => parseUpdateChunkPatch('no'), 'VALIDATION_FAILED', 400);
+
+    expect(parseReindexDocumentInput({})).toEqual({ chunk_size: 1000, chunk_overlap: 64 });
+    expect(parseReindexDocumentInput({ chunk_size: 400, chunk_overlap: 20 })).toEqual({
+      chunk_size: 400,
+      chunk_overlap: 20,
+    });
+    expect(parseReindexDocumentInput({ chunk_size: 200, chunk_overlap: 0 })).toEqual({
+      chunk_size: 200,
+      chunk_overlap: 0,
+    });
+    expectAppError(() => parseReindexDocumentInput({ chunk_size: 199 }), 'VALIDATION_FAILED', 400);
+    expectAppError(() => parseReindexDocumentInput({ chunk_size: 4001 }), 'VALIDATION_FAILED', 400);
+    expectAppError(
+      () => parseReindexDocumentInput({ chunk_overlap: 401 }),
+      'VALIDATION_FAILED',
+      400,
+    );
+    expectAppError(
+      () => parseReindexDocumentInput({ chunk_size: 300, chunk_overlap: 300 }),
+      'VALIDATION_FAILED',
+      400,
+    );
+    expectAppError(
+      () => parseReindexDocumentInput({ chunk_size: 300.5 }),
+      'VALIDATION_FAILED',
+      400,
+    );
+    expectAppError(
+      () => parseReindexDocumentInput({ chunk_size: 300, extra: true }),
+      'VALIDATION_FAILED',
+      400,
+    );
+    expectAppError(() => parseReindexDocumentInput(null), 'VALIDATION_FAILED', 400);
   });
 });

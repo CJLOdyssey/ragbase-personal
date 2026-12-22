@@ -1,0 +1,11 @@
+-- Purpose: persist the pre-reindex document/chunk state so failed or cancelled
+-- rebuilds can atomically restore the prior searchable state without half-products.
+-- Affected objects: import_jobs.reindex_snapshot_json (nullable jsonb column).
+-- Lock risk: brief ACCESS EXCLUSIVE lock on import_jobs; adding a nullable column
+-- without a default is metadata-only on PostgreSQL 19 and does not rewrite rows.
+-- Rollback/forward: prefer forward fix. A one-off rollback may drop the column only
+-- after all running workers stop reading it; existing import job rows remain valid.
+-- Verification: SELECT column_name, data_type, is_nullable FROM information_schema.columns
+-- WHERE table_name = 'import_jobs' AND column_name = 'reindex_snapshot_json';
+-- Expect nullable jsonb. Data dictionary update: docs/data_dictionary.md import_jobs.
+ALTER TABLE "import_jobs" ADD COLUMN "reindex_snapshot_json" jsonb;

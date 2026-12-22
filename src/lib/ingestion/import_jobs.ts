@@ -1,5 +1,5 @@
 import 'server-only';
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, eq, inArray, isNull, ne } from 'drizzle-orm';
 import { getDb, type Database } from '@/lib/db/client';
 import { chunks, documents, importJobs, knowledgeBases } from '@/lib/db/schema';
 import { AppError } from '@/lib/errors/app_error';
@@ -7,6 +7,12 @@ import { getLogger } from '@/lib/logger';
 import { toImportJobDto } from './documents';
 import type { ImportJobDto } from './validation';
 import { enqueueImportJob, publishImportCancellation, removeImportJob } from './queue';
+import {
+  parseReindexSnapshot,
+  prepareChunkRebuildRetry,
+  prepareDocumentReindexRetry,
+  restoreDocumentReindexState,
+} from './reindex';
 
 type ImportTx = Parameters<Parameters<Database['transaction']>[0]>[0];
 type ImportJobRow = typeof importJobs.$inferSelect;
@@ -96,6 +102,7 @@ export async function retryImportJob(userId: string, jobId: string): Promise<Imp
       });
     }
 
+    let resetStage: 'upload' | 'parse' | 'embed' = 'upload';
     if (job.sourceType === 'upload') {
       if (!job.documentId) {
         throw new AppError({
@@ -129,13 +136,103 @@ export async function retryImportJob(userId: string, jobId: string): Promise<Imp
           rawText: null,
         })
         .where(and(eq(documents.id, doc.id), eq(documents.userId, userId)));
+    } else if (job.sourceType === 'reindex') {
+      if (!job.documentId) {
+        throw new AppError({
+          code: 'DOCUMENT_NOT_FOUND',
+          message: '资料不存在或已被删除',
+          status: 404,
+        });
+      }
+      const snapshot = parseReindexSnapshot(job.reindexSnapshotJson);
+      if (!snapshot) {
+        throw new AppError({
+          code: 'CONFLICT',
+          message: '重建任务状态快照缺失，无法重试',
+          status: 409,
+        });
+      }
+      const [doc] = await tx
+        .select()
+        .from(documents)
+        .where(
+          and(
+            eq(documents.id, job.documentId),
+            eq(documents.userId, userId),
+            isNull(documents.deletedAt),
+          ),
+        )
+        .limit(1)
+        .for('update');
+      if (!doc) {
+        throw new AppError({
+          code: 'DOCUMENT_NOT_FOUND',
+          message: '资料不存在或已被删除',
+          status: 404,
+        });
+      }
+      const [conflicting] = await tx
+        .select({ id: importJobs.id })
+        .from(importJobs)
+        .where(
+          and(
+            eq(importJobs.userId, userId),
+            eq(importJobs.documentId, doc.id),
+            ne(importJobs.id, job.id),
+            inArray(importJobs.status, ['queued', 'running']),
+            isNull(importJobs.deletedAt),
+          ),
+        )
+        .limit(1);
+      if (conflicting) {
+        throw new AppError({
+          code: 'CONFLICT',
+          message: '资料已有进行中的导入或重建任务',
+          status: 409,
+        });
+      }
+      if (snapshot.mode === 'document') {
+        await prepareDocumentReindexRetry(tx, {
+          userId,
+          documentId: doc.id,
+          parseConfig: snapshot.target_parse_config,
+        });
+        resetStage = 'parse';
+      } else {
+        const [chunk] = await tx
+          .select({ id: chunks.id })
+          .from(chunks)
+          .where(
+            and(
+              eq(chunks.id, snapshot.chunk_id),
+              eq(chunks.userId, userId),
+              eq(chunks.documentId, doc.id),
+              isNull(chunks.deletedAt),
+            ),
+          )
+          .limit(1)
+          .for('update');
+        if (!chunk) {
+          throw new AppError({
+            code: 'CHUNK_NOT_FOUND',
+            message: '分块不存在或已被删除',
+            status: 404,
+          });
+        }
+        await prepareChunkRebuildRetry(tx, {
+          userId,
+          chunkId: snapshot.chunk_id,
+          contentHash: snapshot.content_hash,
+        });
+        resetStage = 'embed';
+      }
     }
 
     const [reset] = await tx
       .update(importJobs)
       .set({
         status: 'queued',
-        stage: 'upload',
+        stage: resetStage,
         progress: 0,
         retryCount: 0,
         errorCode: null,
@@ -200,6 +297,19 @@ export async function cancelImportJob(userId: string, jobId: string): Promise<Im
           .set({ deletedAt: now })
           .where(and(eq(documents.id, doc.id), eq(documents.userId, userId)));
       }
+    } else if (job.documentId && job.sourceType === 'reindex') {
+      const snapshot = parseReindexSnapshot(job.reindexSnapshotJson);
+      if (snapshot?.mode === 'document') {
+        await restoreDocumentReindexState(tx, {
+          userId,
+          documentId: job.documentId,
+          snapshot,
+          jobErrorCode: null,
+          jobErrorMessage: null,
+        });
+      }
+      // Edited chunk jobs keep the new text: the chunk stays stale (not
+      // searchable) until a later rebuild succeeds.
     }
     const [cancelled] = await tx
       .update(importJobs)

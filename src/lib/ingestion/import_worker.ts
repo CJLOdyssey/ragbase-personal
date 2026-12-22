@@ -1,13 +1,11 @@
 import 'server-only';
 import { UnrecoverableError, Worker } from 'bullmq';
-import { and, eq, inArray, isNull } from 'drizzle-orm';
 import { getServerConfig } from '@/lib/config/server';
-import { getDb } from '@/lib/db/client';
-import { documents, importJobs } from '@/lib/db/schema';
 import { getLogger } from '@/lib/logger';
 import { sanitizeWorkerError } from './worker_errors';
 import {
   ImportProcessingFailure,
+  finalizeFallbackFailure,
   processImportJob,
   type ProcessImportJobOutcome,
 } from './import_processor';
@@ -36,57 +34,6 @@ export interface CreateImportWorkerOptions {
 function retryDelay(attemptsMade: number): number {
   const index = Math.max(0, Math.min(IMPORT_RETRY_DELAYS_MS.length - 1, attemptsMade - 1));
   return IMPORT_RETRY_DELAYS_MS[index] ?? 1500;
-}
-
-async function persistFallbackFailure(jobId: string): Promise<void> {
-  try {
-    const [row] = await getDb()
-      .select({
-        userId: importJobs.userId,
-        documentId: importJobs.documentId,
-        status: importJobs.status,
-      })
-      .from(importJobs)
-      .where(eq(importJobs.id, jobId))
-      .limit(1);
-    if (!row || (row.status !== 'queued' && row.status !== 'running')) {
-      return;
-    }
-    const message = '导入处理失败，请稍后重试';
-    await getDb()
-      .update(importJobs)
-      .set({
-        status: 'failed',
-        errorCode: 'IMPORT_FAILED',
-        errorMessage: message,
-        finishedAt: new Date(),
-      })
-      .where(
-        and(
-          eq(importJobs.id, jobId),
-          inArray(importJobs.status, ['queued', 'running']),
-          isNull(importJobs.deletedAt),
-        ),
-      );
-    if (row.documentId) {
-      await getDb()
-        .update(documents)
-        .set({ status: 'failed', errorCode: 'IMPORT_FAILED', errorMessage: message })
-        .where(
-          and(
-            eq(documents.id, row.documentId),
-            eq(documents.userId, row.userId),
-            isNull(documents.deletedAt),
-          ),
-        );
-    }
-  } catch {
-    getLogger().error({
-      event: 'import.failure_persist_failed',
-      msg: 'failed to persist final import failure state',
-      job_id: jobId,
-    });
-  }
 }
 
 /**
@@ -190,7 +137,7 @@ export async function createImportWorker(
       attempts_made: job.attemptsMade,
       error_name: error.name,
     });
-    void persistFallbackFailure(job.data.jobId);
+    void finalizeFallbackFailure(job.data.jobId);
     const message = sanitizeWorkerError(error);
     if (message) {
       getLogger().warn({

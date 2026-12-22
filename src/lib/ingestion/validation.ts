@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { AppError } from '@/lib/errors/app_error';
 import { SUPPORTED_DOCUMENT_FORMATS, type DocumentFormat } from './file_validation';
+import { DEFAULT_CHUNK_OVERLAP, DEFAULT_CHUNK_SIZE } from './chunking';
 
 export type DocumentStatus = 'pending' | 'processing' | 'indexed' | 'failed';
 export type ImportJobStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled';
@@ -47,6 +48,36 @@ export interface ImportJobDto {
   finished_at: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export type ChunkIndexStatus = 'pending' | 'indexed' | 'stale' | 'failed';
+
+/** Public chunk representation returned by chunk endpoints. */
+export interface ChunkDto {
+  id: string;
+  document_id: string;
+  chunk_index: number;
+  text: string;
+  enabled: boolean;
+  tags: string[];
+  metadata: Record<string, unknown>;
+  index_status: ChunkIndexStatus;
+}
+
+export interface ChunkListQuery {
+  page: number;
+  page_size: number;
+}
+
+export interface UpdateChunkPatch {
+  text?: string;
+  enabled?: boolean;
+  tags?: string[];
+}
+
+export interface ReindexDocumentInput {
+  chunk_size: number;
+  chunk_overlap: number;
 }
 
 export interface DocumentSkippedDto {
@@ -99,6 +130,7 @@ export const MIN_CHUNK_SIZE = 200;
 export const MAX_CHUNK_SIZE = 4000;
 export const MAX_CHUNK_OVERLAP = 400;
 export const MAX_IDEMPOTENCY_KEY_LENGTH = 128;
+export const MAX_CHUNK_TEXT_LENGTH = 10_000;
 
 const ALLOWED_UPLOAD_FIELDS = new Set([
   'files',
@@ -424,4 +456,78 @@ export function parseIdempotencyKey(raw: string | null): string | null {
     ]);
   }
   return key;
+}
+
+/** Parses offset pagination for a document's chunk list. */
+export function parseChunkListQuery(url: URL): ChunkListQuery {
+  const params = url.searchParams;
+  const page = integerQuerySchema('page', 1, 1_000_000).safeParse(params.get('page') ?? '1');
+  if (!page.success) {
+    throw validationError(mapZodIssues(page.error));
+  }
+  const pageSize = integerQuerySchema('page_size', 1, 100).safeParse(
+    params.get('page_size') ?? '20',
+  );
+  if (!pageSize.success) {
+    throw validationError(mapZodIssues(pageSize.error));
+  }
+  return { page: page.data, page_size: pageSize.data };
+}
+
+const updateChunkSchema = z
+  .object({
+    text: z
+      .string()
+      .trim()
+      .min(1, '分块文本不能为空')
+      .max(MAX_CHUNK_TEXT_LENGTH, `分块文本不能超过 ${MAX_CHUNK_TEXT_LENGTH} 个字符`)
+      .optional(),
+    enabled: z.boolean().optional(),
+    tags: tagListSchema.optional(),
+  })
+  .strict();
+
+/** Validates a strict PATCH body for one chunk; at least one mutable field is required. */
+export function parseUpdateChunkPatch(raw: unknown): UpdateChunkPatch {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw validationError([{ field: '', message: '请求体必须为对象' }]);
+  }
+  const patch = parseWithSchema(updateChunkSchema, raw);
+  if (Object.keys(patch).length === 0) {
+    throw validationError([{ field: '', message: '至少需要提供一个待更新字段' }]);
+  }
+  return patch;
+}
+
+const reindexDocumentSchema = z
+  .object({
+    chunk_size: z
+      .number()
+      .int('分块大小必须为整数')
+      .min(MIN_CHUNK_SIZE, `分块大小不能小于 ${MIN_CHUNK_SIZE}`)
+      .max(MAX_CHUNK_SIZE, `分块大小不能超过 ${MAX_CHUNK_SIZE}`)
+      .optional(),
+    chunk_overlap: z
+      .number()
+      .int('分块重叠必须为整数')
+      .min(0, '分块重叠不能小于 0')
+      .max(MAX_CHUNK_OVERLAP, `分块重叠不能超过 ${MAX_CHUNK_OVERLAP}`)
+      .optional(),
+  })
+  .strict();
+
+/** Validates optional reindex chunk parameters and applies documented defaults. */
+export function parseReindexDocumentInput(raw: unknown): ReindexDocumentInput {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw validationError([{ field: '', message: '请求体必须为对象' }]);
+  }
+  const input = parseWithSchema(reindexDocumentSchema, raw);
+  const chunkSize = input.chunk_size ?? DEFAULT_CHUNK_SIZE;
+  const chunkOverlap = input.chunk_overlap ?? DEFAULT_CHUNK_OVERLAP;
+  if (chunkOverlap >= chunkSize) {
+    throw validationError([
+      { field: 'chunk_overlap', message: 'chunk_overlap 必须小于 chunk_size' },
+    ]);
+  }
+  return { chunk_size: chunkSize, chunk_overlap: chunkOverlap };
 }

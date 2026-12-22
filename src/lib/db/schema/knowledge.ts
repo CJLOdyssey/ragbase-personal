@@ -228,6 +228,7 @@ export const importJobs = pgTable(
     errorMessage: text('error_message'),
     startedAt: nullableTimestampColumn('started_at'),
     finishedAt: nullableTimestampColumn('finished_at'),
+    reindexSnapshotJson: jsonb('reindex_snapshot_json'),
     createdAt: createdAtColumn(),
     updatedAt: updatedAtColumn(),
     deletedAt: nullableTimestampColumn('deleted_at'),
