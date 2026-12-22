@@ -1,0 +1,934 @@
+import 'server-only';
+import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { getDb, type Database } from '@/lib/db/client';
+import { isUniqueConstraintViolation } from '@/lib/db/errors';
+import {
+  auditLogs,
+  knowledgeBases,
+  modelBindings,
+  models,
+  modelServices,
+  users,
+} from '@/lib/db/schema';
+import { AppError } from '@/lib/errors/app_error';
+import { decryptApiKey, encryptApiKey, getApiKeyLast4 } from './encryption';
+import { EMBEDDING_DIMENSION, testProviderConnection } from './provider_client';
+import type {
+  ConnectionTestResultDto,
+  CreateModelInput,
+  CreateModelServiceInput,
+  ModelBindingsDto,
+  ModelCapabilities,
+  ModelDto,
+  ModelServiceDto,
+  ModelServiceStatus,
+  ModelType,
+  TestConnectionInput,
+  UpdateModelPatch,
+  UpdateModelServicePatch,
+} from './validation';
+import { MAX_MODELS, MAX_MODEL_SERVICES } from './validation';
+
+type ModelTx = Parameters<Parameters<Database['transaction']>[0]>[0];
+type ModelServiceRow = typeof modelServices.$inferSelect;
+type ModelRow = typeof models.$inferSelect;
+
+const BINDING_KEYS = ['chat', 'embedding', 'fallback_chat'] as const;
+
+const modelSelection = {
+  id: models.id,
+  userId: models.userId,
+  serviceId: models.serviceId,
+  name: models.name,
+  modelType: models.modelType,
+  capabilitiesJson: models.capabilitiesJson,
+  enabled: models.enabled,
+  createdAt: models.createdAt,
+  updatedAt: models.updatedAt,
+  deletedAt: models.deletedAt,
+};
+
+function modelServiceNotFound(): AppError {
+  return new AppError({
+    code: 'MODEL_SERVICE_NOT_FOUND',
+    message: '模型服务商不存在或不属于当前用户',
+    status: 404,
+  });
+}
+
+function modelNotFound(message = '模型不存在或不属于当前用户'): AppError {
+  return new AppError({
+    code: 'MODEL_NOT_FOUND',
+    message,
+    status: 404,
+  });
+}
+
+function modelConfigInvalid(message: string, details?: Record<string, unknown>): AppError {
+  return new AppError({
+    code: 'MODEL_CONFIG_INVALID',
+    message,
+    status: 400,
+    details,
+  });
+}
+
+function modelInUse(details?: Record<string, unknown>): AppError {
+  return new AppError({
+    code: 'MODEL_IN_USE',
+    message: '该模型配置正被默认绑定或知识库引用，请先切换绑定或更换知识库 Embedding 模型',
+    status: 409,
+    details,
+  });
+}
+
+function modelConfigConflict(message: string): AppError {
+  return new AppError({
+    code: 'CONFLICT',
+    message,
+    status: 409,
+  });
+}
+
+function modelQuotaExceeded(resource: 'model_services' | 'models', limit: number, used: number) {
+  return new AppError({
+    code: 'QUOTA_EXCEEDED',
+    message: resource === 'model_services' ? '模型服务商数量已达上限' : '模型数量已达上限',
+    status: 409,
+    details: { resource, limit, used },
+  });
+}
+
+function modelNotConfigured(bindingKey: (typeof BINDING_KEYS)[number]): AppError {
+  const label =
+    bindingKey === 'chat' ? '对话' : bindingKey === 'embedding' ? 'Embedding' : '备用对话';
+  return new AppError({
+    code: 'MODEL_NOT_CONFIGURED',
+    message: `尚未配置可用的${label}模型，请先在模型服务中完成配置`,
+    status: 503,
+  });
+}
+
+function normalizeCapabilities(value: unknown): ModelCapabilities {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return {};
+  }
+  return value as ModelCapabilities;
+}
+
+/** Maps a model service row to the public DTO; ciphertext is never exposed. */
+export function toModelServiceDto(row: ModelServiceRow): ModelServiceDto {
+  return {
+    id: row.id,
+    provider_key: row.providerKey,
+    display_name: row.displayName,
+    base_url: row.baseUrl,
+    api_key_last4: row.apiKeyLast4,
+    status: row.status as ModelServiceStatus,
+    last_test_status: row.lastTestStatus as ModelServiceDto['last_test_status'],
+    last_test_at: row.lastTestAt ? row.lastTestAt.toISOString() : null,
+    last_test_error: row.lastTestError ?? null,
+    created_at: row.createdAt.toISOString(),
+    updated_at: row.updatedAt.toISOString(),
+  };
+}
+
+/** Maps a model row to the public DTO. */
+export function toModelDto(row: ModelRow): ModelDto {
+  return {
+    id: row.id,
+    service_id: row.serviceId,
+    name: row.name,
+    model_type: row.modelType as ModelType,
+    enabled: row.enabled,
+    capabilities: normalizeCapabilities(row.capabilitiesJson),
+    created_at: row.createdAt.toISOString(),
+    updated_at: row.updatedAt.toISOString(),
+  };
+}
+
+async function lockUser(tx: ModelTx, userId: string): Promise<void> {
+  const [user] = await tx
+    .select({ id: users.id })
+    .from(users)
+    .where(eq(users.id, userId))
+    .limit(1)
+    .for('update');
+  if (!user) {
+    throw new AppError({
+      code: 'UNAUTHENTICATED',
+      message: '请先登录',
+      status: 401,
+    });
+  }
+}
+
+async function getBindingKeysForModels(
+  tx: ModelTx,
+  userId: string,
+  modelIds: string[],
+): Promise<string[]> {
+  if (modelIds.length === 0) {
+    return [];
+  }
+  const rows = await tx
+    .select({ bindingKey: modelBindings.bindingKey })
+    .from(modelBindings)
+    .where(and(eq(modelBindings.userId, userId), inArray(modelBindings.modelId, modelIds)))
+    .orderBy(asc(modelBindings.bindingKey));
+  return rows.map((row) => row.bindingKey);
+}
+
+async function getKnowledgeBaseIdsReferencingModels(
+  tx: ModelTx,
+  userId: string,
+  modelIds: string[],
+): Promise<string[]> {
+  if (modelIds.length === 0) {
+    return [];
+  }
+  const rows = await tx
+    .select({ id: knowledgeBases.id })
+    .from(knowledgeBases)
+    .where(
+      and(
+        eq(knowledgeBases.userId, userId),
+        isNull(knowledgeBases.deletedAt),
+        inArray(knowledgeBases.embeddingModelId, modelIds),
+      ),
+    )
+    .orderBy(asc(knowledgeBases.id));
+  return rows.map((row) => row.id);
+}
+
+async function assertModelsNotInUse(
+  tx: ModelTx,
+  userId: string,
+  modelIds: string[],
+): Promise<void> {
+  const bindingKeys = await getBindingKeysForModels(tx, userId, modelIds);
+  const kbIds = await getKnowledgeBaseIdsReferencingModels(tx, userId, modelIds);
+  if (bindingKeys.length > 0 || kbIds.length > 0) {
+    throw modelInUse({
+      binding_keys: bindingKeys,
+      knowledge_base_ids: kbIds,
+    });
+  }
+}
+
+async function selectBindings(tx: ModelTx, userId: string): Promise<ModelBindingsDto> {
+  const rows = await tx
+    .select({
+      bindingKey: modelBindings.bindingKey,
+      modelId: modelBindings.modelId,
+    })
+    .from(modelBindings)
+    .where(eq(modelBindings.userId, userId))
+    .for('share');
+  const result: ModelBindingsDto = {
+    chat: null,
+    embedding: null,
+    fallback_chat: null,
+  };
+  for (const row of rows) {
+    if (
+      row.bindingKey === 'chat' ||
+      row.bindingKey === 'embedding' ||
+      row.bindingKey === 'fallback_chat'
+    ) {
+      result[row.bindingKey] = row.modelId;
+    }
+  }
+  return result;
+}
+
+/** Lists the current user's non-deleted model services in stable creation order. */
+export async function listModelServices(userId: string): Promise<ModelServiceDto[]> {
+  const rows = await getDb()
+    .select()
+    .from(modelServices)
+    .where(and(eq(modelServices.userId, userId), isNull(modelServices.deletedAt)))
+    .orderBy(asc(modelServices.createdAt), asc(modelServices.id));
+  return rows.map(toModelServiceDto);
+}
+
+/** Creates an encrypted model service while enforcing ownership quota and uniqueness. */
+export async function createModelService(
+  userId: string,
+  input: CreateModelServiceInput,
+  options: { ipHash: string | null },
+): Promise<ModelServiceDto> {
+  try {
+    return await getDb().transaction(async (tx) => {
+      await lockUser(tx, userId);
+      const [countRow] = await tx
+        .select({ count: sql<number>`count(*)::int` })
+        .from(modelServices)
+        .where(and(eq(modelServices.userId, userId), isNull(modelServices.deletedAt)));
+      const used = Number(countRow?.count ?? 0);
+      if (used >= MAX_MODEL_SERVICES) {
+        throw modelQuotaExceeded('model_services', MAX_MODEL_SERVICES, used);
+      }
+      const ciphertext = encryptApiKey(input.api_key);
+      const [created] = await tx
+        .insert(modelServices)
+        .values({
+          userId,
+          providerKey: input.provider_key,
+          displayName: input.display_name,
+          baseUrl: input.base_url,
+          apiKeyCiphertext: ciphertext,
+          apiKeyLast4: getApiKeyLast4(input.api_key),
+          status: 'active',
+          lastTestStatus: 'untested',
+        })
+        .returning();
+      if (!created) {
+        throw new Error('Failed to create model service');
+      }
+      await tx.insert(auditLogs).values({
+        actorUserId: userId,
+        targetUserId: userId,
+        action: 'model.api_key_update',
+        resourceType: 'model_service',
+        resourceId: created.id,
+        metadataJson: { operation: 'create', provider_key: created.providerKey },
+        ipHash: options.ipHash,
+      });
+      return toModelServiceDto(created);
+    });
+  } catch (error) {
+    if (isUniqueConstraintViolation(error, ['model_services_user_provider_url_unique'])) {
+      throw modelConfigConflict('该服务商标识与 Base URL 的服务商已存在');
+    }
+    throw error;
+  }
+}
+
+/** Updates a model service; key/base URL changes invalidate the previous test result. */
+export async function updateModelService(
+  userId: string,
+  serviceId: string,
+  patch: UpdateModelServicePatch,
+  options: { ipHash: string | null },
+): Promise<ModelServiceDto> {
+  try {
+    return await getDb().transaction(async (tx) => {
+      await lockUser(tx, userId);
+      const [existing] = await tx
+        .select()
+        .from(modelServices)
+        .where(
+          and(
+            eq(modelServices.id, serviceId),
+            eq(modelServices.userId, userId),
+            isNull(modelServices.deletedAt),
+          ),
+        )
+        .limit(1)
+        .for('update');
+      if (!existing) {
+        throw modelServiceNotFound();
+      }
+      if (patch.status === 'disabled') {
+        const serviceModels = await tx
+          .select({ id: models.id })
+          .from(models)
+          .where(and(eq(models.userId, userId), eq(models.serviceId, serviceId)));
+        await assertModelsNotInUse(
+          tx,
+          userId,
+          serviceModels.map((row) => row.id),
+        );
+      }
+
+      const updates: Partial<typeof modelServices.$inferInsert> = {};
+      const changedFields: string[] = [];
+      let keyRotated = false;
+      if (patch.display_name !== undefined && patch.display_name !== existing.displayName) {
+        updates.displayName = patch.display_name;
+        changedFields.push('display_name');
+      }
+      if (patch.base_url !== undefined && patch.base_url !== existing.baseUrl) {
+        updates.baseUrl = patch.base_url;
+        changedFields.push('base_url');
+        updates.lastTestStatus = 'untested';
+        updates.lastTestAt = null;
+        updates.lastTestError = null;
+      }
+      if (patch.api_key !== undefined) {
+        updates.apiKeyCiphertext = encryptApiKey(patch.api_key);
+        updates.apiKeyLast4 = getApiKeyLast4(patch.api_key);
+        changedFields.push('api_key');
+        keyRotated = true;
+        updates.lastTestStatus = 'untested';
+        updates.lastTestAt = null;
+        updates.lastTestError = null;
+      }
+      if (patch.status !== undefined && patch.status !== existing.status) {
+        updates.status = patch.status;
+        changedFields.push('status');
+      }
+      if (Object.keys(updates).length === 0) {
+        return toModelServiceDto(existing);
+      }
+      const [updated] = await tx
+        .update(modelServices)
+        .set(updates)
+        .where(
+          and(
+            eq(modelServices.id, serviceId),
+            eq(modelServices.userId, userId),
+            isNull(modelServices.deletedAt),
+          ),
+        )
+        .returning();
+      if (!updated) {
+        throw modelServiceNotFound();
+      }
+      if (keyRotated) {
+        await tx.insert(auditLogs).values({
+          actorUserId: userId,
+          targetUserId: userId,
+          action: 'model.api_key_update',
+          resourceType: 'model_service',
+          resourceId: serviceId,
+          metadataJson: { operation: 'rotate', provider_key: updated.providerKey },
+          ipHash: options.ipHash,
+        });
+      }
+      return toModelServiceDto(updated);
+    });
+  } catch (error) {
+    if (isUniqueConstraintViolation(error, ['model_services_user_provider_url_unique'])) {
+      throw modelConfigConflict('该服务商标识与 Base URL 的服务商已存在');
+    }
+    throw error;
+  }
+}
+
+/** Soft-deletes a service and all its models after checking bindings and KB references. */
+export async function deleteModelService(userId: string, serviceId: string): Promise<void> {
+  await getDb().transaction(async (tx) => {
+    await lockUser(tx, userId);
+    const [existing] = await tx
+      .select({ id: modelServices.id })
+      .from(modelServices)
+      .where(
+        and(
+          eq(modelServices.id, serviceId),
+          eq(modelServices.userId, userId),
+          isNull(modelServices.deletedAt),
+        ),
+      )
+      .limit(1)
+      .for('update');
+    if (!existing) {
+      throw modelServiceNotFound();
+    }
+    const serviceModels = await tx
+      .select({ id: models.id })
+      .from(models)
+      .where(and(eq(models.userId, userId), eq(models.serviceId, serviceId)));
+    await assertModelsNotInUse(
+      tx,
+      userId,
+      serviceModels.map((row) => row.id),
+    );
+    const deletedAt = new Date();
+    await tx
+      .update(modelServices)
+      .set({ deletedAt })
+      .where(and(eq(modelServices.id, serviceId), eq(modelServices.userId, userId)));
+    await tx
+      .update(models)
+      .set({ deletedAt })
+      .where(
+        and(eq(models.userId, userId), eq(models.serviceId, serviceId), isNull(models.deletedAt)),
+      );
+  });
+}
+
+/** Lists all non-deleted models owned by the user across non-deleted services. */
+export async function listModels(userId: string): Promise<ModelDto[]> {
+  const rows = await getDb()
+    .select(modelSelection)
+    .from(models)
+    .innerJoin(
+      modelServices,
+      and(eq(models.serviceId, modelServices.id), eq(models.userId, modelServices.userId)),
+    )
+    .where(
+      and(eq(models.userId, userId), isNull(models.deletedAt), isNull(modelServices.deletedAt)),
+    )
+    .orderBy(asc(models.createdAt), asc(models.id));
+  return rows.map(toModelDto);
+}
+
+/** Creates a model under an owned service with per-user quota enforcement. */
+export async function createModel(userId: string, input: CreateModelInput): Promise<ModelDto> {
+  try {
+    return await getDb().transaction(async (tx) => {
+      await lockUser(tx, userId);
+      const [service] = await tx
+        .select({ id: modelServices.id })
+        .from(modelServices)
+        .where(
+          and(
+            eq(modelServices.id, input.service_id),
+            eq(modelServices.userId, userId),
+            isNull(modelServices.deletedAt),
+          ),
+        )
+        .limit(1);
+      if (!service) {
+        throw modelServiceNotFound();
+      }
+      const [countRow] = await tx
+        .select({ count: sql<number>`count(*)::int` })
+        .from(models)
+        .where(and(eq(models.userId, userId), isNull(models.deletedAt)));
+      const used = Number(countRow?.count ?? 0);
+      if (used >= MAX_MODELS) {
+        throw modelQuotaExceeded('models', MAX_MODELS, used);
+      }
+      const [created] = await tx
+        .insert(models)
+        .values({
+          userId,
+          serviceId: input.service_id,
+          name: input.name,
+          modelType: input.model_type,
+          capabilitiesJson: input.capabilities,
+          enabled: true,
+        })
+        .returning();
+      if (!created) {
+        throw new Error('Failed to create model');
+      }
+      return toModelDto(created);
+    });
+  } catch (error) {
+    if (isUniqueConstraintViolation(error, ['models_service_name_type_unique'])) {
+      throw modelConfigConflict('该服务商下已存在同名同类型模型');
+    }
+    throw error;
+  }
+}
+
+/** Updates a model; disabling is blocked while bindings or KB references exist. */
+export async function updateModel(
+  userId: string,
+  modelId: string,
+  patch: UpdateModelPatch,
+): Promise<ModelDto> {
+  try {
+    return await getDb().transaction(async (tx) => {
+      await lockUser(tx, userId);
+      const [existing] = await tx
+        .select(modelSelection)
+        .from(models)
+        .innerJoin(
+          modelServices,
+          and(eq(models.serviceId, modelServices.id), eq(models.userId, modelServices.userId)),
+        )
+        .where(
+          and(
+            eq(models.id, modelId),
+            eq(models.userId, userId),
+            isNull(models.deletedAt),
+            isNull(modelServices.deletedAt),
+          ),
+        )
+        .limit(1)
+        .for('update');
+      if (!existing) {
+        throw modelNotFound();
+      }
+      if (patch.enabled === false) {
+        await assertModelsNotInUse(tx, userId, [modelId]);
+      }
+      const updates: Partial<typeof models.$inferInsert> = {};
+      if (patch.name !== undefined && patch.name !== existing.name) {
+        updates.name = patch.name;
+      }
+      if (patch.enabled !== undefined && patch.enabled !== existing.enabled) {
+        updates.enabled = patch.enabled;
+      }
+      if (patch.capabilities !== undefined) {
+        updates.capabilitiesJson = patch.capabilities;
+      }
+      if (Object.keys(updates).length === 0) {
+        return toModelDto(existing);
+      }
+      const [updated] = await tx
+        .update(models)
+        .set(updates)
+        .where(and(eq(models.id, modelId), eq(models.userId, userId), isNull(models.deletedAt)))
+        .returning();
+      if (!updated) {
+        throw modelNotFound();
+      }
+      return toModelDto(updated);
+    });
+  } catch (error) {
+    if (isUniqueConstraintViolation(error, ['models_service_name_type_unique'])) {
+      throw modelConfigConflict('该服务商下已存在同名同类型模型');
+    }
+    throw error;
+  }
+}
+
+/** Soft-deletes an unreferenced model. */
+export async function deleteModel(userId: string, modelId: string): Promise<void> {
+  await getDb().transaction(async (tx) => {
+    await lockUser(tx, userId);
+    const [existing] = await tx
+      .select({ id: models.id })
+      .from(models)
+      .innerJoin(
+        modelServices,
+        and(eq(models.serviceId, modelServices.id), eq(models.userId, modelServices.userId)),
+      )
+      .where(
+        and(
+          eq(models.id, modelId),
+          eq(models.userId, userId),
+          isNull(models.deletedAt),
+          isNull(modelServices.deletedAt),
+        ),
+      )
+      .limit(1)
+      .for('update');
+    if (!existing) {
+      throw modelNotFound();
+    }
+    await assertModelsNotInUse(tx, userId, [modelId]);
+    await tx
+      .update(models)
+      .set({ deletedAt: new Date() })
+      .where(and(eq(models.id, modelId), eq(models.userId, userId)));
+  });
+}
+
+/** Returns the user's three model bindings with missing keys represented as null. */
+export async function getModelBindings(userId: string): Promise<ModelBindingsDto> {
+  return getDb().transaction((tx) => selectBindings(tx, userId));
+}
+
+/**
+ * Atomically replaces all model bindings.
+ *
+ * Every non-null binding must reference an owned, enabled, non-deleted model
+ * of the matching type under an active non-deleted service.
+ */
+export async function updateModelBindings(
+  userId: string,
+  next: ModelBindingsDto,
+): Promise<ModelBindingsDto> {
+  return getDb().transaction(async (tx) => {
+    await lockUser(tx, userId);
+    const requested = BINDING_KEYS.map((key) => ({ key, modelId: next[key] }));
+    const ids = Array.from(
+      new Set(requested.map((item) => item.modelId).filter((id): id is string => Boolean(id))),
+    );
+    const rows =
+      ids.length === 0
+        ? []
+        : await tx
+            .select({
+              id: models.id,
+              name: models.name,
+              modelType: models.modelType,
+              enabled: models.enabled,
+              serviceStatus: modelServices.status,
+            })
+            .from(models)
+            .innerJoin(
+              modelServices,
+              and(eq(models.serviceId, modelServices.id), eq(models.userId, modelServices.userId)),
+            )
+            .where(
+              and(
+                eq(models.userId, userId),
+                inArray(models.id, ids),
+                isNull(models.deletedAt),
+                isNull(modelServices.deletedAt),
+              ),
+            );
+    const rowMap = new Map(rows.map((row) => [row.id, row]));
+    for (const item of requested) {
+      if (!item.modelId) {
+        continue;
+      }
+      const row = rowMap.get(item.modelId);
+      if (!row) {
+        throw modelNotFound();
+      }
+      const expectedType: ModelType = item.key === 'embedding' ? 'embedding' : 'chat';
+      if (row.modelType !== expectedType) {
+        throw modelConfigInvalid(`绑定 ${item.key} 只能指向 ${expectedType} 类型模型`, {
+          binding_key: item.key,
+          model_id: item.modelId,
+          expected_model_type: expectedType,
+          actual_model_type: row.modelType,
+        });
+      }
+      if (!row.enabled) {
+        throw modelConfigInvalid('只能绑定已启用的模型', {
+          binding_key: item.key,
+          model_id: item.modelId,
+          reason: 'model_disabled',
+        });
+      }
+      if (row.serviceStatus !== 'active') {
+        throw modelConfigInvalid('只能绑定已启用服务商下的模型', {
+          binding_key: item.key,
+          model_id: item.modelId,
+          reason: 'service_disabled',
+        });
+      }
+    }
+    for (const item of requested) {
+      if (!item.modelId) {
+        await tx
+          .delete(modelBindings)
+          .where(and(eq(modelBindings.userId, userId), eq(modelBindings.bindingKey, item.key)));
+      } else {
+        await tx
+          .insert(modelBindings)
+          .values({ userId, bindingKey: item.key, modelId: item.modelId })
+          .onConflictDoUpdate({
+            target: [modelBindings.userId, modelBindings.bindingKey],
+            set: { modelId: item.modelId },
+          });
+      }
+    }
+    return selectBindings(tx, userId);
+  });
+}
+
+export interface ResolvedModelConfig {
+  binding_key: (typeof BINDING_KEYS)[number];
+  model_id: string;
+  model_name: string;
+  model_type: ModelType;
+  capabilities: ModelCapabilities;
+  service_id: string;
+  provider_key: string;
+  display_name: string;
+  base_url: string;
+  api_key: string;
+}
+
+/**
+ * Resolves and decrypts the current bound model for a new server-side request.
+ *
+ * Always reads the binding from PostgreSQL (no cache), so binding changes take
+ * effect immediately for subsequent requests. Missing or disabled bindings
+ * raise `MODEL_NOT_CONFIGURED` instead of falling back to a fake model.
+ */
+export async function resolveBoundModel(
+  userId: string,
+  bindingKey: (typeof BINDING_KEYS)[number],
+): Promise<ResolvedModelConfig> {
+  const [row] = await getDb()
+    .select({
+      bindingKey: modelBindings.bindingKey,
+      modelId: models.id,
+      modelName: models.name,
+      modelType: models.modelType,
+      capabilitiesJson: models.capabilitiesJson,
+      serviceId: modelServices.id,
+      providerKey: modelServices.providerKey,
+      displayName: modelServices.displayName,
+      baseUrl: modelServices.baseUrl,
+      apiKeyCiphertext: modelServices.apiKeyCiphertext,
+    })
+    .from(modelBindings)
+    .innerJoin(
+      models,
+      and(eq(modelBindings.modelId, models.id), eq(modelBindings.userId, models.userId)),
+    )
+    .innerJoin(
+      modelServices,
+      and(eq(models.serviceId, modelServices.id), eq(models.userId, modelServices.userId)),
+    )
+    .where(
+      and(
+        eq(modelBindings.userId, userId),
+        eq(modelBindings.bindingKey, bindingKey),
+        isNull(models.deletedAt),
+        eq(models.enabled, true),
+        isNull(modelServices.deletedAt),
+        eq(modelServices.status, 'active'),
+      ),
+    )
+    .limit(1);
+  if (!row) {
+    throw modelNotConfigured(bindingKey);
+  }
+  const expectedType: ModelType = bindingKey === 'embedding' ? 'embedding' : 'chat';
+  if (row.modelType !== expectedType) {
+    throw modelNotConfigured(bindingKey);
+  }
+  return {
+    binding_key: row.bindingKey as (typeof BINDING_KEYS)[number],
+    model_id: row.modelId,
+    model_name: row.modelName,
+    model_type: row.modelType as ModelType,
+    capabilities: normalizeCapabilities(row.capabilitiesJson),
+    service_id: row.serviceId,
+    provider_key: row.providerKey,
+    display_name: row.displayName,
+    base_url: row.baseUrl,
+    api_key: decryptApiKey(row.apiKeyCiphertext),
+  };
+}
+
+export interface ModelConnectionTestOutcome {
+  result: ConnectionTestResultDto;
+  context: {
+    service_id: string;
+    model_id: string;
+    model_type: ModelType;
+    provider_key: string;
+  };
+}
+
+/**
+ * Tests one model against its provider, persists the status summary on the
+ * service and returns a sanitized result suitable for API output and logs.
+ */
+export async function testModelConnection(
+  userId: string,
+  serviceId: string,
+  input: TestConnectionInput,
+  options: { signal?: AbortSignal } = {},
+): Promise<ModelConnectionTestOutcome> {
+  const db = getDb();
+  const [service] = await db
+    .select()
+    .from(modelServices)
+    .where(
+      and(
+        eq(modelServices.id, serviceId),
+        eq(modelServices.userId, userId),
+        isNull(modelServices.deletedAt),
+      ),
+    )
+    .limit(1);
+  if (!service) {
+    throw modelServiceNotFound();
+  }
+
+  let model: ModelRow | undefined;
+  if (input.model_id) {
+    const [selected] = await db
+      .select(modelSelection)
+      .from(models)
+      .where(
+        and(
+          eq(models.id, input.model_id),
+          eq(models.userId, userId),
+          eq(models.serviceId, serviceId),
+          isNull(models.deletedAt),
+        ),
+      )
+      .limit(1);
+    model = selected;
+    if (!model) {
+      throw modelNotFound('模型不存在、不属于当前服务商或当前用户');
+    }
+    if (input.model_type && model.modelType !== input.model_type) {
+      throw modelConfigInvalid('model_type 与指定模型的类型不一致', {
+        model_id: model.id,
+        expected_model_type: model.modelType,
+        provided_model_type: input.model_type,
+      });
+    }
+  } else if (input.model_type) {
+    const [selected] = await db
+      .select(modelSelection)
+      .from(models)
+      .where(
+        and(
+          eq(models.userId, userId),
+          eq(models.serviceId, serviceId),
+          eq(models.modelType, input.model_type),
+          eq(models.enabled, true),
+          isNull(models.deletedAt),
+        ),
+      )
+      .orderBy(asc(models.createdAt), asc(models.id))
+      .limit(1);
+    if (!selected) {
+      throw modelNotFound(
+        `该服务商下没有已启用的${input.model_type === 'chat' ? '对话' : ' Embedding '}模型`,
+      );
+    }
+    model = selected;
+  } else {
+    throw modelConfigInvalid('必须提供 model_id 或 model_type');
+  }
+
+  const testingAt = new Date();
+  await db
+    .update(modelServices)
+    .set({ lastTestStatus: 'testing', lastTestAt: testingAt, lastTestError: null })
+    .where(
+      and(
+        eq(modelServices.id, serviceId),
+        eq(modelServices.userId, userId),
+        isNull(modelServices.deletedAt),
+      ),
+    );
+
+  let result: ConnectionTestResultDto;
+  try {
+    const apiKey = decryptApiKey(service.apiKeyCiphertext);
+    const outcome = await testProviderConnection({
+      baseUrl: service.baseUrl,
+      apiKey,
+      modelName: model.name,
+      modelType: model.modelType as ModelType,
+      providerKey: service.providerKey,
+      embeddingDimension: EMBEDDING_DIMENSION,
+      signal: options.signal,
+    });
+    result = outcome;
+  } catch {
+    result = {
+      ok: false,
+      latency_ms: 0,
+      error_code: 'ENCRYPTION_FAILED',
+      message: '密钥解密失败，请重新保存 API Key',
+    };
+  }
+
+  const finishedAt = new Date();
+  await db
+    .update(modelServices)
+    .set({
+      lastTestStatus: result.ok ? 'ok' : 'failed',
+      lastTestAt: finishedAt,
+      lastTestError: result.ok ? null : result.message.slice(0, 500),
+    })
+    .where(
+      and(
+        eq(modelServices.id, serviceId),
+        eq(modelServices.userId, userId),
+        isNull(modelServices.deletedAt),
+      ),
+    );
+
+  return {
+    result,
+    context: {
+      service_id: serviceId,
+      model_id: model.id,
+      model_type: model.modelType as ModelType,
+      provider_key: service.providerKey,
+    },
+  };
+}

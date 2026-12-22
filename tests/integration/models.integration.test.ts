@@ -1,0 +1,1345 @@
+import { randomUUID } from 'node:crypto';
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { Writable } from 'node:stream';
+import { Pool } from 'pg';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { POST as sendEmailCodeRoute } from '@/app/api/v1/auth/email-code/route';
+import { POST as verifyEmailCodeRoute } from '@/app/api/v1/auth/verify/route';
+import { POST as createKbRoute } from '@/app/api/v1/knowledge-bases/route';
+import { PATCH as patchKbRoute } from '@/app/api/v1/knowledge-bases/[id]/route';
+import { resetAuthForTests } from '@/lib/auth/auth';
+import { resetServerConfigCacheForTests } from '@/lib/config/server';
+import { closeDb } from '@/lib/db/client';
+import { runMigrations } from '@/lib/db/migrate';
+import { decryptApiKey } from '@/lib/model/encryption';
+import { resolveBoundModel } from '@/lib/model/service';
+import { createLogger, resetLoggerForTests, setLoggerForTests } from '@/lib/logger';
+import { closeRedis, getRedis } from '@/lib/redis/client';
+import {
+  GET as listServicesRoute,
+  POST as createServiceRoute,
+} from '@/app/api/v1/model-services/route';
+import {
+  DELETE as deleteServiceRoute,
+  PATCH as patchServiceRoute,
+} from '@/app/api/v1/model-services/[id]/route';
+import { POST as testServiceRoute } from '@/app/api/v1/model-services/[id]/test/route';
+import { GET as listModelsRoute, POST as createModelRoute } from '@/app/api/v1/models/route';
+import {
+  DELETE as deleteModelRoute,
+  PATCH as patchModelRoute,
+} from '@/app/api/v1/models/[id]/route';
+import {
+  GET as getBindingsRoute,
+  PUT as putBindingsRoute,
+} from '@/app/api/v1/model-bindings/route';
+import { SmtpSink } from '../support/smtp_sink';
+
+const ORIGIN = 'http://localhost:3000';
+const TEST_IP = '203.0.113.80';
+const MASTER_KEY = Buffer.alloc(32, 7).toString('base64');
+
+const AI_PRESET_ENV_KEYS = [
+  'AI_PRIMARY_PROVIDER',
+  'AI_PRIMARY_BASE_URL',
+  'AI_PRIMARY_CHAT_MODEL',
+  'AI_PRIMARY_API_KEY',
+  'AI_EMBEDDING_PROVIDER',
+  'AI_EMBEDDING_BASE_URL',
+  'AI_EMBEDDING_MODEL',
+  'AI_EMBEDDING_API_KEY',
+  'AI_FALLBACK_PROVIDER',
+  'AI_FALLBACK_BASE_URL',
+  'AI_FALLBACK_CHAT_MODEL',
+  'AI_FALLBACK_API_KEY',
+] as const;
+
+let sink: SmtpSink;
+let pool: Pool;
+let testDatabaseUrl = '';
+
+interface UserSession {
+  cookie: string;
+  user: { id: string; email: string; role: string };
+}
+
+interface ErrorBody {
+  error: { code: string; message: string; details?: Record<string, unknown> };
+}
+
+interface ServiceBody {
+  id: string;
+  provider_key: string;
+  display_name: string;
+  base_url: string;
+  api_key_last4: string;
+  status: string;
+  last_test_status: string;
+  last_test_at: string | null;
+  last_test_error: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+interface ModelBody {
+  id: string;
+  service_id: string;
+  name: string;
+  model_type: 'chat' | 'embedding';
+  enabled: boolean;
+  capabilities: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+}
+
+interface BindingsBody {
+  chat: string | null;
+  embedding: string | null;
+  fallback_chat: string | null;
+}
+
+interface ConnectionResultBody {
+  ok: boolean;
+  latency_ms: number;
+  error_code: string | null;
+  message: string;
+}
+
+function clearAiPresetEnv(): void {
+  for (const key of AI_PRESET_ENV_KEYS) {
+    delete process.env[key];
+  }
+  process.env.AI_FALLBACK_ENABLED = 'false';
+  process.env.AI_EMBEDDING_DIMENSION = '2048';
+}
+
+function applySharedPresetEnv(overrides: Record<string, string> = {}): void {
+  const env: Record<string, string> = {
+    AI_PRIMARY_PROVIDER: 'amd',
+    AI_PRIMARY_BASE_URL: 'https://amd.example.test/v1',
+    AI_PRIMARY_CHAT_MODEL: 'preset-chat-model',
+    AI_PRIMARY_API_KEY: 'synthetic_preset_shared_key_1111',
+    AI_EMBEDDING_PROVIDER: 'amd',
+    AI_EMBEDDING_BASE_URL: 'https://amd.example.test/v1/',
+    AI_EMBEDDING_MODEL: 'preset-embedding-model',
+    AI_EMBEDDING_API_KEY: 'synthetic_preset_shared_key_1111',
+    AI_FALLBACK_ENABLED: 'true',
+    AI_FALLBACK_PROVIDER: 'teleai',
+    AI_FALLBACK_BASE_URL: 'https://teleai.example.test/v1',
+    AI_FALLBACK_CHAT_MODEL: 'preset-fallback-model',
+    AI_FALLBACK_API_KEY: 'synthetic_preset_fallback_key_2222',
+    ...overrides,
+  };
+  for (const [key, value] of Object.entries(env)) {
+    process.env[key] = value;
+  }
+  resetServerConfigCacheForTests();
+}
+
+function sessionCookiePair(response: Response): string {
+  const cookie = response.headers
+    .getSetCookie()
+    .find((item) => item.startsWith('session=') || item.startsWith('__Secure-session='));
+  if (!cookie) {
+    throw new Error('Response did not set a session cookie');
+  }
+  return cookie.split(';')[0] as string;
+}
+
+function makeRequest(
+  path: string,
+  options: {
+    method?: string;
+    body?: unknown;
+    rawBody?: string;
+    cookie?: string;
+    origin?: string | null;
+  } = {},
+): Request {
+  const headers = new Headers();
+  headers.set('x-real-ip', TEST_IP);
+  if (options.cookie) {
+    headers.set('cookie', options.cookie);
+  }
+  if (options.origin !== null) {
+    headers.set('origin', options.origin ?? ORIGIN);
+  }
+  if (options.body !== undefined || options.rawBody !== undefined) {
+    headers.set('content-type', 'application/json');
+  }
+  return new Request(`${ORIGIN}${path}`, {
+    method: options.method ?? 'GET',
+    headers,
+    ...(options.rawBody !== undefined
+      ? { body: options.rawBody }
+      : options.body !== undefined
+        ? { body: JSON.stringify(options.body) }
+        : {}),
+  });
+}
+
+async function flushRedis(): Promise<void> {
+  const redis = await getRedis();
+  await redis.flushdb();
+}
+
+async function login(email: string): Promise<UserSession> {
+  await flushRedis();
+  sink.clear();
+  const sendResponse = await sendEmailCodeRoute(
+    makeRequest('/api/v1/auth/email-code', {
+      method: 'POST',
+      body: { email, purpose: 'login' },
+      origin: null,
+    }),
+  );
+  expect(sendResponse.status).toBe(204);
+  const code = sink.lastCode();
+  const verifyResponse = await verifyEmailCodeRoute(
+    makeRequest('/api/v1/auth/verify', {
+      method: 'POST',
+      body: { email, code },
+      origin: null,
+    }),
+  );
+  expect(verifyResponse.status).toBe(200);
+  const body = (await verifyResponse.json()) as UserSession['user'] & { user: UserSession['user'] };
+  return { cookie: sessionCookiePair(verifyResponse), user: body.user };
+}
+
+function listServices(cookie?: string): Promise<Response> {
+  return listServicesRoute(makeRequest('/api/v1/model-services', { cookie }));
+}
+
+function createService(
+  cookie: string | undefined,
+  body: unknown,
+  options: { origin?: string | null } = {},
+): Promise<Response> {
+  return createServiceRoute(
+    makeRequest('/api/v1/model-services', {
+      method: 'POST',
+      cookie,
+      body,
+      origin: options.origin,
+    }),
+  );
+}
+
+function patchService(
+  cookie: string | undefined,
+  id: string,
+  body: unknown,
+  options: { origin?: string | null } = {},
+): Promise<Response> {
+  return patchServiceRoute(
+    makeRequest(`/api/v1/model-services/${id}`, {
+      method: 'PATCH',
+      cookie,
+      body,
+      origin: options.origin,
+    }),
+    { params: Promise.resolve({ id }) },
+  );
+}
+
+function deleteService(cookie: string | undefined, id: string): Promise<Response> {
+  return deleteServiceRoute(
+    makeRequest(`/api/v1/model-services/${id}`, { method: 'DELETE', cookie }),
+    { params: Promise.resolve({ id }) },
+  );
+}
+
+function testService(cookie: string | undefined, id: string, body: unknown): Promise<Response> {
+  return testServiceRoute(
+    makeRequest(`/api/v1/model-services/${id}/test`, { method: 'POST', cookie, body }),
+    { params: Promise.resolve({ id }) },
+  );
+}
+
+function listModels(cookie?: string): Promise<Response> {
+  return listModelsRoute(makeRequest('/api/v1/models', { cookie }));
+}
+
+function createModel(cookie: string | undefined, body: unknown): Promise<Response> {
+  return createModelRoute(makeRequest('/api/v1/models', { method: 'POST', cookie, body }));
+}
+
+function patchModel(cookie: string | undefined, id: string, body: unknown): Promise<Response> {
+  return patchModelRoute(makeRequest(`/api/v1/models/${id}`, { method: 'PATCH', cookie, body }), {
+    params: Promise.resolve({ id }),
+  });
+}
+
+function deleteModel(cookie: string | undefined, id: string): Promise<Response> {
+  return deleteModelRoute(makeRequest(`/api/v1/models/${id}`, { method: 'DELETE', cookie }), {
+    params: Promise.resolve({ id }),
+  });
+}
+
+function getBindings(cookie?: string): Promise<Response> {
+  return getBindingsRoute(makeRequest('/api/v1/model-bindings', { cookie }));
+}
+
+function putBindings(cookie: string | undefined, body: unknown): Promise<Response> {
+  return putBindingsRoute(makeRequest('/api/v1/model-bindings', { method: 'PUT', cookie, body }));
+}
+
+function createKb(cookie: string, body: unknown): Promise<Response> {
+  return createKbRoute(makeRequest('/api/v1/knowledge-bases', { method: 'POST', cookie, body }));
+}
+
+function patchKb(cookie: string, id: string, body: unknown): Promise<Response> {
+  return patchKbRoute(
+    makeRequest(`/api/v1/knowledge-bases/${id}`, { method: 'PATCH', cookie, body }),
+    { params: Promise.resolve({ id }) },
+  );
+}
+
+async function expectError(
+  response: Response,
+  status: number,
+  code: string,
+): Promise<ErrorBody['error']> {
+  expect(response.status).toBe(status);
+  const body = (await response.json()) as ErrorBody;
+  expect(body.error.code).toBe(code);
+  return body.error;
+}
+
+async function createServiceOk(
+  cookie: string,
+  body: Record<string, unknown>,
+): Promise<ServiceBody> {
+  const response = await createService(cookie, body);
+  expect(response.status).toBe(201);
+  return (await response.json()) as ServiceBody;
+}
+
+async function createModelOk(cookie: string, body: Record<string, unknown>): Promise<ModelBody> {
+  const response = await createModel(cookie, body);
+  expect(response.status).toBe(201);
+  return (await response.json()) as ModelBody;
+}
+
+function captureLogs(): { text: () => string; restore: () => void } {
+  const chunks: Buffer[] = [];
+  const destination = new Writable({
+    write(chunk, _encoding, callback) {
+      chunks.push(Buffer.from(chunk));
+      callback();
+    },
+  });
+  setLoggerForTests(createLogger({ env: 'test', level: 'info', destination }));
+  return {
+    text: () => Buffer.concat(chunks).toString('utf8'),
+    restore: () => resetLoggerForTests(),
+  };
+}
+
+interface LocalProvider {
+  baseUrl: string;
+  hits: () => number;
+  close: () => Promise<void>;
+}
+
+const providerServers: LocalProvider[] = [];
+
+async function startProvider(): Promise<LocalProvider> {
+  let hitCount = 0;
+  const expectedKey = 'synthetic-provider-live-key-123456';
+  const server = createServer(async (req: IncomingMessage, res: ServerResponse) => {
+    hitCount += 1;
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) {
+      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    }
+    if (req.headers.authorization !== `Bearer ${expectedKey}`) {
+      res.statusCode = 401;
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify({ error: `unauthorized ${req.headers.authorization ?? ''}` }));
+      return;
+    }
+    const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as {
+      dimensions?: number;
+    };
+    if (req.url === '/v1/chat/completions') {
+      res.statusCode = 200;
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: 'OK' } }] }));
+      return;
+    }
+    if (req.url === '/v1/embeddings' && body.dimensions === 2048) {
+      res.statusCode = 200;
+      res.setHeader('content-type', 'application/json');
+      res.end(
+        JSON.stringify({
+          data: [{ embedding: Array.from({ length: 2048 }, (_, index) => index / 2048) }],
+        }),
+      );
+      return;
+    }
+    res.statusCode = 404;
+    res.end('{}');
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address() as AddressInfo;
+  const handle: LocalProvider = {
+    baseUrl: `http://127.0.0.1:${address.port}/v1`,
+    hits: () => hitCount,
+    close: async () => {
+      server.closeAllConnections();
+      await new Promise<void>((resolve, reject) => {
+        server.close((error) => (error ? reject(error) : resolve()));
+      });
+    },
+  };
+  providerServers.push(handle);
+  return handle;
+}
+
+const PROVIDER_API_KEY = 'synthetic-provider-live-key-123456';
+
+beforeAll(async () => {
+  process.loadEnvFile('config/.env.local');
+  testDatabaseUrl = process.env.TEST_DATABASE_URL ?? '';
+  if (!testDatabaseUrl) {
+    throw new Error('TEST_DATABASE_URL must be set for integration tests');
+  }
+  const localRedisUrl = process.env.REDIS_URL;
+  if (!localRedisUrl) {
+    throw new Error('REDIS_URL is required for integration tests');
+  }
+  const parsedRedis = new URL(localRedisUrl);
+  parsedRedis.pathname = '/15';
+
+  sink = new SmtpSink();
+  await sink.start();
+
+  Object.assign(process.env, { NODE_ENV: 'test' });
+  process.env.DATABASE_URL = testDatabaseUrl;
+  process.env.REDIS_URL = parsedRedis.toString();
+  process.env.PUBLIC_BASE_URL = ORIGIN;
+  process.env.APP_NAME = 'RagBase 模型测试';
+  process.env.SESSION_SECRET = 'test-session-secret-0123456789abcdef0123456789abcdef';
+  process.env.APP_ENCRYPTION_KEY = MASTER_KEY;
+  process.env.ADMIN_EMAILS = 'admin@example.test';
+  process.env.ALIYUN_SMTP_HOST = '127.0.0.1';
+  process.env.ALIYUN_SMTP_PORT = String(sink.port);
+  process.env.ALIYUN_SMTP_SECURE = 'false';
+  process.env.ALIYUN_SMTP_USER = 'test-user';
+  process.env.ALIYUN_SMTP_PASSWORD = 'test-smtp-password';
+  process.env.MAIL_FROM = 'RagBase <no-reply@example.test>';
+  delete process.env.ALIYUN_OSS_REGION;
+  delete process.env.ALIYUN_OSS_ENDPOINT;
+  delete process.env.ALIYUN_OSS_BUCKET;
+  delete process.env.ALIYUN_OSS_ACCESS_KEY_ID;
+  delete process.env.ALIYUN_OSS_ACCESS_KEY_SECRET;
+  clearAiPresetEnv();
+
+  resetServerConfigCacheForTests();
+  resetAuthForTests();
+  await closeRedis();
+  await closeDb();
+  await runMigrations(testDatabaseUrl);
+  pool = new Pool({ connectionString: testDatabaseUrl });
+});
+
+afterAll(async () => {
+  while (providerServers.length > 0) {
+    await providerServers.pop()?.close();
+  }
+  await pool?.end();
+  await sink?.close();
+  await closeRedis();
+  await closeDb();
+  resetAuthForTests();
+  resetLoggerForTests();
+  resetServerConfigCacheForTests();
+});
+
+beforeEach(async () => {
+  await pool.query('TRUNCATE users, verifications, sessions, audit_logs RESTART IDENTITY CASCADE');
+  clearAiPresetEnv();
+  resetLoggerForTests();
+  resetServerConfigCacheForTests();
+  await flushRedis();
+  sink.clear();
+});
+
+describe('model services, models and bindings APIs', () => {
+  it('requires authentication and origin, validates services and masks keys in responses, DB and logs', async () => {
+    const logs = captureLogs();
+    try {
+      await expectError(await listServices(), 401, 'UNAUTHENTICATED');
+      await expectError(
+        await createService(undefined, {
+          provider_key: 'amd',
+          display_name: 'AMD',
+          base_url: 'https://amd.example.test/v1',
+          api_key: 'synthetic_service_secret_9999',
+        }),
+        401,
+        'UNAUTHENTICATED',
+      );
+      await expectError(await getBindings(), 401, 'UNAUTHENTICATED');
+      await expectError(await putBindings(undefined, {}), 401, 'UNAUTHENTICATED');
+
+      const user = await login('model-crud@example.test');
+      await expectError(
+        await createService(
+          user.cookie,
+          {
+            provider_key: 'amd',
+            display_name: 'AMD',
+            base_url: 'https://amd.example.test/v1',
+            api_key: 'synthetic_service_secret_9999',
+          },
+          { origin: null },
+        ),
+        403,
+        'FORBIDDEN',
+      );
+      await expectError(
+        await createService(user.cookie, {
+          provider_key: 'amd',
+          display_name: 'AMD',
+          base_url: 'ftp://amd.example.test/v1',
+          api_key: 'synthetic_service_secret_9999',
+        }),
+        400,
+        'MODEL_CONFIG_INVALID',
+      );
+      expect(
+        (await pool.query('SELECT count(*)::int AS count FROM model_services')).rows[0]?.count,
+      ).toBe(0);
+
+      const secret = 'synthetic_service_secret_9999';
+      const created = await createServiceOk(user.cookie, {
+        provider_key: ' AMD ',
+        display_name: ' AMD 官方 ',
+        base_url: 'https://amd.example.test/v1/',
+        api_key: ` ${secret} `,
+      });
+      expect(created).toMatchObject({
+        provider_key: 'amd',
+        display_name: 'AMD 官方',
+        base_url: 'https://amd.example.test/v1',
+        api_key_last4: '9999',
+        status: 'active',
+        last_test_status: 'untested',
+        last_test_at: null,
+        last_test_error: null,
+      });
+      expect(Object.keys(created).sort()).toEqual(
+        [
+          'api_key_last4',
+          'base_url',
+          'created_at',
+          'display_name',
+          'id',
+          'last_test_at',
+          'last_test_error',
+          'last_test_status',
+          'provider_key',
+          'status',
+          'updated_at',
+        ].sort(),
+      );
+      expect(JSON.stringify(created)).not.toContain(secret);
+      expect(JSON.stringify(created)).not.toContain('ciphertext');
+
+      const dbRow = await pool.query<{ api_key_ciphertext: string; api_key_last4: string }>(
+        'SELECT api_key_ciphertext, api_key_last4 FROM model_services WHERE id = $1',
+        [created.id],
+      );
+      const ciphertext = dbRow.rows[0]?.api_key_ciphertext as string;
+      expect(ciphertext).not.toContain(secret);
+      expect(decryptApiKey(ciphertext)).toBe(secret);
+      expect(dbRow.rows[0]?.api_key_last4).toBe('9999');
+
+      const listResponse = await listServices(user.cookie);
+      expect(listResponse.status).toBe(200);
+      const listText = await listResponse.text();
+      expect(listText).not.toContain(secret);
+      expect(listText).not.toContain(ciphertext);
+
+      const auditRows = await pool.query<{ action: string; operation: string; metadata: string }>(
+        `SELECT action, metadata_json->>'operation' AS operation, metadata_json::text AS metadata
+         FROM audit_logs
+         WHERE resource_type = 'model_service' AND resource_id = $1`,
+        [created.id],
+      );
+      expect(auditRows.rows).toHaveLength(1);
+      expect(auditRows.rows[0]?.action).toBe('model.api_key_update');
+      expect(auditRows.rows[0]?.operation).toBe('create');
+      expect(auditRows.rows[0]?.metadata).not.toContain(secret);
+
+      const rotatedSecret = 'synthetic_rotated_secret_4321';
+      const patchResponse = await patchService(user.cookie, created.id, {
+        display_name: 'AMD 最新',
+        api_key: rotatedSecret,
+      });
+      expect(patchResponse.status).toBe(200);
+      const patched = (await patchResponse.json()) as ServiceBody;
+      expect(patched.display_name).toBe('AMD 最新');
+      expect(patched.api_key_last4).toBe('4321');
+      expect(patched.last_test_status).toBe('untested');
+      expect(JSON.stringify(patched)).not.toContain(rotatedSecret);
+
+      const rotatedRow = await pool.query<{ api_key_ciphertext: string }>(
+        'SELECT api_key_ciphertext FROM model_services WHERE id = $1',
+        [created.id],
+      );
+      expect(decryptApiKey(rotatedRow.rows[0]?.api_key_ciphertext as string)).toBe(rotatedSecret);
+      const auditAfterRotate = await pool.query<{ operation: string; metadata: string }>(
+        `SELECT metadata_json->>'operation' AS operation, metadata_json::text AS metadata
+         FROM audit_logs
+         WHERE action = 'model.api_key_update' AND resource_id = $1
+         ORDER BY created_at ASC`,
+        [created.id],
+      );
+      expect(auditAfterRotate.rows).toHaveLength(2);
+      expect(auditAfterRotate.rows[1]?.operation).toBe('rotate');
+      expect(auditAfterRotate.rows.map((row) => row.metadata).join(' ')).not.toContain(secret);
+      expect(auditAfterRotate.rows.map((row) => row.metadata).join(' ')).not.toContain(
+        rotatedSecret,
+      );
+
+      const logText = logs.text();
+      expect(logText).toContain('model.service_create');
+      expect(logText).toContain('model.service_update');
+      expect(logText).not.toContain(secret);
+      expect(logText).not.toContain(rotatedSecret);
+      expect(logText).not.toContain(ciphertext);
+    } finally {
+      logs.restore();
+    }
+  });
+
+  it('enforces ownership, uniqueness and soft deletion rules for services', async () => {
+    const owner = await login('service-owner@example.test');
+    const outsider = await login('service-outsider@example.test');
+
+    const first = await createServiceOk(owner.cookie, {
+      provider_key: 'amd',
+      display_name: 'AMD One',
+      base_url: 'https://amd.example.test/v1',
+      api_key: 'synthetic_owner_key_1111',
+    });
+    await expectError(
+      await createService(owner.cookie, {
+        provider_key: 'amd',
+        display_name: 'AMD Duplicate',
+        base_url: 'https://amd.example.test/v1/',
+        api_key: 'synthetic_owner_key_2222',
+      }),
+      409,
+      'CONFLICT',
+    );
+    const second = await createServiceOk(owner.cookie, {
+      provider_key: 'amd',
+      display_name: 'AMD Two',
+      base_url: 'https://amd2.example.test/v1',
+      api_key: 'synthetic_owner_key_2222',
+    });
+
+    expect(((await (await listServices(outsider.cookie)).json()) as ServiceBody[]).length).toBe(0);
+    await expectError(
+      await patchService(outsider.cookie, first.id, { display_name: 'Hijack' }),
+      404,
+      'MODEL_SERVICE_NOT_FOUND',
+    );
+    await expectError(
+      await deleteService(outsider.cookie, first.id),
+      404,
+      'MODEL_SERVICE_NOT_FOUND',
+    );
+    await expectError(
+      await testService(outsider.cookie, first.id, { model_type: 'chat' }),
+      404,
+      'MODEL_SERVICE_NOT_FOUND',
+    );
+    await expectError(
+      await createModel(outsider.cookie, {
+        service_id: first.id,
+        name: 'hijack-model',
+        model_type: 'chat',
+      }),
+      404,
+      'MODEL_SERVICE_NOT_FOUND',
+    );
+    await expectError(
+      await patchService(owner.cookie, first.id, { display_name: 'No Origin' }, { origin: null }),
+      403,
+      'FORBIDDEN',
+    );
+
+    const deleteResponse = await deleteService(owner.cookie, second.id);
+    expect(deleteResponse.status).toBe(204);
+    const listAfterDelete = (await (await listServices(owner.cookie)).json()) as ServiceBody[];
+    expect(listAfterDelete.map((item) => item.id)).toEqual([first.id]);
+    const deletedRow = await pool.query<{ deleted_at: Date | null }>(
+      'SELECT deleted_at FROM model_services WHERE id = $1',
+      [second.id],
+    );
+    expect(deletedRow.rows[0]?.deleted_at).not.toBeNull();
+    await expectError(await deleteService(owner.cookie, second.id), 404, 'MODEL_SERVICE_NOT_FOUND');
+
+    const recreated = await createServiceOk(owner.cookie, {
+      provider_key: 'amd',
+      display_name: 'AMD Recreated',
+      base_url: 'https://amd2.example.test/v1',
+      api_key: 'synthetic_owner_key_3333',
+    });
+    expect(recreated.id).not.toBe(second.id);
+  });
+
+  it('manages models, validates capabilities and keeps model operations owner-scoped', async () => {
+    const owner = await login('model-owner@example.test');
+    const outsider = await login('model-outsider@example.test');
+    const service = await createServiceOk(owner.cookie, {
+      provider_key: 'custom',
+      display_name: 'Custom Provider',
+      base_url: 'https://custom.example.test/v1',
+      api_key: 'synthetic_custom_key_1234',
+    });
+
+    await expectError(
+      await createModel(owner.cookie, {
+        service_id: service.id,
+        name: 'bad-config',
+        model_type: 'chat',
+        capabilities: { nested: { nope: true } },
+      }),
+      400,
+      'MODEL_CONFIG_INVALID',
+    );
+    await expectError(
+      await createModel(owner.cookie, {
+        service_id: service.id,
+        name: 'bad-shape',
+        model_type: 'chat',
+        unexpected: true,
+      }),
+      400,
+      'VALIDATION_FAILED',
+    );
+
+    const chat = await createModelOk(owner.cookie, {
+      service_id: service.id,
+      name: 'chat-model',
+      model_type: 'chat',
+      capabilities: { streaming: true, thinking: true, note: 'fast', temperature: 0.7 },
+    });
+    expect(chat.capabilities).toEqual({
+      streaming: true,
+      thinking: true,
+      note: 'fast',
+      temperature: 0.7,
+    });
+    await expectError(
+      await createModel(owner.cookie, {
+        service_id: service.id,
+        name: 'chat-model',
+        model_type: 'chat',
+      }),
+      409,
+      'CONFLICT',
+    );
+    const embedding = await createModelOk(owner.cookie, {
+      service_id: service.id,
+      name: 'chat-model',
+      model_type: 'embedding',
+    });
+    expect(embedding.capabilities).toEqual({});
+
+    const listResponse = await listModels(owner.cookie);
+    expect(listResponse.status).toBe(200);
+    const models = (await listResponse.json()) as ModelBody[];
+    expect(models.map((item) => item.id).sort()).toEqual([chat.id, embedding.id].sort());
+    expect(((await (await listModels(outsider.cookie)).json()) as ModelBody[]).length).toBe(0);
+
+    await expectError(
+      await patchModel(outsider.cookie, chat.id, { name: 'hijack' }),
+      404,
+      'MODEL_NOT_FOUND',
+    );
+    await expectError(await deleteModel(outsider.cookie, chat.id), 404, 'MODEL_NOT_FOUND');
+    await expectError(
+      await patchModel(owner.cookie, chat.id, { model_type: 'embedding' }),
+      400,
+      'VALIDATION_FAILED',
+    );
+
+    const patchResponse = await patchModel(owner.cookie, chat.id, {
+      name: 'chat-model-renamed',
+      enabled: false,
+      capabilities: { streaming: true },
+    });
+    expect(patchResponse.status).toBe(200);
+    const patched = (await patchResponse.json()) as ModelBody;
+    expect(patched).toMatchObject({
+      id: chat.id,
+      name: 'chat-model-renamed',
+      enabled: false,
+      capabilities: { streaming: true },
+    });
+
+    const deleteResponse = await deleteModel(owner.cookie, chat.id);
+    expect(deleteResponse.status).toBe(204);
+    const afterDelete = (await (await listModels(owner.cookie)).json()) as ModelBody[];
+    expect(afterDelete.map((item) => item.id)).toEqual([embedding.id]);
+    await expectError(await deleteModel(owner.cookie, chat.id), 404, 'MODEL_NOT_FOUND');
+  });
+
+  it('enforces service and model quotas before inserting', async () => {
+    const user = await login('model-quota@example.test');
+    const insertedServices = await pool.query<{ id: string }>(
+      `INSERT INTO model_services
+         (user_id, provider_key, display_name, base_url, api_key_ciphertext, api_key_last4)
+       SELECT $1, 'quota-' || g, 'Quota ' || g, 'https://quota-' || g || '.example.test/v1',
+              'synthetic-cipher', '1234'
+       FROM generate_series(1, 20) AS g
+       RETURNING id`,
+      [user.user.id],
+    );
+    await expectError(
+      await createService(user.cookie, {
+        provider_key: 'overflow',
+        display_name: 'Overflow',
+        base_url: 'https://overflow.example.test/v1',
+        api_key: 'synthetic_overflow_key_1234',
+      }),
+      409,
+      'QUOTA_EXCEEDED',
+    );
+    const serviceCount = await pool.query<{ count: number }>(
+      'SELECT count(*)::int AS count FROM model_services WHERE user_id = $1',
+      [user.user.id],
+    );
+    expect(serviceCount.rows[0]?.count).toBe(20);
+
+    const seededServiceId = insertedServices.rows[0]?.id as string;
+    await pool.query(
+      `INSERT INTO models (user_id, service_id, name, model_type)
+       SELECT $1, $2, 'quota-model-' || g, CASE WHEN g % 2 = 0 THEN 'chat' ELSE 'embedding' END
+       FROM generate_series(1, 100) AS g`,
+      [user.user.id, seededServiceId],
+    );
+    await expectError(
+      await createModel(user.cookie, {
+        service_id: seededServiceId,
+        name: 'overflow-model',
+        model_type: 'chat',
+      }),
+      409,
+      'QUOTA_EXCEEDED',
+    );
+    const modelCount = await pool.query<{ count: number }>(
+      'SELECT count(*)::int AS count FROM models WHERE user_id = $1',
+      [user.user.id],
+    );
+    expect(modelCount.rows[0]?.count).toBe(100);
+  });
+
+  it('applies bindings immediately and blocks disabling or deleting referenced models and services', async () => {
+    const user = await login('model-bindings@example.test');
+    const chatService = await createServiceOk(user.cookie, {
+      provider_key: 'amd',
+      display_name: 'Chat Service',
+      base_url: 'https://chat.example.test/v1',
+      api_key: 'synthetic_chat_key_1234',
+    });
+    const embeddingService = await createServiceOk(user.cookie, {
+      provider_key: 'amd',
+      display_name: 'Embedding Service',
+      base_url: 'https://embed.example.test/v1',
+      api_key: 'synthetic_embed_key_5678',
+    });
+    const chatOne = await createModelOk(user.cookie, {
+      service_id: chatService.id,
+      name: 'chat-one',
+      model_type: 'chat',
+    });
+    const chatTwo = await createModelOk(user.cookie, {
+      service_id: chatService.id,
+      name: 'chat-two',
+      model_type: 'chat',
+      capabilities: { streaming: true },
+    });
+    const embedding = await createModelOk(user.cookie, {
+      service_id: embeddingService.id,
+      name: 'embed-one',
+      model_type: 'embedding',
+    });
+
+    const initial = (await (await getBindings(user.cookie)).json()) as BindingsBody;
+    expect(initial).toEqual({ chat: null, embedding: null, fallback_chat: null });
+    await expect(resolveBoundModel(user.user.id, 'chat')).rejects.toMatchObject({
+      code: 'MODEL_NOT_CONFIGURED',
+      status: 503,
+    });
+
+    const firstPut = await putBindings(user.cookie, {
+      chat: chatOne.id,
+      embedding: embedding.id,
+    });
+    expect(firstPut.status).toBe(200);
+    expect((await firstPut.json()) as BindingsBody).toEqual({
+      chat: chatOne.id,
+      embedding: embedding.id,
+      fallback_chat: null,
+    });
+    await expect(resolveBoundModel(user.user.id, 'chat')).resolves.toMatchObject({
+      model_id: chatOne.id,
+      model_name: 'chat-one',
+      provider_key: 'amd',
+      api_key: 'synthetic_chat_key_1234',
+    });
+
+    const secondPut = await putBindings(user.cookie, { chat: chatTwo.id });
+    expect(secondPut.status).toBe(200);
+    expect((await secondPut.json()) as BindingsBody).toEqual({
+      chat: chatTwo.id,
+      embedding: null,
+      fallback_chat: null,
+    });
+    await expect(resolveBoundModel(user.user.id, 'chat')).resolves.toMatchObject({
+      model_id: chatTwo.id,
+      model_name: 'chat-two',
+      capabilities: { streaming: true },
+    });
+    await expect(resolveBoundModel(user.user.id, 'embedding')).rejects.toMatchObject({
+      code: 'MODEL_NOT_CONFIGURED',
+    });
+
+    await expectError(
+      await putBindings(user.cookie, { chat: embedding.id }),
+      400,
+      'MODEL_CONFIG_INVALID',
+    );
+    const afterMismatch = (await (await getBindings(user.cookie)).json()) as BindingsBody;
+    expect(afterMismatch).toEqual({ chat: chatTwo.id, embedding: null, fallback_chat: null });
+    await expectError(
+      await putBindings(user.cookie, { chat: chatTwo.id, embedding: chatOne.id }),
+      400,
+      'MODEL_CONFIG_INVALID',
+    );
+    expect((await (await getBindings(user.cookie)).json()) as BindingsBody).toEqual({
+      chat: chatTwo.id,
+      embedding: null,
+      fallback_chat: null,
+    });
+    await expectError(
+      await putBindings(user.cookie, { chat: randomUUID() }),
+      404,
+      'MODEL_NOT_FOUND',
+    );
+
+    const disableUnbound = await patchModel(user.cookie, chatOne.id, { enabled: false });
+    expect(disableUnbound.status).toBe(200);
+    await expectError(
+      await putBindings(user.cookie, { chat: chatOne.id }),
+      400,
+      'MODEL_CONFIG_INVALID',
+    );
+
+    const boundDisableModel = await patchModel(user.cookie, chatTwo.id, { enabled: false });
+    const boundModelError = await expectError(boundDisableModel, 409, 'MODEL_IN_USE');
+    expect(boundModelError.details).toMatchObject({ binding_keys: ['chat'] });
+    await expectError(await deleteModel(user.cookie, chatTwo.id), 409, 'MODEL_IN_USE');
+    const renameBound = await patchModel(user.cookie, chatTwo.id, {
+      name: 'chat-two-renamed',
+      capabilities: { streaming: true, context: 128000 },
+    });
+    expect(renameBound.status).toBe(200);
+
+    const disableBoundService = await patchService(user.cookie, chatService.id, {
+      status: 'disabled',
+    });
+    const boundServiceError = await expectError(disableBoundService, 409, 'MODEL_IN_USE');
+    expect(boundServiceError.details).toMatchObject({ binding_keys: ['chat'] });
+    await expectError(await deleteService(user.cookie, chatService.id), 409, 'MODEL_IN_USE');
+    expect(
+      (
+        await pool.query<{ status: string }>('SELECT status FROM model_services WHERE id = $1', [
+          chatService.id,
+        ])
+      ).rows[0]?.status,
+    ).toBe('active');
+
+    const kbResponse = await createKb(user.cookie, {
+      name: 'Model Reference KB',
+      embedding_model_id: embedding.id,
+    });
+    expect(kbResponse.status).toBe(201);
+    const kb = (await kbResponse.json()) as { id: string; embedding_model_id: string };
+    expect(kb.embedding_model_id).toBe(embedding.id);
+
+    const disableEmbedding = await patchModel(user.cookie, embedding.id, { enabled: false });
+    const embeddingModelError = await expectError(disableEmbedding, 409, 'MODEL_IN_USE');
+    expect(embeddingModelError.details).toMatchObject({ knowledge_base_ids: [kb.id] });
+    await expectError(await deleteModel(user.cookie, embedding.id), 409, 'MODEL_IN_USE');
+    const disableEmbeddingService = await patchService(user.cookie, embeddingService.id, {
+      status: 'disabled',
+    });
+    const embeddingServiceError = await expectError(disableEmbeddingService, 409, 'MODEL_IN_USE');
+    expect(embeddingServiceError.details).toMatchObject({ knowledge_base_ids: [kb.id] });
+    await expectError(await deleteService(user.cookie, embeddingService.id), 409, 'MODEL_IN_USE');
+
+    const clearBindings = await putBindings(user.cookie, {});
+    expect(clearBindings.status).toBe(200);
+    await expect(resolveBoundModel(user.user.id, 'chat')).rejects.toMatchObject({
+      code: 'MODEL_NOT_CONFIGURED',
+    });
+    expect((await deleteService(user.cookie, chatService.id)).status).toBe(204);
+
+    const clearKbModel = await patchKb(user.cookie, kb.id, { embedding_model_id: null });
+    expect(clearKbModel.status).toBe(200);
+    expect((await deleteModel(user.cookie, embedding.id)).status).toBe(204);
+    expect((await deleteService(user.cookie, embeddingService.id)).status).toBe(204);
+  });
+
+  it('runs connection tests against a real local provider server and persists sanitized results', async () => {
+    const provider = await startProvider();
+    const user = await login('model-test@example.test');
+    const outsider = await login('model-test-outsider@example.test');
+    const logs = captureLogs();
+    try {
+      const service = await createServiceOk(user.cookie, {
+        provider_key: 'amd',
+        display_name: 'Local Provider',
+        base_url: provider.baseUrl,
+        api_key: PROVIDER_API_KEY,
+      });
+      const chat = await createModelOk(user.cookie, {
+        service_id: service.id,
+        name: 'local-chat',
+        model_type: 'chat',
+      });
+      const embedding = await createModelOk(user.cookie, {
+        service_id: service.id,
+        name: 'local-embedding',
+        model_type: 'embedding',
+      });
+
+      const chatTestResponse = await testService(user.cookie, service.id, {
+        model_type: 'chat',
+      });
+      expect(chatTestResponse.status).toBe(200);
+      const chatTest = (await chatTestResponse.json()) as ConnectionResultBody;
+      expect(chatTest).toMatchObject({ ok: true, error_code: null, message: '连接成功' });
+      expect(JSON.stringify(chatTest)).not.toContain(PROVIDER_API_KEY);
+      const chatTestHits = provider.hits();
+      expect(chatTestHits).toBeGreaterThanOrEqual(1);
+
+      const testRows = await pool.query<{
+        last_test_status: string;
+        last_test_at: Date | null;
+        last_test_error: string | null;
+      }>(
+        'SELECT last_test_status, last_test_at, last_test_error FROM model_services WHERE id = $1',
+        [service.id],
+      );
+      expect(testRows.rows[0]?.last_test_status).toBe('ok');
+      expect(testRows.rows[0]?.last_test_at).not.toBeNull();
+      expect(testRows.rows[0]?.last_test_error).toBeNull();
+
+      const embeddingTestResponse = await testService(user.cookie, service.id, {
+        model_id: embedding.id,
+      });
+      expect(embeddingTestResponse.status).toBe(200);
+      expect((await embeddingTestResponse.json()) as ConnectionResultBody).toMatchObject({
+        ok: true,
+        error_code: null,
+      });
+      expect(provider.hits()).toBeGreaterThan(chatTestHits);
+
+      const hitsBeforeMismatch = provider.hits();
+      await expectError(
+        await testService(user.cookie, service.id, {
+          model_id: chat.id,
+          model_type: 'embedding',
+        }),
+        400,
+        'MODEL_CONFIG_INVALID',
+      );
+      expect(provider.hits()).toBe(hitsBeforeMismatch);
+      await expectError(
+        await testService(user.cookie, service.id, { model_id: randomUUID() }),
+        404,
+        'MODEL_NOT_FOUND',
+      );
+      await expectError(
+        await testService(outsider.cookie, service.id, { model_type: 'chat' }),
+        404,
+        'MODEL_SERVICE_NOT_FOUND',
+      );
+
+      const wrongKeyService = await createServiceOk(user.cookie, {
+        provider_key: 'custom',
+        display_name: 'Wrong Key Provider',
+        base_url: provider.baseUrl,
+        api_key: 'synthetic_wrong_provider_key_0000',
+      });
+      await createModelOk(user.cookie, {
+        service_id: wrongKeyService.id,
+        name: 'local-chat-fail',
+        model_type: 'chat',
+      });
+      const failureResponse = await testService(user.cookie, wrongKeyService.id, {
+        model_type: 'chat',
+      });
+      expect(failureResponse.status).toBe(200);
+      const failure = (await failureResponse.json()) as ConnectionResultBody;
+      expect(failure.ok).toBe(false);
+      expect(failure.error_code).toBe('MODEL_CONFIG_INVALID');
+      expect(failure.message).not.toContain('synthetic_wrong_provider_key_0000');
+      expect(JSON.stringify(failure)).not.toContain(PROVIDER_API_KEY);
+      const failedRow = await pool.query<{
+        last_test_status: string;
+        last_test_error: string | null;
+      }>('SELECT last_test_status, last_test_error FROM model_services WHERE id = $1', [
+        wrongKeyService.id,
+      ]);
+      expect(failedRow.rows[0]?.last_test_status).toBe('failed');
+      expect(failedRow.rows[0]?.last_test_error).not.toContain('synthetic_wrong_provider_key_0000');
+
+      await pool.query('UPDATE model_services SET api_key_ciphertext = $2 WHERE id = $1', [
+        wrongKeyService.id,
+        'v1.invalid.invalid.invalid',
+      ]);
+      const corruptResponse = await testService(user.cookie, wrongKeyService.id, {
+        model_type: 'chat',
+      });
+      expect(corruptResponse.status).toBe(200);
+      expect((await corruptResponse.json()) as ConnectionResultBody).toMatchObject({
+        ok: false,
+        error_code: 'ENCRYPTION_FAILED',
+      });
+
+      const rotated = await patchService(user.cookie, service.id, {
+        api_key: 'synthetic_rotated_provider_key_5555',
+      });
+      expect(rotated.status).toBe(200);
+      const resetRow = await pool.query<{
+        last_test_status: string;
+        last_test_at: Date | null;
+        last_test_error: string | null;
+      }>(
+        'SELECT last_test_status, last_test_at, last_test_error FROM model_services WHERE id = $1',
+        [service.id],
+      );
+      expect(resetRow.rows[0]).toEqual({
+        last_test_status: 'untested',
+        last_test_at: null,
+        last_test_error: null,
+      });
+
+      const disabledService = await createServiceOk(user.cookie, {
+        provider_key: 'local-disabled',
+        display_name: 'Disabled Model Provider',
+        base_url: provider.baseUrl,
+        api_key: PROVIDER_API_KEY,
+      });
+      const disabledModel = await createModelOk(user.cookie, {
+        service_id: disabledService.id,
+        name: 'disabled-chat',
+        model_type: 'chat',
+      });
+      expect((await patchModel(user.cookie, disabledModel.id, { enabled: false })).status).toBe(
+        200,
+      );
+      await expectError(
+        await testService(user.cookie, disabledService.id, { model_type: 'chat' }),
+        404,
+        'MODEL_NOT_FOUND',
+      );
+      const explicitDisabled = await testService(user.cookie, disabledService.id, {
+        model_id: disabledModel.id,
+      });
+      expect(explicitDisabled.status).toBe(200);
+      expect((await explicitDisabled.json()) as ConnectionResultBody).toMatchObject({ ok: true });
+
+      const logText = logs.text();
+      expect(logText).toContain('model.connection_test');
+      expect(logText).not.toContain(PROVIDER_API_KEY);
+      expect(logText).not.toContain('synthetic_wrong_provider_key_0000');
+      expect(logText).not.toContain('synthetic_rotated_provider_key_5555');
+      expect(logText).not.toContain('local-chat');
+    } finally {
+      logs.restore();
+    }
+  });
+
+  it('initializes presets on first login only and never resurrects deleted configuration', async () => {
+    applySharedPresetEnv();
+    const firstUser = await login('preset-first@example.test');
+
+    const servicesResponse = await listServices(firstUser.cookie);
+    expect(servicesResponse.status).toBe(200);
+    const servicesText = await servicesResponse.text();
+    const services = JSON.parse(servicesText) as ServiceBody[];
+    expect(services).toHaveLength(2);
+    expect(servicesText).not.toContain('synthetic_preset_shared_key_1111');
+    expect(servicesText).not.toContain('synthetic_preset_fallback_key_2222');
+    expect(services.map((item) => item.provider_key).sort()).toEqual(['amd', 'teleai']);
+
+    const bindingsResponse = await getBindings(firstUser.cookie);
+    expect(bindingsResponse.status).toBe(200);
+    const bindings = (await bindingsResponse.json()) as BindingsBody;
+    expect(bindings.chat).not.toBeNull();
+    expect(bindings.embedding).not.toBeNull();
+    expect(bindings.fallback_chat).not.toBeNull();
+
+    const models = (await (await listModels(firstUser.cookie)).json()) as ModelBody[];
+    expect(models).toHaveLength(3);
+    expect(models.find((item) => item.id === bindings.chat)?.name).toBe('preset-chat-model');
+    expect(models.find((item) => item.id === bindings.embedding)?.name).toBe(
+      'preset-embedding-model',
+    );
+    expect(models.find((item) => item.id === bindings.fallback_chat)?.name).toBe(
+      'preset-fallback-model',
+    );
+    expect(models.find((item) => item.id === bindings.embedding)?.capabilities).toEqual({});
+    expect(models.find((item) => item.id === bindings.chat)?.capabilities).toEqual({
+      streaming: true,
+    });
+
+    const resolvedChat = await resolveBoundModel(firstUser.user.id, 'chat');
+    expect(resolvedChat).toMatchObject({
+      model_id: bindings.chat,
+      model_name: 'preset-chat-model',
+      provider_key: 'amd',
+      api_key: 'synthetic_preset_shared_key_1111',
+    });
+    const resolvedEmbedding = await resolveBoundModel(firstUser.user.id, 'embedding');
+    expect(resolvedEmbedding).toMatchObject({
+      model_id: bindings.embedding,
+      model_name: 'preset-embedding-model',
+      provider_key: 'amd',
+      api_key: 'synthetic_preset_shared_key_1111',
+    });
+    const resolvedFallback = await resolveBoundModel(firstUser.user.id, 'fallback_chat');
+    expect(resolvedFallback).toMatchObject({
+      model_id: bindings.fallback_chat,
+      model_name: 'preset-fallback-model',
+      provider_key: 'teleai',
+      api_key: 'synthetic_preset_fallback_key_2222',
+    });
+
+    const serviceRows = await pool.query<{
+      id: string;
+      provider_key: string;
+      api_key_ciphertext: string;
+      deleted_at: Date | null;
+    }>(
+      'SELECT id, provider_key, api_key_ciphertext, deleted_at FROM model_services WHERE user_id = $1',
+      [firstUser.user.id],
+    );
+    expect(serviceRows.rows).toHaveLength(2);
+    const amdRow = serviceRows.rows.find((row) => row.provider_key === 'amd');
+    const teleaiRow = serviceRows.rows.find((row) => row.provider_key === 'teleai');
+    expect(decryptApiKey(amdRow?.api_key_ciphertext as string)).toBe(
+      'synthetic_preset_shared_key_1111',
+    );
+    expect(decryptApiKey(teleaiRow?.api_key_ciphertext as string)).toBe(
+      'synthetic_preset_fallback_key_2222',
+    );
+    const presetAudits = await pool.query<{ operation: string; metadata: string }>(
+      `SELECT metadata_json->>'operation' AS operation, metadata_json::text AS metadata
+       FROM audit_logs
+       WHERE action = 'model.api_key_update' AND actor_user_id = $1`,
+      [firstUser.user.id],
+    );
+    expect(presetAudits.rows).toHaveLength(2);
+    expect(presetAudits.rows.map((row) => row.operation)).toEqual(['preset_init', 'preset_init']);
+    const auditText = presetAudits.rows.map((row) => row.metadata).join(' ');
+    expect(auditText).not.toContain('synthetic_preset_shared_key_1111');
+    expect(auditText).not.toContain('synthetic_preset_fallback_key_2222');
+
+    expect((await putBindings(firstUser.cookie, {})).status).toBe(200);
+    for (const service of services) {
+      expect((await deleteService(firstUser.cookie, service.id)).status).toBe(204);
+    }
+    const deletedServices = await pool.query<{ count: number }>(
+      `SELECT count(*)::int AS count FROM model_services
+       WHERE user_id = $1 AND deleted_at IS NOT NULL`,
+      [firstUser.user.id],
+    );
+    expect(deletedServices.rows[0]?.count).toBe(2);
+
+    const secondLogin = await login('preset-first@example.test');
+    expect((await (await listServices(secondLogin.cookie)).json()) as ServiceBody[]).toHaveLength(
+      0,
+    );
+    expect((await (await getBindings(secondLogin.cookie)).json()) as BindingsBody).toEqual({
+      chat: null,
+      embedding: null,
+      fallback_chat: null,
+    });
+    const afterSecondLogin = await pool.query<{ services: number; models: number }>(
+      `SELECT
+         (SELECT count(*)::int FROM model_services WHERE user_id = $1) AS services,
+         (SELECT count(*)::int FROM models WHERE user_id = $1) AS models`,
+      [firstUser.user.id],
+    );
+    expect(afterSecondLogin.rows[0]).toEqual({ services: 2, models: 3 });
+    const auditAfterSecondLogin = await pool.query<{ count: number }>(
+      `SELECT count(*)::int AS count FROM audit_logs
+       WHERE action = 'model.api_key_update' AND actor_user_id = $1`,
+      [firstUser.user.id],
+    );
+    expect(auditAfterSecondLogin.rows[0]?.count).toBe(2);
+
+    clearAiPresetEnv();
+    resetServerConfigCacheForTests();
+    const existingUser = await login('preset-existing@example.test');
+    const manual = await createServiceOk(existingUser.cookie, {
+      provider_key: 'manual',
+      display_name: 'Manual Service',
+      base_url: 'https://manual.example.test/v1',
+      api_key: 'synthetic_manual_key_3333',
+    });
+    applySharedPresetEnv();
+    const existingSecondLogin = await login('preset-existing@example.test');
+    const existingServices = (await (
+      await listServices(existingSecondLogin.cookie)
+    ).json()) as ServiceBody[];
+    expect(existingServices.map((item) => item.id)).toEqual([manual.id]);
+    expect((await (await getBindings(existingSecondLogin.cookie)).json()) as BindingsBody).toEqual({
+      chat: null,
+      embedding: null,
+      fallback_chat: null,
+    });
+  });
+
+  it('skips incomplete presets and honors fallback enablement while never blocking login', async () => {
+    applySharedPresetEnv({ AI_FALLBACK_ENABLED: 'false' });
+    const noFallbackUser = await login('preset-no-fallback@example.test');
+    const services = (await (await listServices(noFallbackUser.cookie)).json()) as ServiceBody[];
+    expect(services.map((item) => item.provider_key)).toEqual(['amd']);
+    const bindings = (await (await getBindings(noFallbackUser.cookie)).json()) as BindingsBody;
+    expect(bindings.chat).not.toBeNull();
+    expect(bindings.embedding).not.toBeNull();
+    expect(bindings.fallback_chat).toBeNull();
+    const models = (await (await listModels(noFallbackUser.cookie)).json()) as ModelBody[];
+    expect(models.map((item) => item.model_type).sort()).toEqual(['chat', 'embedding']);
+
+    clearAiPresetEnv();
+    process.env.AI_PRIMARY_PROVIDER = 'amd';
+    process.env.AI_PRIMARY_BASE_URL = 'https://amd.example.test/v1';
+    process.env.AI_PRIMARY_CHAT_MODEL = 'partial-chat';
+    resetServerConfigCacheForTests();
+    const partialUser = await login('preset-partial@example.test');
+    expect((await (await listServices(partialUser.cookie)).json()) as ServiceBody[]).toEqual([]);
+    expect((await (await getBindings(partialUser.cookie)).json()) as BindingsBody).toEqual({
+      chat: null,
+      embedding: null,
+      fallback_chat: null,
+    });
+    expect((await (await listModels(partialUser.cookie)).json()) as ModelBody[]).toEqual([]);
+  });
+});

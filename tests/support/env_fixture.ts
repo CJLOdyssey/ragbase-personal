@@ -50,10 +50,34 @@ export function makeValidProdEnv(overrides: EnvFixture = {}): EnvFixture {
       AI_EMBEDDING_PROVIDER: 'amd',
       AI_EMBEDDING_BASE_URL: 'https://ai.example.test/v1',
       AI_EMBEDDING_MODEL: 'synthetic-embedding-model',
-      AI_EMBEDDING_API_KEY: 'synthetic_embedding_api_key',
+      AI_EMBEDDING_API_KEY: 'synthetic_primary_api_key',
       AI_EMBEDDING_DIMENSION: '2048',
       AI_FALLBACK_ENABLED: 'false',
     }),
     ...overrides,
   };
+}
+
+const AI_PRESET_ENV_KEYS = [
+  'AI_PRIMARY_PROVIDER',
+  'AI_PRIMARY_BASE_URL',
+  'AI_PRIMARY_CHAT_MODEL',
+  'AI_PRIMARY_API_KEY',
+  'AI_EMBEDDING_PROVIDER',
+  'AI_EMBEDDING_BASE_URL',
+  'AI_EMBEDDING_MODEL',
+  'AI_EMBEDDING_API_KEY',
+  'AI_FALLBACK_PROVIDER',
+  'AI_FALLBACK_BASE_URL',
+  'AI_FALLBACK_CHAT_MODEL',
+  'AI_FALLBACK_API_KEY',
+] as const;
+
+/** Clears AI preset env so integration tests remain independent from local `.env.local` credentials. */
+export function clearAiPresetEnvForTests(): void {
+  for (const key of AI_PRESET_ENV_KEYS) {
+    delete process.env[key];
+  }
+  process.env.AI_FALLBACK_ENABLED = 'false';
+  process.env.AI_EMBEDDING_DIMENSION = '2048';
 }

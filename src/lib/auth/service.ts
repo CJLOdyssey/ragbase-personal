@@ -5,6 +5,7 @@ import { getDb } from '@/lib/db/client';
 import { auditLogs, memorySettings, userSettings, users, verifications } from '@/lib/db/schema';
 import { AppError } from '@/lib/errors/app_error';
 import { getLogger } from '@/lib/logger';
+import { initializeDefaultModelsForNewUser } from '@/lib/model/initialization';
 import { constantTimeEqualHex, hmacSha256Hex, normalizeEmail } from './crypto';
 import type { DbUser } from './session';
 
@@ -151,7 +152,17 @@ export async function finalizeLoginUser(input: {
   const role = config.adminEmails.includes(normalizedEmail) ? 'admin' : 'user';
   const db = getDb();
 
-  return db.transaction(async (tx) => {
+  const finalized = await db.transaction(async (tx) => {
+    const [existing] = await tx
+      .select({ id: users.id, emailVerifiedAt: users.emailVerifiedAt })
+      .from(users)
+      .where(eq(users.id, input.userId))
+      .limit(1)
+      .for('update');
+    if (!existing) {
+      throw new Error('Failed to finalize authenticated user');
+    }
+    const wasFirstLogin = existing.emailVerifiedAt === null;
     const [updated] = await tx
       .update(users)
       .set({
@@ -176,8 +187,28 @@ export async function finalizeLoginUser(input: {
       metadataJson: { result: 'success' },
       ipHash: input.ipHash,
     });
-    return updated;
+    return { updated, wasFirstLogin };
   });
+
+  if (finalized.wasFirstLogin) {
+    try {
+      await initializeDefaultModelsForNewUser(input.userId, { ipHash: input.ipHash });
+    } catch (error) {
+      try {
+        getLogger().error({
+          event: 'model.preset_init',
+          msg: 'default model preset initialization failed',
+          status: 'failed',
+          user_id: input.userId,
+          error_code: error instanceof AppError ? error.code : 'INTERNAL_ERROR',
+        });
+      } catch {
+        // Logging failure must never block an otherwise successful login.
+      }
+    }
+  }
+
+  return finalized.updated;
 }
 
 /**

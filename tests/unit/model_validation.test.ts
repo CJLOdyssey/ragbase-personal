@@ -1,0 +1,236 @@
+import { describe, expect, it } from 'vitest';
+import { AppError } from '@/lib/errors/app_error';
+import {
+  normalizeBaseUrl,
+  parseCreateModel,
+  parseCreateModelService,
+  parseModelBindings,
+  parseModelResourceId,
+  parseTestConnectionInput,
+  parseUpdateModelPatch,
+  parseUpdateModelServicePatch,
+} from '@/lib/model/validation';
+
+const UUID_A = '11111111-1111-4111-8111-111111111111';
+const UUID_B = '22222222-2222-4222-8222-222222222222';
+
+function expectCode(action: () => unknown, code: string): AppError {
+  try {
+    action();
+  } catch (error) {
+    expect(error).toBeInstanceOf(AppError);
+    const appError = error as AppError;
+    expect(appError.code).toBe(code);
+    expect(appError.status).toBe(400);
+    return appError;
+  }
+  throw new Error(`Expected ${code}`);
+}
+
+describe('model validation', () => {
+  it('normalizes service input and enforces provider/base URL rules', () => {
+    const parsed = parseCreateModelService({
+      provider_key: '  AMD  ',
+      display_name: '  AMD 官方  ',
+      base_url: '  https://ai.example.test/v1///  ',
+      api_key: '  synthetic-key-1234  ',
+    });
+    expect(parsed).toEqual({
+      provider_key: 'amd',
+      display_name: 'AMD 官方',
+      base_url: 'https://ai.example.test/v1',
+      api_key: 'synthetic-key-1234',
+    });
+    expect(normalizeBaseUrl('http://127.0.0.1:9000/v1/')).toBe('http://127.0.0.1:9000/v1');
+
+    for (const baseUrl of [
+      'ftp://ai.example.test/v1',
+      'javascript:alert(1)',
+      'https://user:pass@ai.example.test/v1',
+      'https://ai.example.test/v1?x=1',
+      'https://ai.example.test/v1#frag',
+      'not-a-url',
+    ]) {
+      const error = expectCode(
+        () =>
+          parseCreateModelService({
+            provider_key: 'custom',
+            display_name: 'Custom',
+            base_url: baseUrl,
+            api_key: 'synthetic-key-1234',
+          }),
+        'MODEL_CONFIG_INVALID',
+      );
+      expect(error.message).not.toContain('synthetic-key-1234');
+    }
+
+    expectCode(
+      () =>
+        parseCreateModelService({
+          provider_key: 'bad provider',
+          display_name: 'Custom',
+          base_url: 'https://ai.example.test/v1',
+          api_key: 'synthetic-key-1234',
+        }),
+      'MODEL_CONFIG_INVALID',
+    );
+    expectCode(
+      () =>
+        parseCreateModelService({
+          provider_key: 'custom',
+          display_name: 'Custom',
+          base_url: 'https://ai.example.test/v1',
+          api_key: 'short',
+        }),
+      'MODEL_CONFIG_INVALID',
+    );
+    expectCode(
+      () =>
+        parseCreateModelService({
+          provider_key: 'custom',
+          display_name: 'Custom',
+          base_url: 'https://ai.example.test/v1',
+          api_key: 'has space 1234',
+        }),
+      'MODEL_CONFIG_INVALID',
+    );
+    expectCode(
+      () =>
+        parseCreateModelService({
+          provider_key: 'custom',
+          display_name: 'Custom',
+          base_url: 'https://ai.example.test/v1',
+          api_key: 'synthetic-key-1234',
+          user_id: UUID_A,
+        }),
+      'VALIDATION_FAILED',
+    );
+  });
+
+  it('validates service patches strictly', () => {
+    expect(parseUpdateModelServicePatch({ status: 'disabled' })).toEqual({ status: 'disabled' });
+    expect(parseUpdateModelServicePatch({ base_url: 'https://ai.example.test/v2/' })).toEqual({
+      base_url: 'https://ai.example.test/v2',
+    });
+    expectCode(() => parseUpdateModelServicePatch({}), 'VALIDATION_FAILED');
+    expectCode(() => parseUpdateModelServicePatch({ provider_key: 'new' }), 'VALIDATION_FAILED');
+    expectCode(() => parseUpdateModelServicePatch({ status: 'paused' }), 'MODEL_CONFIG_INVALID');
+  });
+
+  it('validates model type, names and primitive capabilities', () => {
+    const created = parseCreateModel({
+      service_id: UUID_A.toUpperCase(),
+      name: '  DeepSeek-V4.1-Flash  ',
+      model_type: 'chat',
+      capabilities: {
+        streaming: true,
+        thinking: true,
+        note: 'text',
+        budget: 10,
+        optional: null,
+      },
+    });
+    expect(created).toEqual({
+      service_id: UUID_A,
+      name: 'DeepSeek-V4.1-Flash',
+      model_type: 'chat',
+      capabilities: {
+        streaming: true,
+        thinking: true,
+        note: 'text',
+        budget: 10,
+        optional: null,
+      },
+    });
+    expect(
+      parseCreateModel({ service_id: UUID_A, name: 'embed', model_type: 'embedding' }).capabilities,
+    ).toEqual({});
+
+    expectCode(
+      () => parseCreateModel({ service_id: UUID_A, name: 'x', model_type: 'rerank' }),
+      'MODEL_CONFIG_INVALID',
+    );
+    expectCode(
+      () => parseCreateModel({ service_id: UUID_A, name: '   ', model_type: 'chat' }),
+      'MODEL_CONFIG_INVALID',
+    );
+    expectCode(
+      () =>
+        parseCreateModel({
+          service_id: UUID_A,
+          name: 'x',
+          model_type: 'chat',
+          capabilities: { streaming: { nested: true } },
+        }),
+      'MODEL_CONFIG_INVALID',
+    );
+    expectCode(
+      () =>
+        parseCreateModel({
+          service_id: UUID_A,
+          name: 'x',
+          model_type: 'chat',
+          capabilities: { BadKey: true },
+        }),
+      'MODEL_CONFIG_INVALID',
+    );
+    expectCode(
+      () => parseCreateModel({ service_id: 'bad', name: 'x', model_type: 'chat' }),
+      'VALIDATION_FAILED',
+    );
+    expectCode(
+      () =>
+        parseCreateModel({
+          service_id: UUID_A,
+          name: 'x',
+          model_type: 'chat',
+          extra: true,
+        }),
+      'VALIDATION_FAILED',
+    );
+
+    expect(parseUpdateModelPatch({ enabled: false })).toEqual({ enabled: false });
+    expect(parseUpdateModelPatch({ capabilities: { streaming: true } })).toEqual({
+      capabilities: { streaming: true },
+    });
+    expectCode(() => parseUpdateModelPatch({}), 'VALIDATION_FAILED');
+    expectCode(() => parseUpdateModelPatch({ model_type: 'embedding' }), 'VALIDATION_FAILED');
+  });
+
+  it('requires a connection-test selector and accepts explicit ids or types', () => {
+    expect(parseTestConnectionInput({ model_id: UUID_A.toUpperCase() })).toEqual({
+      model_id: UUID_A,
+      model_type: null,
+    });
+    expect(parseTestConnectionInput({ model_type: 'embedding' })).toEqual({
+      model_id: null,
+      model_type: 'embedding',
+    });
+    expect(parseTestConnectionInput({ model_id: UUID_A, model_type: 'chat' })).toEqual({
+      model_id: UUID_A,
+      model_type: 'chat',
+    });
+    expectCode(() => parseTestConnectionInput({}), 'VALIDATION_FAILED');
+    expectCode(() => parseTestConnectionInput({ model_id: 'bad' }), 'VALIDATION_FAILED');
+    expectCode(() => parseTestConnectionInput({ model_type: 'rerank' }), 'MODEL_CONFIG_INVALID');
+    expectCode(
+      () => parseTestConnectionInput({ model_type: 'chat', extra: 1 }),
+      'VALIDATION_FAILED',
+    );
+  });
+
+  it('normalizes full binding replacements and resource ids', () => {
+    expect(parseModelBindings({})).toEqual({ chat: null, embedding: null, fallback_chat: null });
+    expect(
+      parseModelBindings({
+        chat: UUID_A.toUpperCase(),
+        embedding: UUID_B,
+        fallback_chat: null,
+      }),
+    ).toEqual({ chat: UUID_A, embedding: UUID_B, fallback_chat: null });
+    expectCode(() => parseModelBindings({ chat: 'bad' }), 'VALIDATION_FAILED');
+    expectCode(() => parseModelBindings({ chat: UUID_A, vision: UUID_B }), 'VALIDATION_FAILED');
+    expect(parseModelResourceId(UUID_A.toUpperCase())).toBe(UUID_A);
+    expectCode(() => parseModelResourceId('bad'), 'VALIDATION_FAILED');
+  });
+});

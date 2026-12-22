@@ -20,6 +20,7 @@ import {
 } from '@/app/api/v1/collections/[id]/route';
 import { resetAuthForTests } from '@/lib/auth/auth';
 import { resetServerConfigCacheForTests } from '@/lib/config/server';
+import { clearAiPresetEnvForTests } from '../support/env_fixture';
 import { closeDb } from '@/lib/db/client';
 import { runMigrations } from '@/lib/db/migrate';
 import { closeRedis, getRedis } from '@/lib/redis/client';
@@ -385,6 +386,7 @@ beforeAll(async () => {
   delete process.env.ALIYUN_OSS_ACCESS_KEY_SECRET;
   process.env.QUOTA_MAX_KBS = '50';
 
+  clearAiPresetEnvForTests();
   resetServerConfigCacheForTests();
   resetAuthForTests();
   await closeRedis();

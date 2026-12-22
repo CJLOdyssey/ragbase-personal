@@ -364,6 +364,77 @@ const validatedBaseSchema = baseEnvSchema
       }
     }
 
+    const providerFields: Array<[string, string | undefined]> = [
+      ['AI_PRIMARY_PROVIDER', value.AI_PRIMARY_PROVIDER],
+      ['AI_EMBEDDING_PROVIDER', value.AI_EMBEDDING_PROVIDER],
+      ['AI_FALLBACK_PROVIDER', value.AI_FALLBACK_PROVIDER],
+    ];
+    for (const [field, provider] of providerFields) {
+      if (provider && !/^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$/.test(provider)) {
+        issue(
+          [field],
+          'provider must contain only letters, digits, underscores or hyphens and be at most 40 characters',
+        );
+      }
+    }
+
+    const normalizePresetBaseUrl = (raw: string | undefined): string => {
+      if (!raw) {
+        return '';
+      }
+      try {
+        return new URL(raw).toString().replace(/\/+$/, '');
+      } catch {
+        return raw.replace(/\/+$/, '');
+      }
+    };
+    const presetConnections = [
+      {
+        provider: value.AI_PRIMARY_PROVIDER,
+        baseUrl: value.AI_PRIMARY_BASE_URL,
+        key: value.AI_PRIMARY_API_KEY,
+        keyField: 'AI_PRIMARY_API_KEY',
+      },
+      {
+        provider: value.AI_EMBEDDING_PROVIDER,
+        baseUrl: value.AI_EMBEDDING_BASE_URL,
+        key: value.AI_EMBEDDING_API_KEY,
+        keyField: 'AI_EMBEDDING_API_KEY',
+      },
+      ...(value.AI_FALLBACK_ENABLED
+        ? [
+            {
+              provider: value.AI_FALLBACK_PROVIDER,
+              baseUrl: value.AI_FALLBACK_BASE_URL,
+              key: value.AI_FALLBACK_API_KEY,
+              keyField: 'AI_FALLBACK_API_KEY',
+            },
+          ]
+        : []),
+    ].filter((item) => Boolean(item.provider && item.baseUrl && item.key));
+    for (let i = 0; i < presetConnections.length; i += 1) {
+      const first = presetConnections[i];
+      if (!first) {
+        continue;
+      }
+      for (let j = i + 1; j < presetConnections.length; j += 1) {
+        const second = presetConnections[j];
+        if (!second) {
+          continue;
+        }
+        if (
+          first.provider?.trim().toLowerCase() === second.provider?.trim().toLowerCase() &&
+          normalizePresetBaseUrl(first.baseUrl) === normalizePresetBaseUrl(second.baseUrl) &&
+          first.key !== second.key
+        ) {
+          issue(
+            [second.keyField],
+            `must match ${first.keyField} when presets share the same provider and Base URL`,
+          );
+        }
+      }
+    }
+
     if (value.NODE_ENV === 'production') {
       if (!value.PUBLIC_BASE_URL.startsWith('https://')) {
         issue(['PUBLIC_BASE_URL'], 'must use https in production');

@@ -12,6 +12,7 @@ import { verifyAccountDeletionCode } from '@/lib/auth/account_deletion_codes';
 import { resetAuthForTests } from '@/lib/auth/auth';
 import { getRedis, closeRedis } from '@/lib/redis/client';
 import { resetServerConfigCacheForTests } from '@/lib/config/server';
+import { clearAiPresetEnvForTests } from '../support/env_fixture';
 import { closeDb } from '@/lib/db/client';
 import { runMigrations } from '@/lib/db/migrate';
 import { createLogger, resetLoggerForTests, setLoggerForTests } from '@/lib/logger';
@@ -197,6 +198,7 @@ beforeAll(async () => {
   delete process.env.OSS_ACCESS_KEY_ID;
   delete process.env.OSS_ACCESS_KEY_SECRET;
 
+  clearAiPresetEnvForTests();
   resetServerConfigCacheForTests();
   resetAuthForTests();
   resetLoggerForTests();

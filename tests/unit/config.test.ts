@@ -116,6 +116,30 @@ describe('server configuration', () => {
     expect(rerankError.message).toContain('RAG_RERANK_ENABLED');
   });
 
+  it('rejects invalid model preset providers and conflicting shared-endpoint keys', () => {
+    const providerError = expectConfigError(
+      makeValidDevEnv({ AI_PRIMARY_PROVIDER: 'bad provider!' }),
+    );
+    expect(providerError.message).toContain('AI_PRIMARY_PROVIDER');
+
+    const sharedKeyError = expectConfigError(
+      makeValidDevEnv({
+        AI_PRIMARY_PROVIDER: 'amd',
+        AI_PRIMARY_BASE_URL: 'https://ai.example.test/v1',
+        AI_PRIMARY_CHAT_MODEL: 'synthetic-chat-model',
+        AI_PRIMARY_API_KEY: 'synthetic_primary_api_key',
+        AI_EMBEDDING_PROVIDER: 'amd',
+        AI_EMBEDDING_BASE_URL: 'https://ai.example.test/v1/',
+        AI_EMBEDDING_MODEL: 'synthetic-embedding-model',
+        AI_EMBEDDING_API_KEY: 'synthetic_embedding_api_key',
+      }),
+    );
+    expect(sharedKeyError.message).toContain('AI_EMBEDDING_API_KEY');
+    expect(sharedKeyError.message).toContain('AI_PRIMARY_API_KEY');
+    expect(sharedKeyError.message).not.toContain('synthetic_embedding_api_key');
+    expect(sharedKeyError.message).not.toContain('synthetic_primary_api_key');
+  });
+
   it('rejects dangerous site URLs', () => {
     const error = expectConfigError(makeValidDevEnv({ SITE_LOGO_URL: 'javascript:alert(1)' }));
     expect(error.message).toContain('SITE_LOGO_URL');

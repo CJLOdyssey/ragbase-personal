@@ -17,6 +17,7 @@ import { closeDb, getDb } from '@/lib/db/client';
 import { runMigrations } from '@/lib/db/migrate';
 import { closeRedis, getRedis } from '@/lib/redis/client';
 import { resetServerConfigCacheForTests } from '@/lib/config/server';
+import { clearAiPresetEnvForTests } from '../support/env_fixture';
 import { SmtpSink } from '../support/smtp_sink';
 
 const execFileAsync = promisify(execFile);
@@ -203,6 +204,7 @@ beforeAll(async () => {
   delete process.env.ALIYUN_OSS_ACCESS_KEY_ID;
   delete process.env.ALIYUN_OSS_ACCESS_KEY_SECRET;
 
+  clearAiPresetEnvForTests();
   resetServerConfigCacheForTests();
   resetAuthForTests();
   await closeRedis();

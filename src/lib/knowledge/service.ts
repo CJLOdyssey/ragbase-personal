@@ -364,6 +364,7 @@ export async function updateKnowledgeBase(
 ): Promise<KnowledgeBaseDto> {
   try {
     return await getDb().transaction(async (tx) => {
+      await lockUser(tx, userId);
       const [existing] = await tx
         .select({ id: knowledgeBases.id })
         .from(knowledgeBases)

@@ -17,6 +17,7 @@ import {
 } from '@/app/api/v1/documents/[id]/route';
 import { resetAuthForTests } from '@/lib/auth/auth';
 import { resetServerConfigCacheForTests } from '@/lib/config/server';
+import { clearAiPresetEnvForTests } from '../support/env_fixture';
 import { closeDb } from '@/lib/db/client';
 import { runMigrations } from '@/lib/db/migrate';
 import { closeRedis, getRedis } from '@/lib/redis/client';
@@ -405,6 +406,7 @@ beforeAll(async () => {
   process.env.RAG_CHUNK_SIZE = '1000';
   process.env.RAG_CHUNK_OVERLAP = '64';
 
+  clearAiPresetEnvForTests();
   resetServerConfigCacheForTests();
   resetAuthForTests();
   await closeRedis();
