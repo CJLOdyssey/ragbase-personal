@@ -298,7 +298,7 @@
 | user_id | uuid | NOT NULL | |
 | title | varchar(200) | NOT NULL DEFAULT '新对话' | |
 | status | varchar(20) | NOT NULL DEFAULT 'active' | `active` / `deleted`（回收站） |
-| kb_ids | uuid[] | NOT NULL DEFAULT '{}' | 最近一次使用的知识库集合 |
+| kb_ids | uuid[] | NOT NULL DEFAULT '{}' | 会话默认知识库集合（创建/更新时校验本人 active 并去重）；问答请求省略 kb_ids 时沿用 |
 | created_at / updated_at | timestamptz | NOT NULL | |
 | deleted_at | timestamptz | NULL | |
 
@@ -312,18 +312,18 @@
 | user_id | uuid | NOT NULL | |
 | session_id | uuid | FK chat_sessions.id NOT NULL | |
 | question | text | NOT NULL | |
-| answer | text | NULL | 最终/流式累计回答 |
+| answer | text | NULL | 最终/流式累计回答；`failed` 时保持 NULL，`partial`/`cancelled` 保留已收到文本 |
 | thinking | text | NULL | 模型思考摘要（如返回） |
 | answer_type | varchar(20) | NOT NULL DEFAULT 'rag' | `rag` / `no_hit`；未选择知识库/附件也记为 `no_hit` |
 | kb_ids | uuid[] | NOT NULL DEFAULT '{}' | 实际检索知识库（含附件所属知识库） |
 | attachment_document_ids | uuid[] | NOT NULL DEFAULT '{}' | 本次关联的文本资料 ID（最多 5 个） |
-| model_id | uuid | NULL | 实际使用模型 |
+| model_id | uuid | NULL | 实际使用模型（降级后为备用模型 ID）；无命中/未进入模型阶段为 NULL |
 | provider_fallback | boolean | NOT NULL DEFAULT false | 是否切换到备用对话模型 |
 | status | varchar(20) | NOT NULL DEFAULT 'pending' | `pending` / `retrieving` / `generating` / `completed` / `failed` / `partial` / `cancelled` |
-| citations_json | jsonb | NOT NULL DEFAULT '[]' | 引用快照：document_id、chunk_id、document_name、similarity、text、metadata、document_deleted |
-| error_code | varchar(64) | NULL | |
+| citations_json | jsonb | NOT NULL DEFAULT '[]' | 引用快照：kb_id、document_id、chunk_id、document_name、chunk_index、similarity、text、metadata、document_deleted；保存时仅保留回答中实际出现的合法 [编号]，响应展示时按当前资料是否删除动态覆盖 document_deleted |
+| error_code | varchar(64) | NULL | 终态失败/部分失败错误码；取消与成功为 NULL |
 | latency_ms | integer | NULL | |
-| prompt_tokens / completion_tokens / reasoning_tokens | integer | NOT NULL DEFAULT 0 | 模型返回 usage |
+| prompt_tokens / completion_tokens / reasoning_tokens | integer | NOT NULL DEFAULT 0 | 本次 run 全部模型 HTTP 尝试（含失败/降级）累计 usage；未返回 usage 的尝试记 0 |
 | created_at / updated_at | timestamptz | NOT NULL | |
 
 索引：`INDEX(session_id, created_at)`、`INDEX(user_id, created_at DESC)`。P0 会话搜索对当前用户 `chat_sessions.title` 与 `chat_runs.question` 使用 `ILIKE` 包含查询并强制分页上限；后续如加 `pg_trgm` GIN 索引须走迁移与依赖核验。
@@ -334,8 +334,8 @@
 |---|---|---|---|
 | id | uuid | PK | |
 | user_id | uuid | NOT NULL | 仅本人检索日志可见；联合检索不跨用户 |
-| session_id | uuid | NULL | 会话问答接入后写入；独立知识库检索测试为空 |
-| run_id | uuid | NULL | 会话问答接入后写入；独立知识库检索测试为空 |
+| session_id | uuid | NULL | 会话问答 run 调用检索时写入；独立知识库检索接口为空 |
+| run_id | uuid | NULL | 会话问答 run 调用检索时写入；独立知识库检索接口为空 |
 | query | text | NOT NULL | 去除首尾空白后的检索问题，最多 4000 字符 |
 | kb_ids | uuid[] | NOT NULL DEFAULT '{}' | 实际生效的本人 active 知识库 ID（排序去重）；多库入参中他人/已删除 KB 被排除且不记录 |
 | search_mode | varchar(20) | NOT NULL | 实际执行模式 `keyword` / `vector` / `hybrid`；hybrid 降级时记录 `keyword` |
@@ -370,6 +370,8 @@
 | created_at | timestamptz | NOT NULL | |
 
 索引：`INDEX(user_id, created_at DESC)`、`INDEX(user_id, model_name)`。
+
+会话问答实现语义补充：创建 run 在会话行锁事务中检查同一会话无其他进行中 run（`pending`/`retrieving`/`generating`），会话存在进行中 run 时禁止删除；会话细节按创建时间升序返回 runs。`Idempotency-Key` 以 `resource_type='chat_run'` 保存首次创建 run 的 `{run_id}`（`response_status=200`，TTL 24 小时），同键同 hash 重放原 run 的 SSE（不重复调用模型），同键异 hash 返回冲突，原 run 仍进行中返回 409。回复生成/取消/失败/部分失败均在同一行更新终态与 usage 累计值；每次主/备用模型 HTTP 尝试单独写 `usage_events`（`operation='chat'`、`status='success'/'failed'`、`estimated_cost` 由集中价格表计算，未核验单价记 0，不伪造费用）。
 
 ## 7. 记忆、反馈、回收站与备份
 
@@ -464,7 +466,7 @@
 
 ### idempotency_keys
 
-用于契约中声明支持 `Idempotency-Key` 的异步创建接口；同一用户、同一端点、同一 key 返回同一结果，不重复创建任务或扣配额。
+用于契约中声明支持 `Idempotency-Key` 的创建接口（含 `import_job`、`chat_run`、`backup_job`）；同一用户、同一端点、同一 key 返回同一结果，不重复创建任务、run 或扣配额；`chat_run` 记录 `response_json={"run_id":"..."}` 并以原 run 状态重放 SSE。
 
 | 字段 | 类型 | 约束 | 说明 |
 |---|---|---|---|

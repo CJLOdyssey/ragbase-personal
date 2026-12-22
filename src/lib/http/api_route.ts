@@ -25,7 +25,9 @@ export async function runApiRoute(
     const response = await handler({ request, requestId });
     const headers = new Headers(response.headers);
     headers.set('x-request-id', requestId);
-    headers.set('cache-control', 'no-store');
+    if (!headers.has('cache-control')) {
+      headers.set('cache-control', 'no-store');
+    }
     const body = response.status === 204 || response.status === 304 ? null : response.body;
     const finalResponse = new Response(body, {
       status: response.status,

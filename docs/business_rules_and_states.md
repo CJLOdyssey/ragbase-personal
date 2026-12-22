@@ -141,24 +141,31 @@
 
 ### 5.1 会话状态
 
-- 会话：`active` → `deleted`（软删除，回收站可恢复）。
-- 会话标题默认取首条问题前 30 个字符；可手动重命名。
-- 会话按 `updated_at` 倒序；最近会话列表最多展示 20 条。
+- 会话：`active` → `deleted`（软删除并写入 `deleted_at`，回收站可恢复）；仅本人可读写，跨用户访问统一 404 `CHAT_SESSION_NOT_FOUND`。
+- 会话标题默认“新对话”；首条问题发送且标题仍为默认值时自动取问题前 30 个字符；可手动重命名为 1–200 字符，严格校验不夹带其他字段。
+- 会话默认知识库范围保存在 `kb_ids`（创建/更新时须为本人 active 知识库并去重）；问答请求省略 `kb_ids` 时沿用会话范围，显式传 `[]` 表示本次不使用知识库（仍可仅用附件）。
+- 会话按 `updated_at DESC, id DESC` 排序；会话列表默认分页 20、最大 100，仅返回本人未删除 active 会话；会话详情按创建时间升序返回全部 runs。
+- 会话存在 `pending`/`retrieving`/`generating` 的进行中 run 时禁止删除，返回 409 `CHAT_RUN_IN_PROGRESS`。
 
 ### 5.2 单次问答（run）状态
 
 `pending` → `retrieving` → `generating` → `completed` / `failed` / `partial` / `cancelled`。
 
 规则：
-- 有效检索范围：请求中 `kb_ids` 指定的本人 `active` 知识库，加上 `attachments` 对应的本人资料所属知识库（`attachments` 为 `document_id` 列表，最多 5 个；每个附件必须是本人 `indexed` 且未禁用的文本资料，非本人/不存在统一 `404`，未就绪返回 `DOCUMENT_NOT_READY`，图片资料在 P0 返回 `VALIDATION_FAILED`；实际检索 `kb_ids` 取两者并集并去重）。未选择任何知识库/附件时按无命中处理。
-- 检索无命中：状态 `completed`，`answer_type = no_hit`，返回固定拒答文案，不调用模型、不计模型费用，仍记录检索日志。
+- 同一会话同时最多一个进行中 run（`pending`/`retrieving`/`generating`）：创建 run 时在会话行锁事务中检查并插入，冲突返回 409 `CHAT_RUN_IN_PROGRESS`；状态流转从 `pending` 置 `retrieving`，检索命中且有可用对话模型后置 `generating`，无命中直接 `completed`。
+- 有效检索范围：请求 `kb_ids`（省略时沿用会话 `kb_ids`，仅保留当前仍为本人 active 的知识库；显式传入时须均为本人 active 知识库，否则 404 `KB_NOT_FOUND`）加上 `attachments` 对应的本人资料所属知识库；`attachments` 为 `{document_id}` 列表，最多 5 个，每个附件必须是本人存在且未删除的 `indexed` 且未禁用文本资料，非本人/不存在统一 404 `DOCUMENT_NOT_FOUND`，未就绪/所属知识库不可用返回 409 `DOCUMENT_NOT_READY`，图片资料（`doc_type=image`）在 P0 返回 400 `VALIDATION_FAILED`；实际检索范围取并集并去重，并写入 run 的 `kb_ids` 与 `attachment_document_ids`。未选择任何知识库/附件时按无命中处理。
+- 检索无命中：状态 `completed`，`answer_type = no_hit`，将固定拒答文案作为一次 `delta` 返回，不调用对话模型、不计模型费用、不写 `usage_events`，仍记录检索日志且 `citations=[]`。
+- 有检索命中但缺少可用的主对话模型绑定（或绑定模型被禁用/类型不符/凭据无效导致配置错误）时，run 持久化为 `failed` 且 `error_code=MODEL_NOT_CONFIGURED`/`MODEL_CONFIG_INVALID`，接口返回 503 错误 JSON，不建立流式成功或占位回答。
+- 模型流式调用与重试/降级按 AI 规范执行：单次 HTTP 尝试连接/首字超时 15 秒、模型阶段总预算 120 秒；仅网络错误、超时、429、5xx 可重试，最多尝试 3 次（退避 500ms/1500ms），4xx/配置错误不重试不降级；仅在尚未向客户端发出任何有效 `content` delta 时允许重试与切换备用模型；主模型重试耗尽且配置有效 `fallback_chat` 时切换备用并标记 `provider_fallback=true`（`model_id` 记录实际使用的模型）。每次 HTTP 尝试都写 `usage_events`（成功/失败，`operation='chat'`，未返回的 Token 记 0，不编造费用）。
 - 模型流式中断/上游错误的终态判定：
-  - `failed`：尚未向客户端发送任何有效回答文本（`content` delta）即失败；
-  - `partial`：已发送至少一段有效回答文本后失败或上游中断，保留已生成内容并标记可重试；
-  - `cancelled`：仅由用户点击停止或客户端断开触发，保留已收到内容，不继续调用或计费；
-  - 重试或重新生成创建新 run（原 run 及内容不变），允许来源状态为 `completed`、`failed`、`partial`、`cancelled`；原 run 仍在进行中时返回 `409 CHAT_RUN_IN_PROGRESS`。
-- 引用：`citations_json` 保存资料 ID、分块 ID、资料名、相似度、片段快照、metadata 快照与 `document_deleted` 标记；资料删除后引用快照仍可展示，但标记“原资料已删除”。
-- 历史回答不可被模型静默覆盖；编辑/重新生成必须明确记录新 run。`provider_fallback=true` 表示本次 run 使用了备用对话模型。
+  - `failed`：尚未向客户端发送任何有效回答文本（`content` delta）即失败，`answer=null`；
+  - `partial`：已发送至少一段有效回答文本后失败或上游中断，保留已生成回答与引用快照，标记可重试且不继续自动重试/降级；
+  - `cancelled`：仅由用户点击停止或客户端断开触发，立即中止上游请求，保留已收到回答与引用快照，不重试、不降级、不继续计费；连接仍可写时发送 `done(status=cancelled)`；
+  - 终态持久化后不得被后续事件覆盖；思考过程（如天翼 `reasoning_content`）单独保存到 `thinking`，不混入正式回答。
+- 重新生成/重试通过 `POST /chat/runs/{id}/retry` 创建新 run（复制原 `question`、`kb_ids`、`attachment_document_ids`，原 run 及内容不变），允许来源状态为 `completed`、`failed`、`partial`、`cancelled`；原 run 仍在进行中或会话已有进行中 run 时返回 409 `CHAT_RUN_IN_PROGRESS`，跨用户/不存在返回 404 `CHAT_RUN_NOT_FOUND`。
+- `Idempotency-Key`（可选，1–128 可打印字符）以用户+端点+键在 `idempotency_keys` 保存 24 小时（`resource_type='chat_run'`）：同键同内容重放返回原 run 的 SSE（`meta.replay=true`，不新建 run、不重复调用模型）；同键异内容返回 409 `IDEMPOTENCY_CONFLICT`；原 run 仍在进行时重放返回 409 `CHAT_RUN_IN_PROGRESS`。
+- 引用：回答生成完成后按正则提取 `[编号]`，仅保留编号在 1..本次检索引用数范围内且实际出现在回答中的引用；`citations_json` 保存知识库 ID、资料 ID、分块 ID、资料名、分块序号、相似度、片段文本快照、metadata 快照与 `document_deleted` 标记；资料删除后引用快照仍可展示，但展示时动态标记 `document_deleted=true` 并提示原资料已删除。
+- 历史回答不可被模型静默覆盖；编辑/重新生成必须明确记录新 run。会话历史只把先前 `completed`/`partial` 且回答非空的 runs 按时间顺序在 Token 预算内注入提示词。`provider_fallback=true` 表示本次 run 使用了备用对话模型。
 
 ### 5.3 检索日志与用量
 

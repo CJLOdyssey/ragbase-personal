@@ -437,11 +437,16 @@ components:
           format: uuid
         title:
           type: string
+          description: 默认“新对话”；首条问题发送且标题仍为默认值时自动取问题前 30 个字符
         kb_ids:
           type: array
           items:
             type: string
             format: uuid
+          description: 会话默认知识库范围；问答请求省略 kb_ids 时沿用该集合
+        status:
+          type: string
+          enum: [active, deleted]
         created_at:
           type: string
           format: date-time
@@ -581,6 +586,129 @@ components:
         created_at:
           type: string
           format: date-time
+
+    ChatSseMetaData:
+      type: object
+      description: SSE meta 事件 data；不包含密钥或内部提示词原文
+      properties:
+        run_id:
+          type: string
+          format: uuid
+        session_id:
+          type: string
+          format: uuid
+        model_id:
+          type: string
+          format: uuid
+          nullable: true
+        model_name:
+          type: string
+          nullable: true
+        provider_key:
+          type: string
+          nullable: true
+        binding_key:
+          type: string
+          enum: [chat, fallback_chat]
+          nullable: true
+        provider_fallback:
+          type: boolean
+        fallback_available:
+          type: boolean
+        replay:
+          type: boolean
+          description: 幂等重放历史 run 时为 true
+    ChatSseRetrievalData:
+      type: object
+      description: SSE retrieval 事件 data；无命中时 citations 为空且 answer_type=no_hit
+      properties:
+        run_id:
+          type: string
+          format: uuid
+        answer_type:
+          type: string
+          enum: [rag, no_hit]
+        search_mode:
+          type: string
+          enum: [keyword, vector, hybrid]
+        degraded:
+          type: boolean
+        top_k:
+          type: integer
+        threshold:
+          type: number
+        hit_count:
+          type: integer
+        latency_ms:
+          type: integer
+        citations:
+          type: array
+          items:
+            $ref: '#/components/schemas/Citation'
+    ChatSseDeltaData:
+      type: object
+      description: SSE delta 事件 data；content 为增量回答文本
+      properties:
+        run_id:
+          type: string
+          format: uuid
+        content:
+          type: string
+    ChatSseDoneData:
+      type: object
+      description: SSE done 事件 data；正常完成为 completed，用户取消为 cancelled；失败时改发 error 且不发 done
+      properties:
+        run_id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [completed, cancelled]
+        answer_type:
+          type: string
+          enum: [rag, no_hit]
+        model_id:
+          type: string
+          format: uuid
+          nullable: true
+        provider_fallback:
+          type: boolean
+        citations:
+          type: array
+          items:
+            $ref: '#/components/schemas/Citation'
+        usage:
+          type: object
+          properties:
+            prompt_tokens:
+              type: integer
+            completion_tokens:
+              type: integer
+            reasoning_tokens:
+              type: integer
+        latency_ms:
+          type: integer
+    ChatSseErrorData:
+      type: object
+      description: SSE error 事件 data；使用正式错误码并携带 request_id 与最终状态 failed/partial
+      properties:
+        run_id:
+          type: string
+          format: uuid
+        code:
+          type: string
+        message:
+          type: string
+        status:
+          type: string
+          enum: [failed, partial]
+        request_id:
+          type: string
+        provider_fallback:
+          type: boolean
+        answer_type:
+          type: string
+          enum: [rag, no_hit]
     Memory:
       type: object
       properties:
@@ -2461,6 +2589,7 @@ paths:
     get:
       tags: [chat]
       summary: 会话列表
+      description: 仅返回本人未删除会话，按 updated_at 倒序；默认 page_size=20，最大 100。
       parameters:
         - $ref: '#/components/parameters/Page'
         - $ref: '#/components/parameters/PageSize'
@@ -2481,7 +2610,9 @@ paths:
     post:
       tags: [chat]
       summary: 新建会话
+      description: 严格 JSON 校验；kb_ids 必须均为本人 active 知识库，去重后保存，标题默认“新对话”。
       requestBody:
+        required: true
         content:
           application/json:
             schema:
@@ -2489,11 +2620,14 @@ paths:
               properties:
                 title:
                   type: string
+                  minLength: 1
+                  maxLength: 200
                 kb_ids:
                   type: array
                   items:
                     type: string
                     format: uuid
+              additionalProperties: false
       responses:
         '201':
           description: 已创建
@@ -2501,6 +2635,24 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ChatSession'
+        '400':
+          description: 请求参数校验失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 缺少显式同源 Origin
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: 知识库不存在或已删除
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /chat/sessions/{id}:
     parameters:
       - $ref: '#/components/parameters/ResourceId'
@@ -2509,7 +2661,7 @@ paths:
       summary: 会话详情与消息列表
       responses:
         '200':
-          description: 会话详情
+          description: 会话详情与按创建时间升序的 runs；引用按当前资料是否删除动态标记 document_deleted 并保留快照
           content:
             application/json:
               schema:
@@ -2521,6 +2673,12 @@ paths:
                     type: array
                     items:
                       $ref: '#/components/schemas/ChatRun'
+        '404':
+          description: 会话不存在或不属于当前用户
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
     patch:
       tags: [chat]
       summary: 重命名会话
@@ -2542,19 +2700,45 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ChatSession'
+        '400':
+          description: 请求参数校验失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: 会话不存在或不属于当前用户
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
     delete:
       tags: [chat]
       summary: 删除会话到回收站
+      description: 软删除并记录 deleted_at；会话存在进行中的 run 时返回 409 CHAT_RUN_IN_PROGRESS。
       responses:
         '204':
           description: 已删除
+        '404':
+          description: 会话不存在或不属于当前用户
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: 会话存在进行中的回答
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /chat/sessions/{id}/runs:
     post:
       tags: [chat]
       summary: 发起问答（SSE 流式响应）
       description: >
-        检索范围为 kb_ids 与 attachments 所属知识库的并集；attachments 为本人已 indexed 文本资料 ID，最多 5 个，图片资料在 P0 返回 400 VALIDATION_FAILED。
-        未选择知识库/附件或检索无命中时返回 completed + answer_type=no_hit，不调用模型；SSE 事件顺序 meta→retrieval→delta*→done，失败时 error。
+        检索范围为 kb_ids（省略时沿用会话 kb_ids，显式传 [] 表示不选知识库）与 attachments 所属知识库的并集并去重；attachments 为本人已 indexed 且未禁用的文本资料 ID，最多 5 个，图片资料在 P0 返回 400 VALIDATION_FAILED，非本人/不存在统一 404，未就绪返回 409 DOCUMENT_NOT_READY。
+        未选择知识库/附件或检索无命中时返回 completed + answer_type=no_hit 固定拒答文案，不调用模型且仍写检索日志；同一会话存在 pending/retrieving/generating run 时返回 409 CHAT_RUN_IN_PROGRESS。
+        SSE 事件 data 依次为 ChatSseMetaData → ChatSseRetrievalData → ChatSseDeltaData* → ChatSseDoneData；失败时发送 ChatSseErrorData（failed/partial）后结束。每帧格式为 event: <name>\ndata: <json>\n\n，最终以 data: [DONE] 结束；不得包含密钥、内部提示词原文或未脱敏日志。
       parameters:
         - name: id
           in: path
@@ -2582,29 +2766,45 @@ paths:
                     format: uuid
                 attachments:
                   type: array
+                  maxItems: 5
                   items:
                     type: object
+                    required: [document_id]
                     properties:
                       document_id:
                         type: string
                         format: uuid
+                    additionalProperties: false
+              additionalProperties: false
       responses:
         '200':
           description: >
-            SSE 流。事件顺序：meta -> retrieval -> delta* -> done；失败时 error。
-            每行以 data: 开头，结束为 data: [DONE]。
+            SSE 流。事件顺序：meta -> retrieval -> delta* -> done；失败时 error（status=failed/partial）且不再发 done。
+            每行以 data: 开头，结束为 data: [DONE]；事件 data 结构见 ChatSseMetaData/ChatSseRetrievalData/ChatSseDeltaData/ChatSseDoneData/ChatSseErrorData。
           content:
             text/event-stream:
               schema:
                 type: string
+        '400':
+          description: 请求参数校验失败或附件为图片资料
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: 会话/知识库/附件不存在或不属于当前用户
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '409':
-          description: 该会话已有进行中的回答
+          description: 该会话已有进行中的回答或附件尚未就绪
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '503':
-          description: 未配置可用模型或模型服务不可用
+          description: 未配置可用对话模型、模型服务不可用或检索失败
           content:
             application/json:
               schema:
@@ -2613,17 +2813,37 @@ paths:
     post:
       tags: [chat]
       summary: 重新生成回答（创建新 run，不覆盖原 run）
-      description: 仅允许原 run 为 completed/failed/partial/cancelled；返回新 run 的 SSE，原 run 及内容不变；同一会话已有进行中 run 返回 409 CHAT_RUN_IN_PROGRESS。
+      description: >
+        仅允许原 run 为 completed/failed/partial/cancelled；复制原 question/kb_ids/attachment_document_ids 创建新 run 并返回新 run 的 SSE，原 run 及内容不变。
+        同一会话已有进行中 run（含原 run 进行中）返回 409 CHAT_RUN_IN_PROGRESS；幂等键重放返回原新 run 的 SSE 且 meta.replay=true，同键异内容返回 409 IDEMPOTENCY_CONFLICT。
       parameters:
         - $ref: '#/components/parameters/ResourceId'
         - $ref: '#/components/parameters/IdempotencyKey'
       responses:
         '200':
-          description: SSE 流
+          description: 新 run 的 SSE 流，事件 data 结构同创建问答
           content:
             text/event-stream:
               schema:
                 type: string
+        '404':
+          description: 原 run 不存在或不属于当前用户
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: 会话存在进行中的回答、原 run 仍在进行或幂等键冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: 未配置可用对话模型、模型服务不可用或检索失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /chat/runs/{id}/feedback:
     post:
       tags: [chat]

@@ -154,7 +154,7 @@
 | `MODEL_NOT_FOUND` | 404 | 模型不存在或不属于当前用户 |
 | `MODEL_CONFIG_INVALID` | 400 | 服务商标识、Base URL、API Key、模型名、类型、capabilities 或绑定类型/启用状态非法；错误消息不回显密钥 |
 | `MODEL_IN_USE` | 409 | 服务商/模型被默认/备用绑定或未删除知识库的 `embedding_model_id` 引用，禁止删除或停用；`details` 含 `binding_keys` 与 `knowledge_base_ids` |
-| `MODEL_NOT_CONFIGURED` | 503 | 未配置可用对话/Embedding 模型，不能生成假回答 |
+| `MODEL_NOT_CONFIGURED` | 503 | 未配置可用对话/Embedding 模型，不能生成假回答；问答有检索命中但缺少主对话绑定（或绑定模型类型不符/禁用）时返回该码并将 run 持久化为 failed |
 | `MODEL_UNAVAILABLE` | 503 | 模型服务超时、限流或上游失败且无可用降级 |
 | `CHAT_SESSION_NOT_FOUND` | 404 | 会话不存在或不属于当前用户 |
 | `CHAT_RUN_NOT_FOUND` | 404 | 回答 run 不存在或不属于当前用户 |
@@ -182,12 +182,18 @@
 
 ## 7. SSE 流式问答约定
 
-- 入口为 `POST /api/v1/chat/sessions/{id}/runs`，成功响应 `text/event-stream`，禁止代理缓冲；服务端设置合理超时并响应客户端断开/取消。
-- 事件顺序固定：`meta` → `retrieval` → `delta*` → `done`；上游失败时发送 `error` 后以 `data: [DONE]` 结束，不再发送 `done`。事件名和关键字段必须与 OpenAPI 契约一致。
-- `meta` 至少包含 `run_id`、模型绑定与是否降级的信息；`retrieval` 包含引用/检索摘要；`delta` 为增量文本；`done` 包含最终状态（`completed`/`cancelled`）、用量或可追踪信息；`error` 使用正式错误码并带 `request_id` 与已持久化的最终状态（`failed` 或 `partial`）。
-- 无命中不调用模型，通过 `done` 的 `status=completed` + `answer_type=no_hit` 表达，不伪造引用。
-- 用户点击停止或客户端断开时取消上游请求并保存 `cancelled`；连接仍可写时发送 `done`（`status=cancelled`）后 `[DONE]`。上游在产生任何有效 `content` delta 之前失败保存 `failed`，已产生有效 `content` delta 后失败保存 `partial`，均发送 `error` 后 `[DONE]`；不得继续计费或留下无限运行任务。SSE 中断后的重试通过 `POST /chat/runs/{id}/retry` 创建新 run，不修改原 run。
-- SSE 数据不得包含密钥、内部提示词原文或未脱敏日志字段。
+- 入口为 `POST /api/v1/chat/sessions/{id}/runs`，成功响应 `text/event-stream; charset=utf-8`，响应头 `cache-control: no-cache, no-transform`、`x-accel-buffering: no`；路由层不得用 `no-store` 覆盖流式 no-transform。服务端在 120 秒模型阶段总预算与客户端断开信号下运行。
+- 请求体严格校验：`question` 去首尾空白后 1–4000 字符；`kb_ids` 省略时沿用会话 `kb_ids`（仅保留当前仍为本人 active 的知识库），显式传 `[]` 表示不选知识库；`attachments` 最多 5 项，仅允许本人 `indexed` 且未禁用的文本资料，非本人/不存在统一 404 `DOCUMENT_NOT_FOUND`，图片资料返回 400 `VALIDATION_FAILED`，未就绪/禁用返回 409 `DOCUMENT_NOT_READY`。实际检索范围为 `kb_ids` 与附件所属知识库并集去重；未选任何范围或检索无命中时按无命中处理且仍写 `retrieval_logs`。
+- 事件顺序固定：`meta` → `retrieval` → `delta*` → `done`；上游失败时发送 `error` 后以 `data: [DONE]` 结束，不再发送 `done`。每帧格式 `event: <name>\ndata: <json>\n\n`，结尾 `data: [DONE]`。事件 data 字段以 OpenAPI 的 `ChatSseMetaData`/`ChatSseRetrievalData`/`ChatSseDeltaData`/`ChatSseDoneData`/`ChatSseErrorData` 为准。
+- `meta` 含 `run_id`、`session_id`、计划使用的主模型 `model_id`/`model_name`/`provider_key`/`binding_key`、`provider_fallback=false`、`fallback_available`；若运行中切换到备用模型，`done`/`error` 的 `provider_fallback=true` 且 `model_id` 为实际使用的备用模型。`retrieval` 含 `answer_type`、`search_mode`、`degraded`、`top_k`、`threshold`、`hit_count`、`latency_ms` 与引用快照数组；`delta` 含 `{run_id, content}`；`done` 含最终 `status`（`completed`/`cancelled`）、`answer_type`、实际 `model_id`、`provider_fallback`、校验后的 `citations`、`usage` 与 `latency_ms`；`error` 含 `code`、`message`、`status`（`failed`/`partial`）、`request_id`、`provider_fallback` 与 `answer_type`。
+- 无命中不调用模型，通过 `done` 的 `status=completed` + `answer_type=no_hit` 表达，固定拒答文案作为一次 `delta` 发出，`citations=[]`、`usage` 为零、不写 `usage_events`，仍写检索日志。
+- 有命中的 RAG run 在建立 SSE 流前解析主对话模型绑定；缺少可用绑定或配置无效时 run 持久化为 `failed`（`error_code=MODEL_NOT_CONFIGURED` 等）并返回对应 503/错误 JSON，不建立假的流式成功，也不生成占位回答。
+- 对话模型调用为真实 OpenAI 兼容 `POST {base_url}/chat/completions`（`stream:true`、`stream_options.include_usage:true`；`teleai` 使用 `max_completion_tokens`，其余使用 `max_tokens`，输出预留 2000）。每次 HTTP 尝试连接/首字超时 15 秒；仅网络错误、超时、429、5xx 可重试，首次之外最多 2 次（总尝试 ≤3），退避 500ms/1500ms；4xx 与配置错误不重试、不降级；仅在尚未向客户端发出任何有效 `content` delta 时允许重试与降级。主模型重试耗尽且已配置有效 `fallback_chat` 时切换备用（同样最多 3 次、共用 120 秒阶段总预算），并标记 `provider_fallback=true`。
+- 用户点击停止或客户端断开时立即中止上游请求并保存 `cancelled`，保留已收回答与引用校验结果，不重试/降级/计费；连接仍可写时发送 `done`（`status=cancelled`）后 `[DONE]`。上游在产生任何有效 `content` delta 之前失败保存 `failed`（`answer=null`），已产生有效 `content` delta 后失败保存 `partial`（保留已收回答与已引用快照），均发送 `error` 后 `[DONE]`；`thinking` 单独保存，不混入正式回答。SSE 中断后的重试通过 `POST /chat/runs/{id}/retry` 创建新 run，复制原问题/范围/附件，原 run 及内容不变；原 run 进行中或会话已有进行中 run 返回 409 `CHAT_RUN_IN_PROGRESS`。
+- `Idempotency-Key` 为可选请求头（1–128 可打印字符），同一用户+端点+键在 24 小时内同内容重放返回原 run 的 SSE（`meta.replay=true`，不再调用模型/不新建 run），同键异内容返回 409 `IDEMPOTENCY_CONFLICT`；重放时若原 run 仍在进行返回 409 `CHAT_RUN_IN_PROGRESS`。重试接口幂等键同样以原 run 与请求内容计算冲突。
+- 引用只在回答实际出现合法 `[编号]`（1..本次检索引用数）时保存对应快照，丢弃不存在的编号；`citations_json` 保存资料 ID/分块 ID/资料名/分块序号/相似度/片段文本/metadata 快照/`document_deleted`，资料删除后会话详情仍返回快照并动态标记 `document_deleted=true`。
+- 会话列表仅返回本人 active 且未删除会话，按 `updated_at DESC, id DESC`，默认 20/最大 100；会话详情 run 按创建时间升序；会话存在进行中 run 时禁止删除，返回 409 `CHAT_RUN_IN_PROGRESS`。所有会话/run 跨用户访问统一 404（`CHAT_SESSION_NOT_FOUND`/`CHAT_RUN_NOT_FOUND`）。
+- SSE 数据不得包含密钥、内部提示词原文、用户问题/回答原文日志或未脱敏日志字段；结构化日志只记录事件名、run/session ID、状态、错误码、耗时、重试与降级等可观测元数据。
 
 ## 8. 文件上传与 URL 导入接口
 

@@ -1,0 +1,331 @@
+import 'server-only';
+import { AppError } from '@/lib/errors/app_error';
+
+export const CHAT_FIRST_CHUNK_TIMEOUT_MS = 15_000;
+export const CHAT_PHASE_BUDGET_MS = 120_000;
+export const CHAT_MAX_OUTPUT_TOKENS = 2000;
+export const CHAT_PROVIDER_MAX_ATTEMPTS = 3;
+export const CHAT_RETRY_DELAYS_MS = [500, 1500] as const;
+const MAX_STREAM_RESPONSE_BYTES = 16 * 1024 * 1024;
+
+export interface ChatMessage {
+  role: 'system' | 'user' | 'assistant';
+  content: string;
+}
+
+export interface ChatUsage {
+  prompt_tokens: number;
+  completion_tokens: number;
+  reasoning_tokens: number;
+}
+
+export interface ChatStreamTarget {
+  baseUrl: string;
+  apiKey: string;
+  modelName: string;
+  providerKey: string;
+  signal?: AbortSignal;
+  maxTokens?: number;
+  firstChunkTimeoutMs?: number;
+}
+
+export type ChatStreamEvent =
+  | { type: 'content'; delta: string }
+  | { type: 'reasoning'; delta: string }
+  | { type: 'usage'; usage: ChatUsage };
+
+interface JsonRecord {
+  [key: string]: unknown;
+}
+
+function isRecord(value: unknown): value is JsonRecord {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function nonNegativeInteger(value: unknown): number {
+  return typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : 0;
+}
+
+function normalizeUsage(raw: unknown): ChatUsage | null {
+  if (!isRecord(raw)) {
+    return null;
+  }
+  const details = isRecord(raw.completion_tokens_details) ? raw.completion_tokens_details : {};
+  return {
+    prompt_tokens: nonNegativeInteger(raw.prompt_tokens),
+    completion_tokens: nonNegativeInteger(raw.completion_tokens),
+    reasoning_tokens: nonNegativeInteger(raw.reasoning_tokens ?? details.reasoning_tokens),
+  };
+}
+
+function providerError(input: {
+  code: 'MODEL_CONFIG_INVALID' | 'MODEL_UNAVAILABLE';
+  message: string;
+  retryable: boolean;
+  cancelled?: boolean;
+}): AppError {
+  return new AppError({
+    code: input.code,
+    message: input.message,
+    status: 503,
+    details: {
+      retryable: input.retryable,
+      ...(input.cancelled ? { cancelled: true } : {}),
+    },
+  });
+}
+
+function cancelledError(): AppError {
+  return providerError({
+    code: 'MODEL_UNAVAILABLE',
+    message: '对话生成已取消',
+    retryable: false,
+    cancelled: true,
+  });
+}
+
+function statusFailure(status: number): AppError {
+  if (status >= 300 && status < 400) {
+    return providerError({
+      code: 'MODEL_CONFIG_INVALID',
+      message: `服务地址返回重定向（HTTP ${status}），请直接填写最终 Base URL`,
+      retryable: false,
+    });
+  }
+  if (status === 400 || status === 401 || status === 403 || status === 404 || status === 422) {
+    return providerError({
+      code: 'MODEL_CONFIG_INVALID',
+      message: `服务商拒绝请求（HTTP ${status}），请检查 API Key、模型名称和 Base URL`,
+      retryable: false,
+    });
+  }
+  if (status === 429) {
+    return providerError({
+      code: 'MODEL_UNAVAILABLE',
+      message: '服务商限流（HTTP 429），请稍后重试',
+      retryable: true,
+    });
+  }
+  return providerError({
+    code: 'MODEL_UNAVAILABLE',
+    message: `模型服务暂时不可用（HTTP ${status}）`,
+    retryable: true,
+  });
+}
+
+function buildStreamingRequestBody(input: {
+  modelName: string;
+  providerKey: string;
+  messages: ChatMessage[];
+  maxTokens: number;
+}): Record<string, unknown> {
+  const tokenLimitField = input.providerKey === 'teleai' ? 'max_completion_tokens' : 'max_tokens';
+  return {
+    model: input.modelName,
+    messages: input.messages,
+    stream: true,
+    stream_options: { include_usage: true },
+    [tokenLimitField]: input.maxTokens,
+  };
+}
+
+/**
+ * Streams one OpenAI-compatible chat completion over real HTTP/SSE.
+ *
+ * The first chunk carries a bounded connection/first-token timeout; the caller
+ * owns the overall phase budget and cancellation signal. Credentials and raw
+ * provider bodies never enter thrown errors.
+ */
+export async function* streamChatCompletion(
+  target: ChatStreamTarget,
+  messages: ChatMessage[],
+): AsyncGenerator<ChatStreamEvent, void, void> {
+  if (target.signal?.aborted) {
+    throw cancelledError();
+  }
+  const controller = new AbortController();
+  let callerAborted = false;
+  let firstChunkTimedOut = false;
+  const firstChunkTimer = setTimeout(() => {
+    firstChunkTimedOut = true;
+    controller.abort();
+  }, target.firstChunkTimeoutMs ?? CHAT_FIRST_CHUNK_TIMEOUT_MS);
+  const onCallerAbort = () => {
+    callerAborted = true;
+    controller.abort();
+  };
+  if (target.signal) {
+    target.signal.addEventListener('abort', onCallerAbort, { once: true });
+  }
+
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+  try {
+    let response: Response;
+    try {
+      response = await fetch(`${target.baseUrl}/chat/completions`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${target.apiKey}`,
+          'Content-Type': 'application/json',
+          Accept: 'text/event-stream',
+        },
+        body: JSON.stringify(
+          buildStreamingRequestBody({
+            modelName: target.modelName,
+            providerKey: target.providerKey,
+            messages,
+            maxTokens: target.maxTokens ?? CHAT_MAX_OUTPUT_TOKENS,
+          }),
+        ),
+        redirect: 'manual',
+        signal: controller.signal,
+      });
+    } catch (error) {
+      if (error instanceof AppError) {
+        throw error;
+      }
+      if (callerAborted || target.signal?.aborted) {
+        throw cancelledError();
+      }
+      if (firstChunkTimedOut) {
+        throw providerError({
+          code: 'MODEL_UNAVAILABLE',
+          message: '模型服务首字响应超时',
+          retryable: true,
+        });
+      }
+      throw providerError({
+        code: 'MODEL_UNAVAILABLE',
+        message: '无法连接模型服务，请检查服务地址与网络',
+        retryable: true,
+      });
+    }
+
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => {});
+      throw statusFailure(response.status);
+    }
+    if (!response.body) {
+      throw providerError({
+        code: 'MODEL_UNAVAILABLE',
+        message: '模型服务未返回流式响应',
+        retryable: true,
+      });
+    }
+
+    reader = response.body.getReader();
+    const decoder = new TextDecoder('utf-8', { fatal: false });
+    let buffer = '';
+    let totalBytes = 0;
+    let sawPayload = false;
+    let sawDone = false;
+
+    while (!sawDone) {
+      let readResult: ReadableStreamReadResult<Uint8Array>;
+      try {
+        readResult = await reader.read();
+      } catch (error) {
+        if (error instanceof AppError) {
+          throw error;
+        }
+        if (callerAborted || target.signal?.aborted) {
+          throw cancelledError();
+        }
+        if (firstChunkTimedOut) {
+          throw providerError({
+            code: 'MODEL_UNAVAILABLE',
+            message: '模型服务首字响应超时',
+            retryable: true,
+          });
+        }
+        throw providerError({
+          code: 'MODEL_UNAVAILABLE',
+          message: '模型流式响应中断',
+          retryable: true,
+        });
+      }
+      if (readResult.done) {
+        buffer += decoder.decode();
+        break;
+      }
+      totalBytes += readResult.value.byteLength;
+      if (totalBytes > MAX_STREAM_RESPONSE_BYTES) {
+        throw providerError({
+          code: 'MODEL_UNAVAILABLE',
+          message: '模型服务流式响应过大，已终止生成',
+          retryable: true,
+        });
+      }
+      buffer += decoder.decode(readResult.value, { stream: true });
+
+      let newlineIndex = buffer.indexOf('\n');
+      while (newlineIndex >= 0) {
+        const line = buffer.slice(0, newlineIndex).replace(/\r$/, '');
+        buffer = buffer.slice(newlineIndex + 1);
+        newlineIndex = buffer.indexOf('\n');
+        if (!line.startsWith('data:')) {
+          continue;
+        }
+        const data = line.slice(5).trim();
+        if (!data) {
+          continue;
+        }
+        if (data === '[DONE]') {
+          sawDone = true;
+          break;
+        }
+        let payload: unknown;
+        try {
+          payload = JSON.parse(data);
+        } catch {
+          throw providerError({
+            code: 'MODEL_UNAVAILABLE',
+            message: '模型服务返回了无法解析的流式响应',
+            retryable: true,
+          });
+        }
+        if (sawPayload === false) {
+          clearTimeout(firstChunkTimer);
+        }
+        sawPayload = true;
+        if (isRecord(payload)) {
+          const usage = normalizeUsage(payload.usage);
+          if (usage) {
+            yield { type: 'usage', usage };
+          }
+          const choices = Array.isArray(payload.choices) ? payload.choices : [];
+          for (const choice of choices) {
+            if (!isRecord(choice) || !isRecord(choice.delta)) {
+              continue;
+            }
+            const delta = choice.delta;
+            const reasoning = delta.reasoning_content;
+            if (typeof reasoning === 'string' && reasoning.length > 0) {
+              yield { type: 'reasoning', delta: reasoning };
+            }
+            const content = delta.content;
+            if (typeof content === 'string' && content.length > 0) {
+              yield { type: 'content', delta: content };
+            }
+          }
+        }
+      }
+    }
+    if (!sawPayload && !sawDone) {
+      throw providerError({
+        code: 'MODEL_UNAVAILABLE',
+        message: '模型服务返回了空的流式响应',
+        retryable: true,
+      });
+    }
+  } finally {
+    clearTimeout(firstChunkTimer);
+    if (target.signal) {
+      target.signal.removeEventListener('abort', onCallerAbort);
+    }
+    if (reader) {
+      await reader.cancel().catch(() => {});
+      reader.releaseLock();
+    }
+  }
+}

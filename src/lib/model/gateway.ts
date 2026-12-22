@@ -1,6 +1,7 @@
 import 'server-only';
 import { getServerConfig } from '@/lib/config/server';
 import { AppError } from '@/lib/errors/app_error';
+import { streamChatCompletion, type ChatMessage, type ChatStreamEvent } from './chat_client';
 import { EmbeddingRequestTooLargeError, requestEmbeddingBatch } from './embedding_client';
 import { EMBEDDING_DIMENSION } from './provider_client';
 import { resolveBoundModel } from './service';
@@ -115,7 +116,79 @@ export async function embedTexts(
   return results;
 }
 
+export interface ChatBindingInfo {
+  binding_key: 'chat' | 'fallback_chat';
+  model_id: string;
+  model_name: string;
+  provider_key: string;
+  service_id: string;
+}
+
+export interface ChatStreamOptions {
+  signal?: AbortSignal;
+  maxTokens?: number;
+  firstChunkTimeoutMs?: number;
+}
+
+/** Resolves a chat binding's safe metadata without exposing its credential. */
+export async function resolveChatBinding(
+  userId: string,
+  bindingKey: 'chat' | 'fallback_chat',
+): Promise<ChatBindingInfo> {
+  const model = await resolveBoundModel(userId, bindingKey);
+  if (model.model_type !== 'chat') {
+    throw new AppError({
+      code: 'MODEL_NOT_CONFIGURED',
+      message: '尚未配置可用的对话模型，请先在模型服务中完成配置',
+      status: 503,
+    });
+  }
+  return {
+    binding_key: bindingKey,
+    model_id: model.model_id,
+    model_name: model.model_name,
+    provider_key: model.provider_key,
+    service_id: model.service_id,
+  };
+}
+
+/**
+ * Streams a chat completion using the user's current chat binding. The bound
+ * model is resolved on every call so binding updates apply to new requests.
+ */
+export async function* streamChat(
+  userId: string,
+  bindingKey: 'chat' | 'fallback_chat',
+  messages: ChatMessage[],
+  options: ChatStreamOptions = {},
+): AsyncGenerator<ChatStreamEvent, void, void> {
+  const model = await resolveBoundModel(userId, bindingKey);
+  if (model.model_type !== 'chat') {
+    throw new AppError({
+      code: 'MODEL_NOT_CONFIGURED',
+      message: '尚未配置可用的对话模型，请先在模型服务中完成配置',
+      status: 503,
+    });
+  }
+  yield* streamChatCompletion(
+    {
+      baseUrl: model.base_url,
+      apiKey: model.api_key,
+      modelName: model.model_name,
+      providerKey: model.provider_key,
+      ...(options.signal ? { signal: options.signal } : {}),
+      ...(options.maxTokens !== undefined ? { maxTokens: options.maxTokens } : {}),
+      ...(options.firstChunkTimeoutMs !== undefined
+        ? { firstChunkTimeoutMs: options.firstChunkTimeoutMs }
+        : {}),
+    },
+    messages,
+  );
+}
+
 /** Explicit model gateway boundary used by server-side workers and features. */
 export const ModelGateway = {
   embedTexts,
+  resolveChatBinding,
+  streamChat,
 } as const;
