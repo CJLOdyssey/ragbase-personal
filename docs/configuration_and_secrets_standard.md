@@ -47,7 +47,7 @@
 | `DATABASE_URL` | 全部 | 无 | PostgreSQL 连接串；生产必须独立账号、强密码、内网地址 |
 | `REDIS_URL` | 全部 | 无 | Redis 连接串；生产必须密码与内网访问 |
 | `SESSION_SECRET` | 全部 | 无 | 至少 32 字节随机值；占位符或过短拒绝启动 |
-| `APP_ENCRYPTION_KEY` | 全部 | 无 | base64 编码 32 字节密钥，用于 AES-256-GCM 加密模型 Key；生产优先由 KMS/保密配置注入 |
+| `APP_ENCRYPTION_KEY` | 全部 | 无 | 标准 base64 编码的 32 字节密钥，用于 AES-256-GCM 加密模型 Key（envelope `v1.<iv>.<tag>.<ciphertext>`，AAD 固定 `ragbase:model_api_key:v1`）；生产优先由 KMS/保密配置注入；格式非法或解密失败统一 `ENCRYPTION_FAILED` 且不输出密钥信息 |
 
 ### 3.3 存储、邮件与模型
 
@@ -55,9 +55,10 @@
 |---|---|---|
 | `ALIYUN_OSS_*`（region/endpoint/bucket/access_key_id/access_key_secret/prefix） | 生产必需；开发/测试可选 | 生产全部必填；开发/测试全空时使用本地存储适配器（真实本地文件，不是假成功）：站点公开资源写 `assets/site/`，用户私有资料写 `tmp/private_storage/ragbase/`（无新增环境变量，位于已忽略的 `tmp/`）；只要填写任一项，则该组必填且校验非占位符；`ALIYUN_OSS_PREFIX` 仅用于用户私有资料前缀，资料对象不设 public-read，不进入 `site/` 公共前缀 |
 | `ALIYUN_SMTP_*`（host/port/secure/user/password）与 `MAIL_FROM` | 生产必需；开发/测试可选 | 生产全部必填；开发/测试全空允许启动，但发送验证码必须返回 `AUTH_SMTP_FAILED` 并记录日志，不伪造发送成功；部分填写视为配置错误 |
-| `AI_PRIMARY_*`（provider/base_url/chat_model/api_key） | 生产必需；开发/测试可选 | 生产必填；首次登录且用户无模型配置时，服务端按预设初始化服务商/模型/绑定并将 Key 加密入库，不覆盖已有配置、不返回前端；开发/测试缺 Key 时 UI 显示未配置，禁止返回假模型回答；仅测试环境可使用受控 ModelGateway 测试适配器 |
-| `AI_EMBEDDING_*`（provider/base_url/model/api_key/dimension） | 生产必需；开发/测试可选 | `AI_EMBEDDING_DIMENSION` P0 固定为 `2048`（每次请求显式传 `dimensions=2048`，匹配 `halfvec(2048)`；实测 AMD 返回 2048 维）；维度变化必须走数据迁移方案，不能只改环境变量；预设 Key 首次登录时加密写入用户 `model_services` |
-| `AI_FALLBACK_ENABLED` 与 `AI_FALLBACK_*` | `AI_FALLBACK_ENABLED=true` 时必需 | 仅允许 `true`/`false`；启用时 provider/base_url/chat_model/api_key 必填，`AI_FALLBACK_MAX_COMPLETION_TOKENS` 为正整数；生产默认启用需有有效 Key |
+| `AI_PRIMARY_*`（provider/base_url/chat_model/api_key） | 生产必需；开发/测试可选 | 生产必填；`AI_PRIMARY_PROVIDER` 须匹配 `^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$`；首次登录且用户无模型配置时，服务端按预设初始化服务商/模型/绑定并将 Key 加密入库，不覆盖已有配置、不返回前端；预设 provider/base_url/model/key 缺任一项不创建该预设；开发/测试缺 Key 时 UI 显示未配置，禁止返回假模型回答；仅测试环境可使用受控 ModelGateway 测试适配器 |
+| `AI_EMBEDDING_*`（provider/base_url/model/api_key/dimension） | 生产必需；开发/测试可选 | `AI_EMBEDDING_PROVIDER` 格式同 primary；`AI_EMBEDDING_DIMENSION` P0 固定为 `2048`（每次请求显式传 `dimensions=2048`，匹配 `halfvec(2048)`；实测 AMD 返回 2048 维）；维度变化必须走数据迁移方案，不能只改环境变量；预设 Key 首次登录时加密写入用户 `model_services` |
+| `AI_FALLBACK_ENABLED` 与 `AI_FALLBACK_*` | `AI_FALLBACK_ENABLED=true` 时必需 | 仅允许 `true`/`false`；启用时 provider/base_url/chat_model/api_key 必填（provider 格式同 primary），`AI_FALLBACK_MAX_COMPLETION_TOKENS` 为正整数；生产默认启用需有有效 Key |
+| 共享 endpoint 预设 Key 一致性 | 全部 | 主对话、Embedding 与已启用备用对话中，若两项预设的归一 provider（小写）+ 归一 Base URL 相同，则 API Key 必须一致；否则启动校验失败并在后出现的 KEY 字段（如 `AI_EMBEDDING_API_KEY`/`AI_FALLBACK_API_KEY`）报错且不回显值。这对应 `model_services` 的 `(user_id, provider_key, base_url)` 未删除唯一约束与单一服务商单一 Key 模型，避免预设在同 endpoint 上混用不同 Key。 |
 
 ### 3.4 RAG、配额与站点默认值
 
@@ -84,7 +85,7 @@
 2. 分发：通过加密通道或平台 Secret 注入；不在聊天、工单、文档、截图或提交中传递真实值。
 3. 使用：只在服务端最小范围内解密/读取；模型 Key 入库用 AES-256-GCM，主密钥与数据库分离；接口仅返回掩码尾号。
 4. 轮换：定期轮换；人员变动、泄露迹象、历史暴露或上线前必须轮换。历史对话中出现过的 AMD/天翼/SMTP 凭据上线前必须吊销并更换。
-5. 加密主密钥轮换：必须先在备份与维护窗口内重加密所有模型 Key 并验证，再切换新密钥；禁止直接替换导致已存密钥不可解密。
+5. 加密主密钥轮换：必须先在备份与维护窗口内重加密所有模型 Key 并验证，再切换新密钥；禁止直接替换导致已存密钥不可解密。模型 Key 密文格式版本为 `v1`，格式/主密钥/篡改错误映射 `ENCRYPTION_FAILED`（500），日志与 API 响应只可出现 `api_key_last4`，禁止记录密文、明文、Authorization 或上游响应体。
 6. 会话密钥轮换：轮换会使已有会话失效，需提前记录影响并在维护窗口执行。
 7. 安全事故：立即吊销、轮换、检查调用与访问日志，按 `docs/security_privacy_compliance.md` 处理并记录决策。
 

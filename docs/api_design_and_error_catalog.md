@@ -105,7 +105,7 @@
 | `RATE_LIMITED` | 429 | 触发接口限流 |
 | `IDEMPOTENCY_CONFLICT` | 409 | 幂等键相同但请求内容不同 |
 | `QUOTA_EXCEEDED` | 409 | 用户配额不足；`details` 含资源、上限、已用 |
-| `ENCRYPTION_FAILED` | 500 | 密钥加解密失败（不返回密钥信息） |
+| `ENCRYPTION_FAILED` | 500 | 密钥加解密失败或密文/主密钥格式非法（含模型 API Key 加密入库与测试连接解密；不返回密钥、密文或原文） |
 | `QUEUE_UNAVAILABLE` | 503 | 队列/Redis 不可用，任务未成功入队 |
 | `INTERNAL_ERROR` | 500 | 未预期内部错误 |
 | `SERVICE_UNAVAILABLE` | 503 | 必要依赖不可用或服务维护中 |
@@ -152,8 +152,8 @@
 |---|---|---|
 | `MODEL_SERVICE_NOT_FOUND` | 404 | 模型服务商不存在或不属于当前用户 |
 | `MODEL_NOT_FOUND` | 404 | 模型不存在或不属于当前用户 |
-| `MODEL_CONFIG_INVALID` | 400 | Base URL、模型名、类型或参数配置非法 |
-| `MODEL_IN_USE` | 409 | 服务商/模型被默认/备用绑定或未删除知识库的 `embedding_model_id` 引用，禁止删除 |
+| `MODEL_CONFIG_INVALID` | 400 | 服务商标识、Base URL、API Key、模型名、类型、capabilities 或绑定类型/启用状态非法；错误消息不回显密钥 |
+| `MODEL_IN_USE` | 409 | 服务商/模型被默认/备用绑定或未删除知识库的 `embedding_model_id` 引用，禁止删除或停用；`details` 含 `binding_keys` 与 `knowledge_base_ids` |
 | `MODEL_NOT_CONFIGURED` | 503 | 未配置可用对话/Embedding 模型，不能生成假回答 |
 | `MODEL_UNAVAILABLE` | 503 | 模型服务超时、限流或上游失败且无可用降级 |
 | `CHAT_SESSION_NOT_FOUND` | 404 | 会话不存在或不属于当前用户 |
@@ -196,6 +196,16 @@
 - 上传幂等：`Idempotency-Key` 1–128 个可打印字符；账本按用户+路由模板+key 保存首次 202 响应的 `jobs`/`skipped`（`response_json`，至少 24h）；同 key 同请求哈希重放原响应并清理本次临时对象，不同请求体返回 `409 IDEMPOTENCY_CONFLICT`；4xx/5xx 失败不写账本。
 - URL 导入只允许 `http/https`，由服务端抓取并执行 SSRF 校验、重定向逐跳复验、超时与大小限制；不得让浏览器代抓或绕过。
 - 自定义文本导入按同一资料/分块流水线处理；空内容、超长内容和编码异常返回 `VALIDATION_FAILED`/`IMPORT_FAILED`。T07 解析分块库对 `txt/md/csv/json/html/pdf/docx/pptx/xlsx` 的损坏、乱码、空文件、扫描版无文本与加密文件统一映射 `IMPORT_FAILED` 并提供稳定 `details.reason`；图片返回 `unsupported_format`，不伪造文本。
+
+### 8.1 模型服务与绑定接口
+
+- 所有模型写接口（`POST/PATCH/DELETE` 与 `PUT /model-bindings`）要求登录并校验显式同源 `Origin` / `Sec-Fetch-Site`；请求体严格拒绝未知字段，`provider_key` 归一为小写并匹配 `^[a-z0-9][a-z0-9_-]*$`，`base_url` 仅允许 `http/https`、拒绝用户名密码/查询串/片段并去除末尾斜杠（最长 500 字符），模型 Key 为 8–512 个非空白字符。
+- 响应只返回 `api_key_last4`；`api_key_ciphertext` 永不返回。密文使用 AES-256-GCM `v1.<iv>.<tag>.<ciphertext>`（base64url，12 字节随机 IV、16 字节 tag，AAD 固定 `ragbase:model_api_key:v1`），任何格式/主密钥/篡改失败统一映射 `ENCRYPTION_FAILED` 且不记录明文。
+- 服务商/模型列表只返回当前用户未删除记录；服务商数量上限 20、模型上限 100，超限返回 `QUOTA_EXCEEDED`（`details={resource,limit,used}`）；同用户 `(provider_key, base_url)` 与同服务商 `(name, model_type)` 仅在未删除记录中唯一，重复返回 `CONFLICT`。
+- 删除/停用约束：服务商、服务商停用或其下任一模型被 `chat`/`embedding`/`fallback_chat` 绑定或未删除知识库 `embedding_model_id` 引用时返回 `409 MODEL_IN_USE`；模型改为禁用同样检查引用；仅改名/编辑 capabilities 不受引用限制。被引用的知识库删除或模型绑定变更后再执行删除/停用。
+- 绑定 `PUT` 为全量替换：省略或 `null` 解除绑定；事务内先校验全部非空绑定的归属（404 `MODEL_NOT_FOUND`）、类型（`chat`/`fallback_chat` 必须 chat，`embedding` 必须 embedding）、模型启用与服务商 active（不合法 400 `MODEL_CONFIG_INVALID`），任一失败不改动既有绑定；绑定变更对后续请求立即生效，服务端解析 `resolveBoundModel` 每次查库不缓存，未配置返回 `503 MODEL_NOT_CONFIGURED`。
+- 连接测试 `POST /model-services/{id}/test` 为单次上游探测（不自动重试，默认总预算 30 秒），对上游 HTTP 错误、超时、网络错误、非法响应与维度错误统一以 HTTP 200 返回 `ok=false`、固定脱敏中文 `message` 和 `error_code`，并持久化 `last_test_status`/`last_test_at`/`last_test_error`（≤500 字符）；上游业务失败不等于 API 调用失败。
+- 首次登录预设初始化：仅首次邮箱验证成功且用户不存在任何 `model_services`（含软删除）时，在登录事务提交后以独立事务按环境变量创建默认服务商/模型/绑定；预设四项（provider/base_url/model/key）不齐不创建，缺项不生成假模型；共享同一 provider+归一 Base URL 的预设要求 API Key 一致（启动配置校验阻塞）；初始化异常仅记录 `model.preset_init` 失败日志，不阻断登录，页面按未配置处理。
 
 ## 9. 版本兼容与废弃
 

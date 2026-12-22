@@ -234,12 +234,12 @@
 | provider_key | varchar(40) | NOT NULL | 如 `amd`、`teleai`、`custom` |
 | display_name | varchar(80) | NOT NULL | 用户可见名称 |
 | base_url | text | NOT NULL | 服务地址，服务端校验 URL 合法性 |
-| api_key_ciphertext | text | NOT NULL | AES-256-GCM 密文；密钥来自 KMS/环境变量 |
-| api_key_last4 | varchar(4) | NOT NULL | 仅用于展示掩码 |
+| api_key_ciphertext | text | NOT NULL | AES-256-GCM 密文，实现格式 `v1.<iv base64url>.<tag base64url>.<ciphertext base64url>`（12 字节随机 IV、16 字节 tag，AAD `ragbase:model_api_key:v1`）；主密钥来自 KMS/`APP_ENCRYPTION_KEY`（base64 32 字节）；任何接口/日志不返回密文或明文 |
+| api_key_last4 | varchar(4) | NOT NULL | 仅用于展示掩码（API Key 最后 4 个字符）；接口仅返回该字段 |
 | status | varchar(20) | NOT NULL DEFAULT 'active' | `active` / `disabled` |
 | last_test_status | varchar(20) | NOT NULL DEFAULT 'untested' | `untested` / `testing` / `ok` / `failed` |
 | last_test_at | timestamptz | NULL | |
-| last_test_error | text | NULL | 脱敏错误摘要 |
+| last_test_error | text | NULL | 固定映射后的脱敏中文错误摘要，最多 500 字符；不保存上游响应体、请求头或密钥；成功测试清空，更新 `base_url` 或 `api_key` 时连同 `last_test_status`/`last_test_at` 重置 |
 | created_at / updated_at | timestamptz | NOT NULL | |
 | deleted_at | timestamptz | NULL | |
 
@@ -272,6 +272,8 @@
 | created_at / updated_at | timestamptz | NOT NULL | |
 
 索引：`UNIQUE(user_id, binding_key)`。
+
+实现语义补充（T08，未改表结构）：`model_services` 活跃记录上限 20、`models` 活跃记录上限 100（超限 `QUOTA_EXCEEDED`）；`model_services` 的 `(provider_key, base_url)` 部分唯一约束与 `models` 的 `(service_id, name, model_type)` 部分唯一约束仅约束未删除记录。`api_key_ciphertext` 使用 `encryption.ts` 的 `v1` AES-256-GCM envelope；解密或加密失败（主密钥格式/篡改/版本非法）统一 `ENCRYPTION_FAILED`（500）。绑定键 `chat`/`fallback_chat` 必须指向启用且服务商 active 的 `chat` 模型，`embedding` 必须指向启用且服务商 active 的 `embedding` 模型；`PUT /api/v1/model-bindings` 全量替换（省略/`null` 解绑），`resolveBoundModel` 每次查库不缓存并在缺失/失效时抛 `MODEL_NOT_CONFIGURED`（503）。`models`/`model_services` 删除均为软删除且不提供恢复；被绑定（含备用）或被未删除知识库引用时禁止删除或停用并返回 `MODEL_IN_USE`（409，`details.binding_keys`/`knowledge_base_ids`）。首次登录预设写入复用已存在 `(user_id, provider_key, base_url)` 服务商。
 
 ## 6. 对话与检索
 

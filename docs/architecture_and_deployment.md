@@ -36,6 +36,8 @@ flowchart LR
 
 模块化单体边界：`auth`、`knowledge`、`ingestion`、`retrieval`、`chat`、`model`、`memory`、`billing_usage`、`site_config`、`admin`。跨模块只能通过明确的服务接口调用，禁止在页面组件中直接写 SQL。
 
+模型模块（`src/lib/model/`）当前包含 `encryption.ts`（AES-256-GCM 密文 envelope 与尾号）、`validation.ts`（严格请求/配置校验）、`provider_client.ts`（OpenAI 兼容连接探测 HTTP 客户端）、`service.ts`（服务商/模型/绑定 CRUD、`resolveBoundModel`、连接测试与审计）和 `initialization.ts`（首次登录环境预设初始化）；API 路由位于 `/api/v1/model-services`、`/api/v1/models` 与 `/api/v1/model-bindings`。
+
 ## 2. 技术选型（2026-12-22 实测 npm registry）
 
 | 组件 | 选型 | 版本 | 用途 |
@@ -75,7 +77,15 @@ flowchart LR
 `POST /api/v1/auth/email-code` → 校验邮箱格式、频率限制（Redis）→ 通过 Better Auth emailOTP 插件（`sendVerificationOTP` 回调接 Nodemailer/阿里云 SMTP）发送 6 位验证码；应用侧记录限流与审计元数据，不重复存明文验证码；成功返回 204（无论邮箱是否已注册均不泄露）。
 `POST /api/v1/auth/verify` → 调用 Better Auth emailOTP 校验（`allowedAttempts=5`、`expiresIn=600` 秒）→ 创建用户（首次）→ 创建服务端会话 → 设置 HttpOnly Cookie；应用路由层把失败映射为本契约的错误码，不返回框架内部错误。
 
-### 3.2 导入与索引
+### 3.2 模型服务与绑定
+
+`POST/PATCH/DELETE /api/v1/model-services`、`/api/v1/models` 与 `PUT /api/v1/model-bindings` 走统一 `runApiRoute`：校验登录与显式同源 Origin → 严格解析请求体 → 用户行锁事务（`for update`）串行化配额、唯一约束、绑定校验与引用检查 → 模型 Key 以 AES-256-GCM 加密入库并只返回 `api_key_last4`；创建/轮换写 `audit_logs`（`model.api_key_update`）。`resolveBoundModel` 每次直接 join `model_bindings`/`models`/`model_services` 校验未删除、启用、服务商 active 与类型匹配，成功后仅在服务端内存解密，不缓存，确保绑定变更对下一次请求立即生效；缺失或失效返回 `503 MODEL_NOT_CONFIGURED`。知识库创建/更新与模型停用/删除均锁定用户行，防止并发把 `embedding_model_id` 指向已删除模型。
+
+连接测试 `POST /api/v1/model-services/{id}/test` 由服务端调用 `provider_client.ts` 单次探测 OpenAI 兼容接口（不自动重试、默认总预算 30 秒），并把 `testing` → `ok`/`failed`、测试时间与脱敏错误（≤500 字符）写回 `model_services`；上游失败以 HTTP 200 + `ok=false` 的脱敏结果返回，不暴露上游响应体或密钥。首次邮箱验证登录成功后若用户无任何 `model_services`（含软删除），`service.ts` 在独立事务里按环境预设创建服务商/模型/绑定（共享 endpoint 复用同一服务商），初始化异常只记录 `model.preset_init` 失败日志而不阻断登录。
+
+当前边界：Base URL 校验限制为 http/https、拒绝用户名密码/查询串/片段与末尾斜杠；尚未在连接测试层拦截私有网段/回环地址的 SSRF 目标，生产部署需用出站网络策略限制服务端可达范围，并在后续安全加固中统一收敛模型调用出站校验。
+
+### 3.3 导入与索引
 
 浏览器上传 → Route Handler 校验同源/字段/格式/大小（扩展名白名单 + 服务端魔数/UTF-8，不信任客户端 MIME）→ 文件写入私有对象存储临时 key（`users/{userId}/documents/{uuid}.{ext}`，不进入公开 `site/` 前缀）→ 单事务锁定用户与知识库行：幂等重放 → 知识库/文件夹校验 → 同名/同内容去重（reject/skip/overwrite/keep）→ 资料数与存储配额 → 创建/覆盖 `documents` 与 `queued` `import_jobs` → 写入幂等账本（成功响应含 `jobs`/`skipped` 存入 `response_json`）→ 事务提交后清理被覆盖/跳过/失败遗留的临时对象（尽力而为，失败仅记录日志）→ BullMQ 入队（T09 Worker 链路）→ Worker 下载文件 → `parseDocument`（PDF `pdfjs-dist`、DOCX `mammoth`、PPTX/XLSX `officeparser`、文本/HTML/CSV/JSON 内置受控解析）→ `cleanExtractedText`/去除跨页页眉页脚 → `chunkDocument`（默认 1000 字符/重叠 64，段落优先、超长按字符窗口，保留 page/slide/sheet/heading metadata）→ 调用 AMD `Qwen3-Embedding-8B`（显式 `dimensions=2048`）→ 写 chunks 与 `halfvec(2048)` → 更新 `documents.status=indexed` → 前端轮询/SSE 获取进度。`202` 仅表示接受上传，不代表解析完成；T06 只持久化 `queued` 任务与私有对象，T07 已交付解析/清洗/分块库（`src/lib/ingestion/document_parser.ts`、`chunking.ts`、`text_cleaning.ts`、`html_extraction.ts`、`markdown_extraction.ts`），BullMQ 入队、Worker 执行、文档状态落库与 Embedding 由 T09 链路落地。
 
@@ -83,13 +93,13 @@ flowchart LR
 
 失败策略：Worker 抛错记录 `error_code`、`error_message`；首次尝试之外最多自动重试 2 次（总尝试 ≤3，退避 500ms、1500ms）；仍失败进入 `failed`，不阻塞队列。手动重试复用同一任务并重置计数，失败/取消前不得留下可检索半成品。
 
-### 3.3 问答
+### 3.4 问答
 
 浏览器 `POST /api/v1/chat/sessions/{id}/runs` → 校验会话归属 → 保存 run → 检索：关键词（PostgreSQL 全文/trigram）+ 向量（pgvector cosine）→ 阈值过滤与融合排序 → 无命中直接返回 `no_hit` → 有命中则组装系统提示、长期记忆、资料片段、问题 → 调用主模型（AMD `DeepSeek-V4.1-Flash`）→ SSE 输出 `meta`、`retrieval`、`delta`、`done` → 保存回答、引用、用量、检索日志。
 
 降级：主模型在首次尝试外的 2 次重试耗尽后仍超时/5xx/限流，且已配置备用模型时，切换天翼 AI `Xing4.1-Preview`，在事件中标记 `provider_fallback`；备用模型执行相同尝试约束，整体仍受 120 秒对话模型阶段总预算约束；仍失败则返回 `MODEL_UNAVAILABLE`，保留问题允许重试。用户取消不重试、不降级。
 
-### 3.4 Logo 与站点配置
+### 3.5 Logo 与站点配置
 
 `site_config` 单行表保存 `site_name`、`logo_url`、`favicon_url`、`icp_number`、`privacy_policy_url`、`terms_url`、`announcement`。首次 `GET /api/v1/site-config` 时按 `APP_NAME`、`SITE_LOGO_URL`、`SITE_FAVICON_URL` 初始化默认行；响应 `Cache-Control: no-store`（立即生效且不超过 60 秒），前端通过该接口获取并注入。管理员通过 `PATCH /api/v1/admin/site-config` 更新配置，每次请求同时校验 `role=admin` 与当前 `ADMIN_EMAILS`，Cookie 写请求校验同源 Origin，变更与前后值原子写入 `audit_logs`（`site_config.update`）。
 
@@ -149,7 +159,7 @@ Logo 上传 `POST /api/v1/admin/site-config/logo`（multipart 字段 `file`）�
 
 - 初始容量目标：50 个并发用户、单用户 2000 份资料、单库 10 万级分块；通过 pgvector HNSW、全文 GIN 索引、分页与缓存支撑。
 - 导入任务并发默认 2–4；Embedding 批量大小按 AMD 接口实测限制配置（初始 16–32 条/请求，超限或 413 时减小批量），不把未经验证的批量值写死。
-- 模型流式响应设置首字超时（如 15s）与总超时（如 120s），支持取消请求。
+- 模型流式响应设置首字超时（如 15s）与总超时（如 120s），支持取消请求；模型配置时的连接测试为非流式单次探测，默认总预算 30 秒（实测 AMD 主对话需约 11–17 秒），不自动重试。
 - 静态页面与 Logo 走 CDN/长缓存；API 默认 `no-store` 或短缓存。
 
 ## 8. 部署步骤（生产上线时执行）

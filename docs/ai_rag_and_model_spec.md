@@ -8,9 +8,9 @@
 
 | 用途 | Provider Key | Base URL | 模型 ID | 实测结果 | 备注 |
 |---|---|---|---|---|---|
-| 对话主模型 | `amd` | `https://developer.amd.com.cn/radeon/api/v1` | `DeepSeek-V4.1-Flash` | `POST /chat/completions` 200，返回 `OK` | AMD 模型列表包含该模型 |
-| Embedding | `amd` | `https://developer.amd.com.cn/radeon/api/v1` | `Qwen3-Embedding-8B` | `POST /embeddings` 200；默认 4096 维；传 `dimensions=2048` 实测返回 2048 维向量 | usage: prompt_tokens=3 |
-| 对话备用模型 | `teleai` | `https://api-maas.teleai.com.cn/v1` | `Xing4.1-Preview` | `POST /chat/completions` 200，返回 `OK`；`model=xing4.1-preview` | 默认返回 `reasoning_content`；模型名区分大小写 |
+| 对话主模型 | `amd` | `https://developer.amd.com.cn/radeon/api/v1` | `DeepSeek-V4.1-Flash` | `POST /chat/completions` 200，返回 `OK`；2026-12-22 连接测试默认 30 秒预算实测 `ok=true`，延迟约 11.5 秒（60 秒复测约 16.6 秒，存在首包/推理波动） | AMD 模型列表包含该模型；连接测试预算需高于流式首字超时 |
+| Embedding | `amd` | `https://developer.amd.com.cn/radeon/api/v1` | `Qwen3-Embedding-8B` | `POST /embeddings` 200；默认 4096 维；传 `dimensions=2048` 实测返回 2048 维向量；2026-12-22 连接测试实测 `ok=true`，延迟约 0.7 秒 | usage: prompt_tokens=3 |
+| 对话备用模型 | `teleai` | `https://api-maas.teleai.com.cn/v1` | `Xing4.1-Preview` | `POST /chat/completions` 200，返回 `OK`；`model=xing4.1-preview`；2026-12-22 连接测试实测 `ok=true`，延迟约 2.7 秒 | 默认返回 `reasoning_content`；模型名区分大小写 |
 
 AMD `/models` 实际返回的模型列表包含：`DeepSeek-V4.1-Flash`、`Qwen3-Embedding-8B`、`DeepSeek-V4-Flash`、`GLM-5.3-Flash`、`Qwen3.8-27B`、`Qwen3.8-Flash-Next`、`Qwen4-35B-A3B`（以及其他模型）。**未发现 Rerank 模型**，因此个人版不启用 Rerank。
 
@@ -47,7 +47,9 @@ ModelGateway
 - 流式：OpenAI 兼容 SSE 解析，统一输出 `delta`、`reasoning_delta`（内部字段）。天翼 AI 的 `reasoning_content` 归入思考过程，不混入最终引用回答。
 - 取消：浏览器断开连接或用户点击停止时通过 AbortSignal 取消上游请求，服务端记录 `cancelled`，不再重试或降级。
 - 用量：每次尝试记录 provider、model、prompt/completion/reasoning tokens、估算成本、延迟、状态、`provider_fallback`；失败也记录，但不重复计费未返回 usage 的失败尝试。
-- 密钥保护：`model_services.api_key_ciphertext` 使用 AES-256-GCM，主密钥来自 KMS 或 `APP_ENCRYPTION_KEY`；解密只在服务端调用瞬间进行，禁止返回前端。环境变量中的系统预设模型 Key 仅在首次登录初始化默认模型服务时由服务端读取并加密写入该用户的 `model_services`，不覆盖用户已有配置，不返回前端或写入日志。
+- 密钥保护：`model_services.api_key_ciphertext` 使用 AES-256-GCM，密文 envelope 为 `v1.<iv base64url>.<tag base64url>.<ciphertext base64url>`，每次加密使用随机 96-bit IV，AAD 固定 `ragbase:model_api_key:v1`；主密钥来自 KMS 或 `APP_ENCRYPTION_KEY`（标准 base64 32 字节）；解密只在服务端调用瞬间进行，禁止返回前端；格式/主密钥/篡改失败统一抛 `ENCRYPTION_FAILED`（500）且不回显密钥、密文或明文。环境变量中的系统预设模型 Key 仅在首次登录初始化默认模型服务时由服务端读取并加密写入该用户的 `model_services`，不覆盖用户已有配置，不返回前端或写入日志。
+- 连接测试（`test_connection`）：仅实现 T08 服务商配置探测，单次 OpenAI 兼容请求、不自动重试、默认总预算 30 秒（实测 AMD 主对话首次探测 15 秒会超时，60 秒复测 16.6 秒成功，因此连接测试预算取 30 秒，以区别于流式对话“首字超时 15 秒”；前端不得把 30 秒与对话流式总预算混用）。对话请求体含 `model`、一条 `ping` 消息、`stream=false` 与 token 上限 16（`teleai` 用 `max_completion_tokens`，其他 provider 用 `max_tokens`）；Embedding 请求体含 `model`、`input=['ping']`、`dimensions=2048`，响应必须为 2048 个有限数值。响应体读取上限 1 MiB，`redirect: manual`，不跟随重定向；3xx/400/401/403/404/422 与 Embedding 维度错误映射 `MODEL_CONFIG_INVALID`，429/5xx/网络/超时/取消/非法 JSON/无效响应/响应过大映射 `MODEL_UNAVAILABLE`，消息为固定中文摘要且不包含响应体、请求头或密钥。
+- 配置约束：`AI_*_PROVIDER` 必须匹配 `^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$`，初始化时归一为小写；主对话、Embedding 与已启用备用对话中，共享同一 `(provider, 归一 base_url)` 的预设必须使用相同 API Key，否则启动配置校验在后者 KEY 字段报错且不回显值，与 `model_services` 的 `(user_id, provider_key, base_url)` 未删除唯一约束保持一致。
 
 ## 3. 知识库导入与分块
 
@@ -173,6 +175,7 @@ P0：PDF、DOCX、TXT、MD、CSV、JSON、HTML、XLSX、PPTX、网页 URL、自�
 环境变量见 `config/.env.example`。数据库中的模型服务由用户在页面配置；系统默认建议值与首次登录初始化规则如下：
 
 - 仅在首次登录且该用户没有任何 `model_services` 记录（含软删除）时，服务端按环境变量预设创建默认服务商、模型与绑定：`chat` 绑定 AMD `DeepSeek-V4.1-Flash`、`embedding` 绑定 AMD `Qwen3-Embedding-8B`、`fallback_chat` 在 `AI_FALLBACK_ENABLED=true` 且 Key 有效时绑定天翼 AI `Xing4.1-Preview`。Key 只在服务端加密写入该用户的 `model_services.api_key_ciphertext`，不返回前端，不覆盖已有配置；缺少对应环境变量时不创建该服务商/绑定，页面显示未配置并引导用户配置。用户之后删除全部服务商不会被再次初始化。
+- 连接测试预算独立为 30 秒单次探测（见第 2 节），不改变流式对话单次尝试 15 秒首字超时、总预算 120 秒及 Embedding 总预算 60 秒。
 - 默认对话：AMD `DeepSeek-V4.1-Flash`（`https://developer.amd.com.cn/radeon/api/v1`）
 - 默认 Embedding：AMD `Qwen3-Embedding-8B`（同 Base URL，请求 `dimensions=2048`）
 - 备用对话：天翼 AI `Xing4.1-Preview`（`https://api-maas.teleai.com.cn/v1`），仅当 `AI_FALLBACK_ENABLED=true`

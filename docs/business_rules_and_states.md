@@ -111,11 +111,13 @@
 
 ### 4.1 服务商与模型
 
-- 服务商字段：`provider_key`、`display_name`、`base_url`、`api_key_ciphertext`、`status`。
+- 服务商字段：`provider_key`、`display_name`、`base_url`、`api_key_ciphertext`、`api_key_last4`、`status`、`last_test_status`、`last_test_at`、`last_test_error`。`provider_key` 归一为小写并匹配 `^[a-z0-9][a-z0-9_-]*$`；`base_url` 仅允许 `http/https`，拒绝用户名密码/查询串/片段，保存时去除末尾斜杠（最长 500 字符）；`display_name` ≤80 字符；模型名 ≤160 字符；`capabilities_json` 仅保存白名单键名与 primitive 值且序列化 ≤4096 字节。
 - 模型类型：`chat`、`embedding`；不启用 `rerank`。服务商状态：`active` / `disabled`；模型启用状态：`enabled` / `disabled`（数据字段 `models.enabled`）；连接测试状态：`untested` / `testing` / `ok` / `failed`，保存最近测试时间与脱敏错误摘要，不保存密钥明文。
-- 首次登录初始化：仅首次邮箱验证登录成功、且该用户不存在任何模型服务记录（包括软删除记录）时，服务端按环境变量预设创建默认服务商、模型与绑定（见 4.2）；Key 由服务端读取后加密写入 `model_services.api_key_ciphertext`，不覆盖已有配置，不返回前端；缺少预设环境变量时不创建该项。用户之后删除全部服务商不会被再次初始化。
-- 删除约束：删除服务商或模型前必须确认其未被 `chat` / `embedding` / `fallback_chat` 绑定，也未被任何未删除知识库的 `embedding_model_id` 引用；存在引用返回 `MODEL_IN_USE`，要求先切换绑定/模型。删除未被引用的服务商时一并软删除其下模型；已删除资源不提供恢复。
-- 模型 Key 支持单独轮换；任何接口和日志只返回 `api_key_last4`，不返回密文或明文。
+- 首次登录初始化：仅首次邮箱验证登录成功、且该用户不存在任何模型服务记录（包括软删除记录）时，服务端按环境变量预设创建默认服务商、模型与绑定（见 4.2）；每个预设四项（provider/base_url/model/api_key）齐全才加入，缺项不创建假模型；Key 由服务端读取后加密写入 `model_services.api_key_ciphertext`，不覆盖已有配置，不返回前端；同一预设按 `(provider_key, 归一 base_url)` 复用服务商，共享 endpoint 的预设 Key 不一致时启动配置校验阻塞，初始化层亦跳过冲突项避免错钥匙。登录事务提交后以独立事务执行初始化，初始化失败仅记录 `model.preset_init` 失败日志且不阻断登录，用户页面按未配置处理。用户之后删除全部服务商不会被再次初始化。
+- 删除与停用约束：删除服务商/模型，或将模型禁用、服务商设为 `disabled` 前，必须确认其未被 `chat` / `embedding` / `fallback_chat` 绑定，也未被任何未删除知识库（`deleted_at IS NULL`）的 `embedding_model_id` 引用；存在引用返回 `409 MODEL_IN_USE`，`details` 列出 `binding_keys` 与 `knowledge_base_ids`，要求先切换绑定/更换知识库模型或解除引用。删除未被引用的服务商时在同一事务内软删除其下模型；已删除资源不提供恢复。改名和编辑 capabilities 不受引用限制。
+- 模型 Key 支持单独轮换；任何接口和日志只返回 `api_key_last4`，不返回密文或明文。密钥使用 AES-256-GCM 加密为 `v1.<iv>.<tag>.<ciphertext>`（base64url，12 字节随机 IV、16 字节 tag，AAD 固定 `ragbase:model_api_key:v1`），主密钥来自 `APP_ENCRYPTION_KEY`（base64 32 字节）；格式/主密钥/篡改失败统一 `ENCRYPTION_FAILED`（500）且不泄露密钥信息。创建与轮换写 `audit_logs` 的 `model.api_key_update`（`metadata.operation=create|rotate|preset_init`、`provider_key`，不含密钥/密文）。
+- 连接测试为单次上游探测（不自动重试），默认总预算 30 秒；对话请求发送 `max_tokens=16`（`teleai` 用 `max_completion_tokens=16`），Embedding 发送 `dimensions=2048` 并校验 2048 个有限数值；成功/失败均持久化 `last_test_status`/`last_test_at`/`last_test_error`（≤500 字符固定脱敏摘要）；更新 `base_url` 或 `api_key` 会重置为 `untested` 并清空测试时间/错误。
+- 并发一致性：服务商/模型/绑定变更与知识库创建/更新均在事务开头锁定当前用户行；知识库更改 `embedding_model_id` 与模型删除/停用串行化，避免引向已软删除模型。
 
 ### 4.2 默认绑定
 
@@ -125,7 +127,8 @@
 | `embedding` | 默认向量模型 | AMD `Qwen3-Embedding-8B`（请求 `dimensions=2048`） |
 | `fallback_chat` | 备用对话模型 | 天翼 AI `Xing4.1-Preview`，仅当 `AI_FALLBACK_ENABLED=true` |
 
-- 同一绑定键只能指向一个已启用且类型匹配的模型（`fallback_chat` 必须为 `chat` 类型）；绑定变更立即对新请求生效，进行中的请求不受影响。
+- 同一绑定键只能指向一个已启用且类型匹配的模型（`fallback_chat` 必须为 `chat` 类型），且其服务商必须为 `active`；`PUT /api/v1/model-bindings` 为全量替换，省略或 `null` 表示解除绑定，所有非空绑定先整体校验，任一失败整批回滚不改动既有绑定。
+- 绑定变更立即对新请求生效，进行中的请求不受影响；服务端每次从数据库解析绑定模型（不缓存），未绑定、模型/服务商被停用或软删除时抛出 `503 MODEL_NOT_CONFIGURED`，不返回假回答。
 - 首次登录时按环境预设初始化上述绑定；缺少对应预设时不创建该绑定。用户可在模型服务页新增/切换/编辑绑定；P0 不提供 `vision` 绑定。
 - 未配置默认模型时：问答按钮引导配置模型，不使用假模型或本地硬编码回复。
 - 模型列表上限：单用户模型服务商最多 20 个、模型最多 100 个；达到上限返回 `QUOTA_EXCEEDED`，不在页面静默截断。
