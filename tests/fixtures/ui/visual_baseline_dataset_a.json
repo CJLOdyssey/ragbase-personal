@@ -1,0 +1,75 @@
+{
+  "kbs": [],
+  "items": [],
+  "chunks": {},
+  "sessions": [],
+  "sessionRuns": {},
+  "memories": {
+    "__global": []
+  },
+  "models": [],
+  "keys": [],
+  "users": [
+    {
+      "id": "u_1",
+      "email": "admin@fastgpt.local",
+      "name": "管理员",
+      "role": "admin",
+      "isActive": true,
+      "createdAt": "2026-12-15T01:00:00.000Z",
+      "lastActiveAt": "2026-12-20T03:30:00.000Z"
+    },
+    {
+      "id": "u_2",
+      "email": "auditor@fastgpt.local",
+      "name": "质检员",
+      "role": "auditor",
+      "isActive": true,
+      "createdAt": "2026-12-15T01:00:00.000Z",
+      "lastActiveAt": "2026-12-19T08:20:00.000Z"
+    },
+    {
+      "id": "u_3",
+      "email": "member@fastgpt.local",
+      "name": "成员",
+      "role": "member",
+      "isActive": false,
+      "createdAt": "2026-12-15T01:00:00.000Z",
+      "lastActiveAt": null
+    },
+    {
+      "id": "u_4",
+      "email": "zhang.wei@fastgpt.local",
+      "name": "张伟",
+      "role": "member",
+      "isActive": true,
+      "createdAt": "2026-12-15T01:00:00.000Z",
+      "lastActiveAt": "2026-12-19T08:20:00.000Z"
+    }
+  ],
+  "logs": [],
+  "feedbacks": [],
+  "exports": [],
+  "modelsUsage": [],
+  "kbTags": {},
+  "evalCases": [],
+  "recycleBin": [],
+  "usageStats": [],
+  "personalApi": {
+    "baseUrl": "",
+    "apiKey": "",
+    "model": "",
+    "embeddingModel": "",
+    "rerankModel": "",
+    "temperature": 0.2,
+    "services": [],
+    "modelEntries": [],
+    "bindings": {
+      "chat": "",
+      "embedding": "",
+      "rerank": ""
+    },
+    "presetSync": "2026-12",
+    "demoMode": false
+  }
+}

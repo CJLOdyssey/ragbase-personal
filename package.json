@@ -25,7 +25,8 @@
     "worker:import": "tsx src/workers/import_worker.ts",
     "worker:cleanup": "tsx src/workers/cleanup_worker.ts",
     "worker:backup": "tsx src/workers/backup_worker.ts",
-    "trash:cleanup": "tsx scripts/cleanup_trash.ts"
+    "trash:cleanup": "tsx scripts/cleanup_trash.ts",
+    "ui:baseline": "tsx scripts/capture_ui_baseline.ts"
   },
   "dependencies": {
     "ai": "7.1.17",
