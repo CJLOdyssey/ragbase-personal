@@ -1,0 +1,1019 @@
+import { createHash } from 'node:crypto';
+import { Writable } from 'node:stream';
+import { Pool } from 'pg';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { POST as sendEmailCodeRoute } from '@/app/api/v1/auth/email-code/route';
+import { POST as verifyEmailCodeRoute } from '@/app/api/v1/auth/verify/route';
+import { POST as createKbRoute } from '@/app/api/v1/knowledge-bases/route';
+import { POST as searchKnowledgeBaseRoute } from '@/app/api/v1/knowledge-bases/[kb_id]/search/route';
+import { GET as listRetrievalLogsRoute } from '@/app/api/v1/retrieval-logs/route';
+import { POST as createServiceRoute } from '@/app/api/v1/model-services/route';
+import { POST as createModelRoute } from '@/app/api/v1/models/route';
+import { PUT as putBindingsRoute } from '@/app/api/v1/model-bindings/route';
+import { resetAuthForTests } from '@/lib/auth/auth';
+import { resetServerConfigCacheForTests } from '@/lib/config/server';
+import { closeDb } from '@/lib/db/client';
+import { runMigrations } from '@/lib/db/migrate';
+import { createLogger, resetLoggerForTests, setLoggerForTests } from '@/lib/logger';
+import { closeRedis, getRedis } from '@/lib/redis/client';
+import { searchKnowledgeChunks } from '@/lib/retrieval/service';
+import { clearAiPresetEnvForTests } from '../support/env_fixture';
+import { startTestEmbeddingServer, type TestEmbeddingServer } from '../support/embedding_server';
+import { SmtpSink } from '../support/smtp_sink';
+
+const ORIGIN = 'http://localhost:3000';
+const TEST_IP = '203.0.113.130';
+const EMBEDDING_API_KEY = 'synthetic-embedding-key-retrieval-123456';
+
+let sink: SmtpSink;
+let embeddingServer: TestEmbeddingServer;
+let pool: Pool;
+let testDatabaseUrl = '';
+let goodRedisUrl = '';
+let capturedLogs: Array<Record<string, unknown>> = [];
+
+interface UserSession {
+  cookie: string;
+  user: { id: string; email: string; role: string };
+}
+
+interface SearchBody {
+  answer_type: 'rag' | 'no_hit';
+  search_mode: 'keyword' | 'vector' | 'hybrid';
+  degraded: boolean;
+  top_k: number;
+  threshold: number;
+  hit_count: number;
+  latency_ms: number;
+  citations: Array<{
+    kb_id: string;
+    document_id: string;
+    chunk_id: string;
+    document_name: string;
+    chunk_index: number;
+    similarity: number;
+    text: string;
+    metadata: Record<string, unknown>;
+    document_deleted: boolean;
+  }>;
+}
+
+interface RetrievalLogBody {
+  items: Array<{
+    id: string;
+    query: string;
+    kb_ids: string[];
+    search_mode: string;
+    top_k: number;
+    threshold: number | null;
+    hit_count: number;
+    min_score: number | null;
+    max_score: number | null;
+    latency_ms: number;
+    rerank_enabled: boolean;
+    sources: Array<Record<string, unknown>>;
+    created_at: string;
+  }>;
+  pagination: { page: number; page_size: number; total: number; has_more: boolean };
+}
+
+interface ErrorBody {
+  error: { code: string; message: string; details?: Record<string, unknown> };
+}
+
+function sessionCookiePair(response: Response): string {
+  const cookie = response.headers
+    .getSetCookie()
+    .find((item) => item.startsWith('session=') || item.startsWith('__Secure-session='));
+  if (!cookie) {
+    throw new Error('Response did not set a session cookie');
+  }
+  return cookie.split(';')[0] as string;
+}
+
+function makeRequest(
+  path: string,
+  options: {
+    method?: string;
+    body?: unknown;
+    cookie?: string;
+    origin?: string | null;
+    headers?: Record<string, string>;
+  } = {},
+): Request {
+  const headers = new Headers(options.headers);
+  headers.set('x-real-ip', TEST_IP);
+  if (options.cookie) {
+    headers.set('cookie', options.cookie);
+  }
+  if (options.origin !== null) {
+    headers.set('origin', options.origin ?? ORIGIN);
+  }
+  if (options.body !== undefined) {
+    headers.set('content-type', 'application/json');
+  }
+  return new Request(`${ORIGIN}${path}`, {
+    method: options.method ?? 'GET',
+    headers,
+    ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
+  });
+}
+
+async function flushRedis(): Promise<void> {
+  const redis = await getRedis();
+  await redis.flushdb();
+}
+
+async function login(email: string): Promise<UserSession> {
+  await flushRedis();
+  sink.clear();
+  const sendResponse = await sendEmailCodeRoute(
+    makeRequest('/api/v1/auth/email-code', {
+      method: 'POST',
+      body: { email, purpose: 'login' },
+      origin: null,
+    }),
+  );
+  expect(sendResponse.status).toBe(204);
+  const code = sink.lastCode();
+  const verifyResponse = await verifyEmailCodeRoute(
+    makeRequest('/api/v1/auth/verify', {
+      method: 'POST',
+      body: { email, code },
+      origin: null,
+    }),
+  );
+  expect(verifyResponse.status).toBe(200);
+  const body = (await verifyResponse.json()) as { user: UserSession['user'] };
+  return { cookie: sessionCookiePair(verifyResponse), user: body.user };
+}
+
+async function createKb(cookie: string, name: string): Promise<string> {
+  const response = await createKbRoute(
+    makeRequest('/api/v1/knowledge-bases', { method: 'POST', cookie, body: { name } }),
+  );
+  expect(response.status).toBe(201);
+  return ((await response.json()) as { id: string }).id;
+}
+
+async function configureEmbeddingModel(cookie: string): Promise<void> {
+  const serviceResponse = await createServiceRoute(
+    makeRequest('/api/v1/model-services', {
+      method: 'POST',
+      cookie,
+      body: {
+        provider_key: 'local',
+        display_name: 'Local Retrieval Embedding',
+        base_url: embeddingServer.baseUrl,
+        api_key: EMBEDDING_API_KEY,
+      },
+    }),
+  );
+  expect(serviceResponse.status).toBe(201);
+  const service = (await serviceResponse.json()) as { id: string };
+  const modelResponse = await createModelRoute(
+    makeRequest('/api/v1/models', {
+      method: 'POST',
+      cookie,
+      body: { service_id: service.id, name: 'embed-retrieval', model_type: 'embedding' },
+    }),
+  );
+  expect(modelResponse.status).toBe(201);
+  const model = (await modelResponse.json()) as { id: string };
+  const bindingResponse = await putBindingsRoute(
+    makeRequest('/api/v1/model-bindings', {
+      method: 'PUT',
+      cookie,
+      body: { embedding: model.id },
+    }),
+  );
+  expect(bindingResponse.status).toBe(200);
+}
+
+function queryVector(): number[] {
+  return Array.from({ length: 2048 }, (_, index) => (index % 7) / 10);
+}
+
+function halfQueryVector(): number[] {
+  const base = queryVector();
+  return base.map((value, index) => (index < 1024 ? value : 0));
+}
+
+function negativeQueryVector(): number[] {
+  return queryVector().map((value) => -value);
+}
+
+function vectorLiteral(vector: readonly number[]): string {
+  return `[${vector.map((value) => value.toFixed(6)).join(',')}]`;
+}
+
+function cosineSimilarity(left: readonly number[], right: readonly number[]): number {
+  let dot = 0;
+  let leftNorm = 0;
+  let rightNorm = 0;
+  for (let index = 0; index < left.length; index += 1) {
+    dot += left[index]! * right[index]!;
+    leftNorm += left[index]! * left[index]!;
+    rightNorm += right[index]! * right[index]!;
+  }
+  return dot / Math.sqrt(leftNorm * rightNorm);
+}
+
+async function seedDocument(input: {
+  userId: string;
+  kbId: string;
+  name: string;
+  status?: string;
+  disabled?: boolean;
+  deleted?: boolean;
+}): Promise<string> {
+  const result = await pool.query<{ id: string }>(
+    `INSERT INTO documents
+       (user_id, kb_id, name, format, size_bytes, source, status, is_disabled, deleted_at)
+     VALUES ($1, $2, $3, 'txt', 0, 'upload', $4, $5, $6)
+     RETURNING id`,
+    [
+      input.userId,
+      input.kbId,
+      input.name,
+      input.status ?? 'indexed',
+      input.disabled ?? false,
+      input.deleted ? new Date() : null,
+    ],
+  );
+  return result.rows[0]!.id;
+}
+
+async function seedChunk(input: {
+  userId: string;
+  kbId: string;
+  documentId: string;
+  chunkIndex: number;
+  text: string;
+  embedding?: readonly number[] | null;
+  indexStatus?: string;
+  enabled?: boolean;
+  deleted?: boolean;
+}): Promise<string> {
+  const result = await pool.query<{ id: string }>(
+    `INSERT INTO chunks
+       (user_id, kb_id, document_id, chunk_index, text, content_hash, embedding,
+        index_status, enabled, metadata_json, deleted_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7::halfvec(2048), $8, $9, $10::jsonb, $11)
+     RETURNING id`,
+    [
+      input.userId,
+      input.kbId,
+      input.documentId,
+      input.chunkIndex,
+      input.text,
+      createHash('sha256').update(input.text).digest('hex'),
+      input.embedding ? vectorLiteral(input.embedding) : null,
+      input.indexStatus ?? 'indexed',
+      input.enabled ?? true,
+      JSON.stringify({ chunkIndex: input.chunkIndex }),
+      input.deleted ? new Date() : null,
+    ],
+  );
+  return result.rows[0]!.id;
+}
+
+async function seedDocumentChunk(input: {
+  userId: string;
+  kbId: string;
+  docName: string;
+  chunkIndex?: number;
+  text: string;
+  embedding?: readonly number[] | null;
+  indexStatus?: string;
+  enabled?: boolean;
+  chunkDeleted?: boolean;
+  docStatus?: string;
+  docDisabled?: boolean;
+  docDeleted?: boolean;
+}): Promise<{ documentId: string; chunkId: string }> {
+  const documentId = await seedDocument({
+    userId: input.userId,
+    kbId: input.kbId,
+    name: input.docName,
+    status: input.docStatus,
+    disabled: input.docDisabled,
+    deleted: input.docDeleted,
+  });
+  const chunkId = await seedChunk({
+    userId: input.userId,
+    kbId: input.kbId,
+    documentId,
+    chunkIndex: input.chunkIndex ?? 0,
+    text: input.text,
+    embedding: input.embedding ?? null,
+    indexStatus: input.indexStatus,
+    enabled: input.enabled,
+    deleted: input.chunkDeleted,
+  });
+  return { documentId, chunkId };
+}
+
+async function search(
+  cookie: string | undefined,
+  kbId: string,
+  body: unknown,
+  options: { origin?: string | null } = {},
+): Promise<{ status: number; body: SearchBody | ErrorBody }> {
+  const response = await searchKnowledgeBaseRoute(
+    makeRequest(`/api/v1/knowledge-bases/${kbId}/search`, {
+      method: 'POST',
+      cookie,
+      body,
+      ...(options.origin !== undefined ? { origin: options.origin } : {}),
+    }),
+    { params: Promise.resolve({ kb_id: kbId }) },
+  );
+  return { status: response.status, body: (await response.json()) as SearchBody | ErrorBody };
+}
+
+async function listLogs(
+  cookie: string,
+  search = '',
+): Promise<{ status: number; body: RetrievalLogBody | ErrorBody }> {
+  const response = await listRetrievalLogsRoute(
+    makeRequest(`/api/v1/retrieval-logs${search}`, { cookie }),
+  );
+  return { status: response.status, body: (await response.json()) as RetrievalLogBody | ErrorBody };
+}
+
+function errorCode(body: SearchBody | RetrievalLogBody | ErrorBody): string | undefined {
+  return 'error' in body ? body.error.code : undefined;
+}
+
+function retrievalEvents(): Array<Record<string, unknown>> {
+  return capturedLogs.filter((entry) => entry.event === 'retrieval.search');
+}
+
+beforeAll(async () => {
+  process.loadEnvFile('config/.env.local');
+  testDatabaseUrl = process.env.TEST_DATABASE_URL ?? '';
+  if (!testDatabaseUrl) {
+    throw new Error('TEST_DATABASE_URL must be set for integration tests');
+  }
+  const localRedisUrl = process.env.REDIS_URL;
+  if (!localRedisUrl) {
+    throw new Error('REDIS_URL is required for integration tests');
+  }
+  const parsedRedis = new URL(localRedisUrl);
+  parsedRedis.pathname = '/9';
+  goodRedisUrl = parsedRedis.toString();
+
+  sink = new SmtpSink();
+  await sink.start();
+  embeddingServer = await startTestEmbeddingServer();
+
+  Object.assign(process.env, { NODE_ENV: 'test' });
+  process.env.DATABASE_URL = testDatabaseUrl;
+  process.env.REDIS_URL = goodRedisUrl;
+  process.env.PUBLIC_BASE_URL = ORIGIN;
+  process.env.APP_NAME = 'RagBase 检索测试';
+  process.env.SESSION_SECRET = 'test-session-secret-0123456789abcdef0123456789abcdef';
+  process.env.APP_ENCRYPTION_KEY = Buffer.alloc(32, 9).toString('base64');
+  process.env.ADMIN_EMAILS = 'admin@example.test';
+  process.env.ALIYUN_SMTP_HOST = '127.0.0.1';
+  process.env.ALIYUN_SMTP_PORT = String(sink.port);
+  process.env.ALIYUN_SMTP_SECURE = 'false';
+  process.env.ALIYUN_SMTP_USER = 'test-user';
+  process.env.ALIYUN_SMTP_PASSWORD = 'test-smtp-password';
+  process.env.MAIL_FROM = 'RagBase <no-reply@example.test>';
+  delete process.env.ALIYUN_OSS_REGION;
+  delete process.env.ALIYUN_OSS_ENDPOINT;
+  delete process.env.ALIYUN_OSS_BUCKET;
+  delete process.env.ALIYUN_OSS_ACCESS_KEY_ID;
+  delete process.env.ALIYUN_OSS_ACCESS_KEY_SECRET;
+  delete process.env.CONFIG_ENV_FILE;
+  process.env.QUOTA_MAX_KBS = '50';
+  process.env.RAG_TOP_K = '5';
+  process.env.RAG_SIMILARITY_THRESHOLD = '0.35';
+  process.env.RAG_HYBRID_KEYWORD_WEIGHT = '0.35';
+  process.env.RAG_HYBRID_VECTOR_WEIGHT = '0.65';
+  process.env.RAG_RERANK_ENABLED = 'false';
+
+  clearAiPresetEnvForTests();
+  resetServerConfigCacheForTests();
+  resetAuthForTests();
+  resetLoggerForTests();
+  await closeRedis();
+  await closeDb();
+  await runMigrations(testDatabaseUrl);
+  pool = new Pool({ connectionString: testDatabaseUrl });
+});
+
+afterAll(async () => {
+  await embeddingServer?.close();
+  await pool?.end();
+  await sink?.close();
+  await closeRedis();
+  await closeDb();
+  resetAuthForTests();
+  resetServerConfigCacheForTests();
+  resetLoggerForTests();
+});
+
+beforeEach(async () => {
+  await pool.query('TRUNCATE users, verifications, sessions, audit_logs RESTART IDENTITY CASCADE');
+  await flushRedis();
+  sink.clear();
+  embeddingServer.reset();
+  process.env.REDIS_URL = goodRedisUrl;
+  process.env.RAG_TOP_K = '5';
+  process.env.RAG_SIMILARITY_THRESHOLD = '0.35';
+  process.env.RAG_HYBRID_KEYWORD_WEIGHT = '0.35';
+  process.env.RAG_HYBRID_VECTOR_WEIGHT = '0.65';
+  process.env.RAG_RERANK_ENABLED = 'false';
+  clearAiPresetEnvForTests();
+  resetServerConfigCacheForTests();
+  resetLoggerForTests();
+  capturedLogs = [];
+  const destination = new Writable({
+    write(chunk, _encoding, callback) {
+      for (const line of chunk.toString().split('\n')) {
+        if (!line.trim()) {
+          continue;
+        }
+        try {
+          capturedLogs.push(JSON.parse(line) as Record<string, unknown>);
+        } catch {
+          // Ignore partial/non-JSON logger chunks in the test capture.
+        }
+      }
+      callback();
+    },
+  });
+  setLoggerForTests(createLogger({ env: 'test', level: 'info', destination }));
+});
+
+afterEach(async () => {
+  resetLoggerForTests();
+});
+describe('hybrid retrieval and retrieval logs', () => {
+  it('enforces authentication, strict validation, explicit Origin and ownership before side effects', async () => {
+    const userA = await login('retrieval-owner@example.test');
+    const userB = await login('retrieval-other@example.test');
+    const kbA = await createKb(userA.cookie, 'Owner Retrieval KB');
+    const ownerChunk = await seedDocumentChunk({
+      userId: userA.user.id,
+      kbId: kbA,
+      docName: 'owner-secret.txt',
+      text: 'owner secret retrieval content',
+      embedding: queryVector(),
+    });
+
+    const unauth = await search(undefined, kbA, { query: 'secret' });
+    expect(unauth.status).toBe(401);
+    expect(errorCode(unauth.body)).toBe('UNAUTHENTICATED');
+
+    const noOrigin = await search(userA.cookie, kbA, { query: 'secret' }, { origin: null });
+    expect(noOrigin.status).toBe(403);
+    expect(errorCode(noOrigin.body)).toBe('FORBIDDEN');
+
+    const badKb = await search(userA.cookie, 'not-a-uuid', { query: 'secret' });
+    expect(badKb.status).toBe(400);
+    expect(errorCode(badKb.body)).toBe('VALIDATION_FAILED');
+
+    const unknownField = await search(userA.cookie, kbA, { query: 'secret', extra: true });
+    expect(unknownField.status).toBe(400);
+    expect(errorCode(unknownField.body)).toBe('VALIDATION_FAILED');
+    const issues = ((unknownField.body as ErrorBody).error.details?.issues ?? []) as Array<{
+      field: string;
+    }>;
+    expect(issues.some((issue) => issue.field === '')).toBe(true);
+
+    const badTopK = await search(userA.cookie, kbA, { query: 'secret', top_k: 21 });
+    expect(badTopK.status).toBe(400);
+    expect(errorCode(badTopK.body)).toBe('VALIDATION_FAILED');
+
+    // The cross-user attempt must not return A's chunk, call Embedding or write A's log.
+    const crossUser = await search(userB.cookie, kbA, {
+      query: 'secret',
+      search_mode: 'keyword',
+    });
+    expect(crossUser.status).toBe(404);
+    expect(errorCode(crossUser.body)).toBe('KB_NOT_FOUND');
+    expect(embeddingServer.requests).toHaveLength(0);
+    const logCount = await pool.query<{ count: number }>(
+      'SELECT count(*)::int AS count FROM retrieval_logs',
+    );
+    expect(logCount.rows[0]?.count).toBe(0);
+
+    const logsA = await listLogs(userA.cookie);
+    expect(logsA.status).toBe(200);
+    expect((logsA.body as RetrievalLogBody).items).toEqual([]);
+    const logsB = await listLogs(userB.cookie);
+    expect(logsB.status).toBe(200);
+    expect((logsB.body as RetrievalLogBody).items).toEqual([]);
+    expect(ownerChunk.documentId).toBeTruthy();
+    expect(ownerChunk.chunkId).toBeTruthy();
+  });
+
+  it('returns citations and no_hit from keyword search without calling Embedding and persists both logs', async () => {
+    const user = await login('retrieval-keyword@example.test');
+    const kbId = await createKb(user.cookie, 'Keyword Retrieval KB');
+    const exact = await seedDocumentChunk({
+      userId: user.user.id,
+      kbId,
+      docName: '报销制度.txt',
+      chunkIndex: 0,
+      text: '报销审批流程说明',
+    });
+    const partial = await seedDocumentChunk({
+      userId: user.user.id,
+      kbId,
+      docName: '报销摘要.txt',
+      chunkIndex: 0,
+      text: '报销审批',
+    });
+    await seedDocumentChunk({
+      userId: user.user.id,
+      kbId,
+      docName: '报销标题.txt',
+      chunkIndex: 0,
+      text: '报销标准',
+    });
+
+    const hit = await search(user.cookie, kbId, {
+      query: '报销审批流程',
+      search_mode: 'keyword',
+    });
+    expect(hit.status).toBe(200);
+    const hitBody = hit.body as SearchBody;
+    expect(hitBody).toMatchObject({
+      answer_type: 'rag',
+      search_mode: 'keyword',
+      degraded: false,
+      top_k: 5,
+      threshold: 0.35,
+      hit_count: 2,
+    });
+    expect(embeddingServer.requests).toHaveLength(0);
+    expect(hitBody.citations.map((citation) => citation.chunk_id)).toEqual([
+      exact.chunkId,
+      partial.chunkId,
+    ]);
+    expect(hitBody.citations[0]).toMatchObject({
+      kb_id: kbId,
+      document_id: exact.documentId,
+      document_name: '报销制度.txt',
+      chunk_index: 0,
+      similarity: 1,
+      text: '报销审批流程说明',
+      metadata: { chunkIndex: 0 },
+      document_deleted: false,
+    });
+    expect(hitBody.citations[1]?.similarity).toBeCloseTo(0.6, 5);
+    expect(hitBody.latency_ms).toBeGreaterThanOrEqual(0);
+
+    const noHit = await search(user.cookie, kbId, {
+      query: '完全不存在的关键词',
+      search_mode: 'keyword',
+    });
+    expect(noHit.status).toBe(200);
+    const noHitBody = noHit.body as SearchBody;
+    expect(noHitBody).toMatchObject({
+      answer_type: 'no_hit',
+      search_mode: 'keyword',
+      degraded: false,
+      hit_count: 0,
+    });
+    expect(noHitBody.citations).toEqual([]);
+    expect(embeddingServer.requests).toHaveLength(0);
+
+    const logs = await listLogs(user.cookie);
+    expect(logs.status).toBe(200);
+    const logBody = logs.body as RetrievalLogBody;
+    expect(logBody.pagination).toEqual({ page: 1, page_size: 20, total: 2, has_more: false });
+    expect(logBody.items[0]).toMatchObject({
+      query: '完全不存在的关键词',
+      kb_ids: [kbId],
+      search_mode: 'keyword',
+      top_k: 5,
+      threshold: 0.35,
+      hit_count: 0,
+      min_score: null,
+      max_score: null,
+      rerank_enabled: false,
+      sources: [],
+    });
+    expect(logBody.items[1]).toMatchObject({
+      query: '报销审批流程',
+      search_mode: 'keyword',
+      hit_count: 2,
+      min_score: 0.6,
+      max_score: 1,
+    });
+    expect(logBody.items[1]?.sources).toEqual([
+      {
+        kb_id: kbId,
+        document_id: exact.documentId,
+        chunk_id: exact.chunkId,
+        document_name: '报销制度.txt',
+        chunk_index: 0,
+        similarity: 1,
+        metadata: { chunkIndex: 0 },
+        document_deleted: false,
+      },
+      expect.objectContaining({ chunk_id: partial.chunkId, similarity: 0.6 }),
+    ]);
+    expect(JSON.stringify(logBody.items)).not.toContain('"text"');
+  });
+
+  it('degrades hybrid to keyword without Embedding, then fuses real vector similarity and keyword coverage', async () => {
+    const user = await login('retrieval-hybrid@example.test');
+    const kbId = await createKb(user.cookie, 'Hybrid Retrieval KB');
+    const query = queryVector();
+    const exact = await seedDocumentChunk({
+      userId: user.user.id,
+      kbId,
+      docName: 'fusion-a.txt',
+      text: 'fusionterm exact',
+      embedding: query,
+    });
+    const vectorOnly = await seedDocumentChunk({
+      userId: user.user.id,
+      kbId,
+      docName: 'fusion-b.txt',
+      text: 'unrelated content',
+      embedding: query,
+    });
+    const keywordOnly = await seedDocumentChunk({
+      userId: user.user.id,
+      kbId,
+      docName: 'fusion-c.txt',
+      text: 'fusionterm only',
+      embedding: negativeQueryVector(),
+    });
+    const half = await seedDocumentChunk({
+      userId: user.user.id,
+      kbId,
+      docName: 'fusion-d.txt',
+      text: 'fusionterm half',
+      embedding: halfQueryVector(),
+    });
+
+    const degraded = await search(user.cookie, kbId, { query: 'fusionterm' });
+    expect(degraded.status).toBe(200);
+    const degradedBody = degraded.body as SearchBody;
+    expect(degradedBody).toMatchObject({
+      answer_type: 'rag',
+      search_mode: 'keyword',
+      degraded: true,
+      hit_count: 3,
+    });
+    expect(embeddingServer.requests).toHaveLength(0);
+    expect(new Set(degradedBody.citations.map((item) => item.chunk_id))).toEqual(
+      new Set([exact.chunkId, keywordOnly.chunkId, half.chunkId]),
+    );
+    const searchEvents = retrievalEvents();
+    expect(searchEvents).toHaveLength(1);
+    expect(JSON.stringify(searchEvents)).not.toContain('fusionterm');
+    expect(JSON.stringify(searchEvents)).not.toContain('"text"');
+    const fallbackLog = capturedLogs.find(
+      (entry) => entry.event === 'retrieval.embedding_fallback',
+    );
+    expect(fallbackLog).toMatchObject({
+      requested_mode: 'hybrid',
+      fallback_mode: 'keyword',
+      error_code: 'MODEL_NOT_CONFIGURED',
+      kb_count: 1,
+    });
+
+    await configureEmbeddingModel(user.cookie);
+    embeddingServer.reset();
+
+    const hybrid = await search(user.cookie, kbId, { query: 'fusionterm' });
+    expect(hybrid.status).toBe(200);
+    const hybridBody = hybrid.body as SearchBody;
+    expect(embeddingServer.requests).toHaveLength(1);
+    expect(embeddingServer.requests[0]?.body).toMatchObject({
+      model: 'embed-retrieval',
+      input: ['fusionterm'],
+      dimensions: 2048,
+    });
+    expect(hybridBody).toMatchObject({
+      answer_type: 'rag',
+      search_mode: 'hybrid',
+      degraded: false,
+      top_k: 5,
+      threshold: 0.35,
+      hit_count: 4,
+    });
+    expect(hybridBody.citations.map((item) => item.chunk_id)).toEqual([
+      exact.chunkId,
+      half.chunkId,
+      vectorOnly.chunkId,
+      keywordOnly.chunkId,
+    ]);
+    const expectedHalfCosine = cosineSimilarity(query, halfQueryVector());
+    expect(hybridBody.citations[0]?.similarity).toBeCloseTo(1, 5);
+    expect(hybridBody.citations[1]?.similarity).toBeCloseTo(0.35 + 0.65 * expectedHalfCosine, 2);
+    expect(hybridBody.citations[2]?.similarity).toBeCloseTo(0.65, 2);
+    expect(hybridBody.citations[3]?.similarity).toBeCloseTo(0.35, 2);
+
+    const limited = await search(user.cookie, kbId, {
+      query: 'fusionterm',
+      top_k: 2,
+      threshold: 0.5,
+    });
+    expect(limited.status).toBe(200);
+    expect((limited.body as SearchBody).citations.map((item) => item.chunk_id)).toEqual([
+      exact.chunkId,
+      half.chunkId,
+    ]);
+
+    const vectorMode = await search(user.cookie, kbId, {
+      query: 'ignored keyword',
+      search_mode: 'vector',
+      threshold: 0.5,
+    });
+    expect(vectorMode.status).toBe(200);
+    const vectorBody = vectorMode.body as SearchBody;
+    expect(vectorBody).toMatchObject({
+      search_mode: 'vector',
+      degraded: false,
+      hit_count: 3,
+    });
+    expect(new Set(vectorBody.citations.slice(0, 2).map((item) => item.chunk_id))).toEqual(
+      new Set([exact.chunkId, vectorOnly.chunkId]),
+    );
+    expect(vectorBody.citations[2]?.chunk_id).toBe(half.chunkId);
+    expect(vectorBody.citations[2]?.similarity).toBeCloseTo(expectedHalfCosine, 2);
+
+    const emptyKb = await createKb(user.cookie, 'Empty Retrieval KB');
+    const noHit = await search(user.cookie, emptyKb, { query: 'anything' });
+    expect(noHit.status).toBe(200);
+    const noHitBody = noHit.body as SearchBody;
+    expect(noHitBody).toMatchObject({
+      answer_type: 'no_hit',
+      search_mode: 'hybrid',
+      degraded: false,
+      hit_count: 0,
+    });
+    expect(noHitBody.citations).toEqual([]);
+    const logs = await listLogs(user.cookie);
+    expect(logs.status).toBe(200);
+    const logBody = logs.body as RetrievalLogBody;
+    expect(logBody.items[0]).toMatchObject({
+      query: 'anything',
+      kb_ids: [emptyKb],
+      search_mode: 'hybrid',
+      hit_count: 0,
+      min_score: null,
+      max_score: null,
+    });
+  });
+
+  it('falls back from failing Embedding in hybrid mode and fails fast in explicit vector mode without logging fake success', async () => {
+    const user = await login('retrieval-fallback@example.test');
+    const kbId = await createKb(user.cookie, 'Embedding Failure KB');
+    const matched = await seedDocumentChunk({
+      userId: user.user.id,
+      kbId,
+      docName: 'fallback.txt',
+      text: 'failuretoken content',
+      embedding: queryVector(),
+    });
+    await seedDocumentChunk({
+      userId: user.user.id,
+      kbId,
+      docName: 'other.txt',
+      text: 'no match here',
+      embedding: queryVector(),
+    });
+    await configureEmbeddingModel(user.cookie);
+    embeddingServer.reset();
+    embeddingServer.setMode('fail');
+
+    const hybrid = await search(user.cookie, kbId, { query: 'failuretoken' });
+    expect(hybrid.status).toBe(200);
+    const hybridBody = hybrid.body as SearchBody;
+    expect(hybridBody).toMatchObject({
+      answer_type: 'rag',
+      search_mode: 'keyword',
+      degraded: true,
+      hit_count: 1,
+    });
+    expect(hybridBody.citations[0]?.chunk_id).toBe(matched.chunkId);
+    expect(
+      capturedLogs.some(
+        (entry) =>
+          entry.event === 'retrieval.embedding_fallback' &&
+          entry.error_code === 'MODEL_UNAVAILABLE',
+      ),
+    ).toBe(true);
+    const logsAfterHybrid = await pool.query<{ count: number }>(
+      'SELECT count(*)::int AS count FROM retrieval_logs',
+    );
+    expect(logsAfterHybrid.rows[0]?.count).toBe(1);
+
+    const vector = await search(user.cookie, kbId, {
+      query: 'failuretoken',
+      search_mode: 'vector',
+    });
+    expect(vector.status).toBe(503);
+    expect(errorCode(vector.body)).toBe('MODEL_UNAVAILABLE');
+    expect(
+      capturedLogs.some(
+        (entry) =>
+          entry.event === 'retrieval.embedding_failed' &&
+          entry.requested_mode === 'vector' &&
+          entry.error_code === 'MODEL_UNAVAILABLE',
+      ),
+    ).toBe(true);
+    const logsAfterFailure = await pool.query<{ count: number }>(
+      'SELECT count(*)::int AS count FROM retrieval_logs',
+    );
+    expect(logsAfterFailure.rows[0]?.count).toBe(1);
+
+    embeddingServer.setMode('ok');
+    const recovered = await search(user.cookie, kbId, {
+      query: 'failuretoken',
+      search_mode: 'vector',
+    });
+    expect(recovered.status).toBe(200);
+    expect((recovered.body as SearchBody).search_mode).toBe('vector');
+  });
+
+  it('excludes stale, failed, disabled, deleted and disabled-document chunks while fusing across owned KBs only', async () => {
+    const userA = await login('retrieval-filter-a@example.test');
+    const userB = await login('retrieval-filter-b@example.test');
+    const kbA1 = await createKb(userA.cookie, 'Filter KB One');
+    const kbA2 = await createKb(userA.cookie, 'Filter KB Two');
+    const kbB1 = await createKb(userB.cookie, 'Other User KB');
+    const vector = queryVector();
+    const eligible = await seedDocumentChunk({
+      userId: userA.user.id,
+      kbId: kbA1,
+      docName: 'eligible.txt',
+      text: 'filtertoken 混合检索过滤',
+      embedding: vector,
+    });
+    const noEmbedding = await seedDocumentChunk({
+      userId: userA.user.id,
+      kbId: kbA1,
+      docName: 'keyword-only.txt',
+      text: 'filtertoken 混合检索 noembed',
+      embedding: null,
+    });
+    const secondKb = await seedDocumentChunk({
+      userId: userA.user.id,
+      kbId: kbA2,
+      docName: 'second-kb.txt',
+      text: 'filtertoken from second kb',
+      embedding: vector,
+    });
+    const otherUser = await seedDocumentChunk({
+      userId: userB.user.id,
+      kbId: kbB1,
+      docName: 'secret.txt',
+      text: 'filtertoken secret other user',
+      embedding: vector,
+    });
+    const excludedIds: string[] = [];
+    const excluded = [
+      { docName: 'stale.txt', indexStatus: 'stale' },
+      { docName: 'failed.txt', indexStatus: 'failed' },
+      { docName: 'disabled-chunk.txt', enabled: false },
+      { docName: 'deleted-chunk.txt', chunkDeleted: true },
+      { docName: 'processing-doc.txt', docStatus: 'processing' },
+      { docName: 'deleted-doc.txt', docDeleted: true },
+      { docName: 'disabled-doc.txt', docDisabled: true },
+    ];
+    for (const item of excluded) {
+      const seeded = await seedDocumentChunk({
+        userId: userA.user.id,
+        kbId: kbA1,
+        docName: item.docName,
+        text: 'filtertoken 混合检索过滤 excluded',
+        embedding: vector,
+        ...(item.indexStatus ? { indexStatus: item.indexStatus } : {}),
+        ...(item.enabled !== undefined ? { enabled: item.enabled } : {}),
+        ...(item.chunkDeleted ? { chunkDeleted: true } : {}),
+        ...(item.docStatus ? { docStatus: item.docStatus } : {}),
+        ...(item.docDeleted ? { docDeleted: true } : {}),
+        ...(item.docDisabled ? { docDisabled: true } : {}),
+      });
+      excludedIds.push(seeded.chunkId);
+    }
+
+    await configureEmbeddingModel(userA.cookie);
+    embeddingServer.reset();
+    const response = await search(userA.cookie, kbA1, {
+      query: 'filtertoken 混合检索',
+      top_k: 10,
+    });
+    expect(response.status).toBe(200);
+    const body = response.body as SearchBody;
+    expect(body.search_mode).toBe('hybrid');
+    expect(body.hit_count).toBe(2);
+    expect(body.citations.map((item) => item.chunk_id)).toEqual([
+      eligible.chunkId,
+      noEmbedding.chunkId,
+    ]);
+    for (const id of excludedIds) {
+      expect(body.citations.some((item) => item.chunk_id === id)).toBe(false);
+    }
+    expect(JSON.stringify(body)).not.toContain(otherUser.chunkId);
+
+    // The conversation layer will call the same service with multiple selected KBs and attachments.
+    // Only A's active KBs may contribute, even when B's kb_id is passed in.
+    const multi = await searchKnowledgeChunks({
+      userId: userA.user.id,
+      kbIds: [kbA1, kbA2, kbB1],
+      query: 'filtertoken',
+      topK: 10,
+      threshold: 0.35,
+      searchMode: 'keyword',
+      keywordWeight: 0.35,
+      vectorWeight: 0.65,
+      requestId: 'req-multi-kb-test',
+    });
+    expect(multi.answer_type).toBe('rag');
+    expect(new Set(multi.citations.map((item) => item.kb_id))).toEqual(new Set([kbA1, kbA2]));
+    expect(multi.citations.some((item) => item.chunk_id === otherUser.chunkId)).toBe(false);
+    expect(multi.citations.map((item) => item.chunk_id)).toContain(secondKb.chunkId);
+
+    const logsA = await listLogs(userA.cookie);
+    expect(logsA.status).toBe(200);
+    const latest = (logsA.body as RetrievalLogBody).items[0];
+    expect(latest).toMatchObject({
+      query: 'filtertoken',
+      kb_ids: [kbA1, kbA2].sort(),
+      search_mode: 'keyword',
+      hit_count: multi.hit_count,
+    });
+    expect(JSON.stringify(latest?.sources)).not.toContain('"text"');
+    const logsB = await listLogs(userB.cookie);
+    expect(logsB.status).toBe(200);
+    expect((logsB.body as RetrievalLogBody).items).toEqual([]);
+  });
+
+  it('keeps retrieval logs private per user and validates pagination bounds', async () => {
+    const userA = await login('retrieval-logs-a@example.test');
+    const userB = await login('retrieval-logs-b@example.test');
+    const kbA = await createKb(userA.cookie, 'Logs A KB');
+    const kbB = await createKb(userB.cookie, 'Logs B KB');
+    await seedDocumentChunk({
+      userId: userA.user.id,
+      kbId: kbA,
+      docName: 'a.txt',
+      text: 'logtoken alpha',
+    });
+    await seedDocumentChunk({
+      userId: userB.user.id,
+      kbId: kbB,
+      docName: 'b.txt',
+      text: 'logtoken beta',
+    });
+
+    expect(
+      (await search(userA.cookie, kbA, { query: 'logtoken one', search_mode: 'keyword' })).status,
+    ).toBe(200);
+    expect(
+      (await search(userA.cookie, kbA, { query: 'logtoken two', search_mode: 'keyword' })).status,
+    ).toBe(200);
+    expect(
+      (await search(userB.cookie, kbB, { query: 'logtoken beta', search_mode: 'keyword' })).status,
+    ).toBe(200);
+
+    const pageA = await listLogs(userA.cookie);
+    expect(pageA.status).toBe(200);
+    const bodyA = pageA.body as RetrievalLogBody;
+    expect(bodyA.pagination).toEqual({ page: 1, page_size: 20, total: 2, has_more: false });
+    expect(bodyA.items.map((item) => item.query)).toEqual(['logtoken two', 'logtoken one']);
+
+    const secondPage = await listLogs(userA.cookie, '?page=2&page_size=1');
+    expect(secondPage.status).toBe(200);
+    const secondBody = secondPage.body as RetrievalLogBody;
+    expect(secondBody.pagination).toEqual({ page: 2, page_size: 1, total: 2, has_more: false });
+    expect(secondBody.items.map((item) => item.query)).toEqual(['logtoken one']);
+
+    const pageB = await listLogs(userB.cookie);
+    expect(pageB.status).toBe(200);
+    const bodyB = pageB.body as RetrievalLogBody;
+    expect(bodyB.pagination.total).toBe(1);
+    expect(bodyB.items.map((item) => item.query)).toEqual(['logtoken beta']);
+
+    const unauth = await listRetrievalLogsRoute(makeRequest('/api/v1/retrieval-logs'));
+    expect(unauth.status).toBe(401);
+    const tooLarge = await listLogs(userA.cookie, '?page_size=101');
+    expect(tooLarge.status).toBe(400);
+    expect(errorCode(tooLarge.body)).toBe('VALIDATION_FAILED');
+    const invalidPage = await listLogs(userA.cookie, '?page=0');
+    expect(invalidPage.status).toBe(400);
+    expect(errorCode(invalidPage.body)).toBe('VALIDATION_FAILED');
+
+    const rows = await pool.query<{ user_id: string; query: string }>(
+      'SELECT user_id, query FROM retrieval_logs ORDER BY created_at ASC',
+    );
+    expect(rows.rows).toHaveLength(3);
+    expect(rows.rows.filter((row) => row.user_id === userA.user.id)).toHaveLength(2);
+    expect(rows.rows.filter((row) => row.user_id === userB.user.id)).toHaveLength(1);
+    expect(rows.rows.find((row) => row.user_id === userB.user.id)?.query).toBe('logtoken beta');
+  });
+});

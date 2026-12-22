@@ -1,0 +1,100 @@
+import 'server-only';
+import { desc, eq, sql } from 'drizzle-orm';
+import { getDb } from '@/lib/db/client';
+import { retrievalLogs } from '@/lib/db/schema';
+import type { PaginationDto } from '@/lib/knowledge/validation';
+import type { RetrievalSourceSummary } from './service';
+import type { RetrievalLogListQuery, SearchMode } from './validation';
+
+export interface RetrievalLogDto {
+  id: string;
+  query: string;
+  kb_ids: string[];
+  search_mode: SearchMode;
+  top_k: number;
+  threshold: number | null;
+  hit_count: number;
+  min_score: number | null;
+  max_score: number | null;
+  latency_ms: number;
+  rerank_enabled: boolean;
+  sources: RetrievalSourceSummary[];
+  created_at: string;
+}
+
+export interface RetrievalLogListResult {
+  items: RetrievalLogDto[];
+  pagination: PaginationDto;
+}
+
+function parseNumberOrNull(value: string | null): number | null {
+  return value === null ? null : Number(value);
+}
+
+function normalizeSources(value: unknown): RetrievalSourceSummary[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  return value
+    .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object')
+    .map((item) => ({
+      kb_id: String(item.kb_id ?? ''),
+      document_id: String(item.document_id ?? ''),
+      chunk_id: String(item.chunk_id ?? ''),
+      document_name: String(item.document_name ?? ''),
+      chunk_index: Number(item.chunk_index ?? 0),
+      metadata:
+        item.metadata && typeof item.metadata === 'object' && !Array.isArray(item.metadata)
+          ? (item.metadata as Record<string, unknown>)
+          : {},
+      similarity: Number(item.similarity ?? 0),
+      document_deleted: Boolean(item.document_deleted),
+    }));
+}
+
+/** Lists retrieval audit rows for one user only, newest first, with pagination. */
+export async function listRetrievalLogs(
+  userId: string,
+  query: RetrievalLogListQuery,
+): Promise<RetrievalLogListResult> {
+  const db = getDb();
+  const [countRow] = await db
+    .select({ total: sql<number>`count(*)::int` })
+    .from(retrievalLogs)
+    .where(eq(retrievalLogs.userId, userId));
+  const total = Number(countRow?.total ?? 0);
+
+  const rows = await db
+    .select()
+    .from(retrievalLogs)
+    .where(eq(retrievalLogs.userId, userId))
+    .orderBy(desc(retrievalLogs.createdAt), desc(retrievalLogs.id))
+    .limit(query.page_size)
+    .offset((query.page - 1) * query.page_size);
+
+  const items: RetrievalLogDto[] = rows.map((row) => ({
+    id: row.id,
+    query: row.query,
+    kb_ids: Array.isArray(row.kbIds) ? row.kbIds : [],
+    search_mode: row.searchMode as SearchMode,
+    top_k: row.topK,
+    threshold: parseNumberOrNull(row.threshold),
+    hit_count: row.hitCount,
+    min_score: parseNumberOrNull(row.minScore),
+    max_score: parseNumberOrNull(row.maxScore),
+    latency_ms: row.latencyMs,
+    rerank_enabled: row.rerankEnabled,
+    sources: normalizeSources(row.sourcesJson),
+    created_at: row.createdAt.toISOString(),
+  }));
+
+  return {
+    items,
+    pagination: {
+      page: query.page,
+      page_size: query.page_size,
+      total,
+      has_more: query.page * query.page_size < total,
+    },
+  };
+}
