@@ -1,0 +1,240 @@
+# 文档管理与决策记录规范
+
+- 状态：生效
+- 版本：v1.0
+- 更新日期：2026-12-22
+- 适用：所有项目规范、设计文档、任务队列与决策记录
+- 关联文档：`README.md`（文档索引）、`AGENTS.md`、`docs/git_workflow.md`、`docs/development_task_queue.md`
+
+## 1. 原则
+
+1. 文档是开发的输入和验收依据，不是事后补写的说明；接口、字段、状态、验收、部署或安全规则变化必须先更新对应文档。
+2. 每个主题只有一个权威来源；其他文档引用它，不复制出第二套会漂移的规则。
+3. 文档与代码冲突时停止实现，先确认以哪个主题文档为准并修正；`docs/development_task_queue.md` 是执行队列，不覆盖正式规范。
+4. 文档必须真实、可执行、可验证；不得把计划写成已完成，不得声称未核验版本/合规结论为事实。
+5. 文档中允许使用任务编号（`M0`–`M4`、`T00`–`T38`）；代码、Git、PR、注释和测试名不得引用这些编号（见 `docs/git_workflow.md`）。
+
+## 2. 文档地图与权威来源
+
+| 文档 | 权威范围 |
+|---|---|
+| `README.md` | 项目总览、技术栈版本基线、文档索引、分支摘要、本地开发入口 |
+| `AGENTS.md` | AI/开发者不可违反的硬规则、目录命名、完成标准 |
+| `docs/prd_personal.md` | 产品目标、用户、P0/P1/不做范围、页面地图与成功标准 |
+| `docs/business_rules_and_states.md` | 业务规则、状态机、计数、配额与删除关联 |
+| `docs/data_dictionary.md` | 实体、字段、约束、索引与数据演进 |
+| `docs/api_contract.yaml` | OpenAPI 3.1 接口契约（路径、字段、响应、状态码） |
+| `docs/api_design_and_error_catalog.md` | API 设计规则、错误体、稳定错误码目录、SSE 约定 |
+| `docs/architecture_and_deployment.md` | 系统边界、技术选型、部署拓扑、容量与备份 |
+| `docs/ai_rag_and_model_spec.md` | 模型接入、RAG、提示词、检索、评测、配额参数 |
+| `docs/security_privacy_compliance.md` | 安全、隐私、合规与审计要求 |
+| `docs/test_acceptance_and_runbook.md` | 验收场景、上线门禁、发布/回滚/故障手册 |
+| `docs/ui_fidelity_and_acceptance.md` | 视觉基线、截图 diff 阈值、逐页验收记录 |
+| `docs/git_workflow.md` | 分支、提交、PR、标签、热修复与外部标识禁令 |
+| `docs/coding_standards.md` | 目录/命名、TypeScript、Next.js/React、后端、错误与注释 |
+| `docs/configuration_and_secrets_standard.md` | 环境变量目录、启动校验、密钥生命周期 |
+| `docs/testing_standards.md` | 测试分层、命名、fixture、mock 边界、本地/CI 执行 |
+| `docs/database_change_standards.md` | 迁移、expand/contract、查询/事务、向量索引与备份验证 |
+| `docs/ci_cd_and_release_standard.md` | CI 门禁、必需检查、发布流程、版本与回滚 |
+| `docs/observability_and_logging_standard.md` | 日志字段、事件、脱敏、指标、告警与保留期 |
+| `docs/dependency_and_license_policy.md` | 依赖版本、升级 SOP、安全漏洞与许可证策略 |
+| `docs/documentation_and_decision_records.md` | 本文档：文档维护、冲突处理、ADR 流程与记录 |
+| `docs/development_task_queue.md` | 定时任务队列、逐项验收、人类操作与执行记录（非正式规范） |
+
+跨文档冲突处理顺序：
+
+1. 法律/合规与安全红线（`security_privacy_compliance.md`、人类提供的正式法律文本）优先；
+2. 接口与字段冲突以 `api_contract.yaml`、`api_design_and_error_catalog.md`、`data_dictionary.md` 为准；
+3. 业务行为冲突以 `prd_personal.md`、`business_rules_and_states.md` 为准；
+4. 视觉/交互冲突以 `ui_fidelity_and_acceptance.md` 与原型为准；
+5. 工程实现细节以对应新规范为准；任务队列不得覆盖以上正式规范。
+
+发现冲突时先创建决策记录（ADR）说明采用哪个来源、原因、影响和迁移动作，再修改文档与代码。
+
+## 3. 文档格式与元数据
+
+- 文件名使用小写字母、数字、下划线，`.md` 结尾；一个文件聚焦一个主题；禁止中文文件名、空格和括号。
+- 新规范开头包含：标题、状态（`draft`/`active`/`deprecated`）、版本、更新日期、适用范围、关联文档。
+- 规则使用“必须/禁止/应该/可以”的明确措辞；避免“尽量”“大概”等无法验收的表述。
+- 表格用于并列字段、状态、阈值和检查项；示例代码必须可直接复制，标注占位符，不能包含真实密钥。
+- 内部引用使用仓库相对路径和准确章节名；引用外部标准时给出可核验来源与核验日期，不编造链接或版本。
+- 既有 2026-12-22 基线文档可保留日期格式；新增强制使用本节元数据，修改既有规范时逐步补齐，不一次性制造无意义格式 diff。
+
+## 4. 文档变更流程
+
+| 变化类型 | 必须更新的文档 | 附加要求 |
+|---|---|---|
+| 产品范围/页面/成功标准 | `prd_personal.md`、必要时 README | 更新任务队列范围与依赖；记录范围取舍 ADR |
+| 状态/计数/删除/配额 | `business_rules_and_states.md`、`data_dictionary.md` | 加状态转换与边界测试 |
+| 表/字段/索引/迁移 | `data_dictionary.md`、`database_change_standards.md` 相关记录 | 迁移验证、回滚/前滚方案 |
+| 接口/参数/响应/错误码 | `api_contract.yaml`、`api_design_and_error_catalog.md` | OpenAPI 校验、契约/接口测试、前端影响说明 |
+| 架构/进程/部署/容量 | `architecture_and_deployment.md`、`ci_cd_and_release_standard.md` | 部署/回滚/环境变量同步 |
+| 模型/提示词/检索/评测 | `ai_rag_and_model_spec.md` | 评测记录与未达标说明 |
+| 安全/权限/隐私/合规 | `security_privacy_compliance.md` | 安全检查清单与人类合规确认 |
+| 验收/发布/故障处理 | `test_acceptance_and_runbook.md`、`testing_standards.md` | 明确门禁、证据与责任人 |
+| 视觉/交互/阈值 | `ui_fidelity_and_acceptance.md` | 原型基准、截图与逐页记录 |
+| Git/代码/配置/依赖/日志 | 对应工程规范 | 更新检查清单与 CI/脚本 |
+| 版本基线/技术栈 | `README.md`、`architecture_and_deployment.md` | 记录核验日期、来源、兼容性与升级验证 |
+| 任务拆分/状态/阻塞 | `development_task_queue.md` | 写实际命令、证据、人类动作；禁止预填结果 |
+
+通用要求：
+
+1. 文档变更遵循 Conventional Commits，例如 `docs(api): add stable error code catalog`。
+2. 修改规范后检查 README 文档索引、AGENTS 相关引用和任务队列验收标准是否一致。
+3. 删除/废弃规范前先在 ADR 中记录理由、替代文档和迁移影响；不得直接删除唯一规则来源。
+4. 文档内容进入仓库前执行密钥/隐私扫描：不能出现真实 API Key、SMTP 密码、数据库密码、Cookie、验证码或个人敏感信息。
+5. 任何“已完成/已实测/已验证”都必须有命令、日志、截图或链接证据；没有证据就写待验证/阻塞。
+
+## 5. 决策记录（ADR）流程
+
+需要 ADR 的情况：
+
+- 修改技术选型、框架、数据库/向量策略、认证方式、队列/存储方案；
+- 不可逆或高成本的数据迁移、接口破坏性变更、部署拓扑变化；
+- 产品范围、页面结构、关键交互或验收阈值改变；
+- 安全/隐私/合规取舍、外部服务商变更、人类阻塞的临时替代方案；
+- 引入新依赖、改变 Git/CI/环境变量/日志规范；
+- 发现规范冲突或原决策被新证据推翻。
+
+ADR 字段：
+
+```text
+### ADR-NNNN <标题>
+- 状态：proposed / accepted / superseded / deprecated
+- 日期：YYYY-MM-DD
+- 背景：要解决的问题与现有约束
+- 决策：明确采用什么，不采用什么
+- 备选方案：至少一个替代方案及未采用原因
+- 影响：代码、数据、接口、部署、安全、用户体验和文档影响
+- 证据：实测结果、官方来源、原型或评审记录
+- 复审条件：什么新证据出现时重新评估
+- 替代关系：被哪条替代或替代哪条
+```
+
+规则：
+
+- 编号按 `ADR-0001` 递增，只追加；已接受决策不重写历史，变更用新 ADR 标记替代关系。
+- 小型格式/文案修改不需要 ADR；新决策若只影响局部实现且可逆，可在提交正文说明；跨模块/不可逆决策必须写 ADR。
+- ADR 记录在本文档第 7 节，除非记录规模明显增长再经用户确认单独拆分文档。
+
+## 6. 文档评审清单
+
+- [ ] 主题归属正确，未复制其他文档的权威规则。
+- [ ] 元数据、版本、日期、关联文档齐全；引用路径存在。
+- [ ] 规则可执行、可验收，没有模糊承诺或未证实“最新”声明。
+- [ ] 已检查跨文档冲突并记录决策。
+- [ ] 代码/Git/注释外部标识规则未被破坏（规范文档中允许任务编号）。
+- [ ] 不含真实密钥、Cookie、验证码、隐私数据或未授权截图。
+- [ ] 相关 README 索引、AGENTS、任务队列和测试已同步。
+
+## 7. 已接受决策记录
+
+### ADR-0001 生产形态采用 Next.js 全栈模块化单体
+
+- 状态：accepted
+- 日期：2026-12-22
+- 背景：原型是单文件浏览器端演示，需要真实登录、持久化、权限隔离、异步任务和公开部署，但个人版规模不需要微服务。
+- 决策：采用 Next.js 16.5.3 App Router + React 19.3.1 + TypeScript 7.1.2，配合 PostgreSQL 19.0 + pgvector 1.0.0、Redis 8.12.2 + BullMQ 6.9.0；`web` 与 `worker` 同仓库分进程部署。
+- 备选方案：纯前端 + 第三方 BaaS 难以满足私有数据/向量检索与可审计；多服务拆分增加部署与事务复杂度，个人版不采用。
+- 影响：所有业务读写走服务端；浏览器只保留 UI 偏好和非敏感缓存。
+- 证据：`docs/architecture_and_deployment.md`、`docs/prd_personal.md`。
+- 复审条件：并发/容量显著超出单机目标或团队扩展需要独立伸缩时。
+
+### ADR-0002 向量检索使用 halfvec(4096) 与 HNSW
+
+- 状态：accepted
+- 日期：2026-12-22
+- 背景：AMD `Qwen3-Embedding-8B` 实测输出 4096 维，pgvector 的 `vector(4096)` 不支持 HNSW（上限 2000 维）。
+- 决策：`chunks.embedding` 使用 `halfvec(4096)`，HNSW 索引使用 `halfvec_cosine_ops`，锁定 pgvector 1.0.0；更换模型或维度必须新建列/表并重嵌入。
+- 备选方案：降维模型、无 HNSW 的暴力检索或更换向量库；在召回率/性能未验证前不采用。
+- 影响：半精度召回率需评测；迁移与索引导入按 `docs/database_change_standards.md` 执行。
+- 证据：`docs/data_dictionary.md`、`docs/ai_rag_and_model_spec.md`。
+- 复审条件：评测显示 Top5 命中率不达标或 pgvector 版本能力变化。
+
+### ADR-0003 认证采用 Better Auth emailOTP + 阿里云 SMTP
+
+- 状态：accepted
+- 日期：2026-12-22
+- 背景：个人版需要真实邮箱验证码登录、会话管理与注销，不使用手机号/密码登录。
+- 决策：Better Auth 1.7.31 + emailOTP 插件，6 位验证码，哈希存储，10 分钟有效、5 次尝试；服务端会话 Cookie；阿里云 SMTP 发送；应用路由层实现限流、错误映射与注销。
+- 备选方案：自建验证码表与发信逻辑（重复实现安全边界）、第三方托管登录（引入外部身份依赖与合规披露）。
+- 影响：SMTP 生产配置必需；测试使用受控 SMTP sink；跨用户访问统一不泄露存在性。
+- 证据：`docs/security_privacy_compliance.md`、`docs/architecture_and_deployment.md`、`docs/test_acceptance_and_runbook.md`。
+- 复审条件：SMTP 供应商变更、Better Auth 升级出现不兼容或安全公告。
+
+### ADR-0004 单机起步部署，环境变量注入配置
+
+- 状态：accepted
+- 日期：2026-12-22
+- 背景：个人版先以单机云主机公开上线，后续可扩展；不能让密钥进入仓库。
+- 决策：`/opt/ragbase/releases/<timestamp>` + `current` 软链部署；Nginx 终止 TLS；systemd 或 Compose 管理 `web`/`worker`；`shared/config.env` 权限 600；域名、证书、备案和 OSS 由人类/部署环境提供。
+- 备选方案：Serverless 托管需要重构队列/长连接与向量访问；多机 Kubernetes 超出个人版初期运维能力。
+- 影响：发布需人工批准；本地/测试/生产隔离；回滚通过软链与向后兼容迁移。
+- 证据：`docs/architecture_and_deployment.md`、`docs/configuration_and_secrets_standard.md`、`docs/ci_cd_and_release_standard.md`。
+- 复审条件：访问量/可用性要求超出单机目标或需要多节点高可用。
+
+### ADR-0005 UI 由 AI 对照高保真原型自检修正
+
+- 状态：accepted
+- 日期：2026-12-22
+- 背景：高保真单文件原型已存在，用户明确不逐页确认 UI，要求 AI 自动对比修正。
+- 决策：以 `docs/prototype/ragbase_personal.html` 为唯一视觉基线；AI 采集 1440×900、390×844 等视口截图，做 diff、结构与交互检查，不达标自动修改并重跑；阈值桌面 ≤1.0%、移动 ≤1.5%、关键尺寸/位置 ≤2px、P0/P1 清零后直接标 `done`。
+- 备选方案：人工逐页验收（用户明确不需要且效率低）；只做“风格接近”的主观验收（不可验证）。
+- 影响：T18–T33 不等用户确认；禁止改阈值/mask 作弊；连续 3 轮仍失败标 `blocked`。
+- 证据：`docs/ui_fidelity_and_acceptance.md`、`docs/development_task_queue.md`。
+- 复审条件：原型更新或产品新增页面需要重新采集基准时。
+
+### ADR-0006 Git 与代码不引用任务编号，追踪由任务队列记录提交 hash
+
+- 状态：accepted
+- 日期：2026-12-22
+- 背景：任务编号属于项目管理上下文，若进入永久 Git 历史和代码注释会形成对易变文档的反向依赖，且用户明确关注外部标识引用问题。
+- 决策：`M0`–`M4`、`T00`–`T38`、对话/定时任务 ID 不进入分支名、提交/PR、代码注释、TODO、测试名；任务队列执行记录引用提交 hash；外部 Issue 仅允许 footer `Refs: #123` 且标题自述。
+- 备选方案：在每个提交中写任务 ID 以方便筛选；但可由任务队列反查提交 hash，且避免污染代码历史。
+- 影响：所有提交信息需自描述；任务队列与 Git 保持单向追踪；文档允许保留任务编号。
+- 证据：`AGENTS.md`、`docs/git_workflow.md`、`docs/coding_standards.md`。
+- 复审条件：引入正式 Issue 跟踪系统并需要强制关联时，通过新 ADR 评审。
+
+### ADR-0007 定时任务以公开 GitHub develop 作为跨环境进度载体
+
+- 状态：accepted
+- 日期：2026-12-22
+- 背景：定时任务可能运行在独立云电脑，本地文件不共享；需要每次触发读取真实项目进度并持续写回。
+- 决策：公开仓库 `CJLOdyssey/ragbase-personal` 的 `develop` 为进度基线；每次触发先 clone/pull，再读 `docs/development_task_queue.md` 状态与执行记录；结束提交推送 `develop`；敏感配置留在本地/环境变量，不随仓库同步。
+- 备选方案：只依赖单机本地目录（跨环境不可读）；把凭据同步入库（违反安全红线）。
+- 影响：跨环境可恢复进度；缺少 `config/.env.local` 时真实凭据任务标 `blocked`，文档和代码任务仍可继续。
+- 证据：`docs/development_task_queue.md`、`README.md`、`docs/git_workflow.md`。
+- 复审条件：迁移到持久化共享工作区或更换任务调度平台时。
+
+### ADR-0008 凭据环境变量化与上线前轮换历史暴露密钥
+
+- 状态：accepted
+- 日期：2026-12-22
+- 背景：开发过程中部分 API Key 曾出现在历史对话；真实密钥不能进入仓库/文档/日志。
+- 决策：真实值只写入 `config/.env.local`（600，gitignore）或生产 `shared/config.env`；模板仅占位符；OSS 凭据可延后到上线前提供，开发使用本地存储适配器；历史暴露的 AMD/天翼/SMTP 凭据上线前必须吊销并轮换。
+- 备选方案：把密钥写入配置文档或提交到仓库（不可接受）；完全阻塞开发直到所有生产凭据齐全（会阻断可独立推进的代码任务）。
+- 影响：生产环境启动校验必须严格；测试使用受控替身且不得伪造真实联调通过。
+- 证据：`docs/configuration_and_secrets_standard.md`、`docs/security_privacy_compliance.md`、`config/.env.example`。
+- 复审条件：引入 KMS/Secrets Manager 或密钥管理方案变化时。
+
+### ADR-0009 锁定精确版本并按里程碑/月度/发布前复查
+
+- 状态：accepted
+- 日期：2026-12-22
+- 背景：用户要求采用 2026 年 12 月最新稳定实现决策，同时禁止浮动版本和编造“最新”。
+- 决策：README 基线表锁定精确版本并提交 lockfile；每个里程碑开始、每月第一周、发布前及安全公告后复查 npm/官方发布页；升级先读发布说明、更新文档与锁文件、跑定向/CI 测试；不使用 `latest` 浮动标签。
+- 备选方案：直接使用 `latest`（不可复现，可能破坏兼容）；长期不升级（安全风险）。
+- 影响：升级需要额外核验与记录；未核验版本不得写成最新。
+- 证据：`README.md`、`docs/architecture_and_deployment.md`、`docs/dependency_and_license_policy.md`。
+- 复审条件：官方发布节奏、支持周期或项目运行环境发生重大变化时。
+
+### ADR-0010 建立覆盖全生命周期的工程规范文档集
+
+- 状态：accepted
+- 日期：2026-12-22
+- 背景：审计发现原有文档主要覆盖产品、数据、接口、架构、安全、验收和 UI；Git 仅有分支摘要，缺少提交/PR 规范；编码、错误码、配置密钥、测试工程、数据库迁移、CI 发布、可观测性、文档决策与依赖许可证没有独立可执行规范，容易导致“按感觉实现”和验收口径漂移。
+- 决策：新增 10 份正式规范：`git_workflow.md`、`coding_standards.md`、`api_design_and_error_catalog.md`、`configuration_and_secrets_standard.md`、`testing_standards.md`、`database_change_standards.md`、`ci_cd_and_release_standard.md`、`observability_and_logging_standard.md`、`documentation_and_decision_records.md`、`dependency_and_license_policy.md`；README 文档索引统一登记为 19 份正式规范；AGENTS、任务队列和验收手册同步引用；任务队列按新增规范更新 T01/T02/T37/T38 验收。
+- 备选方案：继续把所有规则堆在 AGENTS/README（会过长且难以维护）；只写交付物不写规范（重复踩坑、验收不一致）。
+- 影响：AI 每次任务开始需按 README 索引读取相关规范；新增规范不引入业务代码或新目录，不改变产品范围；CI/脚本落地由 T01/T37 按规范验证，不在本决策中声称已实现。
+- 证据：README 文档索引、AGENTS 文档维护映射、`docs/development_task_queue.md`；新增文件均已落盘并由本决策记录索引。
+- 复审条件：项目规模、团队人数、技术栈或合规要求显著变化时；发现规范重复/冲突或长期未被检查时，通过新 ADR 调整或合并。

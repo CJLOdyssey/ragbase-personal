@@ -82,7 +82,7 @@ components:
           properties:
             code:
               type: string
-              description: 稳定错误码，如 AUTH_CODE_INVALID、IMPORT_FAILED、KB_NOT_FOUND
+              description: 稳定错误码，完整目录与 HTTP 映射见 docs/api_design_and_error_catalog.md，如 AUTH_CODE_INVALID、IMPORT_FAILED、KB_NOT_FOUND
             message:
               type: string
               description: 面向用户的中文提示

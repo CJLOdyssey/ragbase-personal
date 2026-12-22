@@ -71,7 +71,7 @@
 
 ## 文档索引
 
-开发文档共 11 个文件（9 份正式文档 + 本 README + `AGENTS.md`）：
+正式开发规范共 19 份；另有本 README、`AGENTS.md` 和 `docs/development_task_queue.md`（执行队列，不计入正式规范）。规范之间按主题单一事实源，变更规则见 `docs/documentation_and_decision_records.md`。
 
 | 文件 | 用途 |
 |---|---|
@@ -81,11 +81,21 @@
 | `docs/business_rules_and_states.md` | 业务规则、状态流转、计数和删除关联 |
 | `docs/data_dictionary.md` | 数据实体、字段约束、索引和迁移 |
 | `docs/api_contract.yaml` | OpenAPI 3.1 接口契约 |
+| `docs/api_design_and_error_catalog.md` | API 设计规则、错误响应与稳定错误码目录 |
 | `docs/architecture_and_deployment.md` | 架构、模块、部署、备份与可观测性 |
 | `docs/ai_rag_and_model_spec.md` | 模型接入、RAG、提示词、评测与成本 |
 | `docs/security_privacy_compliance.md` | 权限、安全、隐私、备案与合规 |
 | `docs/test_acceptance_and_runbook.md` | 测试验收、发布回滚与运维手册 |
 | `docs/ui_fidelity_and_acceptance.md` | 前端界面还原规范、截图 diff 与逐页视觉验收 |
+| `docs/git_workflow.md` | 分支、提交、PR、标签、热修复与外部标识规则 |
+| `docs/coding_standards.md` | 目录、命名、TypeScript、Next.js/React、后端与注释规范 |
+| `docs/configuration_and_secrets_standard.md` | 环境变量目录、启动校验与密钥生命周期 |
+| `docs/testing_standards.md` | 测试分层、测试数据、mock 边界与本地/CI 验证 |
+| `docs/database_change_standards.md` | 数据库迁移、兼容演进、查询/事务与向量索引规则 |
+| `docs/ci_cd_and_release_standard.md` | CI 门禁、必需检查、发布流程、版本与回滚 |
+| `docs/observability_and_logging_standard.md` | 日志字段、脱敏、审计事件、指标、告警与保留期 |
+| `docs/documentation_and_decision_records.md` | 文档维护、冲突处理、ADR 流程与已接受决策 |
+| `docs/dependency_and_license_policy.md` | 依赖版本、升级步骤、漏洞处理与许可证策略 |
 | `docs/development_task_queue.md` | 定时开发任务队列、逐项验收、人类操作与进度记录 |
 
 ## 目录结构
@@ -100,11 +110,21 @@
 │   ├── business_rules_and_states.md
 │   ├── data_dictionary.md
 │   ├── api_contract.yaml
+│   ├── api_design_and_error_catalog.md
 │   ├── architecture_and_deployment.md
 │   ├── ai_rag_and_model_spec.md
 │   ├── security_privacy_compliance.md
 │   ├── test_acceptance_and_runbook.md
 │   ├── ui_fidelity_and_acceptance.md
+│   ├── git_workflow.md
+│   ├── coding_standards.md
+│   ├── configuration_and_secrets_standard.md
+│   ├── testing_standards.md
+│   ├── database_change_standards.md
+│   ├── ci_cd_and_release_standard.md
+│   ├── observability_and_logging_standard.md
+│   ├── documentation_and_decision_records.md
+│   ├── dependency_and_license_policy.md
 │   ├── development_task_queue.md
 │   └── prototype/
 │       └── ragbase_personal.html

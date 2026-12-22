@@ -3,7 +3,7 @@
 - 版本：v1.0
 - 基线日期：2026-12-22
 - 用途：供 1.5 小时定时任务领取、执行、验收和回写进度
-- 性质：执行队列与运维记录，不计入 11 份正式开发规范；需求、接口、数据、验收冲突时以正式规范为准
+- 性质：执行队列与运维记录，不计入正式开发规范（正式规范清单见 `README.md` 文档索引）；需求、接口、数据、验收冲突时以正式规范为准
 - 项目目录：`/home/user/Doubao/chats/38461353245764866`
 
 ## 1. 定时规则
@@ -40,7 +40,7 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 
 ## 3. 每次触发固定协议
 
-1. 读取 `AGENTS.md`、`README.md`、本队列、`docs/prd_personal.md`、`docs/architecture_and_deployment.md`、`docs/api_contract.yaml`、`docs/test_acceptance_and_runbook.md`、`docs/ui_fidelity_and_acceptance.md` 及当前任务相关规范。
+1. 读取 `AGENTS.md`、`README.md`、本队列，以及 README 文档索引中与当前任务相关的全部规范；至少覆盖适用的 Git、编码、API 与错误码、配置与密钥、测试、数据库变更、CI/发布、可观测性、文档与决策、依赖许可证规范，以及原型/UI/验收规范。
 2. 同步项目进度：若项目目录不存在，从 `https://github.com/CJLOdyssey/ragbase-personal.git` 克隆并切到 `develop`；目录存在时执行 `git fetch origin develop`、`git checkout develop`、`git pull --ff-only`，再读取本队列的任务状态、末尾执行记录和最近提交。若本地有未提交改动，先记录并保留，不覆盖；若与 `origin/develop` 不一致，以 `origin/develop` 为最新进度基线并说明差异。
 3. 检查 `tmp/cron_task.lock`：存在且未超过 80 分钟则跳过；不存在或已过期则写入任务 ID、开始时间和进程信息。结束时必须释放。
 4. 记录开始前状态：项目目录、当前分支（默认 `develop`）、已有修改和远程分支；不得覆盖或撤销非本轮改动。日常任务提交并推送到 `develop`，禁止直接推送 `main`；里程碑完成后通过 `develop → main` PR 合并。
@@ -69,8 +69,8 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 | ID | 任务/交付 | 验收标准 | 人类操作 | 依赖 | 状态 |
 |---|---|---|---|---|---|
 | T00 | 环境与依赖就绪：核对 Node/npm/git，确认 PostgreSQL 19.0 + pgvector 1.0.0、Redis 8.12.2、Playwright 浏览器；初始化本地 Git（如缺失） | 版本输出与基线一致；`SELECT version()` 为 PostgreSQL 19.x，`vector` 扩展为 1.0.0，Redis `INFO server` 为 8.12.x，Playwright 为 1.66.1；缺失时给出准确缺口与安装/连接方案；不写入任何密钥；远程仓库为 `CJLOdyssey/ragbase-personal`（public） | 条件：无 root/无法安装或需外部测试库时，人类安装或提供测试连接串；仓库已创建，仅需后续确认 CI secrets | 无 | pending |
-| T01 | Next.js 工程脚手架与质量门禁：精确依赖、TS strict、ESLint、Tailwind 4 token 基础、Vitest、Playwright、Zod 环境校验、Pino、脚本、目录结构、`/api/v1/health` | `package.json` 为精确版本并生成 lockfile；`npm run typecheck`、`lint`、`test:unit`、`build` 通过；health 接口 200；目录与命名符合 AGENTS；无 `^`/`~` 浮动版本、无真实密钥 | 无 | T00 | pending |
-| T02 | 数据库 schema 与迁移：按数据字典建 P0 表、约束、索引；`chunks.embedding halfvec(4096)` + HNSW `halfvec_cosine_ops`；Drizzle 迁移链 | 在全新 PostgreSQL 19.0 + pgvector 1.0.0 上迁移成功；表/字段/索引与数据字典一致；`halfvec` 与 HNSW 索引存在且可写入/查询 4096 维向量；`npm run db:migrate` 可重复执行 | 条件：缺少 T00 数据库时阻塞；提供测试库连接或授权安装 | T00,T01 | pending |
+| T01 | Next.js 工程脚手架与质量门禁：按编码/配置/测试规范落地精确依赖、TS strict、ESLint、格式化工具、Tailwind 4 token 基础、Vitest、Playwright、Zod 环境校验、Pino、license 核对、脚本、目录结构、`/api/v1/health` | `package.json` 为精确版本并生成 lockfile；`npm run typecheck`、`lint`、`format:check`、`config:check`、`test:unit`、`build` 通过；health 接口 200；目录、框架例外、命名与注释符合 AGENTS/coding_standards；依赖许可证清单已生成且无未批准许可证；无 `^`/`~` 浮动版本、无真实密钥 | 无 | T00 | pending |
+| T02 | 数据库 schema 与迁移：按数据字典与数据库变更规范建 P0 表、约束、索引；`chunks.embedding halfvec(4096)` + HNSW `halfvec_cosine_ops`；Drizzle 迁移链 | 在全新 PostgreSQL 19.0 + pgvector 1.0.0 上迁移成功；表/字段/索引与数据字典一致；`halfvec` 与 HNSW 索引存在且可写入/查询 4096 维向量；`npm run db:migrate` 可重复执行；迁移符合 database_change_standards 并有回滚/前滚说明 | 条件：缺少 T00 数据库时阻塞；提供测试库连接或授权安装 | T00,T01 | pending |
 | T03 | 认证后端：Better Auth emailOTP + 会话；阿里云 SMTP 适配；发送/校验/退出/退出全部/me；Redis 限流；错误映射 | AUTH-01 至 AUTH-07 通过（测试传输验证验证码哈希、一次性、5 次尝试、10 分钟过期、60 秒/每小时/IP 限流、Cookie 属性、无用户枚举）；日志不含验证码/密钥；生产 SMTP 缺配置时明确失败，不伪造发送 | 条件：真实阿里云 SMTP 联调需提供 host/port/user/password/from 到 `config/.env.local` 并配置 SPF/DKIM/DMARC；未提供则 `awaiting_human` | T02 | pending |
 
 ### M1 知识库与导入后端
@@ -127,8 +127,8 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 | T34 | 安全与接口回归测试：越权、认证/限流、SSRF、上传、XSS/CSRF、配额、密钥泄漏扫描、备份回滚 | 相关安全用例通过；跨用户读写均拒绝且无副作用；日志/响应/备份无密钥或验证码；定向测试记录真实；不跑全量本地测试 | 无 | T03–T16 | pending |
 | T35 | E2E 全流程与截图 diff 报告：登录→建库→导入→问答→模型→回收站→Logo；生成汇总报告 | E2E 在本地/测试环境通过；失败截图与 diff 保留；报告列出每页差异、P0/P1/P2 与结论；不自动修改阈值或 mask 规避失败 | 可选：查看报告；UI 最终确认由 T33 完成 | T33,T34 | pending |
 | T36 | AI 评测与真实模型联调：30–50 条脱敏评测集，直接命中/跨文档/无命中/冲突/噪声/注入；AMD/天翼/Embedding 实测 | 输出 `output/eval_<version>.json` 含模型、参数、样本数、指标、日期；无命中拒答率 100%、Top5 命中率 ≥85%、引用准确率 ≥90%、有用性 ≥80%、流式失败率 <2% 或记录未达标原因；不伪造分数 | 必须：提供真实模型 Key、评测资料/问题，并人工抽检引用准确率与有用性 | T14,T09,T08 | pending |
-| T37 | 远程 CI 与部署脚本：GitHub Actions 全量检查、Compose/systemd/Nginx 配置、迁移/备份/恢复/回滚脚本、环境变量校验 | CI 执行 `npm ci`、typecheck、lint、相关单测/接口测试、构建和发布前全量检查；部署脚本在测试环境 dry-run 通过；Nginx 上传 ≥25MB、SSE 关闭缓冲、HTTPS 跳转配置；回滚和恢复步骤有记录；CI 已推送并在 GitHub Actions 真实运行；同时为 `main` 增加 required status checks（`main` 已开启 PR、禁直推、禁强推、禁删除；`develop` 已开启禁强推、禁删除） | 必须：确认分支保护与 CI secrets；提供服务器/域名/DNS/TLS/OSS/PG/Redis 资源后才能生产部署 | T34,T35 | pending |
-| T38 | 上线总验收与生产发布：全部检查清单、生产部署、冒烟、监控与回滚记录 | 11 份文档与代码一致；P0 成功/失败/边界通过；UI AI 自检逐页记录齐全且阈值达标；模型/Embedding/SMTP 生产实测；密钥轮换未入库；域名/HTTPS/ICP/隐私政策/用户协议/Logo 配置；备份可恢复；监控告警与回滚已确认；无未披露限制 | 必须：人类完成法务文本、ICP/生成式 AI 合规确认、DNS/TLS/生产资源、密钥轮换，并批准生产发布；AI 不自行上线 | T33,T36,T37 | pending |
+| T37 | 远程 CI 与部署脚本：按 ci_cd_and_release_standard、testing_standards、observability 规范建立 GitHub Actions 全量检查、Compose/systemd/Nginx 配置、迁移/备份/恢复/回滚脚本、环境变量校验 | CI 执行 `npm ci`、config:check、typecheck、lint、format:check、全量单元/集成测试、构建和发布前全量 gate；部署脚本在测试环境 dry-run 通过；Nginx 上传 ≥25MB、SSE 关闭缓冲、HTTPS 跳转配置；回滚和恢复步骤有记录；CI 已推送并在 GitHub Actions 真实运行；同时为 `main` 增加 required status checks（`main` 已开启 PR、禁直推、禁强推、禁删除；`develop` 已开启禁强推、禁删除） | 必须：确认分支保护与 CI secrets；提供服务器/域名/DNS/TLS/OSS/PG/Redis 资源后才能生产部署 | T34,T35 | pending |
+| T38 | 上线总验收与生产发布：全部检查清单、生产部署、冒烟、监控与回滚记录 | 全部正式开发规范（见 README 文档索引）与代码一致；P0 成功/失败/边界通过；UI AI 自检逐页记录齐全且阈值达标；模型/Embedding/SMTP 生产实测；密钥轮换未入库；域名/HTTPS/ICP/隐私政策/用户协议/Logo 配置；备份可恢复；监控告警与回滚已确认；无未披露限制 | 必须：人类完成法务文本、ICP/生成式 AI 合规确认、DNS/TLS/生产资源、密钥轮换，并批准生产发布；AI 不自行上线 | T33,T36,T37 | pending |
 
 ## 6. 人类必须介入的节点汇总
 

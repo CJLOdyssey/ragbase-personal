@@ -1,0 +1,213 @@
+# API 设计规范与错误码目录
+
+- 状态：生效
+- 版本：v1.0
+- 更新日期：2026-12-22
+- 契约源：`docs/api_contract.yaml`（OpenAPI 3.1.0）
+- 关联文档：`docs/business_rules_and_states.md`、`docs/data_dictionary.md`、`docs/security_privacy_compliance.md`、`docs/coding_standards.md`
+
+## 1. 契约优先
+
+1. `docs/api_contract.yaml` 是接口路径、方法、参数、响应结构和状态码的唯一契约源；本文件补充不可机械表达的设计规则和完整错误码目录。
+2. 修改接口前先更新 OpenAPI 与本文件，再实现代码；代码行为与契约冲突时以契约为准并立即修正，禁止“先写代码再补文档”。
+3. 新增/删除路径、请求字段、响应字段、SSE 事件或错误码时，必须同步更新 OpenAPI、错误码目录、相关测试和 `docs/development_task_queue.md` 的验收记录。
+4. OpenAPI 必须能通过 YAML 解析与 schema 校验；所有响应引用 `Error` 的地方必须是 `{"error": {...}}` 结构。
+
+## 2. URL、方法与格式
+
+- 所有接口前缀 `/api/v1`；资源名用复数、小写连字符：`/knowledge-bases`、`/model-services`、`/chat/sessions`、`/retrieval-logs`。
+- 路径参数使用 `{id}`、`{kbId}`、`{documentId}` 等语义名；ID 为 UUID 字符串。
+- 查询参数与 JSON 字段统一 `snake_case`；布尔值用 `true/false`，时间用 ISO 8601 UTC，分页参数 `page`（默认 1）与 `page_size`（默认 20，最大 100）。
+- 读接口使用 `GET`；创建使用 `POST`；完整替换/局部更新按契约使用 `PATCH`/`PUT`；删除优先软删除；禁止用 `GET` 执行任何状态变更。
+- 列表成功响应使用 `{ "items": [...], "pagination": { "page", "page_size", "total", "has_more" } }`；详情/创建/更新直接返回资源对象，不额外套无意义外壳。
+- 文件上传使用 `multipart/form-data`；普通请求使用 `application/json`；流式问答使用 `text/event-stream`。
+- 禁止在 URL 查询参数中传递 API Key、验证码、密码、会话令牌或其他敏感值。
+
+## 3. 认证、授权与隔离
+
+- 除 `/health`、`/site-config` 和认证入口外，所有接口要求服务端会话 Cookie；Cookie 属性遵循安全规范。
+- 用户身份只从服务端会话解析；客户端不得传 `user_id`，请求中出现也必须忽略或拒绝。
+- 所有资源接口必须校验归属；跨用户访问统一返回 `404` 或约定错误码，不泄露对象是否存在。
+- 管理员接口必须服务端校验 `role=admin`，并在 `audit_logs` 记录操作者、动作、资源和结果；禁止仅靠前端隐藏入口。
+- 写接口按接口风险启用限流；Cookie 认证写请求校验 Origin/CSRF；错误响应不得泄露内部权限判断细节。
+
+## 4. 请求校验
+
+- 所有 body、query、path、header 参数使用 Zod 或等价 schema 校验；校验失败返回 `400` 与 `VALIDATION_FAILED`，`details` 可包含字段级错误但不回显敏感原值。
+- 字符串长度、数组数量、数值范围、枚举、URL 协议、文件大小/MIME 必须在边界校验；不能只依赖前端。
+- 未知字段默认拒绝或显式忽略并记录策略；安全相关字段（如 `role`、`user_id`、`status`）禁止客户端直接赋值。
+- 大文件/长文本边界：单文件 20MB、图片 10MB、单次导入最多 5 个文件、问题最多 4000 字符、分块大小 200–4000 字符、重叠 0–400 字符；以业务文档和 OpenAPI 为准。
+
+## 5. 幂等、并发与状态码
+
+- 创建异步任务、导入、备份、问答 run 等可重复提交接口支持 `Idempotency-Key`；同一用户 + 同一接口 + 同一 key 返回同一结果，不重复创建任务或扣配额。
+- 同一幂等键但请求体不同返回 `409 IDEMPOTENCY_CONFLICT`；幂等记录至少保留 24 小时或与任务生命周期一致。
+- 并发冲突（重复名称、资源被绑定、会话已有进行中回答、任务不可重试/取消）返回 `409` 与具体错误码，不能覆盖或静默成功。
+- 状态码约定：
+
+| HTTP | 使用场景 |
+|---|---|
+| 200 | 同步读取、更新、删除成功或流式响应成功 |
+| 201 | 同步创建资源成功 |
+| 202 | 已接受异步任务（如上传/备份）且任务已持久化 |
+| 204 | 无响应体成功（退出、发送验证码等） |
+| 400 | 参数/格式/业务前置校验失败 |
+| 401 | 未登录、会话无效或验证码无效/过期 |
+| 403 | 已登录但无角色权限 |
+| 404 | 资源不存在或对当前用户不可见（含跨用户） |
+| 409 | 名称重复、状态冲突、幂等冲突、配额/绑定冲突 |
+| 413 | 请求体或文件超过限制 |
+| 415 | 文件类型不支持 |
+| 422 | 内容无法处理（解析失败、备份文件损坏、URL 抓取内容失败） |
+| 429 | 触发限流或验证码尝试超限 |
+| 500 | 未预期内部错误 |
+| 502/504 | 上游模型/抓取服务返回无效响应或超时（仅在同步代理场景） |
+| 503 | 依赖不可用或未配置（模型、SMTP、队列/存储） |
+
+- 所有响应带 `X-Request-Id`（服务端生成或校验后传播）；错误体必须回填同一个 `request_id`。
+- 限流响应带 `Retry-After` 和剩余次数头（按契约），不返回内部 Redis key。
+
+## 6. 错误响应与错误码目录
+
+统一错误体：
+
+```json
+{
+  "error": {
+    "code": "KB_NOT_FOUND",
+    "message": "知识库不存在或已删除",
+    "details": {},
+    "request_id": "req_01j..."
+  }
+}
+```
+
+规则：
+
+- `code` 只能使用下表错误码，大写蛇形；禁止把异常消息、第三方错误或动态字符串当错误码。
+- `message` 是面向用户的中文提示，不得包含堆栈、SQL、密钥、Cookie、内部路径或第三方原始响应。
+- `details` 为可选对象；字段必须是稳定、可公开的结构，不放敏感原文。
+- 新增错误码必须先生成本文件与 OpenAPI 更新，再改代码；废弃错误码至少保留一个发布周期并在本文件标记。
+- `error_code` 字段（任务/备份/模型测试记录）使用同一目录；未预期异常统一记录 `INTERNAL_ERROR`，具体原因只进脱敏日志。
+
+### 6.1 通用错误
+
+| 错误码 | HTTP | 触发条件 |
+|---|---|---|
+| `VALIDATION_FAILED` | 400 | 参数、请求体、状态或业务前置校验失败 |
+| `UNAUTHENTICATED` | 401 | 未登录、会话无效或已过期 |
+| `FORBIDDEN` | 403 | 已登录但角色或权限不足 |
+| `RESOURCE_NOT_FOUND` | 404 | 通用资源不存在（优先使用具体错误码） |
+| `CONFLICT` | 409 | 通用状态冲突（优先使用具体错误码） |
+| `PAYLOAD_TOO_LARGE` | 413 | 请求体超过通用限制 |
+| `UNSUPPORTED_MEDIA_TYPE` | 415 | 请求内容类型不支持 |
+| `RATE_LIMITED` | 429 | 触发接口限流 |
+| `IDEMPOTENCY_CONFLICT` | 409 | 幂等键相同但请求内容不同 |
+| `QUOTA_EXCEEDED` | 409 | 用户配额不足；`details` 含资源、上限、已用 |
+| `ENCRYPTION_FAILED` | 500 | 密钥加解密失败（不返回密钥信息） |
+| `QUEUE_UNAVAILABLE` | 503 | 队列/Redis 不可用，任务未成功入队 |
+| `INTERNAL_ERROR` | 500 | 未预期内部错误 |
+| `SERVICE_UNAVAILABLE` | 503 | 必要依赖不可用或服务维护中 |
+
+### 6.2 认证与账号
+
+| 错误码 | HTTP | 触发条件 |
+|---|---|---|
+| `AUTH_CODE_INVALID` | 400 | 验证码错误、已使用、尝试超限或已作废 |
+| `AUTH_CODE_EXPIRED` | 400 | 验证码超过 10 分钟有效期 |
+| `AUTH_EMAIL_RATE_LIMITED` | 429 | 同邮箱发送/验证触发频率限制 |
+| `AUTH_IP_RATE_LIMITED` | 429 | 同 IP 触发发送频率限制 |
+| `AUTH_SMTP_FAILED` | 503 | 验证码邮件发送失败，未返回假成功 |
+| `ACCOUNT_DELETE_CONFIRMATION_INVALID` | 400 | 注销账号时确认验证码无效或过期 |
+
+### 6.3 知识库、资料与导入
+
+| 错误码 | HTTP | 触发条件 |
+|---|---|---|
+| `KB_NOT_FOUND` | 404 | 知识库不存在、已删除或不属于当前用户 |
+| `KB_NAME_CONFLICT` | 409 | 同用户知识库名称冲突（大小写不敏感） |
+| `KB_LIMIT_EXCEEDED` | 409 | 知识库数量超过配额 |
+| `COLLECTION_NOT_FOUND` | 404 | 文件夹不存在或不属于当前用户 |
+| `COLLECTION_NAME_CONFLICT` | 409 | 同知识库内文件夹名称冲突 |
+| `DOCUMENT_NOT_FOUND` | 404 | 资料不存在、已删除或不属于当前用户 |
+| `DOCUMENT_DUPLICATE` | 409 | 命中重复文件/同名资料；`details` 返回重复项供用户选择策略 |
+| `DOCUMENT_TOO_LARGE` | 413 | 文件超过 20MB（图片超过 10MB） |
+| `DOCUMENT_TYPE_UNSUPPORTED` | 415 | 扩展名、MIME 或魔数不在支持白名单 |
+| `DOCUMENT_QUOTA_EXCEEDED` | 409 | 存储空间、资料数或单次文件数超过配额 |
+| `DOCUMENT_NOT_READY` | 409 | 资料仍在解析/重建中，当前操作不可执行 |
+| `CHUNK_NOT_FOUND` | 404 | 分块不存在或不属于当前用户 |
+| `IMPORT_FAILED` | 422 | 导入/解析/向量化任务失败（异步记录同码） |
+| `IMPORT_NOT_RETRYABLE` | 409 | 当前导入任务状态不允许重试 |
+| `IMPORT_NOT_CANCELLABLE` | 409 | 当前导入任务状态不允许取消 |
+| `URL_FORBIDDEN` | 400 | URL 协议、域名或解析出的 IP 被 SSRF 规则拒绝 |
+| `URL_FETCH_FAILED` | 422 | 目标不可达、非 HTML、反爬或抓取内容不可用 |
+| `URL_TOO_LARGE` | 413 | 抓取响应体超过 10MB |
+| `URL_TIMEOUT` | 504 | 抓取超时（15 秒上限） |
+
+### 6.4 模型与问答
+
+| 错误码 | HTTP | 触发条件 |
+|---|---|---|
+| `MODEL_SERVICE_NOT_FOUND` | 404 | 模型服务商不存在或不属于当前用户 |
+| `MODEL_NOT_FOUND` | 404 | 模型不存在或不属于当前用户 |
+| `MODEL_CONFIG_INVALID` | 400 | Base URL、模型名、类型或参数配置非法 |
+| `MODEL_IN_USE` | 409 | 服务商/模型被默认或备用绑定引用，禁止删除 |
+| `MODEL_NOT_CONFIGURED` | 503 | 未配置可用对话/Embedding 模型，不能生成假回答 |
+| `MODEL_UNAVAILABLE` | 503 | 模型服务超时、限流或上游失败且无可用降级 |
+| `CHAT_SESSION_NOT_FOUND` | 404 | 会话不存在或不属于当前用户 |
+| `CHAT_RUN_NOT_FOUND` | 404 | 回答 run 不存在或不属于当前用户 |
+| `CHAT_RUN_IN_PROGRESS` | 409 | 同一会话已有进行中的回答，或 run 状态不允许该操作 |
+| `FEEDBACK_NOT_FOUND` | 404 | 反馈不存在或不属于当前用户 |
+| `MEMORY_NOT_FOUND` | 404 | 长期记忆不存在或不属于当前用户 |
+| `MEMORY_LIMIT_EXCEEDED` | 409 | 长期记忆数量或长度超过上限 |
+
+### 6.5 备份、回收站与站点
+
+| 错误码 | HTTP | 触发条件 |
+|---|---|---|
+| `BACKUP_NOT_FOUND` | 404 | 备份任务不存在或不属于当前用户 |
+| `BACKUP_PASSWORD_WEAK` | 400 | 加密导出密码少于 8 位 |
+| `BACKUP_DECRYPT_FAILED` | 400 | 加密备份密码错误或密文校验失败 |
+| `BACKUP_INVALID_FILE` | 422 | 备份文件损坏、格式或版本不支持 |
+| `BACKUP_IMPORT_FAILED` | 422 | 导入事务失败，原数据已回滚 |
+| `BACKUP_IN_PROGRESS` | 409 | 同一用户已有冲突中的备份任务 |
+| `TRASH_ITEM_NOT_FOUND` | 404 | 回收站条目不存在或不属于当前用户 |
+| `SITE_CONFIG_INVALID` | 400 | 站点名称、Logo/协议/备案 URL 非法或协议不允许 |
+| `LOGO_TYPE_UNSUPPORTED` | 415 | Logo 不是 PNG/JPG/WebP/SVG |
+| `LOGO_TOO_LARGE` | 413 | Logo 超过 2MB |
+| `LOGO_DIMENSIONS_INVALID` | 400 | Logo 尺寸/像素不符合限制 |
+
+## 7. SSE 流式问答约定
+
+- 入口为 `POST /api/v1/chat/sessions/{id}/runs`，成功响应 `text/event-stream`，禁止代理缓冲；服务端设置合理超时并响应客户端断开/取消。
+- 事件顺序固定：`meta` → `retrieval` → `delta*` → `done`；失败时发送 `error` 并以 `data: [DONE]` 结束。事件名和关键字段必须与 OpenAPI 契约一致。
+- `meta` 至少包含 `run_id`、模型绑定与是否降级的信息；`retrieval` 包含引用/检索摘要；`delta` 为增量文本；`done` 包含最终状态、用量或可追踪信息；`error` 使用正式错误码并带 `request_id`。
+- 无命中不调用模型，通过 `done` 状态 `no_hit` 或契约约定的非错误结果表达，不伪造引用。
+- 客户端断开时取消上游请求并保存 cancelled/partial 状态；不得继续计费或留下无限运行任务。
+- SSE 数据不得包含密钥、内部提示词原文或未脱敏日志字段。
+
+## 8. 文件上传与 URL 导入接口
+
+- 上传接口必须校验：文件数、单文件大小、扩展名、MIME、魔数、压缩包/恶意文件风险；文件名随机化，存储 key 带 `user_id` 前缀。
+- 上传成功先持久化 `documents` 与 `import_jobs`，再入队；入队失败要返回明确错误或保留可恢复任务，不能返回假成功。
+- 重复文件默认返回 `409 DOCUMENT_DUPLICATE` 与重复项列表；用户选择 `skip`/`overwrite`/`keep` 后重新提交，不静默覆盖。
+- URL 导入只允许 `http/https`，由服务端抓取并执行 SSRF 校验、重定向逐跳复验、超时与大小限制；不得让浏览器代抓或绕过。
+- 自定义文本导入按同一资料/分块流水线处理；空内容、超长内容和编码异常返回 `VALIDATION_FAILED`/`IMPORT_FAILED`。
+
+## 9. 版本兼容与废弃
+
+- `/api/v1` 内新增可选字段属于向后兼容；删除字段、修改字段含义、收紧校验或改变错误码属于破坏性变更，必须升级版本或提供迁移窗口。
+- 枚举新增值前必须确认前端与旧客户端可容忍未知值；不能把未知枚举当成功。
+- 废弃接口需在 OpenAPI 标记 `deprecated: true`、本文件记录替代路径与移除日期，并至少保留一个发布周期；期间继续修复安全问题。
+- 禁止在未更新契约的情况下通过环境变量或前端逻辑改变接口语义。
+
+## 10. 测试与评审清单
+
+- [ ] OpenAPI 可解析，路径/字段/错误引用与实现一致。
+- [ ] 新增错误码已写入本目录，未使用临时字符串。
+- [ ] 越权访问返回 404/403 且无数据泄露；管理员接口有服务端角色校验。
+- [ ] 请求校验覆盖成功、失败、边界、恶意输入。
+- [ ] 幂等键、并发冲突、限流和重试语义有测试。
+- [ ] SSE 顺序、取消、失败和 `[DONE]` 有测试，无代理缓冲配置验证。
+- [ ] 错误响应无堆栈、SQL、密钥或完整隐私内容；`request_id` 一致。
+- [ ] 兼容性变化已记录并通知相关页面/任务。

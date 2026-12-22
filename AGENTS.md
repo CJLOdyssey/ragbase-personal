@@ -1,6 +1,6 @@
 # AGENTS.md
 
-本文件是 AI 参与本项目开发时的硬规则。开始任务前必须阅读本文件和 `README.md`，涉及功能改动时再阅读对应专题文档。
+本文件是 AI 参与本项目开发时的硬规则。开始任务前必须阅读本文件、`README.md` 以及 README 文档索引中与当前任务相关的全部规范；跨文档冲突按 `docs/documentation_and_decision_records.md` 处理。
 
 ## 项目目标
 
@@ -34,6 +34,8 @@
 
 ## Git 规范
 
+完整细则见 `docs/git_workflow.md`；以下为不可违反的摘要。
+
 1. 分支：`main` 仅用于可发布版本；`develop` 为日常集成分支；较大改动从 `develop` 拉出 `feature/<slug>`、修复用 `fix/<slug>`、文档用 `docs/<slug>`、测试用 `test/<slug>`、工程/依赖用 `chore/<slug>`，通过 PR 回到 `develop`。`slug` 只使用小写字母、数字、连字符，2–5 个英文词，不含中文、空格、人名、里程碑或任务编号。
 2. 提交信息统一使用 Conventional Commits：`<type>(<scope>): <subject>`。`type` 仅用 `feat`、`fix`、`refactor`、`perf`、`test`、`docs`、`chore`、`build`、`ci`、`style`、`revert`；`scope` 用模块名（如 `auth`、`kb`、`documents`、`chat`、`models`、`ui`、`db`、`infra`）；`subject` 用祈使句说明实际变化，不超过 72 个字符，不以句号结尾。破坏性变更在 type/scope 后加 `!`，并在 footer 写 `BREAKING CHANGE: 具体影响`。
 3. 正文按需写“为什么改、影响范围、如何验证”，每行不超过 72 个字符。提交信息必须自洽，不打开任务队列也能理解；禁止只写 `update`、`fix bug`、`完成任务` 等空泛描述。
@@ -44,6 +46,7 @@
 ## 目录与命名规范
 
 - 所有新建目录、新建文件使用 `lower_case_with_underscores`，只允许字母、数字、下划线；禁止中文、空格、括号、emoji。
+- 框架强制语法例外：Next.js 保留文件（`page.tsx`、`layout.tsx`、`route.ts`、`loading.tsx`、`error.tsx`、`not-found.tsx`、`global-error.tsx`、`template.tsx`、`default.tsx`）以及动态路由目录 `[id]`、`[...slug]`、路由组 `(group)` 仅在框架要求时使用，保持薄且不得用目录名表达业务逻辑。
 - `src/` 放业务代码，`docs/` 放文档，`config/` 放配置模板，`assets/` 放静态资源，`scripts/` 放运维脚本，`tests/` 放测试，`tmp/` 放临时文件，`output/` 放导出产物。
 - 文件可以归入已有目录时，不新建目录；确需新增一级/二级目录时先说明用途并等待确认。
 - 代码标识符：变量/函数 `camelCase`，类型/组件 `PascalCase`，数据库表和字段 `snake_case`，环境变量 `UPPER_SNAKE_CASE`。
@@ -51,6 +54,8 @@
 - 枚举值统一小写加下划线（如 `processing_failed`），前后端共享同一份枚举定义，不能在页面里硬编码另一套。
 
 ## 注释规范
+
+详细格式与代码规则见 `docs/coding_standards.md`；以下为不可违反的摘要。
 
 - 导出函数、组件 Props、复杂数据结构、状态机、兼容逻辑必须写 JSDoc/TSDoc。
 - 注释解释“为什么”和边界条件，不逐行翻译代码；同一文件内注释语言保持一致，标识符、错误码、API 字段和 SQL 保持原文。
@@ -61,6 +66,8 @@
 
 ## 代码质量要求
 
+实施细则见 `docs/coding_standards.md`、`docs/api_design_and_error_catalog.md`、`docs/database_change_standards.md`、`docs/observability_and_logging_standard.md`。
+
 - TypeScript 严格模式；禁止无理由 `any`。
 - 每个接口必须有请求/响应 schema、错误码、权限检查和日志上下文（request_id、user_id）。
 - 外部调用必须设置超时、重试上限、取消信号和降级策略；不能无限重试。
@@ -70,6 +77,8 @@
 - 可观测性：记录结构化日志，指标包括请求延迟、模型 token/成本、检索命中率、任务成功率。
 
 ## 测试与完成标准
+
+测试设计与执行规范见 `docs/testing_standards.md`，CI 与发布门禁见 `docs/ci_cd_and_release_standard.md`。
 
 每次改动至少完成：
 
@@ -92,6 +101,17 @@
 - 权限、安全、隐私、合规变化 → 更新 `docs/security_privacy_compliance.md`。
 - 测试、发布、回滚、故障处理变化 → 更新 `docs/test_acceptance_and_runbook.md`。
 - 界面还原、视觉基线、截图验收、允许差异变化 → 更新 `docs/ui_fidelity_and_acceptance.md`。
+- Git 分支/提交/PR/标签/外部标识 → 更新 `docs/git_workflow.md` 与 README 摘要。
+- 编码、目录、框架用法、错误处理 → 更新 `docs/coding_standards.md`。
+- 错误码/API 设计/SSE 约定 → 更新 `docs/api_contract.yaml` 与 `docs/api_design_and_error_catalog.md`。
+- 环境变量、密钥生命周期、启动校验 → 更新 `config/.env.example`、`docs/configuration_and_secrets_standard.md`。
+- 测试分层、fixture、mock、CI 测试门禁 → 更新 `docs/testing_standards.md`。
+- 迁移、兼容演进、查询/事务、向量索引 → 更新 `docs/database_change_standards.md` 与 `docs/data_dictionary.md`。
+- CI 流水线、发布流程、版本标签、回滚 → 更新 `docs/ci_cd_and_release_standard.md`。
+- 日志字段、指标、告警、保留期 → 更新 `docs/observability_and_logging_standard.md`。
+- 文档结构、规范冲突、关键决策 → 更新 `docs/documentation_and_decision_records.md`。
+- 依赖版本、升级、许可证、漏洞处理 → 更新 `docs/dependency_and_license_policy.md` 与 README 版本基线。
+- 任务拆分、验收、阻塞、进度 → 更新 `docs/development_task_queue.md`。
 
 ## 禁止事项
 
