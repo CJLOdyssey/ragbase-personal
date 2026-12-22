@@ -581,3 +581,18 @@ ADR 字段：
 - 影响：新增路由/API 客户端/图标/壳层/共享组件/公开占位页与单测；修改 `globals.css`、`layout.tsx`、`next.config.ts`、知识库动态路由与 7 个集成测试；不改数据库、迁移、依赖或环境变量；后续页面任务只填充各页面正文，不重复实现壳层与基础组件。
 - 证据：`output/ui_acceptance/current/shell/diff_report.json`（桌面 0.743%、移动 0.526%）、`output/t18_shell_report.json`（真实认证/路由/菜单/移动端交互）、`output/t18_probe_report.json`（Modal/Confirm/Toast/Tabs/Pagination/ErrorBoundary）、`output/t18_{unit,typecheck,lint,format,config,license,build}.log`（均 gitignored 本地证据）。
 - 复审条件：页面任务若需改变壳层布局、路由别名或共享组件交互，必须先更新 UI 规范并重拍壳层 diff；若正式版本 Logo 资源就绪，可移除默认路径回退；若 Next 支持同级多动态段命名或路由结构变更，需同步更新本 ADR 与 API 路由测试。
+
+## ADR-0033：登录/注册统一为真实邮箱验证码、保留原型 auth-gate 几何与登录态反馈边界（2026-12-22）
+- 背景：T17 基准中 UI-14 为原型本地假登录（`admin@fastgpt.local` + 密码 + 注册/忘记密码按钮），正式版需保留其布局骨架与 token 并替换为真实邮箱验证码交互；同时需覆盖协议确认、倒计时、限流/错误、账号停用、SMTP 失败与站点公告，且不伪造登录或成功状态。
+- 决策：
+  1. `/login` 为服务端动态页面，真实查询会话；已有会话按 `safeNextPath` 重定向，无会话加载公开站点配置（站点名、Logo、公告、隐私政策/用户协议链接）后渲染客户端登录表单；配置不可用时使用安全默认值但不创建会话。
+  2. 保留原型 `.app > .auth-gate > .modal.auth-modal` 结构与最终几何：桌面卡片 420px 宽 x=0、垂直居中，移动端 259px 宽（与 T17 基准及原型 computed 一致），通过 `size={1}` 与固定 gate 宽度防止输入固有宽度或长公告撑宽卡片；移动/桌面 1440×900 与 390×844 无横向溢出。标题/描述/字段/按钮/协议行与原 token 对齐，协议行替代原型底部假注册/忘记密码链接；描述保留原型原文，新用户自动注册由真实 email-code 后端行为承担（登录/注册统一，不设独立密码或忘记密码流程）。
+  3. 验证码流程：客户端先校验邮箱格式与协议勾选；`POST /api/v1/auth/email-code` 成功后启动 60 秒倒计时并聚焦验证码输入；发送前用 ref 同步占用资格 + deadline ref 防重叠点击，卸载时 AbortController 取消请求；429 按服务端 `retry_after_seconds` 同步锁定；SMTP 失败因后端已消耗发送限流额度，UI 同步进入 60 秒重试锁并展示明确错误；更改邮箱时清除旧邮箱的验证码状态与锁定。
+  4. 验证码提交调用 `POST /api/v1/auth/verify`，成功以 `router.replace(nextPath)` + `router.refresh()` 进入目标页；错误保留服务端安全文案；`ACCOUNT_SUSPENDED` 显示专用停用提示、禁用表单/不保留会话并提供「使用其他邮箱」重置；验证码错误/过期清空验证码但不自动聚焦颜色错误提示（错误由 `role="alert"` 文本传达），避免无依据的自定义红框与焦点样式破坏基准 token。
+  5. 站点公告固定顶栏显示，关闭状态仅写 `sessionStorage`（键 `ragbase_login_announcement_dismissed`），不写用户配置；默认 Logo 路径回退原型 `BrandLogo`，自定义 Logo 走 `next/image`。
+  6. 新增 Playwright E2E 套件（`playwright.config.ts` + `tests/e2e/auth.spec.ts` + `npm run test:e2e`）：测试自行启动真实 `next start` 与真实 TCP SMTP sink，使用独立 Redis `/15` 并在完成时清理合成账号/验证码/审计，不 mock 发送/登录成功；本地只跑定向单测与 E2E，全量 Vitest 交远程 CI。
+- 备选方案：保留假登录/前端写 Cookie/静态跳转（欺骗用户且绕过真实会话，拒绝）；登录/注册拆成两套页面与密码流程（后端仅 emailOTP、无密码与邮箱可用性枚举，拒绝；统一邮箱验证码自动注册）；移动端改成 370px 居中卡片（会偏离 T17 基准与原型 computed 几何，需先修订基线，拒绝）；只在前端禁用按钮防重复（并发/双击可绕过，拒绝；ref 同步准入 + 服务端限流）；SMTP 失败后允许立即重发（服务端已扣限流额度，必然 429，拒绝；本地同步 60s 锁定）；错误时给输入加红框并强制聚焦（破坏原型 token，且文本错误已可读，拒绝）；公告关闭写 localStorage/用户设置（超出每会话关闭语义，拒绝；sessionStorage）。
+- 影响：新增 `src/lib/ui/auth_form.ts`、`src/app/login/login_form.tsx`、`tests/unit/ui_auth_form.test.ts`、`tests/e2e/auth.spec.ts`、`playwright.config.ts`；重写 `src/app/login/page.tsx`，扩展 `globals.css` 登录/公告样式与 `package.json` `test:e2e`；同步 UI 规范、测试规范、README 与任务队列；不改数据库/迁移/依赖/环境变量/API 契约，下一阶段 T20 仍替换受保护业务占位页。
+- 证据：`output/t19_login_report.json`、`output/ui_acceptance/current/login/diff_report.json`（桌面默认 0.290%/错误 0.355%，移动默认 1.067%/错误 1.315%）、`geometry_report.json`（关键坐标误差 0px）、`output/t19_e2e.log`（6 用例）、`output/t19_{unit,typecheck,lint,format_check,config_check,license_check,build}.log`（均 gitignored）。
+- 复审条件：若未来支持独立注册/密码或第三方登录，需重新设计入口与原型差异记录并更新本 ADR；原型基线重拍或移动端宽度调整时需重跑 diff/几何报告；若生产 SMTP 策略调整发送限流或失败回收额度，需同步调整 SMTP 失败后的本地锁策略；若站点公告扩展为富文本/全局多处展示，需更新安全校验与 sessionStorage 键约定；若新增无障碍审计要求，再评估错误聚焦策略是否需要在保持基准视觉的前提下通过其他方式实现。
+

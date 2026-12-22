@@ -224,3 +224,10 @@
 - 受保护应用壳 `src/components/shell/app_shell.tsx` 按 T17 原型最终 CSS 实现桌面侧栏 260×900、主区 x=292 宽 1148、品牌 BrandLogo 32px + 18px/700 站点名、折叠按钮 32×32 白底细边框、新建对话按钮 40px 高白底圆角 10px、最近会话分组/26px 图标底座、账户栏 54px 高 `#f5f8fc` 圆角 10px 与版本 pill；≤980 窄屏默认 64px 常驻图标栏，展开为 260px 浮层 + 全宽遮罩。
 - 视觉 diff 口径：从 T17 基准 `core_home__light__desktop_1440x900.png` 与 `core_home__light__mobile_390x844.png` 裁出侧栏区域（桌面 260×900、移动 64×844），与正式版 `desktop_sidebar_light.png`/`mobile_sidebar_light.png` 比较，差异像素定义为 RGB 任一通道绝对差 >8；最终桌面 0.743%（阈值 ≤1.0%）、移动 0.526%（阈值 ≤1.5%），关键矩形误差 ≤2px。对比图与报告保存在 `output/ui_acceptance/current/shell/`（gitignored）。
 - 交互与焦点：截图脚本真实登录链路验证未登录跳登录、兼容别名服务端/客户端跳转、账户菜单键盘打开/首项获焦/ESC 恢复焦点、移动端图标栏展开/遮罩关闭；临时探针页验证 Modal 焦点陷阱/ESC/遮罩/滚动锁与焦点恢复、ConfirmDialog busy 阻断、Toast 自动消失、Tabs 方向键/Home/End、Pagination 翻页与 ErrorBoundary 降级，探针页已删除。页面正文仍为「暂未开放」占位，待后续页面任务替换。
+
+### 6.2 登录/注册 UI-14 验收记录（2026-12-22）
+- 页面/路由：公开登录/注册统一入口 `/login`（`src/app/login/page.tsx` + `login_form.tsx`），保留原型 `.app > .auth-gate > .modal.auth-modal` 布局骨架与 token：桌面卡片 x=0 y=256.38 420×387.25、移动 259×383.25，标题 18px/650、输入 38px 高圆角 8px、主按钮 38px 高、错误/成功/停用状态沿用相邻文案层级；交互改造为真实邮箱验证码（不提供假登录、独立密码/忘记密码或静态成功）。
+- 截图与 diff：基准取 `output/ui_acceptance/baseline/login/{desktop_1440x900,mobile_390x844}/login_{default,error}__light__*.png`，正式版存 `output/ui_acceptance/current/login/` 同名目录，并补采 `login_code_sent`、`login_suspended`、`login_smtp_failed` 状态图；Pillow/numpy 按 RGB 任一通道绝对差 >8 计差异像素：桌面默认 0.290%、错误 0.355%（阈值 ≤1.0%），移动默认 1.067%、错误 1.315%（阈值 ≤1.5%），1440/390 均无横向溢出；关键容器/标题/描述/表单字段/主按钮坐标与原型 computed 误差 0px（阈值 ≤2px），见 `diff_report.json`、`geometry_report.json` 与 `compare_*.png`（gitignored）。原型 `login_register` 假注册模式由统一邮箱验证码登录替代，不单独计为新增 P0 页面或截图缺口。
+- 状态与交互：默认、客户端邮箱/协议校验错误、验证码已发送（成功提示+60s 重发锁+聚焦验证码）、429 限流锁、SMTP 失败提示与重试锁、账号停用专用提示与「使用其他邮箱」恢复、协议勾选前置、站点公告（会话内可关闭且不写用户配置）均已实现并通过真实浏览器验证；发送/登录异步重叠由 ref 同步准入与 AbortController 卸载取消防护；错误通过 `role="alert"` 文本传达，不依赖颜色。
+- E2E：`tests/e2e/auth.spec.ts`（`npm run test:e2e`，本地需已构建并配置本地 PostgreSQL/Redis 测试库）6 用例通过：邮箱/协议前置校验零请求、真实 SMTP 验证码登录并跳转 `next`、倒计时 60→59s 与解锁重发新码、停用账号 403 无 Cookie 并恢复、SMTP 失败重试锁、站点公告会话关闭；证据 `output/t19_e2e.log`、`output/t19_login_report.json`（gitignored）。
+

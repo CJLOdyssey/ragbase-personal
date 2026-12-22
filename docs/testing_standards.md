@@ -144,3 +144,9 @@ npm run lint
 ### 6.1 全局壳与共享组件测试（2026-12-22）
 - 单元：`tests/unit/ui_routes.test.ts`、`tests/unit/ui_api_client.test.ts` 覆盖路由注册/兼容别名/hash 解析/受保护判断/安全 next，以及 API 客户端 JSON/FormData/204/错误信封/网络错误归一/AbortError 保留。
 - 真实浏览器：本地开发库（9/9 迁移）+ 临时 SMTP sink + `NODE_ENV=development next start` 走真实邮箱验证码登录；Playwright 固定时钟采集桌面/移动/深色壳层并验证未登录跳转、兼容别名、账户菜单键盘焦点、移动端展开/关闭、0 console/page error；临时探针页验证 Modal/ConfirmDialog/Toast/Tabs/Pagination/ErrorBoundary 交互与焦点行为，证据为 `output/t18_shell_report.json`、`output/t18_probe_report.json` 与 `output/ui_acceptance/current/shell/diff_report.json`（均 gitignored）。本地只跑定向单测与壳层验证，全量 Vitest 仍由远程 CI 执行。
+
+### 6.2 登录与认证 E2E 测试（2026-12-22）
+- 单元：`tests/unit/ui_auth_form.test.ts` 6 用例覆盖邮箱 trim/大小写/格式/长度边界、6 位数字验证码、倒计时向上取整与 deadline 边界/上下限、发送错误到限流/SMTP/网络反馈与锁定秒数、停用与普通验证失败映射、协议链接解析；与既有 `ui_routes`、`ui_api_client` 定向复跑共 3 文件 18 用例通过。
+- E2E：`tests/e2e/auth.spec.ts` + `playwright.config.ts` + `npm run test:e2e`（Playwright 1.66.1，本地需先 `npm run build` 且本地 PostgreSQL/Redis 可用；测试进程启动真实 `next start`、真实 TCP SMTP sink `tests/support/smtp_sink.ts`，使用 Redis `/15` 并在前后清理合成账号/验证码/审计）。6 个串行用例覆盖：邮箱/协议前置校验且不发起 `/auth/email-code` 请求；真实 SMTP 验证码登录新邮箱（自动注册）并跳转 `/knowledge-bases`、`/api/v1/auth/me` 返回本人；假时钟推进验证 60s→59s 倒计时、60s 解锁并重发新验证码；预置停用账号真实 verify 403 显示停用状态、无会话 Cookie、可「使用其他邮箱」恢复并聚焦邮箱；SMTP `RCPT` 失败显示明确错误并进入 60s 重试锁；站点公告显示、点击关闭后刷新仍隐藏（sessionStorage），测试结束恢复公告配置。
+- 证据与边界：`output/t19_e2e.log`、`output/t19_unit.log`、`output/t19_login_report.json`、`output/ui_acceptance/current/login/{diff_report,geometry_report}.json`（均 gitignored）；本地真实 SMTP 链路使用真实 SMTP/TCP + Nodemailer，未用 mock 成功替代真实发送。生产阿里云 SMTP 凭据与真实邮件投递仍为上线条件项；全量 Vitest 交远程 CI。
+
