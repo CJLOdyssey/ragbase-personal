@@ -198,6 +198,7 @@ const baseEnvSchema = z.object({
   AI_FALLBACK_MAX_COMPLETION_TOKENS: integerWithDefault(2048, (schema) => schema.positive()),
   RAG_CHUNK_SIZE: integerWithDefault(1000, (schema) => schema.min(200).max(4000)),
   RAG_CHUNK_OVERLAP: integerWithDefault(64, (schema) => schema.min(0).max(400)),
+  RAG_EMBEDDING_BATCH_SIZE: integerWithDefault(16, (schema) => schema.min(1).max(64)),
   RAG_TOP_K: integerWithDefault(5, (schema) => schema.min(1).max(20)),
   RAG_SIMILARITY_THRESHOLD: z.preprocess(
     (value) => emptyToUndefined(value) ?? '0.35',
@@ -522,6 +523,7 @@ export type ServerConfig = {
   rag: {
     chunkSize: number;
     chunkOverlap: number;
+    embeddingBatchSize: number;
     topK: number;
     similarityThreshold: number;
     hybridKeywordWeight: number;
@@ -641,6 +643,7 @@ export function parseServerEnv(raw: Record<string, string | undefined>): ServerC
     rag: {
       chunkSize: value.RAG_CHUNK_SIZE,
       chunkOverlap: value.RAG_CHUNK_OVERLAP,
+      embeddingBatchSize: value.RAG_EMBEDDING_BATCH_SIZE,
       topK: value.RAG_TOP_K,
       similarityThreshold: value.RAG_SIMILARITY_THRESHOLD,
       hybridKeywordWeight: value.RAG_HYBRID_KEYWORD_WEIGHT,

@@ -21,7 +21,8 @@
     "test:integration": "vitest run --config vitest.config.ts tests/integration",
     "license:report": "tsx scripts/generate_license_report.ts",
     "license:check": "tsx scripts/check_licenses.ts",
-    "user:status": "tsx scripts/manage_user_status.ts"
+    "user:status": "tsx scripts/manage_user_status.ts",
+    "worker:import": "tsx src/workers/import_worker.ts"
   },
   "dependencies": {
     "ai": "7.1.17",

@@ -30,6 +30,7 @@ describe('server configuration', () => {
     expect(config.rag).toEqual({
       chunkSize: 1000,
       chunkOverlap: 64,
+      embeddingBatchSize: 16,
       topK: 5,
       similarityThreshold: 0.35,
       hybridKeywordWeight: 0.35,
@@ -114,6 +115,19 @@ describe('server configuration', () => {
 
     const rerankError = expectConfigError(makeValidDevEnv({ RAG_RERANK_ENABLED: 'true' }));
     expect(rerankError.message).toContain('RAG_RERANK_ENABLED');
+
+    expect(expectConfigError(makeValidDevEnv({ RAG_EMBEDDING_BATCH_SIZE: '0' })).message).toContain(
+      'RAG_EMBEDDING_BATCH_SIZE',
+    );
+    expect(
+      expectConfigError(makeValidDevEnv({ RAG_EMBEDDING_BATCH_SIZE: '65' })).message,
+    ).toContain('RAG_EMBEDDING_BATCH_SIZE');
+    expect(
+      expectConfigError(makeValidDevEnv({ RAG_EMBEDDING_BATCH_SIZE: '2.5' })).message,
+    ).toContain('RAG_EMBEDDING_BATCH_SIZE');
+    expect(
+      parseServerEnv(makeValidDevEnv({ RAG_EMBEDDING_BATCH_SIZE: '64' })).rag.embeddingBatchSize,
+    ).toBe(64);
   });
 
   it('rejects invalid model preset providers and conflicting shared-endpoint keys', () => {

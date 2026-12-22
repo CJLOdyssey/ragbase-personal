@@ -21,6 +21,7 @@ import {
   type PrivateObjectStorage,
 } from './storage';
 import { toImportJobDto } from './documents';
+import { enqueueQueuedImportJobs } from './queue';
 import type { DocumentSkippedDto, DuplicatePolicy, ImportJobDto } from './validation';
 
 type UploadTransaction = Parameters<Parameters<Database['transaction']>[0]>[0];
@@ -805,5 +806,9 @@ export async function createDocumentUploads(input: {
       job_count: persisted.response.jobs.length,
     });
   }
+  await enqueueQueuedImportJobs(
+    persisted.response.jobs.map((job) => job.id),
+    input.requestId,
+  );
   return persisted.response;
 }
