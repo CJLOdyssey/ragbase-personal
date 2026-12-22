@@ -8,9 +8,16 @@
 
 | 用途 | Provider Key | Base URL | 模型 ID | 实测结果 | 备注 |
 |---|---|---|---|---|---|
-| 对话主模型 | `amd` | `https://developer.amd.com.cn/radeon/api/v1` | `DeepSeek-V4.1-Flash` | `POST /chat/completions` 200，返回 `OK`；2026-12-22 连接测试默认 30 秒预算实测 `ok=true`，延迟约 11.5 秒（60 秒复测约 16.6 秒，存在首包/推理波动） | AMD 模型列表包含该模型；连接测试预算需高于流式首字超时 |
+| 对话主模型 | `amd` | `https://developer.amd.com.cn/radeon/api/v1` | `DeepSeek-V4.1-Flash` | `POST /chat/completions` 200，返回 `OK`；2026-12-22 连接测试默认 30 秒预算实测 `ok=true`，延迟约 11.5 秒（60 秒复测约 16.6 秒，存在首包/推理波动）；真实 SSE 流式探针成功，首事件/首内容约 2.8–9.9 秒，usage `19/2/0`，存在间歇 429 且冷却后成功 | AMD 模型列表包含该模型；连接测试预算需高于流式首字超时 |
 | Embedding | `amd` | `https://developer.amd.com.cn/radeon/api/v1` | `Qwen3-Embedding-8B` | `POST /embeddings` 200；默认 4096 维；传 `dimensions=2048` 实测返回 2048 维向量；2026-12-22 连接测试实测 `ok=true`，延迟约 0.7 秒 | usage: prompt_tokens=3 |
-| 对话备用模型 | `teleai` | `https://api-maas.teleai.com.cn/v1` | `Xing4.1-Preview` | `POST /chat/completions` 200，返回 `OK`；`model=xing4.1-preview`；2026-12-22 连接测试实测 `ok=true`，延迟约 2.7 秒 | 默认返回 `reasoning_content`；模型名区分大小写 |
+| 对话备用模型 | `teleai` | `https://api-maas.teleai.com.cn/v1` | `Xing4.1-Preview` | `POST /chat/completions` 200，返回 `OK`；`model=xing4.1-preview`；2026-12-22 连接测试实测 `ok=true`，延迟约 2.7 秒；真实 SSE 流式探针成功，首事件约 0.4 秒、首内容约 0.8–1.6 秒，usage `19/112–138/107–133`，reasoning 分片 23–29 个 | 默认返回 `reasoning_content`；模型名区分大小写 |
+
+### 1.3 真实流式兼容性实测（2026-12-22）
+
+- 使用 `config/.env.local` 中现有有效 Key（不输出 Key）请求两家 `/models` 均返回 HTTP 200；确认不存在“缺少有效 Key”的前置阻塞。
+- 使用真实 `streamChatCompletion` 探针请求 `stream:true`、`stream_options:{include_usage:true}`：AMD `DeepSeek-V4.1-Flash` 与天翼 `Xing4.1-Preview` 均收到真实 `content`、`[DONE]` 与 `usage`；天翼的 `reasoning_content` 单独解析为 reasoning 事件，不进入正式回答。
+- AMD 流式存在间歇 HTTP 429，同时段非流式连接测试 `ok=true` 且 `/models` 200，冷却约 60 秒后流式复测成功；客户端将该状态映射为可重试 `MODEL_UNAVAILABLE`，与重试/降级前提一致。
+- 证据日志：`output/t14_real_provider_stream_probe_final.log`、`output/t14_real_amd_stream_probe.log`、`output/t14_real_amd_stream_probe_after_wait.log`、`output/t14_real_provider_keys_probe.log`（均为 gitignored 脱敏元数据，临时探针脚本已删除）。服务级重试/降级编排仍以本地真实 HTTP SSE 测试替身验证，未执行真实主→备端到端降级。
 
 AMD `/models` 实际返回的模型列表包含：`DeepSeek-V4.1-Flash`、`Qwen3-Embedding-8B`、`DeepSeek-V4-Flash`、`GLM-5.3-Flash`、`Qwen3.8-27B`、`Qwen3.8-Flash-Next`、`Qwen4-35B-A3B`（以及其他模型）。**未发现 Rerank 模型**，因此个人版不启用 Rerank。
 
