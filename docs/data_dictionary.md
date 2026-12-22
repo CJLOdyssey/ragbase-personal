@@ -232,6 +232,8 @@
 
 实现语义补充（T11，未改表结构）：URL 导入任务 `source_type='url'`、`document_id` 指向创建事务中生成的网站资料，初始 `stage='parse'`、`progress=0`。Worker 在 `parse/5` 状态调用服务端抓取器，抓取及重定向复验完成后推进 `parse/10`，再进入既有清洗/分块/Embedding/索引链路。每条 URL 任务对应独立资料与任务，无跨 URL 原子批次；一个任务失败不影响同批其他任务。`error_code` 按抓取原因写 `URL_FORBIDDEN`（SSRF/危险协议，不可重试）、`URL_FETCH_FAILED`（非 HTML、登录墙、反爬、HTTP 4xx 或网络/DNS/无效重定向等）、`URL_TOO_LARGE`（超过 10MB，不可重试）或 `URL_TIMEOUT`（超过 15 秒总预算）；`error_message` 仅保存固定安全中文摘要，`cause_code` 结构化日志字段记录内部原因枚举，不保存目标响应正文或堆栈。`size_bytes` 与 `content_hash` 仅在抓取并成功提交索引时回写，失败/取消保持 0/NULL；重试沿用同一 `document_id` 与 `source_ref`。
 
+实现语义补充（T12）：回收站顶层条目由 `knowledge_bases(status='deleted')`、所属知识库 `active` 且 `documents.deleted_at` 非空的资料、`chat_sessions.deleted_at` 非空的会话、`memories.deleted_at` 非空的记忆组成；知识库 `deleting` 与已删除知识库内的资料不计入。资料软删除时写入同一 `deleted_at` 的 chunks/import_jobs 随资料恢复；恢复后 `index_status='indexed'` 但 `embedding IS NULL` 的分块改为 `stale`，不保留无效索引。会话恢复回到 `active` 并保留 `chat_runs`；会话彻底删除级联 `chat_runs`。记忆恢复保留原 `enabled` 与 `source_run_id`。超过 30 天的顶层条目由 `expireTrashItems` 按用户事务处理：知识库转 `deleting` 并建 `cleanup_jobs`，资料物理删除数据库记录并建 `cleanup_jobs` 清理 OSS，会话/记忆物理删除；重复运行不重复计数或创建活动清理任务。
+
 ## 5. 模型服务
 
 > 仅首次登录且用户无模型服务记录（含软删除）时，服务端按环境变量预设写入默认服务商/模型/绑定；Key 加密存储，不覆盖已有记录，用户删除后不再初始化。环境变量与初始化规则见 `docs/ai_rag_and_model_spec.md`。
@@ -437,6 +439,27 @@
 
 索引：`INDEX backup_jobs_user_created_idx (user_id, created_at DESC)`、`INDEX backup_jobs_user_status_idx (user_id, status)`、`UNIQUE INDEX backup_jobs_user_active_unique (user_id) WHERE status IN ('queued', 'running')`。命名 CHECK：`backup_jobs_kind_check`、`backup_jobs_encryption_check`、`backup_jobs_status_check`、`backup_jobs_file_size_bytes_check`。
 
+### cleanup_jobs
+
+回收站彻底删除的持久异步清理任务账本（T12 新增）；数据库行是事实源，事务提交后投递 BullMQ `ragbase-trash-cleanup`，入队失败或进程崩溃由恢复扫描按 `queued` 行补投。仅保存清理元数据（如资料的私有存储 `oss_key`），不保存文件内容或用户正文。
+
+| 字段 | 类型 | 约束 | 说明 |
+|---|---|---|---|
+| id | uuid | PK | BullMQ 确定性 job id 使用该值 |
+| user_id | uuid | NOT NULL | 资源所有者；跨用户清理隔离 |
+| resource_type | varchar(20) | NOT NULL | `knowledge_base` / `document` |
+| resource_id | uuid | NOT NULL | 被彻底删除的资源 ID；无外键以保留成功/失败审计记录 |
+| status | varchar(20) | NOT NULL DEFAULT `queued` | `queued` / `running` / `succeeded` / `failed` |
+| payload_json | jsonb | NOT NULL DEFAULT `{}` | 资料任务保存 `{"oss_key": "<key>"}`；知识库任务为空对象 |
+| retry_count | smallint | NOT NULL DEFAULT 0 | 已用重试次数 0–2（首次尝试之外最多 2 次，总尝试 ≤3）；最终失败的同一轮仍保持 2 |
+| error_code / error_message | varchar(64) / text | NULL | 失败时存稳定 `CLEANUP_FAILED` 与固定安全中文摘要 |
+| started_at / finished_at | timestamptz | NULL | Worker 开始与终态时间 |
+| created_at / updated_at | timestamptz | NOT NULL | |
+
+索引：`INDEX cleanup_jobs_user_status_idx (user_id, status)`、`INDEX cleanup_jobs_status_updated_idx (status, updated_at)`、`UNIQUE INDEX cleanup_jobs_active_resource_unique (resource_type, resource_id) WHERE status IN ('queued', 'running', 'failed')`。命名 CHECK：`cleanup_jobs_resource_type_check`、`cleanup_jobs_status_check`、`cleanup_jobs_retry_count_check`。
+
+实现语义补充（T12）：清理任务在 `documents`/`knowledge_bases` 彻底删除请求事务提交前写入；知识库置 `deleting` 后不再出现在回收站也不可恢复。Worker 对资料任务异步删除 `payload_json.oss_key` 对应私有对象；对知识库任务逐项删除所属全部资料的私有对象后，再在单事务内锁知识库、删除 `import_jobs`、`chunks`、`documents`、`collections`、`knowledge_bases` 并在同一事务将任务置 `succeeded`。存储失败时保留知识库 `deleting` 与对象，任务在 500ms/1500ms 退避下最多尝试 3 次；耗尽后状态为 `failed`、`retry_count=2`、`error_code=CLEANUP_FAILED`，由 `npm run trash:cleanup` 的定时清理重置为 `queued` 进入下一轮有界重试。资料/会话/记忆的数据库记录与分块/向量在 API 事务内立即物理删除，只有 OSS 删除异步执行。
+
 ### idempotency_keys
 
 用于契约中声明支持 `Idempotency-Key` 的异步创建接口；同一用户、同一端点、同一 key 返回同一结果，不重复创建任务或扣配额。
@@ -494,13 +517,15 @@
 | `src/lib/db/migrations/0004_auth_updated_at_triggers.sql` | 为 `accounts`、`sessions`、`verifications` 增加 `updated_at` 触发器 |
 | `src/lib/db/migrations/0005_fix_collections_parent_name_unique.sql` | 重建 `collections_kb_parent_name_unique` 为 `(kb_id, parent_id, lower(name))` 部分唯一索引，修正同知识库不同父目录不能同名与前缀索引口径不一致问题；已有数据在无冲突前提下可前滚应用 |
 | `src/lib/db/migrations/0006_add_idempotency_response_json.sql` | 为 `idempotency_keys` 增加可空 `response_json jsonb` 列，保存异步创建接口首次成功响应体以支持批量上传幂等重放；元数据级加列，不重写既有行 |
+| `src/lib/db/migrations/0007_add_import_jobs_reindex_snapshot.sql` | 为 `import_jobs` 增加可空 `reindex_snapshot_json jsonb`，保存分块/文档重建快照用于失败与取消恢复 |
+| `src/lib/db/migrations/0008_create_cleanup_jobs.sql` | 新增 `cleanup_jobs` 表（13 列、1 个外键、3 个显式索引、3 个 CHECK 约束）与 `trg_cleanup_jobs_updated_at` 触发器；仅新建空表，不锁定既有业务表 |
 
 - 迁移目录：`src/lib/db/migrations/`；Drizzle 配置：`drizzle.config.ts`；schema 入口：`src/lib/db/schema/index.ts`。
 - 执行入口：`npm run db:migrate`（`scripts/db_migrate.ts` → `src/lib/db/migrate.ts`）。运行器先校验 PostgreSQL 主版本为 19，使用会话级 advisory lock `842736251` 串行化并发迁移，调用 Drizzle 迁移器（迁移记录在 `drizzle.__drizzle_migrations`），完成后校验 `vector` 扩展版本为 `1.0.0`。
-- 幂等性：已应用记录由 Drizzle 迁移表保护，重复执行不会重复建表/建索引/建触发器；本地验证输出 `7/7 applied` 且迁移记录数保持 7。
+- 幂等性：已应用记录由 Drizzle 迁移表保护，重复执行不会重复建表/建索引/建触发器；本地验证输出 `9/9 applied` 且迁移记录数保持 9。
 - 测试库要求：`TEST_DATABASE_URL` 必须指向数据库名包含 `test` 的独立 PostgreSQL 19 库，由管理员预先安装 `vector` 1.0.0 扩展；`npm run test:integration` 会清理该库 public schema 与 drizzle schema 后重新迁移，禁止指向开发库或生产库。
 
-### 9.2 显式索引（49 个）
+### 9.2 显式索引（52 个）
 
 | 表 | 显式索引 |
 |---|---|
@@ -513,6 +538,7 @@
 | `collections` | `collections_kb_parent_name_unique`（`(kb_id, parent_id, lower(name))` partial expression）、`collections_kb_root_name_unique`（partial expression）、`collections_user_kb_idx` |
 | `documents` | `documents_kb_status_idx`、`documents_user_updated_at_idx`、`documents_kb_content_hash_idx`、`documents_kb_lower_name_idx` |
 | `chunks` | `chunks_document_chunk_unique`（partial）、`chunks_kb_enabled_idx`、`chunks_user_kb_idx`、`chunks_embedding_hnsw_idx`（HNSW `halfvec_cosine_ops`）、`chunks_text_fts_idx`（GIN `to_tsvector('simple', text)`） |
+| `cleanup_jobs` | `cleanup_jobs_user_status_idx`、`cleanup_jobs_status_updated_idx`、`cleanup_jobs_active_resource_unique`（partial: `(resource_type, resource_id) WHERE status IN ('queued','running','failed')`） |
 | `import_jobs` | `import_jobs_user_kb_created_idx`、`import_jobs_user_status_idx` |
 | `model_services` | `model_services_user_created_idx`、`model_services_user_provider_url_unique`（partial） |
 | `models` | `models_service_name_type_unique`（partial）、`models_user_service_idx` |
@@ -551,15 +577,16 @@
 | `feedbacks` | `feedbacks_rating_check`、`feedbacks_status_check` |
 | `backup_jobs` | `backup_jobs_kind_check`、`backup_jobs_encryption_check`、`backup_jobs_status_check`、`backup_jobs_file_size_bytes_check` |
 | `idempotency_keys` | `idempotency_keys_resource_type_check`、`idempotency_keys_response_status_check`（NULL 或 100–599）、`idempotency_keys_endpoint_not_blank_check`、`idempotency_keys_key_not_blank_check` |
+| `cleanup_jobs` | `cleanup_jobs_resource_type_check`（`knowledge_base`/`document`）、`cleanup_jobs_status_check`（`queued`/`running`/`succeeded`/`failed`）、`cleanup_jobs_retry_count_check`（0–2） |
 
 ### 9.4 外键与删除行为
 
-- `user_id` 外键：除 `users`、`accounts`、`sessions`、`verifications`、`site_config`、`audit_logs` 外，所有业务表均以 `ON DELETE RESTRICT` 引用 `users(id)`（包括 `memory_settings`、`user_settings` 的 `user_id` 主键与 `account_deletion_codes.user_id`）；`accounts.user_id` 与 `sessions.user_id` 为 `ON DELETE CASCADE`（认证库会话/账号记录随用户行清理）；`site_config.updated_by` 为 `ON DELETE SET NULL`。账号注销走应用层匿名化/软删除与后台清理，不依赖级联物理删除用户行。
+- `user_id` 外键：除 `users`、`accounts`、`sessions`、`verifications`、`site_config`、`audit_logs` 外，所有业务表均以 `ON DELETE RESTRICT` 引用 `users(id)`（包括 `memory_settings`、`user_settings` 的 `user_id` 主键、`account_deletion_codes.user_id` 与 `cleanup_jobs.user_id`）；`accounts.user_id` 与 `sessions.user_id` 为 `ON DELETE CASCADE`（认证库会话/账号记录随用户行清理）；`site_config.updated_by` 为 `ON DELETE SET NULL`。账号注销走应用层匿名化/软删除与后台清理，不依赖级联物理删除用户行。
 - 资源层级：`collections.kb_id`、`documents.kb_id`、`collections.parent_id`、`chunks.document_id`、`chat_runs.session_id`、`models.service_id` 为 `ON DELETE CASCADE`；`documents.collection_id`、`import_jobs.document_id`、`knowledge_bases.embedding_model_id`、`site_config.updated_by` 为 `ON DELETE SET NULL`；`model_bindings.model_id` 为 `ON DELETE RESTRICT`。
 - 历史/审计快照列不设外键：`chat_runs.model_id`、`retrieval_logs.session_id`、`retrieval_logs.run_id`、`memories.source_run_id`、`feedbacks.run_id`、`audit_logs.actor_user_id`、`audit_logs.target_user_id` 保持可空 UUID 快照，避免源记录物理删除后丢失历史证据。
 
 ### 9.5 `updated_at` 触发器
 
 - 函数：`set_updated_at()`（`NEW.updated_at := now(); RETURN NEW;`）。
-- 触发器（19 个）：`trg_users_updated_at`、`trg_site_config_updated_at`、`trg_knowledge_bases_updated_at`、`trg_collections_updated_at`、`trg_documents_updated_at`、`trg_chunks_updated_at`、`trg_import_jobs_updated_at`、`trg_model_services_updated_at`、`trg_models_updated_at`、`trg_model_bindings_updated_at`、`trg_chat_sessions_updated_at`、`trg_chat_runs_updated_at`、`trg_memories_updated_at`、`trg_memory_settings_updated_at`、`trg_user_settings_updated_at`、`trg_feedbacks_updated_at`、`trg_accounts_updated_at`、`trg_sessions_updated_at`、`trg_verifications_updated_at`。
+- 触发器（20 个）：`trg_users_updated_at`、`trg_site_config_updated_at`、`trg_knowledge_bases_updated_at`、`trg_collections_updated_at`、`trg_documents_updated_at`、`trg_chunks_updated_at`、`trg_import_jobs_updated_at`、`trg_cleanup_jobs_updated_at`、`trg_model_services_updated_at`、`trg_models_updated_at`、`trg_model_bindings_updated_at`、`trg_chat_sessions_updated_at`、`trg_chat_runs_updated_at`、`trg_memories_updated_at`、`trg_memory_settings_updated_at`、`trg_user_settings_updated_at`、`trg_feedbacks_updated_at`、`trg_accounts_updated_at`、`trg_sessions_updated_at`、`trg_verifications_updated_at`。
 - 无 `updated_at` 列的表（`retrieval_logs`、`usage_events`、`backup_jobs`、`idempotency_keys`、`audit_logs`）不建该触发器。

@@ -637,36 +637,80 @@ components:
           type: boolean
     TrashOverview:
       type: object
+      description: 仅包含当前用户回收站中的顶层条目；已删除知识库内的资料不单列，每个类型最多返回 100 条摘要。
+      required: [counts, knowledge_bases, documents, sessions, memories]
       properties:
         counts:
           type: object
+          required: [knowledge_bases, documents, sessions, memories, total]
           properties:
             knowledge_bases:
               type: integer
+              description: status=deleted 的知识库数量（deleting 不计入）
             documents:
               type: integer
+              description: 所属知识库活跃且自身 deleted_at 非空的资料数量
             sessions:
               type: integer
+              description: 已软删除的对话会话数量
             memories:
               type: integer
+              description: 已软删除的长期记忆数量
             total:
               type: integer
+              description: 以上四类顶层条目总数
         knowledge_bases:
           type: array
+          maxItems: 100
           items:
             $ref: '#/components/schemas/KnowledgeBase'
         documents:
           type: array
+          maxItems: 100
           items:
             $ref: '#/components/schemas/Document'
         sessions:
           type: array
+          maxItems: 100
           items:
             $ref: '#/components/schemas/ChatSession'
         memories:
           type: array
+          maxItems: 100
           items:
             $ref: '#/components/schemas/Memory'
+    TrashRestoreResponse:
+      type: object
+      additionalProperties: false
+      required: [resource_type, id, restored, deleted_at]
+      properties:
+        resource_type:
+          type: string
+          enum: [knowledge_base, document, chat_session, memory]
+        id:
+          type: string
+          format: uuid
+        restored:
+          type: boolean
+          const: true
+        deleted_at:
+          type: string
+          nullable: true
+          const: null
+    TrashPurgeResponse:
+      type: object
+      additionalProperties: false
+      required: [resource_type, id, accepted]
+      properties:
+        resource_type:
+          type: string
+          enum: [knowledge_base, document, chat_session, memory]
+        id:
+          type: string
+          format: uuid
+        accepted:
+          type: boolean
+          const: true
 
 paths:
   /health:
@@ -3138,7 +3182,7 @@ paths:
     get:
       tags: [trash]
       summary: 回收站内容（只返回顶层条目摘要，受配额硬上限约束）
-      description: 不包含已删除知识库的级联资料；counts 为顶层条目数量。
+      description: 要求登录。不包含已删除/正在删除知识库内的级联或先前单独删除的资料；counts 为顶层条目数量，各类型摘要最多返回 100 条。
       responses:
         '200':
           description: 回收站概览
@@ -3146,16 +3190,24 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/TrashOverview'
+        '401':
+          description: 未登录（UNAUTHENTICATED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /trash/restore:
     post:
       tags: [trash]
       summary: 从回收站恢复对象
+      description: 要求登录并校验显式同源 Origin/Sec-Fetch-Site，请求体严格只允许 resource_type/id。知识库恢复复用名称唯一与配额校验并只恢复与其删除时间戳完全相同的级联子资源；资料恢复要求所属知识库为 active 且未删除（否则 409 CONFLICT），恢复与资料删除时间戳相同的 chunks/import_jobs，缺失向量的 indexed 分块标为 stale；会话恢复为 active 并保留历史 runs；记忆恢复原 enabled 状态。不存在、不属于当前用户或不在回收站返回 404 TRASH_ITEM_NOT_FOUND；知识库处于 active/deleting 返回 409 CONFLICT。
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
+              additionalProperties: false
               required: [resource_type, id]
               properties:
                 resource_type:
@@ -3167,17 +3219,52 @@ paths:
       responses:
         '200':
           description: 已恢复
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TrashRestoreResponse'
+        '400':
+          description: 请求体不合法或包含未知字段（VALIDATION_FAILED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: 未登录（UNAUTHENTICATED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 跨源写请求（FORBIDDEN）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: 回收站条目不存在或不属于当前用户（TRASH_ITEM_NOT_FOUND）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: 状态或恢复前置条件冲突（CONFLICT / KB_NAME_CONFLICT / KB_LIMIT_EXCEEDED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /trash/purge:
     post:
       tags: [trash]
       summary: 彻底删除回收站对象
-      description: 知识库置 deleting 异步清理；资料/会话/记忆在事务内删除数据库记录并异步清理 OSS。返回 202 表示已受理，不代表清理已全部完成。
+      description: 要求登录并校验显式同源 Origin/Sec-Fetch-Site，请求体严格只允许 resource_type/id，目标必须为当前用户顶层回收站条目。知识库置 deleting 并持久化 cleanup_jobs 记录后异步清理 OSS/数据库；资料在事务内物理删除数据库记录（chunks 级联、import_jobs 一并删除）并创建 cleanup_jobs 异步删除 OSS；会话/记忆在事务内物理删除（会话级联 runs）。队列入队失败保留 queued 记录由恢复扫描补投。返回 202 表示已受理，不代表 OSS 清理已完成；重复彻底删除不存在/非回收站条目返回 404 TRASH_ITEM_NOT_FOUND。
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
+              additionalProperties: false
               required: [resource_type, id]
               properties:
                 resource_type:
@@ -3189,11 +3276,39 @@ paths:
       responses:
         '202':
           description: 已受理彻底删除
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TrashPurgeResponse'
+        '400':
+          description: 请求体不合法或包含未知字段（VALIDATION_FAILED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: 未登录（UNAUTHENTICATED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 跨源写请求（FORBIDDEN）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: 回收站条目不存在、不属于当前用户或不是顶层条目（TRASH_ITEM_NOT_FOUND）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /trash/empty:
     post:
       tags: [trash]
       summary: 清空当前用户回收站
-      description: 对全部可操作回收站顶层条目执行彻底删除，返回 202 表示已受理。
+      description: 要求登录并校验显式同源 Origin/Sec-Fetch-Site。对全部可操作顶层回收站条目按类型执行彻底删除：知识库置 deleting 并建 cleanup_jobs，资料物理删库并建 cleanup_jobs 异步删 OSS，会话/记忆物理删除；返回 accepted 为已受理的顶层条目数（含同步物理删除的会话/记忆）。无条目时返回 accepted=0，可重复调用。返回 202 表示已受理，不代表异步 OSS 清理已全部完成。
       responses:
         '202':
           description: 已受理清空回收站
@@ -3201,10 +3316,24 @@ paths:
             application/json:
               schema:
                 type: object
+                additionalProperties: false
+                required: [accepted]
                 properties:
                   accepted:
                     type: integer
                     description: 已受理的顶层条目数
+        '401':
+          description: 未登录（UNAUTHENTICATED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 跨源写请求（FORBIDDEN）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /backups:
     get:
       tags: [backup]

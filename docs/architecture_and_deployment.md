@@ -95,6 +95,8 @@ T11 增加 URL 导入链路：`POST /knowledge-bases/{kbId}/documents/import-url
 
 私有存储适配位于 `src/lib/ingestion/storage.ts`：生产环境要求配置完整 OSS，使用 V1 HTTPS 签名直连（PUT/GET/DELETE，超时 30s/60s/10s，不设置 public-read ACL，读取使用短期签名 URL），缺配置返回 `503 SERVICE_UNAVAILABLE` 而不降级；开发/测试未配置 OSS 时使用真实本地文件适配器写入 `tmp/private_storage/ragbase/users/...`（真实落盘、拒绝路径穿越与公共前缀，不提供静态公开访问，不是假成功分支）。对象存储上传在事务前完成，事务失败或幂等重放时清理本次已写对象；覆盖/删除后的旧对象在提交后清理。真实阿里云 OSS 在 T06 未联调（缺测试 Bucket/RAM），需在具备凭据后补验证。
 
+T12 增加回收站与持久清理链路：新增 `cleanup_jobs` 表（迁移 `0008`）作为彻底删除异步清理的事实源，记录 `resource_type`（`knowledge_base`/`document`）、资源 ID、状态（`queued/running/succeeded/failed`）、重试计数与安全错误码。`/api/v1/trash`（GET）、`/restore`、`/purge`、`/empty`（POST）提供顶层条目列表、恢复、彻底删除与清空；资料/会话/记忆的数据库行、分块/向量与关联 `import_jobs` 在 API 事务内立即物理删除，知识库置 `deleting`；需要删除 OSS 对象的知识库/资料任务在事务提交后投递 BullMQ 队列 `ragbase-trash-cleanup`（job 名 `cleanup-resource`，确定性 BullMQ job id 即 `cleanup_jobs.id`）。独立 Worker `src/lib/trash/cleanup_worker.ts`（入口 `src/workers/cleanup_worker.ts`，`npm run worker:cleanup`）按资料任务删除 `payload_json.oss_key`，对知识库任务先逐项删除所属全部资料对象，再单事务锁知识库删除 `import_jobs`/`chunks`/`documents`/`collections`/`knowledge_bases` 并将任务置 `succeeded`；存储失败保持知识库 `deleting`，按 500ms/1500ms 自定义退避最多尝试 3 次，耗尽后任务置 `failed`（`retry_count=2`、`error_code=CLEANUP_FAILED`），其他队列任务不阻塞。入队失败仅记日志，Worker 启动及每 30 秒调用 `recoverQueuedCleanupJobs` 补投陈旧 `queued` 任务；`npm run trash:cleanup`（入口 `scripts/cleanup_trash.ts`）幂等执行 30 天到期清理 `expireTrashItems`、重置 `failed` 任务为 `queued` 的 `requeueFailedCleanupJobs` 与补投，可由外部 cron/systemd timer 每日调用（生产外部定时配置尚未创建，属部署人类事项）。
+
 失败策略：上传/解析/重建任务失败记录 `error_code=IMPORT_FAILED` 与固定安全 `error_message`；URL 抓取任务记录 `URL_FORBIDDEN`/`URL_FETCH_FAILED`/`URL_TOO_LARGE`/`URL_TIMEOUT`（具体内部原因仅进结构化日志 `cause_code`），错误摘要不暴露目标响应正文或堆栈；首次尝试之外最多自动重试 2 次（总尝试 ≤3，BullMQ 自定义退避 500ms、1500ms），不可重试的 URL SSRF、非 HTML/登录墙/反爬、响应超限与配置错误立即失败；第 3 次仍失败进入 `failed`，不阻塞队列；模型配置非法/未配置不自动重试直接失败。首次导入（含 URL）资料最终失败同步资料 `failed`；文档重建最终失败/取消/兜底失败按快照恢复原分块状态与资料可检索状态（原无索引则保持 `failed`），单块重建最终失败仅将该块置 `failed` 并保留新文本，取消保留 `stale`。手动重试复用同一任务与原来源（上传文件或 URL）并重置计数，提交后替换旧 BullMQ 记录重新入队；取消仅允许 `queued/running` 且 index 提交前，先广播取消信号中止上游请求（包括 URL 抓取）并回滚未提交状态，事务提交前再次确认任务仍 running，失败/取消不得留下可检索半成品。图片资料仅存档，Worker 标记成功但 0 分块。
 
 ### 3.4 问答
@@ -141,7 +143,7 @@ Logo 上传 `POST /api/v1/admin/site-config/logo`（multipart 字段 `file`）�
 ```
 
 - 反向代理：Nginx 或 Caddy 终止 TLS；上传大小限制 ≥ 25MB；SSE 关闭响应缓冲（`proxy_buffering off`）。
-- 进程管理：Docker Compose 或 systemd 管理 `web`、`worker`；进程异常自动重启。
+- 进程管理：Docker Compose 或 systemd 管理 `web`、`worker`（导入/重建）与 `worker-cleanup`（回收站清理）；进程异常自动重启。回收站到期与失败重试另需外部 cron/systemd timer 每日调用 `npm run trash:cleanup`（当前仓库未提交服务器定时配置）。
 - 域名：绑定 `PUBLIC_BASE_URL=https://<子域名>.odopen.top`；DNS 解析和证书签发由人类提供后配置，不在代码写死。
 - HTTPS：Let's Encrypt 或阿里云证书；HTTP 自动跳转 HTTPS。
 - 邮件：阿里云 SMTP；发信域名配置 SPF、DKIM、DMARC；SMTP 密码仅环境变量。
@@ -170,7 +172,7 @@ Logo 上传 `POST /api/v1/admin/site-config/logo`（multipart 字段 `file`）�
 
 1. 准备服务器、DNS 解析、TLS 证书、PostgreSQL、Redis、OSS Bucket。
 2. 配置 `shared/config.env`；数据库确认 `CREATE EXTENSION IF NOT EXISTS vector`（pgvector 版本为 1.0.0），执行 `npm ci`、`npm run build`、数据库迁移，并验证 `chunks` 的 `halfvec_cosine_ops` HNSW 索引创建成功。
-3. 启动 `web`、`worker`，检查 `/api/v1/health` 与首页。
+3. 先启动 `web`、`worker`（导入）与 `worker-cleanup`（回收站清理），检查 `/api/v1/health` 与首页；配置外部定时任务每日执行 `npm run trash:cleanup`。
 4. 管理员配置站点名称、Logo、备案号、隐私政策和用户协议链接。
 5. 用测试账号验证邮箱登录、导入、检索、问答、备份、回收站。
 6. 观察监控指标和日志，确认无异常后再开放访问。

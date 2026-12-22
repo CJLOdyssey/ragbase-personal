@@ -173,7 +173,8 @@
 | `BACKUP_INVALID_FILE` | 422 | 备份文件损坏、格式或版本不支持 |
 | `BACKUP_IMPORT_FAILED` | 422 | 导入事务失败，原数据已回滚 |
 | `BACKUP_IN_PROGRESS` | 409 | 同一用户已有进行中的导出或导入任务 |
-| `TRASH_ITEM_NOT_FOUND` | 404 | 回收站条目不存在或不属于当前用户 |
+| `TRASH_ITEM_NOT_FOUND` | 404 | 当前用户顶层回收站条目不存在、不属于当前用户，或知识库尚未彻底删除完成；跨用户统一返回该码 |
+| `CLEANUP_FAILED` | 500 | 回收站异步清理任务失败（内部 Worker 持久化到 `cleanup_jobs.error_code`，不作为普通同步 API 响应；清理业务校验如配额/名称冲突分别返回对应错误码） |
 | `SITE_CONFIG_INVALID` | 400 | 站点名称、Logo/协议/备案 URL 非法或协议不允许 |
 | `LOGO_TYPE_UNSUPPORTED` | 415 | Logo 不是 PNG/JPG/WebP/SVG |
 | `LOGO_TOO_LARGE` | 413 | Logo 超过 2MB |
@@ -202,6 +203,14 @@
 - `GET /api/v1/import-jobs/{id}` 要求登录，仅返回当前用户、未删除知识库、未删除任务的 `ImportJob`（`id`、`kb_id`、`document_id`、`status`、`stage`、`progress`、`retry_count`、`error_code`、`error_message`、`started_at`、`finished_at` 等）；不存在/已删除/他人统一 `404 RESOURCE_NOT_FOUND`。
 - `POST /api/v1/import-jobs/{id}/retry` 要求登录与显式同源 Origin/Sec-Fetch-Site。仅 `failed`/`cancelled` 可重试，否则 `409 IMPORT_NOT_RETRYABLE`；同一事务锁定任务/知识库/资料，重置同一任务为 `queued`、`stage=upload`、`progress=0`、`retry_count=0`、清空错误和起止时间；首次上传任务恢复被取消软删的同一资料（`deleted_at=null`、`status=pending`、清空错误/`raw_text`/`chunk_count`、物理清理旧 chunks），保留原始文件。提交后移除旧 BullMQ 任务记录并重新入队；入队失败返回 `503 QUEUE_UNAVAILABLE`，数据库仍保留 `queued` 行供恢复扫描补投，不返回假成功。
 - `POST /api/v1/import-jobs/{id}/cancel` 要求登录与显式同源 Origin/Sec-Fetch-Site。仅 `queued`/`running` 可取消，否则 `409 IMPORT_NOT_CANCELLABLE`。取消在 index 提交前生效：提交前 Worker 的事务提交会检测到任务不再是 `running` 并丢弃全部结果；事务记录 `cancelled`/`finished_at`，首次上传任务对尚未 `indexed` 的资料及未删除 chunks 写入同一 `deleted_at`（保留任务、资料行和原文件以支持手动重试）。提交后等待中的任务从 BullMQ 移除，运行中的任务通过 Redis `ragbase:import:cancel` 频道收到信号并由 Worker `AbortController` 立即中止 Embedding 上游请求。
+
+### 8.3 回收站接口约定
+
+- `GET /api/v1/trash` 要求登录，只返回当前用户顶层条目：`status=deleted` 且有 `deleted_at` 的知识库、所属知识库为 `active` 且自身已软删除的资料、已软删除会话与长期记忆；已删除/正在删除知识库内的资料不单列，知识库恢复后先前单独删除的资料重新成为顶层条目。各类型摘要最多返回 100 条，`counts.total` 为四类计数之和；不返回正文、向量或 OSS key。
+- `POST /api/v1/trash/restore` 与 `POST /api/v1/trash/purge` 要求登录并校验显式同源 `Origin`，请求体严格只允许 `resource_type` 与 `id`；跨用户或不在回收站统一 `404 TRASH_ITEM_NOT_FOUND`。知识库恢复复用名称唯一与活跃配额校验，且只恢复与知识库 `deleted_at` 完全相同的级联子资源；资料恢复要求所属知识库 `active` 且未删除，否则 `409 CONFLICT`，同时恢复与该资料 `deleted_at` 相同的分块/任务并将缺失向量的 `indexed` 分块标为 `stale`，会话/记忆恢复保留原关联与 `enabled`。
+- `POST /api/v1/trash/purge` 对知识库置 `deleting`、对资料/会话/记忆在事务内物理删除数据库记录；知识库与资料的私有存储删除通过持久化 `cleanup_jobs` 异步执行，由独立 BullMQ Worker（`ragbase-trash-cleanup`）按 500ms/1500ms 退避最多自动尝试 3 次，失败保持资源 `deleting`/清理任务 `failed` 并在下一轮定时清理重新入队。资料的分块与 `import_jobs` 随事务删除，向量随分块记录删除；会话级联 `chat_runs`；返回 202 仅表示已受理，不代表 OSS 清理完成。
+- `POST /api/v1/trash/empty` 在一个用户行锁事务内处理全部顶层条目，返回 `{accepted}` 为已受理顶层条目数（含会话/记忆等同步物理删除项），无条目返回 0 且可重复调用；500ms/1500ms 退避与队列补投由清理服务统一负责，不暴露内部清理任务 ID 给前端。
+- 定时清理脚本 `npm run trash:cleanup` 幂等扫描超过 30 天的顶层回收站条目执行上述彻底删除，并重置 `failed` 清理任务进入下一轮有界重试、补投 `queued` 任务；重复执行不重复计数或创建重复活动任务。
 
 ### 8.1 模型服务与绑定接口
 
