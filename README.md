@@ -6,7 +6,7 @@
 
 - 阶段：文档先行，尚未开始业务代码开发。
 - 原型：`docs/prototype/ragbase_personal.html`，仅作为页面、交互和文案基线，不作为生产实现。
-- 开发环境：本机云主机 `vm`，Node.js `22.24.0`，npm `10.9.9`。
+- 开发环境：本机云主机 `vm`，Node.js `22.24.0`，npm `10.9.9`；本地 PostgreSQL `19.0` + pgvector `1.0.0`、Redis `8.12.2`、Playwright `1.66.1` + Chromium 已就绪。
 - 正式域名：`odopen.top` 的二级子域名待定，代码禁止写死域名，统一读取 `PUBLIC_BASE_URL`。
 - 公开上线：需要隐私政策、用户协议、ICP 备案信息展示和合规确认。
 
