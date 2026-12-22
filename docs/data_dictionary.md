@@ -2,7 +2,7 @@
 
 数据库：PostgreSQL 19.0 + pgvector 1.0.0（版本核验日期 2026-12-22）。ORM：Drizzle。所有表主键默认 `uuid`（`gen_random_uuid()`），时间默认 `timestamptz`。字段名使用 `snake_case`，接口 JSON 也保持 `snake_case`。
 
-实现与迁移基线（2026-12-22）：Drizzle schema 位于 `src/lib/db/schema/`（按 domain 分模块，由 `index.ts` 聚合），迁移文件位于 `src/lib/db/migrations/`，Drizzle 配置为 `drizzle.config.ts`。当前已落地 9 个迁移（`0000_enable_pgvector`、`0001_init_schema`、`0002_add_updated_at_triggers`、`0003_auth_tables`、`0004_auth_updated_at_triggers`、`0005_fix_collections_parent_name_unique`、`0006_add_idempotency_response_json`、`0007_add_import_jobs_reindex_snapshot`、`0008_create_cleanup_jobs`），在全新 PostgreSQL 19.0 + pgvector 1.0.0 上创建 26 张表（21 张业务表 + 4 张认证/注销验证码表 + `cleanup_jobs` 清理任务表）、52 个显式索引、全部命名 CHECK 约束与 20 个 `updated_at` 触发器。Better Auth 1.7.31 认证表与独立的注销验证码表 `account_deletion_codes` 已在 T03 随迁移落地；`0005` 修正文件夹同父目录唯一索引，物理字段与逻辑契约的映射见第 2 节及第 9 节。
+实现与迁移基线（2026-12-22）：Drizzle schema 位于 `src/lib/db/schema/`（按 domain 分模块，由 `index.ts` 聚合），迁移文件位于 `src/lib/db/migrations/`，Drizzle 配置为 `drizzle.config.ts`。当前已落地 10 个迁移（`0000_enable_pgvector`、`0001_init_schema`、`0002_add_updated_at_triggers`、`0003_auth_tables`、`0004_auth_updated_at_triggers`、`0005_fix_collections_parent_name_unique`、`0006_add_idempotency_response_json`、`0007_add_import_jobs_reindex_snapshot`、`0008_create_cleanup_jobs`、`0009_add_chat_run_memory_refs`），在全新 PostgreSQL 19.0 + pgvector 1.0.0 上创建 26 张表（21 张业务表 + 4 张认证/注销验证码表 + `cleanup_jobs` 清理任务表）、52 个显式索引、全部命名 CHECK 约束与 20 个 `updated_at` 触发器。Better Auth 1.7.31 认证表与独立的注销验证码表 `account_deletion_codes` 已在 T03 随迁移落地；`0005` 修正文件夹同父目录唯一索引，物理字段与逻辑契约的映射见第 2 节及第 9 节。
 
 ## 1. 通用约束
 
@@ -313,7 +313,7 @@
 | session_id | uuid | FK chat_sessions.id NOT NULL | |
 | question | text | NOT NULL | |
 | answer | text | NULL | 最终/流式累计回答；`failed` 时保持 NULL，`partial`/`cancelled` 保留已收到文本 |
-| thinking | text | NULL | 模型思考摘要（如返回） |
+| thinking | text | NULL | 本次 run 保存的思考/回答依据摘要（如模型返回）；通过 ChatRun DTO 只读返回 |
 | answer_type | varchar(20) | NOT NULL DEFAULT 'rag' | `rag` / `no_hit`；未选择知识库/附件也记为 `no_hit` |
 | kb_ids | uuid[] | NOT NULL DEFAULT '{}' | 实际检索知识库（含附件所属知识库） |
 | attachment_document_ids | uuid[] | NOT NULL DEFAULT '{}' | 本次关联的文本资料 ID（最多 5 个） |
@@ -321,6 +321,7 @@
 | provider_fallback | boolean | NOT NULL DEFAULT false | 是否切换到备用对话模型 |
 | status | varchar(20) | NOT NULL DEFAULT 'pending' | `pending` / `retrieving` / `generating` / `completed` / `failed` / `partial` / `cancelled` |
 | citations_json | jsonb | NOT NULL DEFAULT '[]' | 引用快照：kb_id、document_id、chunk_id、document_name、chunk_index、similarity、text、metadata、document_deleted；保存时仅保留回答中实际出现的合法 [编号]，响应展示时按当前资料是否删除动态覆盖 document_deleted |
+| memory_refs_json | jsonb | NOT NULL DEFAULT '[]' | 本次 run 实际加载进上下文的长期记忆快照（`[{id, content}]`）；在 `generating` 开始前写入，之后不随记忆编辑/删除变化，ChatRun DTO 以 `memory_refs` 返回 |
 | error_code | varchar(64) | NULL | 终态失败/部分失败错误码；取消与成功为 NULL |
 | latency_ms | integer | NULL | |
 | prompt_tokens / completion_tokens / reasoning_tokens | integer | NOT NULL DEFAULT 0 | 本次 run 全部模型 HTTP 尝试（含失败/降级）累计 usage；未返回 usage 的尝试记 0 |
@@ -527,10 +528,11 @@ API 语义：`GET/PATCH /api/v1/settings/general` 仅读写本人行，缺失时
 | `src/lib/db/migrations/0006_add_idempotency_response_json.sql` | 为 `idempotency_keys` 增加可空 `response_json jsonb` 列，保存异步创建接口首次成功响应体以支持批量上传幂等重放；元数据级加列，不重写既有行 |
 | `src/lib/db/migrations/0007_add_import_jobs_reindex_snapshot.sql` | 为 `import_jobs` 增加可空 `reindex_snapshot_json jsonb`，保存分块/文档重建快照用于失败与取消恢复 |
 | `src/lib/db/migrations/0008_create_cleanup_jobs.sql` | 新增 `cleanup_jobs` 表（13 列、1 个外键、3 个显式索引、3 个 CHECK 约束）与 `trg_cleanup_jobs_updated_at` 触发器；仅新建空表，不锁定既有业务表 |
+| `src/lib/db/migrations/0009_add_chat_run_memory_refs.sql` | 为 `chat_runs` 增加 `memory_refs_json jsonb NOT NULL DEFAULT '[]'::jsonb`，持久化本次 run 在 `generating` 前实际注入的长期记忆快照（`[{id, content}]`），不重写既有数据、不改变表/索引/触发器数量 |
 
 - 迁移目录：`src/lib/db/migrations/`；Drizzle 配置：`drizzle.config.ts`；schema 入口：`src/lib/db/schema/index.ts`。
 - 执行入口：`npm run db:migrate`（`scripts/db_migrate.ts` → `src/lib/db/migrate.ts`）。运行器先校验 PostgreSQL 主版本为 19，使用会话级 advisory lock `842736251` 串行化并发迁移，调用 Drizzle 迁移器（迁移记录在 `drizzle.__drizzle_migrations`），完成后校验 `vector` 扩展版本为 `1.0.0`。
-- 幂等性：已应用记录由 Drizzle 迁移表保护，重复执行不会重复建表/建索引/建触发器；本地验证输出 `9/9 applied` 且迁移记录数保持 9。
+- 幂等性：已应用记录由 Drizzle 迁移表保护，重复执行不会重复建表/建索引/建触发器；本地验证输出 `9/9 applied` 且迁移记录数保持 9（T12 基线）；T21 新增 `0009` 后目标为 10 个迁移，本机尚未用官方 PostgreSQL 19 + pgvector 1.0.0 运行器重验 `10/10`（详见 T21 记录与 ADR-0035）。
 - 测试库要求：`TEST_DATABASE_URL` 必须指向数据库名包含 `test` 的独立 PostgreSQL 19 库，由管理员预先安装 `vector` 1.0.0 扩展；`npm run test:integration` 会清理该库 public schema 与 drizzle schema 后重新迁移，禁止指向开发库或生产库。
 
 ### 9.2 显式索引（52 个）

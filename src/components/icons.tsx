@@ -7,10 +7,12 @@ export type IconName =
   | 'box'
   | 'brain'
   | 'check'
+  | 'copy'
   | 'chevron-down'
   | 'chevron-left'
   | 'chevron-right'
   | 'chevron-up'
+  | 'pencil'
   | 'database'
   | 'file-text'
   | 'globe'
@@ -22,10 +24,14 @@ export type IconName =
   | 'panel-left'
   | 'paperclip'
   | 'plus'
+  | 'refresh-cw'
   | 'send'
   | 'settings'
   | 'sparkle'
   | 'square'
+  | 'eye'
+  | 'thumbs-up'
+  | 'thumbs-down'
   | 'trash'
   | 'x';
 
@@ -97,6 +103,23 @@ const ICON_PATHS: Record<IconName, readonly string[]> = {
     'M14 11v6',
   ],
   x: ['M18 6 6 18', 'm6 6 12 12'],
+  copy: ['M8 8h12v12H8z', 'M16 8V4H4v12h4'],
+  pencil: ['M17 3a2.85 2.85 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z', 'm15 5 4 4'],
+  'refresh-cw': [
+    'M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8',
+    'M3 3v5h5',
+    'M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16',
+    'M16 16h5v5',
+  ],
+  eye: ['M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7Z', 'M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z'],
+  'thumbs-up': [
+    'M7 10v12',
+    'M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z',
+  ],
+  'thumbs-down': [
+    'M17 14V2',
+    'M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88Z',
+  ],
 };
 
 export interface IconProps extends Omit<SVGProps<SVGSVGElement>, 'name'> {

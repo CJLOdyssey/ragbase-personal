@@ -83,11 +83,18 @@ export interface ChatCitationSnapshot {
   document_deleted: boolean;
 }
 
+export interface ChatMemoryRef {
+  id: string;
+  content: string;
+}
+
 export interface ChatRunDto {
   id: string;
   session_id: string;
   question: string;
   answer: string | null;
+  thinking: string | null;
+  memory_refs: ChatMemoryRef[];
   answer_type: 'rag' | 'no_hit';
   status: string;
   citations: ChatCitationSnapshot[];
@@ -226,12 +233,32 @@ function parseStoredCitations(raw: unknown): ChatCitationSnapshot[] {
   return raw.map(normalizeCitation).filter((item): item is ChatCitationSnapshot => item !== null);
 }
 
+function parseStoredMemoryRefs(raw: unknown): ChatMemoryRef[] {
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  return raw
+    .map((item): ChatMemoryRef | null => {
+      if (!item || typeof item !== 'object') {
+        return null;
+      }
+      const record = item as { id?: unknown; content?: unknown };
+      if (typeof record.id !== 'string' || typeof record.content !== 'string') {
+        return null;
+      }
+      return { id: record.id, content: record.content };
+    })
+    .filter((item): item is ChatMemoryRef => item !== null);
+}
+
 function toRunDto(row: ChatRunRow, citations: ChatCitationSnapshot[]): ChatRunDto {
   return {
     id: row.id,
     session_id: row.sessionId,
     question: row.question,
     answer: row.answer,
+    thinking: row.thinking,
+    memory_refs: parseStoredMemoryRefs(row.memoryRefsJson),
     answer_type: row.answerType === 'no_hit' ? 'no_hit' : 'rag',
     status: row.status,
     citations,
@@ -1487,11 +1514,13 @@ export async function startPreparedRun(input: {
     fallbackBinding = null;
   }
 
+  const memories = await loadPromptMemories(input.userId);
   await db
     .update(chatRuns)
     .set({
       status: 'generating',
       modelId: primaryBinding.model_id,
+      memoryRefsJson: memories,
       updatedAt: new Date(),
     })
     .where(eq(chatRuns.id, run.id));
@@ -1502,7 +1531,6 @@ export async function startPreparedRun(input: {
     input.userId,
     run.attachmentDocumentIds,
   );
-  const memories = await loadPromptMemories(input.userId);
   const prompt = buildChatPrompt({
     question: run.question,
     citations,

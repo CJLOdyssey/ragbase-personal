@@ -70,6 +70,9 @@ export const chatRuns = pgTable(
     citationsJson: jsonb('citations_json')
       .notNull()
       .default(sql`'[]'::jsonb`),
+    memoryRefsJson: jsonb('memory_refs_json')
+      .notNull()
+      .default(sql`'[]'::jsonb`),
     errorCode: varchar('error_code', { length: 64 }),
     latencyMs: integer('latency_ms'),
     promptTokens: integer('prompt_tokens').notNull().default(0),

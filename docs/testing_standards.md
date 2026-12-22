@@ -131,6 +131,11 @@ npm run lint
 - 测试报告和截图保存到 `output/test_reports/` 或 `output/ui_acceptance/`（按验收类型）；任务队列记录实际命令、结果和证据路径。
 - 报告必须如实列出未执行项、环境缺口和已知限制，不得只写“全部通过”。
 
+### 6.4 对话页测试（2026-12-23）
+- 单元：`tests/unit/ui_chat_page.test.ts` 7 用例 + `tests/unit/ui_chat_home.test.ts` 6 用例，共 2 文件 13 用例通过（含 citation 百分比取整与新增一位小数 `formatCitationPercentPrecise` 的 clamp/边界/格式断言）；`output/t21_unit.log`（gitignored）。本地未跑全量 Vitest，交远程 CI。
+- 真实浏览器功能验证（临时脚本 `tmp/t21_functional_browser.mjs`，本地 `next start -p 3106` + 真实 Better Auth session + 本地 OpenAI 兼容 HTTP SSE stub + `embedded-postgres` 19 无 pgvector 兼容迁移库，仅用于 UI/SSE 链路，不等价官方 PostgreSQL 19 + pgvector 1.0.0 迁移验证）：13 项通过（Shift+Enter/Enter、真实 SSE 与停止按钮、部分回答保留、DB `cancelled`、流中断保留与重试、重新生成完整回答、反馈点赞持久化、handoff 自动发送与 URL 清理、记忆弹窗与 Escape、无 console/page error）；`tmp/t21_core_browser.mjs` 12 项通过（来源弹窗打开/聚焦 #1/#2、Escape/X/遮罩关闭与焦点恢复、附件 chip、知识库选择、无 console error）；`tmp/t21_feedback_history.mjs` 验证刷新后历史反馈选中态回显。报告均存 `output/ui_acceptance/current/chat/functional/`（gitignored）。
+- 静态检查：`npm run typecheck`、`npm run lint -- --max-warnings=0`、`npm run build` 通过；`tests/integration/database_migration.integration.test.ts` 已同步断言迁移总数 9→10，但本轮未在本机实跑官方 `npm run db:migrate` 与迁移集成测试（本机缺官方 PostgreSQL 19 + pgvector 1.0.0 环境），需远程 CI/后续环境补跑，不得将兼容库结果视为生产迁移已通过。既有条件性人工阻塞保持队列记录。
+
 ## 11. 完成检查清单
 
 - [ ] 改动相关单元测试已新增/更新并本地定向通过。

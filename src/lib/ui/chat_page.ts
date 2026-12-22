@@ -1,0 +1,285 @@
+/**
+ * Pure view-model and transport helpers for the real chat session page.
+ * Historical runs, SSE frames, citation tokens and handoff parsing stay
+ * framework-free so edge cases can be verified with focused unit tests.
+ */
+
+export const CHAT_QUESTION_MAX_LENGTH = 4000;
+export const CHAT_ATTACHMENT_MAX = 5;
+export const ACTIVE_RUN_STATUSES = ['pending', 'retrieving', 'generating'] as const;
+
+export type ChatRunStatus =
+  'pending' | 'retrieving' | 'generating' | 'completed' | 'failed' | 'partial' | 'cancelled';
+
+export interface ChatCitationItem {
+  kb_id: string;
+  document_id: string;
+  chunk_id: string;
+  document_name: string;
+  chunk_index: number;
+  similarity: number;
+  text: string;
+  metadata: Record<string, unknown>;
+  document_deleted: boolean;
+}
+
+export interface ChatMemoryRefItem {
+  id: string;
+  content: string;
+}
+
+export interface ChatRunItem {
+  id: string;
+  session_id: string;
+  question: string;
+  answer: string | null;
+  thinking: string | null;
+  memory_refs: ChatMemoryRefItem[];
+  answer_type: 'rag' | 'no_hit';
+  status: ChatRunStatus | string;
+  citations: ChatCitationItem[];
+  model_id: string | null;
+  provider_fallback: boolean;
+  error_code: string | null;
+  latency_ms: number | null;
+  created_at: string;
+}
+
+export interface ChatSessionItem {
+  id: string;
+  title: string;
+  kb_ids: string[];
+  status: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ParsedSseFrame {
+  event: string;
+  data: unknown;
+  done: boolean;
+}
+
+export interface CitationToken {
+  type: 'text' | 'citation';
+  value: string;
+  index?: number;
+}
+
+export function isActiveRunStatus(status: string): boolean {
+  return (ACTIVE_RUN_STATUSES as readonly string[]).includes(status);
+}
+
+export function isTerminalRunStatus(status: string): boolean {
+  return ['completed', 'failed', 'partial', 'cancelled'].includes(status);
+}
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+function firstQueryValue(raw: string | string[] | undefined): string | null {
+  if (Array.isArray(raw)) {
+    return raw.find((item) => item.trim().length > 0) ?? null;
+  }
+  return raw && raw.trim().length > 0 ? raw : null;
+}
+
+/** Parses the `/chat/{id}?ask=...&attachments=...` handoff produced by the home composer. */
+export function parseChatHandoff(input: {
+  ask?: string | string[] | undefined;
+  attachments?: string | string[] | undefined;
+}): { question: string | null; attachmentIds: string[] } {
+  const question = firstQueryValue(input.ask);
+  const rawList = Array.isArray(input.attachments)
+    ? input.attachments.join(',')
+    : (input.attachments ?? '');
+  const ids: string[] = [];
+  for (const part of rawList.split(',')) {
+    const id = part.trim().toLowerCase();
+    if (!id || !UUID_PATTERN.test(id) || ids.includes(id)) {
+      continue;
+    }
+    ids.push(id);
+    if (ids.length >= CHAT_ATTACHMENT_MAX) {
+      break;
+    }
+  }
+  return { question: question?.trim() ?? null, attachmentIds: ids };
+}
+
+/** Splits a raw SSE frame (`event:` + `data:`) into structured data. */
+export function parseSseFrame(frame: string): ParsedSseFrame | null {
+  let event = 'message';
+  const dataLines: string[] = [];
+  for (const line of frame.split(/\r?\n/)) {
+    if (line.startsWith('event:')) {
+      event = line.slice(6).trim() || 'message';
+    } else if (line.startsWith('data:')) {
+      dataLines.push(line.slice(5).trimStart());
+    }
+  }
+  if (dataLines.length === 0) {
+    return null;
+  }
+  const rawData = dataLines.join('\n');
+  if (rawData === '[DONE]') {
+    return { event, data: null, done: true };
+  }
+  try {
+    return { event, data: JSON.parse(rawData) as unknown, done: false };
+  } catch {
+    return { event, data: rawData, done: false };
+  }
+}
+
+/** Consumes a chunk into complete SSE frames and the trailing partial buffer. */
+export function consumeSseBuffer(
+  buffer: string,
+  chunk: string,
+): { frames: ParsedSseFrame[]; rest: string } {
+  const combined = buffer + chunk;
+  const parts = combined.split(/\r?\n\r?\n/);
+  const rest = parts.pop() ?? '';
+  const frames: ParsedSseFrame[] = [];
+  for (const part of parts) {
+    if (!part.trim()) {
+      continue;
+    }
+    const parsed = parseSseFrame(part);
+    if (parsed) {
+      frames.push(parsed);
+    }
+  }
+  return { frames, rest };
+}
+
+/** Splits answer text into visual paragraphs separated by blank lines. */
+export function splitAnswerParagraphs(answer: string): string[] {
+  const normalized = answer.replace(/\r\n/g, '\n').trim();
+  if (!normalized) {
+    return [];
+  }
+  return normalized
+    .split(/\n{2,}/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+}
+
+/** Tokenizes inline `[n]` markers only when the citation index exists. */
+export function tokenizeCitations(paragraph: string, citationCount: number): CitationToken[] {
+  const tokens: CitationToken[] = [];
+  const pattern = /\[(\d{1,2})\]/g;
+  let cursor = 0;
+  let match: RegExpExecArray | null;
+  while ((match = pattern.exec(paragraph)) !== null) {
+    const index = Number(match[1]);
+    if (index < 1 || index > citationCount) {
+      continue;
+    }
+    if (match.index > cursor) {
+      tokens.push({ type: 'text', value: paragraph.slice(cursor, match.index) });
+    }
+    tokens.push({ type: 'citation', value: match[0], index });
+    cursor = match.index + match[0].length;
+  }
+  if (cursor < paragraph.length) {
+    tokens.push({ type: 'text', value: paragraph.slice(cursor) });
+  }
+  return tokens.length > 0 ? tokens : [{ type: 'text', value: paragraph }];
+}
+
+export function formatCitationPercent(similarity: number): number {
+  if (!Number.isFinite(similarity)) {
+    return 0;
+  }
+  return Math.max(0, Math.min(100, Math.round(similarity * 100)));
+}
+
+/** Formats the modal match percentage with one decimal, matching the prototype modal. */
+export function formatCitationPercentPrecise(similarity: number): string {
+  if (!Number.isFinite(similarity)) {
+    return '0.0';
+  }
+  const percent = Math.max(0, Math.min(100, similarity * 100));
+  return percent.toFixed(1);
+}
+
+/** Builds the real retrieval rationale shown while streaming / after a refresh. */
+export function buildRetrievalSummary(input: { hitCount: number; selectedCount: number }): string {
+  if (input.hitCount <= 0 || input.selectedCount <= 0) {
+    return '';
+  }
+  return `检索到 ${input.hitCount} 个相关分块，按相关度排序后选取 ${input.selectedCount} 条作为回答依据。`;
+}
+
+export function resolveChatRunThinking(
+  run: Pick<ChatRunItem, 'thinking' | 'citations' | 'answer_type' | 'status'>,
+): string | null {
+  const explicit = run.thinking?.trim();
+  if (explicit) {
+    return explicit;
+  }
+  if (
+    run.answer_type === 'rag' &&
+    run.citations.length > 0 &&
+    ['completed', 'partial', 'cancelled'].includes(run.status)
+  ) {
+    return `已选取 ${run.citations.length} 条相关分块作为回答依据。`;
+  }
+  return null;
+}
+
+export function resolveChatErrorText(errorCode: string | null): string {
+  switch (errorCode) {
+    case 'MODEL_NOT_CONFIGURED':
+      return '尚未配置可用的对话模型，请先在模型服务中完成配置。';
+    case 'MODEL_TIMEOUT':
+      return '模型响应超时，请稍后重试。';
+    case 'RETRIEVAL_FAILED':
+      return '知识库检索失败，请稍后重试。';
+    case 'MODEL_UNAVAILABLE':
+    case 'PROVIDER_ERROR':
+    case 'UPSTREAM_ERROR':
+      return '模型服务暂时不可用，请稍后重试。';
+    default:
+      return '回答生成失败，请稍后重试。';
+  }
+}
+
+export function formatChatTime(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) {
+    return '';
+  }
+  return date.toLocaleTimeString('zh-CN', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  });
+}
+
+/** Resolves the knowledge-base scope label for the session composer. */
+export function resolveChatKbLabel(
+  kbIds: readonly string[],
+  kbs: readonly { id: string; name: string }[],
+): string {
+  const uniqueIds = Array.from(new Set(kbIds));
+  if (uniqueIds.length === 0) {
+    return '未选择知识库';
+  }
+  if (uniqueIds.length === 1) {
+    return kbs.find((kb) => kb.id === uniqueIds[0])?.name ?? '知识库';
+  }
+  if (
+    kbs.length > 0 &&
+    uniqueIds.length >= kbs.length &&
+    kbs.every((kb) => uniqueIds.includes(kb.id))
+  ) {
+    return '全部知识库';
+  }
+  return `已选 ${uniqueIds.length} 个知识库`;
+}
+
+/** Only terminal runs with an answer can be regenerated. */
+export function canRegenerateRun(run: Pick<ChatRunItem, 'status'>): boolean {
+  return isTerminalRunStatus(run.status);
+}

@@ -64,6 +64,13 @@
       "when": 1797937174931,
       "tag": "0008_create_cleanup_jobs",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1797964800000,
+      "tag": "0009_add_chat_run_memory_refs",
+      "breakpoints": true
     }
   ]
 }

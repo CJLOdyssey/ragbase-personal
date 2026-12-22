@@ -560,6 +560,15 @@ components:
         answer:
           type: string
           nullable: true
+        thinking:
+          type: string
+          nullable: true
+          description: 本次 run 保存的思考/回答依据摘要（如模型返回）；历史 run 原样返回
+        memory_refs:
+          type: array
+          description: 本次 run 实际加载进上下文的长期记忆快照（id + 当时正文），不随记忆后续修改变化
+          items:
+            $ref: '#/components/schemas/ChatMemoryRef'
         answer_type:
           type: string
           enum: [rag, no_hit]
@@ -586,6 +595,16 @@ components:
         created_at:
           type: string
           format: date-time
+
+    ChatMemoryRef:
+      type: object
+      required: [id, content]
+      properties:
+        id:
+          type: string
+          format: uuid
+        content:
+          type: string
 
     ChatSseMetaData:
       type: object
