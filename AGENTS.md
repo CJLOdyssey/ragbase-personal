@@ -32,6 +32,26 @@
 - 邮件：阿里云 SMTP，服务端 Nodemailer 发送。
 - 测试：Vitest 单元/接口测试 + Playwright E2E；本地只运行与改动相关的定向测试，全量回归在发布前集中执行。
 
+## 开发 Skill 按需启用
+
+开始实现或修改代码/测试前，必须先判断本次变更类型，并读取、执行对应 Skill 的 `SKILL.md` 及其按需引用的参考文件；禁止凭记忆复刻 Skill 流程，也禁止不读 Skill 直接编码。
+
+Skill 根目录：当前环境为 `/home/user/.doubao/agent_mode/workspace/.skills`（其他环境以实际 `.skills` 目录为准）。三个开发 Skill：
+
+| 触发条件 | 必须读取 | 按需继续读取 |
+|---|---|---|
+| 服务端行为、API、数据库、认证、队列、Worker、存储、模型网关、部署脚本等后端改动 | `.skills/doubao-coding-develop-backend-features/SKILL.md` | 涉及持久写/外部动作/重试/后台任务时读 `references/state-and-effects.md`；明确采用缓存时读 `references/cache-contract.md` |
+| 页面、组件、交互、样式、响应式、前端数据接入、视觉基线采集等前端改动 | `.skills/doubao-coding-develop-frontend-features/SKILL.md` | 涉及视觉/布局/响应式/键盘/触控/动效时读 `references/ui-quality.md`；涉及请求/订阅/计时/重叠动作/竞态时读 `references/async-ui.md` |
+| 编写、补充、修复或运行单元测试/回归验证；TDD 或缺陷回归 | `.skills/doubao-coding-develop-unit-tests/SKILL.md` | 写测试前必须读 `references/languages/javascript-typescript.md`；需要替身/外部依赖/时间/随机/并发时读 `references/test-boundaries.md`；设计用例时读 `references/test-design.md` |
+
+规则：
+
+1. **按需判断，不按任务编号机械套用**：纯文档、环境核对、仅查询不强制加载；涉及前端/后端行为改动必须加载对应 Skill。
+2. **可叠加**：全栈改动同时读取前端与后端 Skill；任何改动需要写/改/跑单元测试或回归时再叠加单元测试 Skill。
+3. Skill 是工作方法，不替代正式规范、验收标准和用户要求；若冲突，优先更严格的安全、数据和验收要求，并在文档/决策记录中说明。项目规则优先于 Skill 默认示例。
+4. “启用 Skill”指读取并执行其 `SKILL.md` 和按需 references，不新建额外子 Agent，不突破 75 分钟时间盒和单主任务限制。
+5. 不能以“任务简单”“赶时间”“已在历史对话看过”为由跳过命中的 Skill；历史摘要不能替代本轮读取。
+
 ## Git 规范
 
 完整细则见 `docs/git_workflow.md`；以下为不可违反的摘要。

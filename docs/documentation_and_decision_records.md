@@ -238,3 +238,14 @@ ADR 字段：
 - 影响：AI 每次任务开始需按 README 索引读取相关规范；新增规范不引入业务代码或新目录，不改变产品范围；CI/脚本落地由 T01/T37 按规范验证，不在本决策中声称已实现。
 - 证据：README 文档索引、AGENTS 文档维护映射、`docs/development_task_queue.md`；新增文件均已落盘并由本决策记录索引。
 - 复审条件：项目规模、团队人数、技术栈或合规要求显著变化时；发现规范重复/冲突或长期未被检查时，通过新 ADR 调整或合并。
+
+### ADR-0011 开发任务按需启用前端、后端与单元测试 Skill
+
+- 状态：accepted
+- 日期：2026-12-22
+- 背景：项目已有前端开发、后端开发、单元测试与回归验证三个工作流 Skill，但 AGENTS 和任务队列未强制要求在开发前按改动类型读取并执行，容易出现凭记忆编码、跳过合同/反例/证据或测试与实现脱节。
+- 决策：在 AGENTS 增加「开发 Skill 按需启用」路由；后端改动读 `doubao-coding-develop-backend-features`，前端改动读 `doubao-coding-develop-frontend-features`，编写/修改/运行单元测试或回归时叠加 `doubao-coding-develop-unit-tests`；全栈任务叠加前后端 Skill，纯文档不强制加载；按其触发条件继续读取 `state-and-effects`、`cache-contract`、`ui-quality`、`async-ui`、JS/TS 适配器、`test-design`、`test-boundaries` 等参考。任务队列固定协议与定时任务 query 同步要求执行。
+- 备选方案：只把 Skill 当作可选提示（无法保证执行）；每次任务全部加载三个 Skill（增加无关上下文与时间盒消耗）。
+- 影响：每次开发前需判断任务类型并读取对应 Skill；Skill 是工作方法，不替代正式规范、验收证据、75 分钟时间盒和单主任务约束，也不创建额外子 Agent。
+- 证据：`AGENTS.md`、`README.md`、`docs/development_task_queue.md`、`docs/coding_standards.md`、`docs/testing_standards.md`。
+- 复审条件：Skill 目录/名称变化，或项目新增其他开发工作流 Skill 时。

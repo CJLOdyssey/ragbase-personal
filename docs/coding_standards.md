@@ -9,10 +9,11 @@
 ## 1. 通用原则
 
 1. 代码首先满足真实数据链路、权限隔离、错误处理和可验证性；禁止演示逻辑、假登录、假成功和静态占位冒充生产实现。
-2. 先保证清晰和可维护，再考虑技巧性写法；重复出现三次以上的逻辑应抽取共享函数或服务，但禁止为“复用”制造错误抽象。
-3. 模块边界以 `docs/architecture_and_deployment.md` 为准：`auth`、`knowledge`、`ingestion`、`retrieval`、`chat`、`model`、`memory`、`billing_usage`、`site_config`、`admin`。模块间通过公开服务接口调用，禁止跨模块直接读写内部表。
-4. 所有外部输入都视为不可信：HTTP body/query/params、上传文件、URL、环境变量、模型输出、队列消息和第三方响应必须校验或受控处理。
-5. 代码变更必须同步更新对应规范、接口契约、数据字典、测试和任务队列状态；未验证的完成不写成完成。
+2. 开始实现前按 `AGENTS.md` 的「开发 Skill 按需启用」读取对应开发 Skill：后端改动读 `doubao-coding-develop-backend-features`，前端改动读 `doubao-coding-develop-frontend-features`，涉及单元测试/回归验证叠加 `doubao-coding-develop-unit-tests`；按其流程建立行为合同、反例与证据后再修改。
+3. 先保证清晰和可维护，再考虑技巧性写法；重复出现三次以上的逻辑应抽取共享函数或服务，但禁止为“复用”制造错误抽象。
+4. 模块边界以 `docs/architecture_and_deployment.md` 为准：`auth`、`knowledge`、`ingestion`、`retrieval`、`chat`、`model`、`memory`、`billing_usage`、`site_config`、`admin`。模块间通过公开服务接口调用，禁止跨模块直接读写内部表。
+5. 所有外部输入都视为不可信：HTTP body/query/params、上传文件、URL、环境变量、模型输出、队列消息和第三方响应必须校验或受控处理。
+6. 代码变更必须同步更新对应规范、接口契约、数据字典、测试和任务队列状态；未验证的完成不写成完成。
 
 ## 2. 目录与文件组织（基线）
 

@@ -164,6 +164,7 @@ npm run dev
 
 ## 开发原则
 
+- 开发时按 `AGENTS.md` 的「开发 Skill 按需启用」执行：后端改动读后端开发 Skill，前端改动读前端开发 Skill，编写/修改/运行单元测试或回归时读单元测试与回归验证 Skill；全栈与测试叠加使用，纯文档不强制加载。Skill 是工作方法，不能替代正式规范和验收。
 - 前端界面必须与 `docs/prototype/ragbase_personal.html` 保持一致，按 `docs/ui_fidelity_and_acceptance.md` 由 AI 逐页截图 diff 并自动修正到达标，未通过不得上线。
 - 不做演示数据替代真实流程；生产环境所有核心读写走后端和数据库。
 - 公开网站默认多用户隔离：每个用户只能访问自己的知识库、文件、对话和记忆。
