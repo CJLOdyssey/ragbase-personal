@@ -1,0 +1,136 @@
+# 个人知识库 · 公开网站
+
+基于交互原型 `docs/prototype/ragbase_personal.html`（关于页显示 v5.0.1，单文件浏览器本地原型）重构为可公开访问的生产网站。
+
+## 当前状态
+
+- 阶段：文档先行，尚未开始业务代码开发。
+- 原型：`docs/prototype/ragbase_personal.html`，仅作为页面、交互和文案基线，不作为生产实现。
+- 开发环境：本机云主机 `vm`，Node.js `22.24.0`，npm `10.9.9`。
+- 正式域名：`odopen.top` 的二级子域名待定，代码禁止写死域名，统一读取 `PUBLIC_BASE_URL`。
+- 公开上线：需要隐私政策、用户协议、ICP 备案信息展示和合规确认。
+
+## 产品范围
+
+公开网站，个人用户注册后拥有自己的个人工作区，核心能力：
+
+1. 邮箱验证码登录、会话管理、账号注销。
+2. 个人知识库：创建、编辑、删除、文件夹、标签、回收站。
+3. 资料导入：本地文件、网页 URL、自定义文本、批量导入、异步解析与索引。
+4. 检索与问答：关键词 / 向量 / 混合检索，引用回链，多知识库联合检索，SSE 流式回答。
+5. 模型服务：供应商、模型、默认绑定、连接测试、用量与成本统计。
+6. 长期记忆、会话搜索、回答反馈、数据备份与恢复、站点 Logo 与品牌配置。
+7. 用量统计、检索日志和质量观察（仅用户本人可见；管理员可见范围单独约定）。
+
+企业版原型中的团队协作、管理员用户列表、企业预置锁定等能力不进入个人版 P0。
+
+## 技术栈基线
+
+版本于 2026-12-22 通过 npm registry 与官方发布页核对锁定；开发时写入 `package.json` 并提交 lockfile，禁止使用浮动版本。
+
+| 层级 | 选型 | 版本 |
+|---|---|---|
+| 运行时 | Node.js | 22.24.0 |
+| 全栈框架 | Next.js App Router | 16.5.3 |
+| UI | React / TypeScript | 19.3.1 / 7.1.2 |
+| 样式 | Tailwind CSS | 4.3.5 |
+| 数据库 | PostgreSQL + pgvector + Drizzle ORM | PostgreSQL 19.0 / pgvector 1.0.0 / Drizzle 0.45.4 |
+| 缓存与队列 | Redis + ioredis + BullMQ | Redis 8.12.2 / ioredis 6.2.0 / BullMQ 6.9.0 |
+| 反向代理 | Nginx stable | 1.30.9 |
+| 认证 | Better Auth（emailOTP 插件 + 会话管理） | 1.7.31 |
+| AI 接入 | Vercel AI SDK | 7.1.17 |
+| 校验 | Zod | 4.6.7 |
+| 对象存储 | 阿里云 OSS（ali-oss） | 6.23.0 |
+| 邮件 | 阿里云 SMTP（Nodemailer） | 10.6.10 |
+| 文档解析 | pdfjs-dist / mammoth / officeparser / tesseract.js | 6.5.438 / 1.13.1 / 8.9.1 / 7.0.0 |
+| 日志 | Pino | 10.4.0 |
+| 测试 | Vitest / Playwright | 5.1.2 / 1.66.1 |
+
+说明：PDF、DOCX、PPTX、XLSX、图片等解析在生产环境由服务端异步任务执行；不把 API Key、文件解析和向量检索放在浏览器。pgvector 使用 1.0.0 以支持 `halfvec(4096)` HNSW 索引（`vector` 类型 HNSW 最多 2000 维）。
+
+### 版本基线与与时俱进规则
+
+- 2026-12-22 核验结果：文档表内 npm 包版本均等于 npm registry 当前 `latest`；PostgreSQL 19.0（官方 2026-11-19 发布）、pgvector 1.0.0（官方 2026-12-08 发布）、Redis 8.12.2、Nginx stable 1.30.9（官方 2026-12-09 发布）。
+- 每次进入新里程碑、每月第一周、发布前，以及收到安全公告时，必须重新核对 npm registry、PostgreSQL/Redis/pgvector/Nginx 官方发布页与安全公告。
+- 升级流程：读官方 release notes 与安全说明 → 评估兼容性、迁移与回滚 → 更新对应文档 → 改锁文件与部署镜像 → 跑定向测试 → 记录升级日期、版本、来源和结论。
+- 禁止直接使用 `latest` 标签、禁止把未核验的版本写成“最新”、禁止静默升级。开发环境、测试环境、生产环境必须使用同一锁定版本。
+
+## 已实测的模型服务
+
+以下结果于 2026-12-22 在本机云主机实测；密钥只写服务器环境变量，不在仓库或文档中出现。
+
+| 用途 | Base URL | 模型 | 实测 |
+|---|---|---|---|
+| 对话主模型 | `https://developer.amd.com.cn/radeon/api/v1` | `DeepSeek-V4.1-Flash` | `/chat/completions` 200，回复 OK |
+| Embedding | `https://developer.amd.com.cn/radeon/api/v1` | `Qwen3-Embedding-8B` | `/embeddings` 200，返回向量 |
+| 对话备用模型 | `https://api-maas.teleai.com.cn/v1` | `Xing4.1-Preview` | `/chat/completions` 200，返回 OK；默认带 `reasoning_content` |
+
+- 不启用 Rerank：AMD 模型列表未发现重排模型，采用向量分数 + 关键词分数融合。
+- 模型名、地址和调用细节见 `docs/ai_rag_and_model_spec.md`。
+- 两套密钥已在历史对话中出现，上线前应轮换；新密钥只写入 `config/.env.local`。
+
+## 文档索引
+
+开发文档共 11 个文件（9 份正式文档 + 本 README + `AGENTS.md`）：
+
+| 文件 | 用途 |
+|---|---|
+| `README.md` | 项目总览、运行与文档索引 |
+| `AGENTS.md` | AI 编码规则、禁止事项与完成标准 |
+| `docs/prd_personal.md` | 个人版 PRD、范围、流程和成功标准 |
+| `docs/business_rules_and_states.md` | 业务规则、状态流转、计数和删除关联 |
+| `docs/data_dictionary.md` | 数据实体、字段约束、索引和迁移 |
+| `docs/api_contract.yaml` | OpenAPI 3.1 接口契约 |
+| `docs/architecture_and_deployment.md` | 架构、模块、部署、备份与可观测性 |
+| `docs/ai_rag_and_model_spec.md` | 模型接入、RAG、提示词、评测与成本 |
+| `docs/security_privacy_compliance.md` | 权限、安全、隐私、备案与合规 |
+| `docs/test_acceptance_and_runbook.md` | 测试验收、发布回滚与运维手册 |
+| `docs/ui_fidelity_and_acceptance.md` | 前端界面还原规范、截图 diff 与逐页视觉验收 |
+
+## 目录结构
+
+```text
+.
+├── README.md
+├── AGENTS.md
+├── .gitignore
+├── docs/
+│   ├── prd_personal.md
+│   ├── business_rules_and_states.md
+│   ├── data_dictionary.md
+│   ├── api_contract.yaml
+│   ├── architecture_and_deployment.md
+│   ├── ai_rag_and_model_spec.md
+│   ├── security_privacy_compliance.md
+│   ├── test_acceptance_and_runbook.md
+│   ├── ui_fidelity_and_acceptance.md
+│   └── prototype/
+│       └── ragbase_personal.html
+├── config/
+│   └── .env.example
+├── assets/logo/
+├── src/
+├── scripts/
+├── tests/
+├── tmp/
+└── output/
+```
+
+## 本地开发（代码阶段开始后）
+
+```bash
+cp config/.env.example config/.env.local   # 填入本机密钥，禁止提交
+npm ci
+npm run dev
+```
+
+常用命令在代码阶段补齐到 `package.json`：`dev`、`build`、`start`、`lint`、`typecheck`、`test`、`test:e2e`、`db:migrate`。
+
+## 开发原则
+
+- 前端界面必须与 `docs/prototype/ragbase_personal.html` 保持一致，按 `docs/ui_fidelity_and_acceptance.md` 逐页截图 diff 与人工验收，未通过不得上线。
+- 不做演示数据替代真实流程；生产环境所有核心读写走后端和数据库。
+- 公开网站默认多用户隔离：每个用户只能访问自己的知识库、文件、对话和记忆。
+- 密钥服务端托管，浏览器不得持有任何模型 API Key 或 SMTP 密码。
+- 遇到不确定的技术事实，先查官方文档并写入文档，不编造接口、模型名、版本或备案结论。
+- 详细规则见 `AGENTS.md` 和各专题文档。

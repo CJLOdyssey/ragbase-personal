@@ -1,0 +1,161 @@
+# 系统架构与部署规范
+
+- 日期：2026-12-22
+- 目标：个人版公开网站，本机云主机开发，后续部署到 `odopen.top` 二级子域名（前缀待定）
+- 原则：生产级模块化单体优先，异步任务独立 Worker，外部依赖可替换，禁止把原型浏览器逻辑直接搬到生产
+
+## 1. 总体架构
+
+```mermaid
+flowchart LR
+  U[浏览器 PC / 移动端] -->|HTTPS| N[Nginx / Caddy 反向代理]
+  N --> W[Next.js 16 Web + Route Handlers]
+  W -->|SQL| P[(PostgreSQL + pgvector)]
+  W -->|会话 / 缓存 / 限流| R[(Redis)]
+  W -->|对象读写| O[(阿里云 OSS 私有 Bucket)]
+  W -->|入队| Q[BullMQ 队列]
+  Q --> K[Worker 进程]
+  K -->|解析 / 清洗 / 分块| D[文档解析器]
+  K -->|Embedding| E[AMD Qwen3-Embedding-8B]
+  K -->|写入向量| P
+  W -->|流式对话| C[AMD DeepSeek-V4.1-Flash]
+  W -->|降级备用| T[天翼 AI Xing4.1-Preview]
+  W -->|验证码邮件| M[阿里云 SMTP]
+```
+
+### 运行进程
+
+| 进程 | 职责 | 扩展方式 |
+|---|---|---|
+| `web` | Next.js 页面、认证、REST API、SSE、后台管理 | 无状态，可横向扩展 |
+| `worker` | 导入解析、分块、Embedding、重建索引、回收站清理、备份生成 | 按队列并发横向扩展 |
+| `postgres` | 业务数据、全文检索、pgvector 向量 | 主从/云数据库；定期备份 |
+| `redis` | 队列、限流、短期缓存、会话辅助 | 持久化开启，独立实例 |
+| `nginx/caddy` | TLS 终止、反向代理、静态缓存、上传大小限制 | 单机或负载均衡 |
+| `oss` | 原始文件、图片、备份临时文件 | 私有 Bucket + 生命周期规则 |
+
+模块化单体边界：`auth`、`knowledge`、`ingestion`、`retrieval`、`chat`、`model`、`memory`、`billing_usage`、`site_config`、`admin`。跨模块只能通过明确的服务接口调用，禁止在页面组件中直接写 SQL。
+
+## 2. 技术选型（2026-12-22 实测 npm registry）
+
+| 组件 | 选型 | 版本 | 用途 |
+|---|---|---|---|
+| 运行时 | Node.js | 22.24.0 | 本机已安装；生产使用同主版本 |
+| 全栈框架 | Next.js App Router | 16.5.3 | 页面、Route Handlers、Server Actions |
+| UI | React + TypeScript | 19.3.1 / 7.1.2 | 前端与严格类型 |
+| 样式 | Tailwind CSS | 4.3.5 | 设计 token 与响应式 |
+| ORM | Drizzle ORM + pg | 0.45.4 / 8.23.1 | 类型安全 SQL 与迁移 |
+| 数据库 | PostgreSQL + pgvector | 19.0 / 1.0.0 | 业务数据、全文 + 向量检索（`halfvec(4096)`）；pgvector 1.0.0 文档确认 `halfvec` HNSW 支持至 4000 维 |
+| 缓存与队列 | Redis + BullMQ + ioredis | Redis 8.12.2 / BullMQ 6.9.0 / ioredis 6.2.0 | 队列、限流、短期缓存 |
+| 反向代理 | Nginx stable | 1.30.9 | TLS、反向代理、静态缓存、上传大小限制 |
+| 认证 | Better Auth（emailOTP 插件 + 会话管理） | 1.7.31 | 邮箱验证码登录、会话管理；限流与注销验证码由应用路由层封装 |
+| AI SDK | Vercel AI SDK | 7.1.17 | 流式调用与 provider 适配 |
+| 校验 | Zod | 4.6.7 | API、环境变量、表单校验 |
+| 对象存储 | ali-oss | 6.23.0 | 阿里云 OSS |
+| 邮件 | Nodemailer | 10.6.10 | 阿里云 SMTP |
+| 解析 | pdfjs-dist / mammoth / officeparser / tesseract.js | 6.5.438 / 1.13.1 / 8.9.1 / 7.0.0 | PDF / DOCX / PPTX·XLSX 等 Office 文件 / OCR（OCR 按需）；officeparser 为 MIT，Node 版本要求与项目 Node 22.24.0 兼容 |
+| 日志 | Pino | 10.4.0 | 结构化 JSON 日志 |
+| 测试 | Vitest / Playwright | 5.1.2 / 1.66.1 | 单元、接口、E2E |
+
+说明：npm 版本为 2026-12-22 查询到的 `latest`；基础设施版本同日从官方发布页核对：PostgreSQL 19.0（2026-11-19 发布）、pgvector 1.0.0（2026-12-08 发布，支持 PostgreSQL 15+）、Redis 8.12.2（2026-12-08 发布）、Nginx stable 1.30.9（2026-12-09 发布）。来源：<https://www.postgresql.org/>、<https://www.pgxn.org/dist/vector/1.0.0/>、<https://redis.io/>、<https://nginx.org/en/download.html>。初始化项目时写入精确版本并生成 `package-lock.json`；不使用 `^`/`~` 浮动升级。升级依赖需先查官方 release note 与安全公告，在测试环境验证，更新 README/本文档并记录核验日期后再升级；“与时俱进”不等于直接装 `latest`。
+
+### 2.1 版本时效门禁
+
+1. 每个里程碑开始、每月第一周、发布前及收到安全公告时复查官方来源，并记录核验日期与结论。
+2. 先更新文档与锁文件/部署镜像，再升级；文档未同步视为未完成。
+3. PostgreSQL 主版本、pgvector 扩展、Redis、Nginx 的补丁版本必须在部署记录中写明并校验，不使用浮动标签。
+4. 若官方新版本存在破坏性变更或不兼容依赖，保持已验证版本并写明阻塞原因与复审日期，不能口头声称“已是最新”。
+
+## 3. 请求链路
+
+### 3.1 登录
+
+`POST /api/v1/auth/email-code` → 校验邮箱格式、频率限制（Redis）→ 通过 Better Auth emailOTP 插件（`sendVerificationOTP` 回调接 Nodemailer/阿里云 SMTP）发送 6 位验证码；应用侧记录限流与审计元数据，不重复存明文验证码；成功返回 204（无论邮箱是否已注册均不泄露）。
+`POST /api/v1/auth/verify` → 调用 Better Auth emailOTP 校验（`allowedAttempts=5`、`expiresIn=600` 秒）→ 创建用户（首次）→ 创建服务端会话 → 设置 HttpOnly Cookie；应用路由层把失败映射为本契约的错误码，不返回框架内部错误。
+
+### 3.2 导入与索引
+
+浏览器上传 → Route Handler 校验格式/大小 → 写入 OSS（私有 Bucket，key 带 `user_id` 前缀）→ 创建 `documents` + `import_jobs` → 入 BullMQ → Worker 下载文件 → 解析 → 清洗 → 分块 → 调用 AMD `Qwen3-Embedding-8B` → 写 chunks 与 pgvector → 更新 `documents.status=indexed` → 前端轮询/SSE 获取进度。
+
+失败策略：Worker 抛错记录 `error_code`、`error_message`；最多自动重试 2 次（指数退避）；仍失败进入 `failed`，不阻塞队列。
+
+### 3.3 问答
+
+浏览器 `POST /api/v1/chat/sessions/{id}/runs` → 校验会话归属 → 保存 run → 检索：关键词（PostgreSQL 全文/trigram）+ 向量（pgvector cosine）→ 阈值过滤与融合排序 → 无命中直接返回 `no_hit` → 有命中则组装系统提示、长期记忆、资料片段、问题 → 调用主模型（AMD `DeepSeek-V4.1-Flash`）→ SSE 输出 `meta`、`retrieval`、`delta`、`done` → 保存回答、引用、用量、检索日志。
+
+降级：主模型超时/5xx 且已配置备用模型时，切换天翼 AI `Xing4.1-Preview`，在事件中标记 `provider_fallback`；仍失败则返回 `MODEL_UNAVAILABLE`，保留问题允许重试。
+
+### 3.4 Logo 与站点配置
+
+`site_config` 单行表保存 `site_name`、`logo_url`、`favicon_url`、`icp_number`、协议链接。前端通过 `GET /api/v1/site-config` 获取并注入；公开页面不缓存超过 60 秒。管理员上传新 Logo 到 OSS 后更新 `logo_url`，无需重新部署。Logo 文件只接受 PNG/JPG/WebP/SVG，限制 2MB，服务端校验 MIME 与尺寸。
+
+## 4. 安全边界
+
+- 浏览器 ↔ Web：全站 HTTPS，Secure Cookie，CSRF 防护，输入校验，CSP。
+- Web ↔ 模型服务商：只允许服务端出站；Key 来自环境变量或加密存储，不返回前端。
+- Web/Worker ↔ OSS：私有 Bucket + 最小权限 RAM；下载使用短期签名 URL。
+- Web/Worker ↔ PostgreSQL/Redis：仅内网访问，强密码，最小权限账号。
+- 管理员：独立角色校验 + 审计日志；默认不能读取用户知识库正文，如需排障必须临时授权并记录。
+
+详细规则见 `security_privacy_compliance.md`。
+
+## 5. 部署拓扑（本机云主机开发 → 生产）
+
+### 开发环境
+
+- 本机云主机运行 Node.js 22.24.0；使用 `config/.env.local` 注入密钥。
+- 本地页面地址 `http://localhost:3000`；`PUBLIC_BASE_URL` 同步设置。
+- PostgreSQL、Redis 可用容器或本机服务；开发环境可使用测试 Bucket，或实现一套遵循同一对象存储接口的本地测试适配器（不改变生产 OSS 路径，也不把本地适配器当作生产依赖）。
+
+### 生产环境（单机起步，可平滑扩展）
+
+```text
+/opt/ragbase/
+├── releases/<timestamp>/     # 发布版本（npm ci && npm run build 产物）
+├── shared/
+│   ├── config.env            # 仅 root/部署用户可读，chmod 600
+│   └── uploads-tmp/          # 临时解析文件，定期清理
+└── current -> releases/...
+```
+
+- 反向代理：Nginx 或 Caddy 终止 TLS；上传大小限制 ≥ 25MB；SSE 关闭响应缓冲（`proxy_buffering off`）。
+- 进程管理：Docker Compose 或 systemd 管理 `web`、`worker`；进程异常自动重启。
+- 域名：绑定 `PUBLIC_BASE_URL=https://<子域名>.odopen.top`；DNS 解析和证书签发由人类提供后配置，不在代码写死。
+- HTTPS：Let's Encrypt 或阿里云证书；HTTP 自动跳转 HTTPS。
+- 邮件：阿里云 SMTP；发信域名配置 SPF、DKIM、DMARC；SMTP 密码仅环境变量。
+- 对象存储：阿里云 OSS 私有 Bucket，按用户目录隔离；生命周期规则清理临时导出和备份文件。
+
+### 环境变量
+
+`config/.env.example` 是唯一模板；真实值写入 `config/.env.local`（本地）或服务器 `shared/config.env`（生产），权限 600，禁止提交。启动时用 Zod 校验缺失或非法值，失败即拒绝启动。
+
+## 6. 可观测性与备份
+
+- 日志：Pino JSON 日志，字段包含 `request_id`、`user_id`、`route`、`status`、`latency_ms`；禁止记录密钥、验证码、用户问题全文（可按配置脱敏）。
+- 指标：接口延迟/错误率、模型调用 Token/成本/错误率、导入任务成功率、检索命中率、无命中率、队列积压、Redis/PostgreSQL 连接状态。
+- 告警：5xx 比例、模型连续失败、Worker 队列超时、磁盘/存储接近上限、邮件发送失败率。
+- 备份：PostgreSQL 每日全量 + WAL/增量（云数据库快照优先）；OSS 开启版本控制或跨区复制；备份保留 30 天；每季度演练恢复。
+- 恢复目标：个人网站初始目标 RPO ≤ 24 小时、RTO ≤ 4 小时；上线后按实际规模调整。
+
+## 7. 性能与容量
+
+- 初始容量目标：50 个并发用户、单用户 2000 份资料、单库 10 万级分块；通过 pgvector HNSW、全文 GIN 索引、分页与缓存支撑。
+- 导入任务并发默认 2–4；Embedding 批量大小按 AMD 接口实测限制配置（初始 16–32 条/请求，超限或 413 时减小批量），不把未经验证的批量值写死。
+- 模型流式响应设置首字超时（如 15s）与总超时（如 120s），支持取消请求。
+- 静态页面与 Logo 走 CDN/长缓存；API 默认 `no-store` 或短缓存。
+
+## 8. 部署步骤（生产上线时执行）
+
+1. 准备服务器、DNS 解析、TLS 证书、PostgreSQL、Redis、OSS Bucket。
+2. 配置 `shared/config.env`；数据库确认 `CREATE EXTENSION IF NOT EXISTS vector`（pgvector 版本为 1.0.0），执行 `npm ci`、`npm run build`、数据库迁移，并验证 `chunks` 的 `halfvec_cosine_ops` HNSW 索引创建成功。
+3. 启动 `web`、`worker`，检查 `/api/v1/health` 与首页。
+4. 管理员配置站点名称、Logo、备案号、隐私政策和用户协议链接。
+5. 用测试账号验证邮箱登录、导入、检索、问答、备份、回收站。
+6. 观察监控指标和日志，确认无异常后再开放访问。
+
+## 9. 已知限制与待确认
+
+- 子域名前缀未定：不写死，使用环境变量。
+- AMD 接口无 Rerank 模型：不启用重排，混合检索使用向量与关键词分数融合。
+- 天翼 AI 曾有一次旧密钥 401；新密钥已实测可用，上线时使用有效 Key 并轮换历史暴露密钥。
+- OSS/PostgreSQL/Redis 的具体资源规格需根据实际访问量评估，不在文档中编造容量承诺。

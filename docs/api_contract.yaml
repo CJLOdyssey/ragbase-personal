@@ -1,0 +1,2283 @@
+openapi: 3.1.0
+info:
+  title: 个人知识库 API
+  version: 1.0.0
+  description: >
+    个人版公开网站的 REST 与 SSE 接口契约。所有路径位于 /api/v1 下，除公开站点配置和认证入口外均需要登录会话。
+    请求和响应字段使用 snake_case；用户身份由服务端会话解析，客户端不得传入 user_id。
+servers:
+  - url: /api/v1
+    description: 同源 API
+security:
+  - cookieAuth: []
+tags:
+  - name: public
+  - name: auth
+  - name: knowledge-base
+  - name: document
+  - name: import
+  - name: chat
+  - name: model
+  - name: memory
+  - name: usage
+  - name: settings
+  - name: trash
+  - name: backup
+  - name: admin
+
+components:
+  securitySchemes:
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: session
+  headers:
+    RateLimitRemaining:
+      description: 当前时间窗剩余次数
+      schema:
+        type: integer
+    RequestId:
+      description: 请求链路 ID
+      schema:
+        type: string
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      description: 客户端生成的幂等键，同用户同接口重复提交返回同一结果
+      schema:
+        type: string
+        maxLength: 128
+    Page:
+      name: page
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+    PageSize:
+      name: page_size
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+    ResourceId:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message, request_id]
+          properties:
+            code:
+              type: string
+              description: 稳定错误码，如 AUTH_CODE_INVALID、IMPORT_FAILED、KB_NOT_FOUND
+            message:
+              type: string
+              description: 面向用户的中文提示
+            details:
+              type: object
+              additionalProperties: true
+            request_id:
+              type: string
+    Pagination:
+      type: object
+      properties:
+        page:
+          type: integer
+        page_size:
+          type: integer
+        total:
+          type: integer
+        has_more:
+          type: boolean
+    User:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        email:
+          type: string
+          format: email
+        display_name:
+          type: string
+        role:
+          type: string
+          enum: [user, admin]
+        status:
+          type: string
+          enum: [active, suspended, deleted]
+        created_at:
+          type: string
+          format: date-time
+    SiteConfig:
+      type: object
+      properties:
+        site_name:
+          type: string
+        logo_url:
+          type: string
+        favicon_url:
+          type: string
+          nullable: true
+        icp_number:
+          type: string
+          nullable: true
+        privacy_policy_url:
+          type: string
+          nullable: true
+        terms_url:
+          type: string
+          nullable: true
+        announcement:
+          type: string
+          nullable: true
+    KnowledgeBase:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        description:
+          type: string
+        avatar:
+          type: string
+          nullable: true
+        embedding_model_id:
+          type: string
+          format: uuid
+          nullable: true
+        status:
+          type: string
+          enum: [active, deleting, deleted]
+        document_count:
+          type: integer
+        chunk_count:
+          type: integer
+        settings:
+          type: object
+          additionalProperties: true
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    Collection:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        kb_id:
+          type: string
+          format: uuid
+        parent_id:
+          type: string
+          format: uuid
+          nullable: true
+        name:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    Document:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        kb_id:
+          type: string
+          format: uuid
+        collection_id:
+          type: string
+          format: uuid
+          nullable: true
+        name:
+          type: string
+        doc_type:
+          type: string
+          enum: [document, website, image, virtual]
+        format:
+          type: string
+        mime_type:
+          type: string
+          nullable: true
+        size_bytes:
+          type: integer
+        source:
+          type: string
+          enum: [upload, url, custom_text]
+        source_ref:
+          type: string
+          nullable: true
+        tags:
+          type: array
+          items:
+            type: string
+        status:
+          type: string
+          enum: [pending, processing, indexed, failed]
+        error_code:
+          type: string
+          nullable: true
+        error_message:
+          type: string
+          nullable: true
+        chunk_count:
+          type: integer
+        is_disabled:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    Chunk:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        document_id:
+          type: string
+          format: uuid
+        chunk_index:
+          type: integer
+        text:
+          type: string
+        enabled:
+          type: boolean
+        tags:
+          type: array
+          items:
+            type: string
+        metadata:
+          type: object
+          additionalProperties: true
+        index_status:
+          type: string
+          enum: [pending, indexed, stale, failed]
+    ImportJob:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        kb_id:
+          type: string
+          format: uuid
+        document_id:
+          type: string
+          format: uuid
+          nullable: true
+        source_type:
+          type: string
+          enum: [upload, url, custom_text]
+        status:
+          type: string
+          enum: [queued, running, succeeded, failed, cancelled]
+        stage:
+          type: string
+          enum: [upload, parse, clean, chunk, embed, index]
+        progress:
+          type: integer
+          minimum: 0
+          maximum: 100
+        retry_count:
+          type: integer
+        error_code:
+          type: string
+          nullable: true
+        error_message:
+          type: string
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+        started_at:
+          type: string
+          format: date-time
+          nullable: true
+        finished_at:
+          type: string
+          format: date-time
+          nullable: true
+    ModelService:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        provider_key:
+          type: string
+        display_name:
+          type: string
+        base_url:
+          type: string
+        api_key_last4:
+          type: string
+          description: 仅返回掩码尾号，永不返回完整密钥
+        status:
+          type: string
+          enum: [active, disabled]
+        last_test_status:
+          type: string
+          enum: [untested, testing, ok, failed]
+        last_test_at:
+          type: string
+          format: date-time
+          nullable: true
+        last_test_error:
+          type: string
+          nullable: true
+    Model:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        service_id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        model_type:
+          type: string
+          enum: [chat, embedding]
+        enabled:
+          type: boolean
+        capabilities:
+          type: object
+          additionalProperties: true
+    ModelBindings:
+      type: object
+      properties:
+        chat:
+          type: string
+          format: uuid
+          nullable: true
+        embedding:
+          type: string
+          format: uuid
+          nullable: true
+        fallback_chat:
+          type: string
+          format: uuid
+          nullable: true
+    ChatSession:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        title:
+          type: string
+        kb_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    Citation:
+      type: object
+      properties:
+        document_id:
+          type: string
+          format: uuid
+        chunk_id:
+          type: string
+          format: uuid
+        document_name:
+          type: string
+        similarity:
+          type: number
+        text:
+          type: string
+        metadata:
+          type: object
+          additionalProperties: true
+        document_deleted:
+          type: boolean
+    ChatRun:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        session_id:
+          type: string
+          format: uuid
+        question:
+          type: string
+        answer:
+          type: string
+          nullable: true
+        answer_type:
+          type: string
+          enum: [rag, no_hit, direct]
+        status:
+          type: string
+          enum: [pending, retrieving, generating, completed, failed, partial, cancelled]
+        citations:
+          type: array
+          items:
+            $ref: '#/components/schemas/Citation'
+        model_id:
+          type: string
+          format: uuid
+          nullable: true
+        provider_fallback:
+          type: boolean
+          description: 本次回答是否切换到备用对话模型
+        error_code:
+          type: string
+          nullable: true
+        latency_ms:
+          type: integer
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+    Memory:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        content:
+          type: string
+          maxLength: 500
+        enabled:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    UsageSummary:
+      type: object
+      properties:
+        window:
+          type: string
+        requests:
+          type: integer
+        prompt_tokens:
+          type: integer
+        completion_tokens:
+          type: integer
+        reasoning_tokens:
+          type: integer
+        estimated_cost:
+          type: number
+        avg_latency_ms:
+          type: number
+        error_rate:
+          type: number
+    BackupJob:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        kind:
+          type: string
+          enum: [export, import]
+        encryption:
+          type: string
+          enum: [none, aes256gcm]
+        status:
+          type: string
+          enum: [queued, running, succeeded, failed, cancelled]
+        file_size_bytes:
+          type: integer
+          nullable: true
+        error_code:
+          type: string
+          nullable: true
+        error_message:
+          type: string
+          nullable: true
+        download_url:
+          type: string
+          nullable: true
+          description: 仅导出任务完成时返回的短期签名 URL
+        created_at:
+          type: string
+          format: date-time
+        finished_at:
+          type: string
+          format: date-time
+          nullable: true
+    Feedback:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        run_id:
+          type: string
+          format: uuid
+          nullable: true
+        query:
+          type: string
+        answer:
+          type: string
+          nullable: true
+        rating:
+          type: string
+          enum: [up, down]
+        note:
+          type: string
+          nullable: true
+        status:
+          type: string
+          enum: [pending, reviewed, resolved, ignored]
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    UserSettings:
+      type: object
+      properties:
+        theme:
+          type: string
+          enum: [light, dark]
+        font_size:
+          type: integer
+          minimum: 12
+          maximum: 20
+        send_mode:
+          type: string
+          enum: [enter, ctrl_enter]
+        accent:
+          type: string
+          enum: [indigo, blue, teal, violet, rose]
+        reduce_motion:
+          type: boolean
+    TrashOverview:
+      type: object
+      properties:
+        knowledge_bases:
+          type: array
+          items:
+            $ref: '#/components/schemas/KnowledgeBase'
+        documents:
+          type: array
+          items:
+            $ref: '#/components/schemas/Document'
+        sessions:
+          type: array
+          items:
+            $ref: '#/components/schemas/ChatSession'
+        memories:
+          type: array
+          items:
+            $ref: '#/components/schemas/Memory'
+
+paths:
+  /health:
+    get:
+      tags: [public]
+      security: []
+      summary: 健康检查
+      responses:
+        '200':
+          description: 服务正常
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    const: ok
+                  version:
+                    type: string
+  /site-config:
+    get:
+      tags: [public]
+      security: []
+      summary: 获取站点公开配置（Logo、站点名、备案号）
+      responses:
+        '200':
+          description: 站点配置
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SiteConfig'
+  /auth/email-code:
+    post:
+      tags: [auth]
+      security: []
+      summary: 发送邮箱验证码
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, purpose]
+              properties:
+                email:
+                  type: string
+                  format: email
+                purpose:
+                  type: string
+                  enum: [login, delete_account]
+                  description: login 用于登录；delete_account 用于注销账号前的身份确认
+      responses:
+        '204':
+          description: 已发送（不暴露邮箱是否存在）
+        '400':
+          description: 参数错误
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: 发送过于频繁
+          headers:
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimitRemaining'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /auth/verify:
+    post:
+      tags: [auth]
+      security: []
+      summary: 校验验证码并登录
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, code]
+              properties:
+                email:
+                  type: string
+                  format: email
+                code:
+                  type: string
+                  minLength: 6
+                  maxLength: 6
+      responses:
+        '200':
+          description: 登录成功并设置会话 Cookie
+          headers:
+            Set-Cookie:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user:
+                    $ref: '#/components/schemas/User'
+        '400':
+          description: 验证码错误或过期
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /auth/me:
+    get:
+      tags: [auth]
+      summary: 当前用户
+      responses:
+        '200':
+          description: 当前用户信息
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '401':
+          description: 未登录
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /auth/logout:
+    post:
+      tags: [auth]
+      summary: 退出当前设备
+      responses:
+        '204':
+          description: 已退出
+  /auth/logout-all:
+    post:
+      tags: [auth]
+      summary: 退出全部设备
+      responses:
+        '204':
+          description: 已退出全部会话
+  /account/delete:
+    post:
+      tags: [auth]
+      summary: 注销账号（立即生效，不可恢复）
+      description: 需要先通过 /auth/email-code（purpose=delete_account）获取并校验验证码；成功后撤销全部会话、立即软删除/匿名化个人数据并释放邮箱。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code:
+                  type: string
+                  minLength: 6
+                  maxLength: 6
+      responses:
+        '204':
+          description: 已注销
+        '400':
+          description: 验证码错误或过期
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /settings/general:
+    get:
+      tags: [settings]
+      summary: 获取本人通用设置
+      responses:
+        '200':
+          description: 通用设置
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserSettings'
+    patch:
+      tags: [settings]
+      summary: 更新本人通用设置
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserSettings'
+      responses:
+        '200':
+          description: 已更新
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserSettings'
+  /knowledge-bases:
+    get:
+      tags: [knowledge-base]
+      summary: 知识库列表
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - name: q
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 知识库列表
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/KnowledgeBase'
+                  pagination:
+                    $ref: '#/components/schemas/Pagination'
+    post:
+      tags: [knowledge-base]
+      summary: 创建知识库
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 80
+                description:
+                  type: string
+                  maxLength: 500
+                avatar:
+                  type: string
+                embedding_model_id:
+                  type: string
+                  format: uuid
+                  nullable: true
+      responses:
+        '201':
+          description: 创建成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KnowledgeBase'
+        '409':
+          description: 名称重复
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /knowledge-bases/{id}:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    get:
+      tags: [knowledge-base]
+      summary: 知识库详情
+      responses:
+        '200':
+          description: 知识库详情
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KnowledgeBase'
+    patch:
+      tags: [knowledge-base]
+      summary: 编辑知识库
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                  maxLength: 80
+                description:
+                  type: string
+                  maxLength: 500
+                avatar:
+                  type: string
+                embedding_model_id:
+                  type: string
+                  format: uuid
+                  nullable: true
+                settings:
+                  type: object
+                  additionalProperties: true
+      responses:
+        '200':
+          description: 已更新
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KnowledgeBase'
+    delete:
+      tags: [knowledge-base]
+      summary: 将知识库移入回收站
+      responses:
+        '204':
+          description: 已移入回收站
+  /knowledge-bases/{id}/restore:
+    post:
+      tags: [trash]
+      summary: 恢复回收站中的知识库
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      responses:
+        '200':
+          description: 已恢复
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KnowledgeBase'
+  /knowledge-bases/{kbId}/documents:
+    parameters:
+      - name: kbId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    get:
+      tags: [document]
+      summary: 知识库资料列表
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - name: q
+          in: query
+          schema:
+            type: string
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [pending, processing, indexed, failed]
+        - name: format
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 资料列表
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Document'
+                  pagination:
+                    $ref: '#/components/schemas/Pagination'
+  /knowledge-bases/{kbId}/collections:
+    parameters:
+      - name: kbId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    get:
+      tags: [knowledge-base]
+      summary: 知识库文件夹列表
+      responses:
+        '200':
+          description: 文件夹树
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Collection'
+    post:
+      tags: [knowledge-base]
+      summary: 创建文件夹
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 120
+                parent_id:
+                  type: string
+                  format: uuid
+                  nullable: true
+      responses:
+        '201':
+          description: 已创建
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Collection'
+  /collections/{id}:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    patch:
+      tags: [knowledge-base]
+      summary: 重命名或移动文件夹
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 120
+                parent_id:
+                  type: string
+                  format: uuid
+                  nullable: true
+      responses:
+        '200':
+          description: 已更新
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Collection'
+    delete:
+      tags: [knowledge-base]
+      summary: 将文件夹移入回收站
+      responses:
+        '204':
+          description: 已移入回收站
+  /documents:
+    get:
+      tags: [document]
+      summary: 全局资料列表（仅本人）
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - name: q
+          in: query
+          schema:
+            type: string
+        - name: kb_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: collection_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [pending, processing, indexed, failed]
+        - name: format
+          in: query
+          schema:
+            type: string
+        - name: tag
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 资料列表
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Document'
+                  pagination:
+                    $ref: '#/components/schemas/Pagination'
+  /documents/batch:
+    post:
+      tags: [document]
+      summary: 批量操作资料（删除/移动/增删标签）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ids, action]
+              properties:
+                ids:
+                  type: array
+                  minItems: 1
+                  maxItems: 100
+                  items:
+                    type: string
+                    format: uuid
+                action:
+                  type: string
+                  enum: [delete, move, add_tags, remove_tags]
+                collection_id:
+                  type: string
+                  format: uuid
+                  nullable: true
+                tags:
+                  type: array
+                  items:
+                    type: string
+      responses:
+        '200':
+          description: 批量操作结果
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  updated:
+                    type: integer
+  /knowledge-bases/{kbId}/documents/upload:
+    post:
+      tags: [import]
+      summary: 上传本地文件并创建导入任务
+      parameters:
+        - name: kbId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [files]
+              properties:
+                files:
+                  type: array
+                  maxItems: 5
+                  items:
+                    type: string
+                    format: binary
+                collection_id:
+                  type: string
+                  format: uuid
+                chunk_size:
+                  type: integer
+                  minimum: 200
+                  maximum: 4000
+                  default: 1000
+                  description: 最大分块大小（字符），默认与原型一致为 1000
+                chunk_overlap:
+                  type: integer
+                  minimum: 0
+                  maximum: 400
+                  default: 64
+                  description: 分块重叠（字符）
+                duplicate_policy:
+                  type: string
+                  enum: [reject, skip, overwrite, keep]
+                  default: reject
+                  description: 默认 reject；检测到同内容或同名资料时返回 409 与重复项列表，由用户选择 skip/overwrite/keep 后重新提交，不静默跳过
+      responses:
+        '202':
+          description: 已创建导入任务
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  jobs:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ImportJob'
+        '409':
+          description: 存在重复资料；details.duplicates 返回已有资料 ID/名称，等待用户选择 duplicate_policy 后重试
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '413':
+          description: 文件超过大小限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /knowledge-bases/{kbId}/documents/import-url:
+    post:
+      tags: [import]
+      summary: 导入网页 URL
+      parameters:
+        - name: kbId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [urls]
+              properties:
+                urls:
+                  type: array
+                  minItems: 1
+                  maxItems: 10
+                  items:
+                    type: string
+                    format: uri
+      responses:
+        '202':
+          description: 已创建抓取任务
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  jobs:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ImportJob'
+  /knowledge-bases/{kbId}/documents/custom-text:
+    post:
+      tags: [import]
+      summary: 使用自定义文本创建资料
+      parameters:
+        - name: kbId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, text]
+              properties:
+                name:
+                  type: string
+                  maxLength: 255
+                text:
+                  type: string
+                  maxLength: 500000
+      responses:
+        '202':
+          description: 已创建导入任务
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ImportJob'
+  /documents/{id}:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    get:
+      tags: [document]
+      summary: 资料详情
+      responses:
+        '200':
+          description: 资料详情
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Document'
+    patch:
+      tags: [document]
+      summary: 编辑资料（重命名、移动、标签、启用/禁用）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 255
+                collection_id:
+                  type: string
+                  format: uuid
+                  nullable: true
+                tags:
+                  type: array
+                  items:
+                    type: string
+                is_disabled:
+                  type: boolean
+      responses:
+        '200':
+          description: 已更新
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Document'
+    delete:
+      tags: [document]
+      summary: 将资料移入回收站
+      responses:
+        '204':
+          description: 已移入回收站
+  /documents/{id}/reindex:
+    post:
+      tags: [document]
+      summary: 重新处理资料（重建分块与向量）
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                chunk_size:
+                  type: integer
+                  minimum: 200
+                  maximum: 4000
+                  default: 1000
+                chunk_overlap:
+                  type: integer
+                  minimum: 0
+                  maximum: 400
+                  default: 64
+      responses:
+        '202':
+          description: 已提交重建任务
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ImportJob'
+  /documents/{documentId}/chunks:
+    get:
+      tags: [document]
+      summary: 资料分块列表
+      parameters:
+        - name: documentId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: 分块列表
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Chunk'
+                  pagination:
+                    $ref: '#/components/schemas/Pagination'
+  /chunks/{id}:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    patch:
+      tags: [document]
+      summary: 编辑或启用/禁用分块
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                text:
+                  type: string
+                enabled:
+                  type: boolean
+                tags:
+                  type: array
+                  items:
+                    type: string
+      responses:
+        '200':
+          description: 已更新，后台触发向量重建
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Chunk'
+  /import-jobs/{id}:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    get:
+      tags: [import]
+      summary: 查询导入任务状态
+      responses:
+        '200':
+          description: 任务状态
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ImportJob'
+  /import-jobs/{id}/retry:
+    post:
+      tags: [import]
+      summary: 重试失败任务
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      responses:
+        '202':
+          description: 已重新排队
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ImportJob'
+  /import-jobs/{id}/cancel:
+    post:
+      tags: [import]
+      summary: 取消任务
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      responses:
+        '200':
+          description: 已取消或返回不可取消原因
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ImportJob'
+  /knowledge-bases/{kbId}/search:
+    post:
+      tags: [knowledge-base]
+      summary: 知识库检索测试（非流式）
+      parameters:
+        - name: kbId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [query]
+              properties:
+                query:
+                  type: string
+                  minLength: 1
+                top_k:
+                  type: integer
+                  minimum: 1
+                  maximum: 20
+                  default: 5
+                threshold:
+                  type: number
+                  minimum: 0
+                  maximum: 1
+      responses:
+        '200':
+          description: 检索结果
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  latency_ms:
+                    type: integer
+                  citations:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Citation'
+  /chat/sessions:
+    get:
+      tags: [chat]
+      summary: 会话列表
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: 会话列表
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ChatSession'
+                  pagination:
+                    $ref: '#/components/schemas/Pagination'
+    post:
+      tags: [chat]
+      summary: 新建会话
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title:
+                  type: string
+                kb_ids:
+                  type: array
+                  items:
+                    type: string
+                    format: uuid
+      responses:
+        '201':
+          description: 已创建
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChatSession'
+  /chat/sessions/{id}:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    get:
+      tags: [chat]
+      summary: 会话详情与消息列表
+      responses:
+        '200':
+          description: 会话详情
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  session:
+                    $ref: '#/components/schemas/ChatSession'
+                  runs:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ChatRun'
+    patch:
+      tags: [chat]
+      summary: 重命名会话
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title]
+              properties:
+                title:
+                  type: string
+                  maxLength: 200
+      responses:
+        '200':
+          description: 已更新
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChatSession'
+    delete:
+      tags: [chat]
+      summary: 删除会话到回收站
+      responses:
+        '204':
+          description: 已删除
+  /chat/sessions/{id}/runs:
+    post:
+      tags: [chat]
+      summary: 发起问答（SSE 流式响应）
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [question]
+              properties:
+                question:
+                  type: string
+                  minLength: 1
+                  maxLength: 4000
+                kb_ids:
+                  type: array
+                  items:
+                    type: string
+                    format: uuid
+                attachments:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      document_id:
+                        type: string
+                        format: uuid
+      responses:
+        '200':
+          description: >
+            SSE 流。事件顺序：meta -> retrieval -> delta* -> done；失败时 error。
+            每行以 data: 开头，结束为 data: [DONE]。
+          content:
+            text/event-stream:
+              schema:
+                type: string
+        '409':
+          description: 该会话已有进行中的回答
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: 未配置可用模型或模型服务不可用
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /chat/runs/{id}/retry:
+    post:
+      tags: [chat]
+      summary: 重新生成回答
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      responses:
+        '200':
+          description: SSE 流
+          content:
+            text/event-stream:
+              schema:
+                type: string
+  /chat/runs/{id}/feedback:
+    post:
+      tags: [chat]
+      summary: 提交回答反馈
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [rating]
+              properties:
+                rating:
+                  type: string
+                  enum: [up, down]
+                note:
+                  type: string
+                  maxLength: 1000
+      responses:
+        '201':
+          description: 已提交
+  /feedbacks:
+    get:
+      tags: [chat]
+      summary: 本人反馈与质量观察列表
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: 反馈列表
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Feedback'
+                  pagination:
+                    $ref: '#/components/schemas/Pagination'
+  /feedbacks/{id}:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    patch:
+      tags: [chat]
+      summary: 修改本人反馈备注
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [note]
+              properties:
+                note:
+                  type: string
+                  maxLength: 1000
+      responses:
+        '200':
+          description: 已更新
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Feedback'
+  /model-services:
+    get:
+      tags: [model]
+      summary: 模型服务商列表
+      responses:
+        '200':
+          description: 服务商列表
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ModelService'
+    post:
+      tags: [model]
+      summary: 添加模型服务商
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [provider_key, display_name, base_url, api_key]
+              properties:
+                provider_key:
+                  type: string
+                display_name:
+                  type: string
+                base_url:
+                  type: string
+                  format: uri
+                api_key:
+                  type: string
+                  writeOnly: true
+      responses:
+        '201':
+          description: 已创建
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModelService'
+  /model-services/{id}:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    patch:
+      tags: [model]
+      summary: 编辑服务商（密钥可选更新）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                display_name:
+                  type: string
+                base_url:
+                  type: string
+                  format: uri
+                api_key:
+                  type: string
+                  writeOnly: true
+                status:
+                  type: string
+                  enum: [active, disabled]
+      responses:
+        '200':
+          description: 已更新
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModelService'
+    delete:
+      tags: [model]
+      summary: 删除服务商
+      responses:
+        '204':
+          description: 已删除
+        '409':
+          description: 服务商下仍有默认绑定引用，需先切换默认绑定
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /model-services/{id}/test:
+    post:
+      tags: [model]
+      summary: 测试服务商连接
+      description: 提供 model_id 时测试指定模型；否则按 model_type 测试该服务商下首个已启用对应类型模型；两者都未提供时返回 400。测试结果更新 last_test_status/last_test_at。 
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                model_id:
+                  type: string
+                  format: uuid
+                model_type:
+                  type: string
+                  enum: [chat, embedding]
+      responses:
+        '200':
+          description: 测试结果
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                  latency_ms:
+                    type: integer
+                  error_code:
+                    type: string
+                    nullable: true
+                  message:
+                    type: string
+  /models:
+    get:
+      tags: [model]
+      summary: 模型列表
+      responses:
+        '200':
+          description: 模型列表
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Model'
+    post:
+      tags: [model]
+      summary: 添加模型
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [service_id, name, model_type]
+              properties:
+                service_id:
+                  type: string
+                  format: uuid
+                name:
+                  type: string
+                model_type:
+                  type: string
+                  enum: [chat, embedding]
+                capabilities:
+                  type: object
+                  additionalProperties: true
+      responses:
+        '201':
+          description: 已创建
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Model'
+  /models/{id}:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    patch:
+      tags: [model]
+      summary: 更新模型
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                enabled:
+                  type: boolean
+                capabilities:
+                  type: object
+                  additionalProperties: true
+      responses:
+        '200':
+          description: 已更新
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Model'
+    delete:
+      tags: [model]
+      summary: 删除模型
+      responses:
+        '204':
+          description: 已删除
+        '409':
+          description: 模型仍被默认绑定或知识库引用，需先解除引用
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /model-bindings:
+    get:
+      tags: [model]
+      summary: 获取默认模型绑定
+      responses:
+        '200':
+          description: 绑定关系
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModelBindings'
+    put:
+      tags: [model]
+      summary: 更新默认模型绑定
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ModelBindings'
+      responses:
+        '200':
+          description: 已更新
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModelBindings'
+  /memories:
+    get:
+      tags: [memory]
+      summary: 长期记忆列表
+      responses:
+        '200':
+          description: 记忆列表
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Memory'
+    post:
+      tags: [memory]
+      summary: 添加长期记忆
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [content]
+              properties:
+                content:
+                  type: string
+                  minLength: 1
+                  maxLength: 500
+      responses:
+        '201':
+          description: 已添加
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Memory'
+  /memories/{id}:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    patch:
+      tags: [memory]
+      summary: 编辑记忆或启停
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                content:
+                  type: string
+                  maxLength: 500
+                enabled:
+                  type: boolean
+      responses:
+        '200':
+          description: 已更新
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Memory'
+    delete:
+      tags: [memory]
+      summary: 将记忆移入回收站
+      responses:
+        '204':
+          description: 已移入回收站
+  /memory-settings:
+    get:
+      tags: [memory]
+      summary: 获取长期记忆总开关
+      responses:
+        '200':
+          description: 设置
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  enabled:
+                    type: boolean
+    patch:
+      tags: [memory]
+      summary: 更新长期记忆总开关
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [enabled]
+              properties:
+                enabled:
+                  type: boolean
+      responses:
+        '200':
+          description: 已更新
+  /usage/summary:
+    get:
+      tags: [usage]
+      summary: 用量统计
+      parameters:
+        - name: window
+          in: query
+          schema:
+            type: string
+            enum: [24h, 7d, 30d]
+            default: 7d
+      responses:
+        '200':
+          description: 用量摘要
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UsageSummary'
+  /retrieval-logs:
+    get:
+      tags: [usage]
+      summary: 本人检索日志
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: 检索日志
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: true
+                  pagination:
+                    $ref: '#/components/schemas/Pagination'
+  /trash:
+    get:
+      tags: [trash]
+      summary: 回收站内容
+      responses:
+        '200':
+          description: 回收站概览
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TrashOverview'
+  /trash/restore:
+    post:
+      tags: [trash]
+      summary: 从回收站恢复对象
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [resource_type, id]
+              properties:
+                resource_type:
+                  type: string
+                  enum: [knowledge_base, document, chat_session, memory]
+                id:
+                  type: string
+                  format: uuid
+      responses:
+        '200':
+          description: 已恢复
+  /trash/purge:
+    post:
+      tags: [trash]
+      summary: 彻底删除回收站对象
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [resource_type, id]
+              properties:
+                resource_type:
+                  type: string
+                  enum: [knowledge_base, document, chat_session, memory]
+                id:
+                  type: string
+                  format: uuid
+      responses:
+        '204':
+          description: 已彻底删除
+  /backups:
+    get:
+      tags: [backup]
+      summary: 本人备份任务列表
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: 备份任务列表
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/BackupJob'
+                  pagination:
+                    $ref: '#/components/schemas/Pagination'
+    post:
+      tags: [backup]
+      summary: 创建备份导出任务
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                encryption:
+                  type: string
+                  enum: [none, aes256gcm]
+                  default: none
+                password:
+                  type: string
+                  writeOnly: true
+                  minLength: 8
+                  description: encryption=aes256gcm 时必填
+                include_trash:
+                  type: boolean
+                  default: false
+                  description: 是否包含回收站条目
+              if:
+                properties:
+                  encryption:
+                    const: aes256gcm
+              then:
+                required: [password]
+      responses:
+        '202':
+          description: 导出任务已创建
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BackupJob'
+  /backups/{id}:
+    get:
+      tags: [backup]
+      summary: 查询备份任务并获取临时下载地址
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      responses:
+        '200':
+          description: 备份任务状态
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BackupJob'
+  /backups/import:
+    post:
+      tags: [backup]
+      summary: 导入备份
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
+                password:
+                  type: string
+                  writeOnly: true
+                  minLength: 8
+      responses:
+        '202':
+          description: 导入处理中
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BackupJob'
+  /admin/site-config:
+    patch:
+      tags: [admin]
+      summary: 管理员更新站点配置（Logo、备案号、协议地址）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SiteConfig'
+      responses:
+        '200':
+          description: 已更新，前端下次读取立即生效
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SiteConfig'
+        '403':
+          description: 非管理员
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /admin/site-config/logo:
+    post:
+      tags: [admin]
+      summary: 管理员上传 Logo
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
+      responses:
+        '200':
+          description: 已更新，下次读取立即生效；Logo 上传后自动写入 site_config.logo_url
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  logo_url:
+                    type: string
+                  site_config:
+                    $ref: '#/components/schemas/SiteConfig'

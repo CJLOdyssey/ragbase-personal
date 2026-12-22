@@ -1,0 +1,27 @@
+# 依赖与构建产物
+node_modules/
+.next/
+dist/
+out/
+coverage/
+.playwright/
+
+# 环境变量与本地密钥
+.env
+.env.*
+!.env.example
+config/.env.local
+config/*.local
+*.pem
+*.key
+
+# 本地临时与日志
+tmp/*
+output/*
+.tmp-tool-results/
+*.log
+.DS_Store
+
+# 编辑器
+.idea/
+.vscode/
