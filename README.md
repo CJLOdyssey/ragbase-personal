@@ -86,6 +86,7 @@
 | `docs/security_privacy_compliance.md` | 权限、安全、隐私、备案与合规 |
 | `docs/test_acceptance_and_runbook.md` | 测试验收、发布回滚与运维手册 |
 | `docs/ui_fidelity_and_acceptance.md` | 前端界面还原规范、截图 diff 与逐页视觉验收 |
+| `docs/development_task_queue.md` | 定时开发任务队列、逐项验收、人类操作与进度记录 |
 
 ## 目录结构
 
@@ -104,6 +105,7 @@
 │   ├── security_privacy_compliance.md
 │   ├── test_acceptance_and_runbook.md
 │   ├── ui_fidelity_and_acceptance.md
+│   ├── development_task_queue.md
 │   └── prototype/
 │       └── ragbase_personal.html
 ├── config/
@@ -126,9 +128,17 @@ npm run dev
 
 常用命令在代码阶段补齐到 `package.json`：`dev`、`build`、`start`、`lint`、`typecheck`、`test`、`test:e2e`、`db:migrate`。
 
+## 分支策略
+
+- `main`：可发布分支。已开启分支保护，禁止直接推送、强制推送和删除；必须通过 PR 合并，且要求线性历史与对话解决。
+- `develop`：日常开发与集成分支。AI 定时任务默认在 `develop` 上提交并推送，推送后触发远程 CI；已开启保护，禁止强制推送和删除，允许直接推送。
+- 功能分支：较大改动从 `develop` 拉出 `feature/*` 或 `task/*`，通过 PR 回到 `develop`。
+- 发布流程：里程碑完成后开 `develop → main` PR，CI 通过后由用户合并；`main` 的保护规则不依赖个别人工批准，因为当前只有单一 GitHub 账号，无法自审自批。
+- 等 GitHub Actions 工作流建立后，再为 `main` 添加 required status checks；当前先启用 PR、禁直推、禁强推、禁删除与线性历史。
+
 ## 开发原则
 
-- 前端界面必须与 `docs/prototype/ragbase_personal.html` 保持一致，按 `docs/ui_fidelity_and_acceptance.md` 逐页截图 diff 与人工验收，未通过不得上线。
+- 前端界面必须与 `docs/prototype/ragbase_personal.html` 保持一致，按 `docs/ui_fidelity_and_acceptance.md` 由 AI 逐页截图 diff 并自动修正到达标，未通过不得上线。
 - 不做演示数据替代真实流程；生产环境所有核心读写走后端和数据库。
 - 公开网站默认多用户隔离：每个用户只能访问自己的知识库、文件、对话和记忆。
 - 密钥服务端托管，浏览器不得持有任何模型 API Key 或 SMTP 密码。

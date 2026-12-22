@@ -42,7 +42,7 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 
 1. 读取 `AGENTS.md`、`README.md`、本队列、`docs/prd_personal.md`、`docs/architecture_and_deployment.md`、`docs/api_contract.yaml`、`docs/test_acceptance_and_runbook.md`、`docs/ui_fidelity_and_acceptance.md` 及当前任务相关规范。
 2. 检查 `tmp/cron_task.lock`：存在且未超过 80 分钟则跳过；不存在或已过期则写入任务 ID、开始时间和进程信息。结束时必须释放。
-3. 记录开始前状态：项目目录、已有修改、当前分支/文件清单；不得覆盖或撤销非本轮改动。
+3. 记录开始前状态：项目目录、当前分支（默认 `develop`）、已有修改和远程分支；不得覆盖或撤销非本轮改动。日常任务提交并推送到 `develop`，禁止直接推送 `main`；里程碑完成后通过 `develop → main` PR 合并。
 4. 选任务：优先续做 `in_progress`；否则按编号选第一个依赖满足且未阻塞的 `pending`。若全部阻塞，更新阻塞清单并结束。
 5. 新里程碑首次运行或距上次版本核验超过 7 天时，按 `README.md` 的版本规则复查 npm/官方发布页；只记录核对结果，不擅自升级已验证版本。
 6. 按本任务的“交付”和“验收标准”实施；禁止跳过真实数据链路、用 mock 成功状态、假登录或静态占位代替可运行行为。
@@ -126,7 +126,7 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 | T34 | 安全与接口回归测试：越权、认证/限流、SSRF、上传、XSS/CSRF、配额、密钥泄漏扫描、备份回滚 | 相关安全用例通过；跨用户读写均拒绝且无副作用；日志/响应/备份无密钥或验证码；定向测试记录真实；不跑全量本地测试 | 无 | T03–T16 | pending |
 | T35 | E2E 全流程与截图 diff 报告：登录→建库→导入→问答→模型→回收站→Logo；生成汇总报告 | E2E 在本地/测试环境通过；失败截图与 diff 保留；报告列出每页差异、P0/P1/P2 与结论；不自动修改阈值或 mask 规避失败 | 可选：查看报告；UI 最终确认由 T33 完成 | T33,T34 | pending |
 | T36 | AI 评测与真实模型联调：30–50 条脱敏评测集，直接命中/跨文档/无命中/冲突/噪声/注入；AMD/天翼/Embedding 实测 | 输出 `output/eval_<version>.json` 含模型、参数、样本数、指标、日期；无命中拒答率 100%、Top5 命中率 ≥85%、引用准确率 ≥90%、有用性 ≥80%、流式失败率 <2% 或记录未达标原因；不伪造分数 | 必须：提供真实模型 Key、评测资料/问题，并人工抽检引用准确率与有用性 | T14,T09,T08 | pending |
-| T37 | 远程 CI 与部署脚本：GitHub Actions 全量检查、Compose/systemd/Nginx 配置、迁移/备份/恢复/回滚脚本、环境变量校验 | CI 执行 `npm ci`、typecheck、lint、相关单测/接口测试、构建和发布前全量检查；部署脚本在测试环境 dry-run 通过；Nginx 上传 ≥25MB、SSE 关闭缓冲、HTTPS 跳转配置；回滚和恢复步骤有记录；CI 已推送到 `CJLOdyssey/ragbase-personal` 并在 GitHub Actions 真实运行 | 必须：确认分支保护与 CI secrets；提供服务器/域名/DNS/TLS/OSS/PG/Redis 资源后才能生产部署 | T34,T35 | pending |
+| T37 | 远程 CI 与部署脚本：GitHub Actions 全量检查、Compose/systemd/Nginx 配置、迁移/备份/恢复/回滚脚本、环境变量校验 | CI 执行 `npm ci`、typecheck、lint、相关单测/接口测试、构建和发布前全量检查；部署脚本在测试环境 dry-run 通过；Nginx 上传 ≥25MB、SSE 关闭缓冲、HTTPS 跳转配置；回滚和恢复步骤有记录；CI 已推送并在 GitHub Actions 真实运行；同时为 `main` 增加 required status checks（`main` 已开启 PR、禁直推、禁强推、禁删除；`develop` 已开启禁强推、禁删除） | 必须：确认分支保护与 CI secrets；提供服务器/域名/DNS/TLS/OSS/PG/Redis 资源后才能生产部署 | T34,T35 | pending |
 | T38 | 上线总验收与生产发布：全部检查清单、生产部署、冒烟、监控与回滚记录 | 11 份文档与代码一致；P0 成功/失败/边界通过；UI AI 自检逐页记录齐全且阈值达标；模型/Embedding/SMTP 生产实测；密钥轮换未入库；域名/HTTPS/ICP/隐私政策/用户协议/Logo 配置；备份可恢复；监控告警与回滚已确认；无未披露限制 | 必须：人类完成法务文本、ICP/生成式 AI 合规确认、DNS/TLS/生产资源、密钥轮换，并批准生产发布；AI 不自行上线 | T33,T36,T37 | pending |
 
 ## 6. 人类必须介入的节点汇总
