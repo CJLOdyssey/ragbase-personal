@@ -52,6 +52,7 @@
 - 安全与合规审计事件至少包含：登录成功/失败（脱敏）、验证码发送、退出全部设备、管理员配置/Logo/Key 变更、备份导出/导入、账号注销、模型 Key 更新、权限拒绝。
 - 业务任务失败（导入/重建/备份/邮件/模型调用）必须记录任务 ID、错误码、重试次数和最终状态，不能只写“失败”。
 - 不记录密码、验证码明文、完整 API Key、Cookie、Authorization 头、会话令牌、数据库连接串和完整第三方请求/响应原文。
+- 认证后端已落地事件：`auth.otp_send`（脱敏邮箱、用途、成功/失败）、`auth.login`、`auth.logout`、`auth.logout_all`、`http.request`、`http.request_failed`；Pino 日志脱敏路径覆盖 `password`、`passwordHash`、`privateKey`、`apiKey`、`authorization`、`cookie`、`secret`、`token`、`sessionSecret`、`session_token`、`set-cookie`、`smtp_password` 等字段；审计写 `audit_logs` 的事件为 `auth.otp_send`、`auth.login`、`auth.login_failed`、`auth.logout`、`auth.logout_all`，不写验证码、Cookie 或 SMTP 凭据。
 
 ## 4. 请求与任务关联
 

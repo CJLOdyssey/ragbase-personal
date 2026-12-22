@@ -2,16 +2,16 @@
 
 数据库：PostgreSQL 19.0 + pgvector 1.0.0（版本核验日期 2026-12-22）。ORM：Drizzle。所有表主键默认 `uuid`（`gen_random_uuid()`），时间默认 `timestamptz`。字段名使用 `snake_case`，接口 JSON 也保持 `snake_case`。
 
-实现与迁移基线（2026-12-22）：Drizzle schema 位于 `src/lib/db/schema/`（按 domain 分模块，由 `index.ts` 聚合），迁移文件位于 `src/lib/db/migrations/`，Drizzle 配置为 `drizzle.config.ts`。当前已落地 3 个迁移（`0000_enable_pgvector`、`0001_init_schema`、`0002_add_updated_at_triggers`），在全新 PostgreSQL 19.0 + pgvector 1.0.0 上创建 21 张业务表、39 个显式索引、全部命名 CHECK 约束与 16 个 `updated_at` 触发器。`sessions`、emailOTP 存储与注销验证码存储（如独立建 `account_deletion_codes`）由后续 Better Auth 认证迁移落地；本文件先锁定其逻辑契约，落地后必须回写物理表名、字段与索引。已落地对象的精确索引名、约束名、外键删除行为与触发器清单见第 9 节。
+实现与迁移基线（2026-12-22）：Drizzle schema 位于 `src/lib/db/schema/`（按 domain 分模块，由 `index.ts` 聚合），迁移文件位于 `src/lib/db/migrations/`，Drizzle 配置为 `drizzle.config.ts`。当前已落地 5 个迁移（`0000_enable_pgvector`、`0001_init_schema`、`0002_add_updated_at_triggers`、`0003_auth_tables`、`0004_auth_updated_at_triggers`），在全新 PostgreSQL 19.0 + pgvector 1.0.0 上创建 25 张表（21 张业务表 + 4 张认证表）、49 个显式索引、全部命名 CHECK 约束与 19 个 `updated_at` 触发器。Better Auth 1.7.31 认证表与独立的注销验证码表 `account_deletion_codes` 已在 T03 随迁移落地，物理字段与逻辑契约的映射见第 2 节及第 9 节。
 
 ## 1. 通用约束
 
 - `id`：`uuid PRIMARY KEY DEFAULT gen_random_uuid()`。
-- `created_at` / `updated_at`：`timestamptz NOT NULL DEFAULT now()`；`updated_at` 由数据库触发器 `set_updated_at()` 在 `BEFORE UPDATE` 时写入 `now()`（或由 ORM 同步更新），共覆盖 `users`、`site_config`、`knowledge_bases`、`collections`、`documents`、`chunks`、`import_jobs`、`model_services`、`models`、`model_bindings`、`chat_sessions`、`chat_runs`、`memories`、`memory_settings`、`user_settings`、`feedbacks` 16 张表；对应触发器命名为 `trg_<table>_updated_at`。
+- `created_at` / `updated_at`：`timestamptz NOT NULL DEFAULT now()`；`updated_at` 由数据库触发器 `set_updated_at()` 在 `BEFORE UPDATE` 时写入 `now()`（或由 ORM 同步更新），共覆盖 `users`、`site_config`、`knowledge_bases`、`collections`、`documents`、`chunks`、`import_jobs`、`model_services`、`models`、`model_bindings`、`chat_sessions`、`chat_runs`、`memories`、`memory_settings`、`user_settings`、`feedbacks`、`accounts`、`sessions`、`verifications` 共 19 张表；对应触发器命名为 `trg_<table>_updated_at`。
 - `deleted_at`：`timestamptz NULL`；未删除为 `NULL`。
 - 金额/成本使用 `numeric(12,6)`，币种 `currency` 默认 `CNY`。
 - 向量维度以 Embedding 模型实际输出为准。AMD `Qwen3-Embedding-8B` 默认输出 4096 维，实测请求参数 `dimensions=2048` 返回 **2048 维**；P0 固定请求 `dimensions=2048` 并使用 **`halfvec(2048)`**。pgvector 的 `vector` 类型 HNSW 索引最多 2000 维，`halfvec` 最多 4000 维，因此 4096 维不能建 HNSW；P0 使用 `halfvec(2048)` + `halfvec_cosine_ops` HNSW，锁定 pgvector 1.0.0（支持 PostgreSQL 15+，要求 ≥ 0.7 能力基线）。切换其他维度模型必须新建列/表并重建索引，禁止运行时随意改维度。
-- 除 `users`、`sessions`、`email_verification_codes`、`site_config`、`audit_logs` 等账号、全局配置和审计表外，用户拥有的业务表含 `user_id uuid NOT NULL REFERENCES users(id)` 并建立 `(user_id, ...)` 复合索引。
+- 除 `users`、`accounts`、`sessions`、`verifications`、`account_deletion_codes`、`site_config`、`audit_logs` 等账号、全局配置和审计表外，用户拥有的业务表含 `user_id uuid NOT NULL REFERENCES users(id)` 并建立 `(user_id, ...)` 复合索引。
 
 ## 2. 账号与会话
 
@@ -21,9 +21,11 @@
 |---|---|---|---|
 | id | uuid | PK | 用户 ID |
 | email | varchar(320) | NOT NULL | 邮箱，统一转小写；唯一性由表达式索引保证；注销时改写为不可投递的 `deleted+<user_id>@invalid.local` 以释放原邮箱 |
-| display_name | varchar(80) | NULL | 显示名，默认邮箱前缀；注销时清空 |
+| display_name | varchar(80) | NULL | 显示名，默认邮箱前缀（Better Auth 用户 `name` 字段映射到此列）；注销时清空 |
 | role | varchar(20) | NOT NULL DEFAULT 'user' | `user` / `admin`；登录时按 `ADMIN_EMAILS` 同步，管理员接口同时校验 `ADMIN_EMAILS` |
 | status | varchar(20) | NOT NULL DEFAULT 'active' | `active` / `suspended` / `deleted` |
+| email_verified | boolean | NOT NULL DEFAULT false | Better Auth 核心用户字段，验证码登录成功后置 true |
+| image | text | NULL | Better Auth 核心用户字段，当前未使用 |
 | email_verified_at | timestamptz | NULL | 完成验证码登录的时间 |
 | last_active_at | timestamptz | NULL | 最近活跃时间 |
 | deleted_at | timestamptz | NULL | 注销软删除时间 |
@@ -33,40 +35,63 @@
 
 命名 CHECK：`users_role_check`（`user` / `admin`）、`users_status_check`（`active` / `suspended` / `deleted`）、`users_email_lowercase_check`（`email = lower(email)`）、`users_email_not_blank_check`（`btrim(email)` 非空）。
 
-### email_verification_codes（逻辑契约；物理表以 Better Auth emailOTP 迁移为准）
-
-> 认证实现固定为 Better Auth 1.7.31 + emailOTP 插件；login 验证码由插件负责生成、哈希、过期与尝试次数（`allowedAttempts=5`、`expiresIn=600`）。P0 必须保证 `login` 与 `delete_account` 用途隔离：若插件表不能保存/区分 `purpose=delete_account`，则注销验证码使用应用侧独立表 `account_deletion_codes` 并按同样规则校验，不得让两类验证码共用同一校验状态，也不得只增加审计表而共用验证码；落地时以实际迁移结果回写本节。
+### accounts（Better Auth 物理表）
 
 | 字段 | 类型 | 约束 | 说明 |
 |---|---|---|---|
-| id | uuid | PK | |
-| email | varchar(320) | NOT NULL | 接收邮箱 |
-| code_hash | varchar(128) | NOT NULL | 由认证库/插件存储的哈希，不存明文 |
-| purpose | varchar(20) | NOT NULL | `login` / `delete_account` |
-| expires_at | timestamptz | NOT NULL | 默认 10 分钟后 |
-| attempts | smallint | NOT NULL DEFAULT 0 | 尝试次数 |
-| status | varchar(20) | NOT NULL DEFAULT 'pending' | `pending` / `used` / `expired` / `revoked` |
-| ip_hash | varchar(64) | NULL | 请求 IP 哈希，用于限流审计 |
-| created_at | timestamptz | NOT NULL | |
+| id | uuid | PK | 账号记录 ID |
+| account_id | text | NOT NULL | 外部认证账号标识（`UNIQUE(provider_id, account_id)`） |
+| provider_id | text | NOT NULL | 认证提供方；当前 emailOTP 不使用该表 |
+| user_id | uuid | FK users.id ON DELETE CASCADE NOT NULL | 所属用户 |
+| access_token / refresh_token / id_token | text | NULL | 预留 OAuth 令牌 |
+| access_token_expires_at / refresh_token_expires_at | timestamptz | NULL | 预留令牌过期时间 |
+| scope / password | text | NULL | 预留授权范围与密码哈希 |
+| created_at / updated_at | timestamptz | NOT NULL | |
 
-索引：`(email, purpose, created_at DESC)`、`(status, expires_at)`。
+索引：`accounts_provider_account_unique (provider_id, account_id)`、`accounts_user_id_idx (user_id)`；触发器 `trg_accounts_updated_at`。
 
-若实现为应用侧独立表 `account_deletion_codes`，字段同上并增加 `user_id uuid NOT NULL` 绑定当前会话用户，索引增加 `(user_id, status, expires_at)`；仅存哈希，不存明文，校验成功后立即置 `used`。
-
-### sessions（由 Better Auth 会话管理；逻辑字段）
-
-> 物理表由 Better Auth 迁移生成；下表为逻辑字段映射。若需记录 `ip_hash`、`user_agent` 等审计信息，单独写应用侧 `session_meta` 表，不修改认证库表结构。
+### sessions（Better Auth 物理表）
 
 | 字段 | 类型 | 约束 | 说明 |
 |---|---|---|---|
 | id | uuid | PK | 会话 ID |
-| user_id | uuid | FK users.id NOT NULL | |
-| token_hash | varchar(128) | NOT NULL UNIQUE | 会话令牌哈希 |
-| user_agent | text | NULL | 设备信息 |
-| ip_hash | varchar(64) | NULL | 登录 IP 哈希 |
-| expires_at | timestamptz | NOT NULL | 会话过期时间 |
-| revoked_at | timestamptz | NULL | 退出登录时间 |
+| user_id | uuid | FK users.id ON DELETE CASCADE NOT NULL | 所属用户 |
+| token | text | NOT NULL, UNIQUE | Better Auth 生成的会话令牌（库自身存储形式）；会话 Cookie 使用同值签名并设置 `HttpOnly`、`Secure`、`SameSite=Lax`、`Path=/`、`Max-Age=2592000` |
+| expires_at | timestamptz | NOT NULL | 会话过期时间，默认 30 天；剩余不足 7 天时滑动续期至 30 天并与 Cookie `Max-Age` 对齐 |
+| ip_address / user_agent | text | NULL | 会话创建时的请求元信息，供安全审计；接口与日志不直接返回 |
+| created_at / updated_at | timestamptz | NOT NULL | |
+
+索引：`sessions_token_unique (token)`、`sessions_user_id_idx (user_id)`、`sessions_expires_at_idx (expires_at)`；触发器 `trg_sessions_updated_at`。退出当前会话删除对应行，退出全部会话删除该用户全部行，因此不需要 `revoked_at` 列。
+
+### verifications（Better Auth emailOTP 存储）
+
+| 字段 | 类型 | 约束 | 说明 |
+|---|---|---|---|
+| id | uuid | PK | 记录 ID |
+| identifier | text | NOT NULL | 绑定登录用途与邮箱：`sign-in-otp-<normalized_email>` |
+| value | text | NOT NULL | `<HMAC-SHA256(otp, SESSION_SECRET)>:<failedAttempts>`；不存明文验证码 |
+| expires_at | timestamptz | NOT NULL | 默认 10 分钟后过期 |
+| created_at / updated_at | timestamptz | NOT NULL | |
+
+索引：`verifications_identifier_idx (identifier)`、`verifications_expires_at_idx (expires_at)`；触发器 `trg_verifications_updated_at`。验证码为 6 位数字、一次性使用、最多尝试 5 次；新码签发时旧验证记录被轮换，达到 5 次失败后 Better Auth 删除该记录，此后的正确码也返回 `AUTH_CODE_INVALID`（“验证码错误次数过多，请重新获取”）。
+
+### account_deletion_codes（注销账号确认验证码）
+
+> 应用侧独立表，与 Better Auth 登录验证码物理隔离，保证 `login` 与 `delete_account` 用途互不通用；T03 仅提供发送与校验服务，`/account/delete` 路由由后续注销任务实现。
+
+| 字段 | 类型 | 约束 | 说明 |
+|---|---|---|---|
+| id | uuid | PK | 记录 ID |
+| user_id | uuid | FK users.id ON DELETE RESTRICT NOT NULL | 绑定的当前会话用户 |
+| email | varchar(320) | NOT NULL | 当前账号邮箱（转小写） |
+| code_hash | varchar(128) | NOT NULL | HMAC-SHA256 哈希，不存明文 |
+| expires_at | timestamptz | NOT NULL | 默认 10 分钟后过期 |
+| attempts | smallint | NOT NULL DEFAULT 0 | 尝试次数，CHECK 0–5 |
+| status | varchar(20) | NOT NULL DEFAULT 'pending' | `pending` / `used` / `expired` / `revoked` |
+| ip_hash | varchar(64) | NULL | 请求 IP 的 HMAC 哈希，用于审计 |
 | created_at | timestamptz | NOT NULL | |
+
+索引：`account_deletion_codes_user_status_idx (user_id, status, expires_at)`、`account_deletion_codes_email_created_idx (email, created_at DESC)`、`account_deletion_codes_status_expires_idx (status, expires_at)`。CHECK：`account_deletion_codes_status_check`、`account_deletion_codes_attempts_check`、`account_deletion_codes_email_lowercase_check`、`account_deletion_codes_code_hash_not_blank_check`。签发新码时撤销旧 pending 码；SMTP 发送失败时撤销未送达的码；校验成功消费并置 `used`。
 
 ## 3. 站点配置
 
@@ -451,17 +476,23 @@
 | `src/lib/db/migrations/0000_enable_pgvector.sql` | 启用 `vector` 扩展；要求 pgvector `1.0.0`；需数据库 owner/superuser 预先安装扩展或在有权限时执行 `CREATE EXTENSION IF NOT EXISTS vector` |
 | `src/lib/db/migrations/0001_init_schema.sql` | 创建 21 张 P0 业务表、外键、命名 CHECK 与 39 个显式索引（含 `halfvec(2048)` + HNSW `halfvec_cosine_ops` 与 GIN 全文表达式索引）；认证库表留待 Better Auth 迁移 |
 | `src/lib/db/migrations/0002_add_updated_at_triggers.sql` | 创建 `set_updated_at()` 函数与 16 个 `BEFORE UPDATE` 触发器 |
+| `src/lib/db/migrations/0003_auth_tables.sql` | 创建 Better Auth 表 `accounts`、`sessions`、`verifications` 与注销验证码表 `account_deletion_codes`，为 `users` 增加 `email_verified`、`image` 列，并创建 10 个显式索引与相关约束 |
+| `src/lib/db/migrations/0004_auth_updated_at_triggers.sql` | 为 `accounts`、`sessions`、`verifications` 增加 `updated_at` 触发器 |
 
 - 迁移目录：`src/lib/db/migrations/`；Drizzle 配置：`drizzle.config.ts`；schema 入口：`src/lib/db/schema/index.ts`。
 - 执行入口：`npm run db:migrate`（`scripts/db_migrate.ts` → `src/lib/db/migrate.ts`）。运行器先校验 PostgreSQL 主版本为 19，使用会话级 advisory lock `842736251` 串行化并发迁移，调用 Drizzle 迁移器（迁移记录在 `drizzle.__drizzle_migrations`），完成后校验 `vector` 扩展版本为 `1.0.0`。
-- 幂等性：已应用记录由 Drizzle 迁移表保护，重复执行不会重复建表/建索引/建触发器；本地验证输出 `3/3 applied` 且迁移记录数保持 3。
+- 幂等性：已应用记录由 Drizzle 迁移表保护，重复执行不会重复建表/建索引/建触发器；本地验证输出 `5/5 applied` 且迁移记录数保持 5。
 - 测试库要求：`TEST_DATABASE_URL` 必须指向数据库名包含 `test` 的独立 PostgreSQL 19 库，由管理员预先安装 `vector` 1.0.0 扩展；`npm run test:integration` 会清理该库 public schema 与 drizzle schema 后重新迁移，禁止指向开发库或生产库。
 
-### 9.2 显式索引（39 个）
+### 9.2 显式索引（49 个）
 
 | 表 | 显式索引 |
 |---|---|
 | `users` | `users_email_lower_unique`、`users_status_idx` |
+| `accounts` | `accounts_provider_account_unique`、`accounts_user_id_idx` |
+| `sessions` | `sessions_token_unique`、`sessions_user_id_idx`、`sessions_expires_at_idx` |
+| `verifications` | `verifications_identifier_idx`、`verifications_expires_at_idx` |
+| `account_deletion_codes` | `account_deletion_codes_user_status_idx`、`account_deletion_codes_email_created_idx`、`account_deletion_codes_status_expires_idx` |
 | `knowledge_bases` | `knowledge_bases_user_name_unique`（partial expression）、`knowledge_bases_user_updated_at_idx` |
 | `collections` | `collections_kb_parent_name_unique`、`collections_kb_root_name_unique`、`collections_user_kb_idx` |
 | `documents` | `documents_kb_status_idx`、`documents_user_updated_at_idx`、`documents_kb_content_hash_idx`、`documents_kb_lower_name_idx` |
@@ -485,6 +516,7 @@
 | 表 | CHECK 约束名与规则 |
 |---|---|
 | `users` | `users_role_check`、`users_status_check`、`users_email_lowercase_check`、`users_email_not_blank_check` |
+| `account_deletion_codes` | `account_deletion_codes_status_check`、`account_deletion_codes_attempts_check`（0–5）、`account_deletion_codes_email_lowercase_check`、`account_deletion_codes_code_hash_not_blank_check` |
 | `site_config` | `site_config_single_row_check`（`id = 1`） |
 | `knowledge_bases` | `knowledge_bases_kb_type_check`（`dataset`/`website`/`api`）、`knowledge_bases_status_check`（`active`/`deleting`/`deleted`）、`knowledge_bases_name_length_check`（`btrim(name)` 1–80） |
 | `collections` | `collections_name_length_check`（`btrim(name)` 1–120） |
@@ -506,12 +538,12 @@
 
 ### 9.4 外键与删除行为
 
-- `user_id` 外键：除 `users`、`site_config`、`audit_logs` 外，所有业务表均以 `ON DELETE RESTRICT` 引用 `users(id)`（包括 `memory_settings`、`user_settings` 的 `user_id` 主键）；`site_config.updated_by` 为 `ON DELETE SET NULL`。账号注销走应用层匿名化/软删除与后台清理，不依赖级联物理删除用户行。
+- `user_id` 外键：除 `users`、`accounts`、`sessions`、`verifications`、`site_config`、`audit_logs` 外，所有业务表均以 `ON DELETE RESTRICT` 引用 `users(id)`（包括 `memory_settings`、`user_settings` 的 `user_id` 主键与 `account_deletion_codes.user_id`）；`accounts.user_id` 与 `sessions.user_id` 为 `ON DELETE CASCADE`（认证库会话/账号记录随用户行清理）；`site_config.updated_by` 为 `ON DELETE SET NULL`。账号注销走应用层匿名化/软删除与后台清理，不依赖级联物理删除用户行。
 - 资源层级：`collections.kb_id`、`documents.kb_id`、`collections.parent_id`、`chunks.document_id`、`chat_runs.session_id`、`models.service_id` 为 `ON DELETE CASCADE`；`documents.collection_id`、`import_jobs.document_id`、`knowledge_bases.embedding_model_id`、`site_config.updated_by` 为 `ON DELETE SET NULL`；`model_bindings.model_id` 为 `ON DELETE RESTRICT`。
 - 历史/审计快照列不设外键：`chat_runs.model_id`、`retrieval_logs.session_id`、`retrieval_logs.run_id`、`memories.source_run_id`、`feedbacks.run_id`、`audit_logs.actor_user_id`、`audit_logs.target_user_id` 保持可空 UUID 快照，避免源记录物理删除后丢失历史证据。
 
 ### 9.5 `updated_at` 触发器
 
 - 函数：`set_updated_at()`（`NEW.updated_at := now(); RETURN NEW;`）。
-- 触发器：`trg_users_updated_at`、`trg_site_config_updated_at`、`trg_knowledge_bases_updated_at`、`trg_collections_updated_at`、`trg_documents_updated_at`、`trg_chunks_updated_at`、`trg_import_jobs_updated_at`、`trg_model_services_updated_at`、`trg_models_updated_at`、`trg_model_bindings_updated_at`、`trg_chat_sessions_updated_at`、`trg_chat_runs_updated_at`、`trg_memories_updated_at`、`trg_memory_settings_updated_at`、`trg_user_settings_updated_at`、`trg_feedbacks_updated_at`。
+- 触发器（19 个）：`trg_users_updated_at`、`trg_site_config_updated_at`、`trg_knowledge_bases_updated_at`、`trg_collections_updated_at`、`trg_documents_updated_at`、`trg_chunks_updated_at`、`trg_import_jobs_updated_at`、`trg_model_services_updated_at`、`trg_models_updated_at`、`trg_model_bindings_updated_at`、`trg_chat_sessions_updated_at`、`trg_chat_runs_updated_at`、`trg_memories_updated_at`、`trg_memory_settings_updated_at`、`trg_user_settings_updated_at`、`trg_feedbacks_updated_at`、`trg_accounts_updated_at`、`trg_sessions_updated_at`、`trg_verifications_updated_at`。
 - 无 `updated_at` 列的表（`retrieval_logs`、`usage_events`、`backup_jobs`、`idempotency_keys`、`audit_logs`）不建该触发器。

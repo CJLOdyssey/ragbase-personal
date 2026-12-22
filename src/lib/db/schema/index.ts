@@ -1,4 +1,5 @@
 export * from './audit';
+export * from './auth';
 export * from './backup';
 export * from './chat';
 export * from './knowledge';

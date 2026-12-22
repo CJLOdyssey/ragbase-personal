@@ -8,7 +8,7 @@
 - 原型：`docs/prototype/ragbase_personal.html`，仅作为页面、交互和文案基线，不作为生产实现。
 - 开发环境：本机云主机 `vm`，Node.js `22.24.0`，npm `10.9.9`；本地 PostgreSQL `19.0` + pgvector `1.0.0`、Redis `8.12.2`、Playwright `1.66.1` + Chromium 已就绪。
 - 工程脚手架：Next.js `16.5.3`、React `19.3.1`、TypeScript `7.1.2`、Tailwind CSS `4.3.5`、ESLint、Prettier、Vitest、Pino、Zod 已落地并锁定精确依赖；`npm run build` 与 `GET /api/v1/health` 已验证。
-- 数据库基线：Drizzle schema `src/lib/db/schema/` 与迁移链 `src/lib/db/migrations/` 已建立（`0000_enable_pgvector`、`0001_init_schema`、`0002_add_updated_at_triggers`），创建 21 张 P0 业务表、39 个显式索引（含 `halfvec(2048)` + HNSW 与 GIN 全文索引）与 16 个 `updated_at` 触发器；认证库表由后续 Better Auth 迁移落地，详见 `docs/data_dictionary.md` 第 9 节。
+- 数据库基线：Drizzle schema `src/lib/db/schema/` 与迁移链 `src/lib/db/migrations/` 已建立（`0000_enable_pgvector`、`0001_init_schema`、`0002_add_updated_at_triggers`、`0003_auth_tables`、`0004_auth_updated_at_triggers`），创建 25 张表（21 张 P0 业务表 + 4 张认证/注销验证码表）、49 个显式索引（含 `halfvec(2048)` + HNSW 与 GIN 全文索引）与 19 个 `updated_at` 触发器；认证后端（Better Auth emailOTP + 会话、SMTP 适配、Redis 限流与错误映射）已落地，详见 `docs/data_dictionary.md` 第 9 节与 `docs/development_task_queue.md`。
 - 正式域名：`odopen.top` 的二级子域名待定，代码禁止写死域名，统一读取 `PUBLIC_BASE_URL`。
 - 公开上线：需要隐私政策、用户协议、ICP 备案信息展示和合规确认。
 

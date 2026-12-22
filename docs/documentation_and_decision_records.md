@@ -309,3 +309,19 @@ ADR 字段：
 - 影响：数据库所有者需要负责在 fresh 环境安装 `vector` 扩展；`0001` 的 `CREATE INDEX` 为非并发构建，仅用于空库基线，已有数据的生产索引需走独立非事务迁移；正式文档（数据字典、数据库变更规范、测试规范、README）同步记录迁移入口、回滚/前滚与测试要求。
 - 证据：`src/lib/db/migrations/*.sql`、`src/lib/db/migrate.ts`、`scripts/db_migrate.ts`、`tests/integration/database_migration.integration.test.ts`、本地 PostgreSQL 19.0 + pgvector 1.0.0 上 `npm run db:migrate` 首次与重复执行输出、`npm run test:integration` 4 个用例通过记录。
 - 复审条件：Better Auth 落地改变用户/会话表结构；引入多节点数据库迁移编排；pgvector 或 PostgreSQL 主版本升级；认证验证码表方案确定时。替代关系：无。
+### ADR-0017 认证后端以 Better Auth emailOTP 为核心并显式控制 SMTP 与用途隔离
+
+- 状态：accepted
+- 日期：2026-12-22
+- 背景：Better Auth 1.7.31 的 emailOTP `sendVerificationOTP` 回调经 `runInBackgroundOrAwait` 执行，发送异常不会向调用方传播；`checkVerificationOTP` 要求用户已存在，不能直接用于首次登录。若沿用默认流程，SMTP 失败会被吞掉并返回成功，或新用户无法完成校验。
+- 决策：
+  1. 登录验证码使用 `auth.api.createVerificationOTP({ body: { email, type: 'sign-in' } })` 获取明文 OTP，由应用显式调用 Nodemailer SMTP 适配器发送；SMTP 未配置或发送失败时清理该 identifier 的 verification，返回 `AUTH_SMTP_FAILED`（503），绝不伪造成功。
+  2. 登录路由先按邮箱查找用户：`suspended` 使用自实现的只校验不消费逻辑验证验证码后返回 `ACCOUNT_SUSPENDED`（403）且不创建会话；`deleted` 先释放邮箱按新用户处理；其余由 `auth.api.signInEmailOTP` 校验并消费验证码、创建 Better Auth 会话。验证码 6 位数字、10 分钟有效、最多失败 5 次、一次性、新码轮换；Better Auth 在尝试耗尽后删除 verification 记录。
+  3. 注销账号确认验证码使用独立物理表 `account_deletion_codes` 与独立 HMAC 存储，不复用登录 verification，保证 `login` 与 `delete_account` 用途隔离；T03 提供发送与 `verifyAccountDeletionCode` 服务，`/account/delete` 由后续注销任务实现。
+  4. 会话表使用 Better Auth 的 `token` 物理字段（不另建 `token_hash`），会话 30 天、剩余不足 7 天时滑动续期至 30 天；Cookie 名为 `session`，显式 `HttpOnly`、`Secure`、`SameSite=Lax`、`Path=/`、`Max-Age=2592000`，并由路由转发滑动续期产生的新 Set-Cookie。退出当前会话删除当前行，退出全部删除该用户全部会话行，不保留 `revoked_at`。
+  5. 发送限流使用 Redis Lua 原子滑动窗口（同邮箱 60 秒 1 次、每小时 5 次；同 IP 每小时 20 次），键用 SHA-256 后的邮箱/IP，发送尝试在 SMTP 前消耗配额；超限返回 429、`Retry-After`、`RateLimit-Remaining: 0` 与 `details.retry_after_seconds`。
+  6. 认证路由通过统一 `runApiRoute` 封装输出 `request_id`、`cache-control: no-store`、结构化日志与错误映射；日志与审计不写验证码明文、Cookie、Session token 或 SMTP 密码。
+- 备选方案：直接调用 `auth.api.sendVerificationOTP` 依赖后台回调（无法感知 SMTP 失败，拒绝）；把注销验证码混入 Better Auth verification 并加前缀（共享校验表，隔离语义脆弱，拒绝）；在应用层再存一份会话 token 哈希表（与 Better Auth 状态重复，增加失效不一致风险，拒绝）。
+- 影响：`users` 表需补 Better Auth 核心字段 `email_verified`、`image`（迁移 `0003_auth_tables`）；认证相关迁移新增 `accounts`、`sessions`、`verifications`、`account_deletion_codes` 四张表；数据字典、数据库变更规范、测试规范与可观测性规范同步更新。
+- 证据：`src/lib/auth/*`、`src/app/api/v1/auth/*/route.ts`、`src/lib/http/api_route.ts`、`tests/integration/auth.integration.test.ts`、`tests/support/smtp_sink.ts`、`docs/data_dictionary.md` 第 2/9 节。
+- 复审条件：Better Auth 改为同步返回发送错误或支持新用户 `checkVerificationOTP`；会话改为数据库存储哈希令牌；引入多设备会话管理 UI 需保留历史退出时间时。替代关系：补充 ADR-0003 的落地细节。

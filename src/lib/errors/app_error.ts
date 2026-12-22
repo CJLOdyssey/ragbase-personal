@@ -13,7 +13,14 @@ export type ErrorCode =
   | 'ENCRYPTION_FAILED'
   | 'QUEUE_UNAVAILABLE'
   | 'INTERNAL_ERROR'
-  | 'SERVICE_UNAVAILABLE';
+  | 'SERVICE_UNAVAILABLE'
+  | 'AUTH_CODE_INVALID'
+  | 'AUTH_CODE_EXPIRED'
+  | 'AUTH_EMAIL_RATE_LIMITED'
+  | 'AUTH_IP_RATE_LIMITED'
+  | 'AUTH_SMTP_FAILED'
+  | 'ACCOUNT_SUSPENDED'
+  | 'ACCOUNT_DELETE_CONFIRMATION_INVALID';
 
 /** Structured API error body matching the public error contract. */
 export interface ErrorResponseBody {
@@ -35,6 +42,7 @@ export class AppError extends Error {
   readonly code: ErrorCode;
   readonly status: number;
   readonly details: Record<string, unknown> | undefined;
+  readonly headers: Record<string, string> | undefined;
   override readonly cause: unknown;
 
   constructor(options: {
@@ -42,6 +50,7 @@ export class AppError extends Error {
     message: string;
     status: number;
     details?: Record<string, unknown>;
+    headers?: Record<string, string>;
     cause?: unknown;
   }) {
     super(options.message);
@@ -49,6 +58,7 @@ export class AppError extends Error {
     this.code = options.code;
     this.status = options.status;
     this.details = options.details;
+    this.headers = options.headers;
     this.cause = options.cause;
   }
 }

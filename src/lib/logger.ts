@@ -11,6 +11,13 @@ const REDACT_PATHS = [
   'code',
   'otp',
   'session_secret',
+  'sessionSecret',
+  'session_token',
+  'sessionToken',
+  'token',
+  'set-cookie',
+  'smtp_password',
+  'ALIYUN_SMTP_PASSWORD',
   'app_encryption_key',
   'database_url',
   'redis_url',
@@ -33,6 +40,12 @@ const REDACT_PATHS = [
   '*.question',
   '*.answer',
   '*.session_secret',
+  '*.sessionSecret',
+  '*.session_token',
+  '*.sessionToken',
+  '*.token',
+  '*.set-cookie',
+  '*.smtp_password',
   '*.app_encryption_key',
 ];
 
@@ -69,9 +82,13 @@ export function createLogger(options: LoggerOptions): Logger {
 }
 
 let defaultLogger: Logger | undefined;
+let testLoggerOverride: Logger | undefined;
 
 /** Returns the process-wide application logger after validated config loading. */
 export function getLogger(): Logger {
+  if (testLoggerOverride) {
+    return testLoggerOverride;
+  }
   if (!defaultLogger) {
     const config = getServerConfig();
     defaultLogger = createLogger({ env: config.nodeEnv });
@@ -79,7 +96,13 @@ export function getLogger(): Logger {
   return defaultLogger;
 }
 
+/** Overrides the logger in isolated tests so structured events can be inspected. */
+export function setLoggerForTests(logger: Logger | undefined): void {
+  testLoggerOverride = logger;
+}
+
 /** Clears the cached logger; intended only for isolated tests. */
 export function resetLoggerForTests(): void {
   defaultLogger = undefined;
+  testLoggerOverride = undefined;
 }

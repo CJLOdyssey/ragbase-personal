@@ -149,5 +149,16 @@ describe('server configuration', () => {
       makeValidProdEnv({ AI_FALLBACK_ENABLED: 'true', AI_FALLBACK_API_KEY: '' }),
     );
     expect(fallbackError.message).toContain('AI_FALLBACK_ENABLED');
+
+    const missingSmtpError = expectConfigError(
+      makeValidProdEnv({
+        ALIYUN_SMTP_HOST: '',
+        ALIYUN_SMTP_USER: '',
+        ALIYUN_SMTP_PASSWORD: '',
+        MAIL_FROM: '',
+      }),
+    );
+    expect(missingSmtpError.message).toContain('SMTP configuration is required in production');
+    expect(missingSmtpError.message).not.toContain('synthetic_smtp_password');
   });
 });

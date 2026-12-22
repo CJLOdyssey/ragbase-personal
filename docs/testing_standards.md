@@ -93,6 +93,7 @@ npm run lint
 ```
 
 - 数据库迁移/访问集成测试：设置 `TEST_DATABASE_URL` 指向**独立测试库**（数据库名必须包含 `test`，PostgreSQL 19 且管理员已预装 `vector` 1.0.0 扩展），执行 `npm run test:integration`。当前 `tests/integration/database_migration.integration.test.ts` 覆盖全新库迁移、对象目录、约束与部分唯一索引、`updated_at` 触发器、`halfvec(2048)` 读写、HNSW/GIN 查询计划与重复迁移幂等；测试会清理测试库 public/drizzle schema，禁止指向开发库或生产库。未设置 `TEST_DATABASE_URL` 时必须显式失败，不得跳过并计为通过。
+- 认证后端集成测试：`tests/integration/auth.integration.test.ts` 使用独立测试库（名称必须含 `test`）、真实 Redis（独立 DB，测试内仅清空该库）与本地真实 SMTP sink（`tests/support/smtp_sink.ts`，真实 SMTP/TCP + Nodemailer 收发并解码 base64 正文），覆盖 AUTH-01 至 AUTH-07 的验证码哈希与一次性、5 次尝试作废、10 分钟过期、发送限流、Cookie 属性、30 天会话与滑动续期、退出当前/全部、CSRF 来源校验、无用户枚举、suspended/deleted、SMTP 失败清理、注销用途隔离、管理员角色同步与脱敏日志；禁止用 mock 成功替代真实发送链路。测试文件由 `npm run test:integration` 顺序执行，避免迁移清库与认证测试互相干扰。
 - 本地启动或复用测试库的参考命令（凭据从本地 `config/.env.local` 读取，不打印值）：
   - `export TEST_DATABASE_URL="$(node -e "process.loadEnvFile('config/.env.local'); const u=new URL(process.env.DATABASE_URL); u.pathname='/ragbase_test'; process.stdout.write(u.toString())")"`（开发库名替换为专用测试库名，且管理员需先创建该库与 `vector` 扩展）
   - `npm run test:integration`

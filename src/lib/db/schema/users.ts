@@ -1,5 +1,14 @@
 import { sql } from 'drizzle-orm';
-import { check, index, pgTable, uniqueIndex, uuid, varchar } from 'drizzle-orm/pg-core';
+import {
+  boolean,
+  check,
+  index,
+  pgTable,
+  text,
+  uniqueIndex,
+  uuid,
+  varchar,
+} from 'drizzle-orm/pg-core';
 import { createdAtColumn, nullableTimestampColumn, updatedAtColumn } from './helpers';
 
 /**
@@ -7,7 +16,8 @@ import { createdAtColumn, nullableTimestampColumn, updatedAtColumn } from './hel
  *
  * Email is stored lowercased and uniqueness is enforced with an expression
  * index so account release during deletion cannot leave duplicate keys.
- * Authentication-provider tables are added by a later migration.
+ * `email_verified` and `image` back Better Auth's core user fields; application
+ * specific timestamps remain in `email_verified_at` and `last_active_at`.
  */
 export const users = pgTable(
   'users',
@@ -17,6 +27,8 @@ export const users = pgTable(
     displayName: varchar('display_name', { length: 80 }),
     role: varchar('role', { length: 20 }).notNull().default('user'),
     status: varchar('status', { length: 20 }).notNull().default('active'),
+    emailVerified: boolean('email_verified').notNull().default(false),
+    image: text('image'),
     emailVerifiedAt: nullableTimestampColumn('email_verified_at'),
     lastActiveAt: nullableTimestampColumn('last_active_at'),
     deletedAt: nullableTimestampColumn('deleted_at'),
