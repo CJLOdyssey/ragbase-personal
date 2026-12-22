@@ -2,7 +2,7 @@
 
 数据库：PostgreSQL 19.0 + pgvector 1.0.0（版本核验日期 2026-12-22）。ORM：Drizzle。所有表主键默认 `uuid`（`gen_random_uuid()`），时间默认 `timestamptz`。字段名使用 `snake_case`，接口 JSON 也保持 `snake_case`。
 
-实现与迁移基线（2026-12-22）：Drizzle schema 位于 `src/lib/db/schema/`（按 domain 分模块，由 `index.ts` 聚合），迁移文件位于 `src/lib/db/migrations/`，Drizzle 配置为 `drizzle.config.ts`。当前已落地 8 个迁移（`0000_enable_pgvector`、`0001_init_schema`、`0002_add_updated_at_triggers`、`0003_auth_tables`、`0004_auth_updated_at_triggers`、`0005_fix_collections_parent_name_unique`、`0006_add_idempotency_response_json`、`0007_add_import_jobs_reindex_snapshot`），在全新 PostgreSQL 19.0 + pgvector 1.0.0 上创建 25 张表（21 张业务表 + 4 张认证表）、49 个显式索引、全部命名 CHECK 约束与 19 个 `updated_at` 触发器。Better Auth 1.7.31 认证表与独立的注销验证码表 `account_deletion_codes` 已在 T03 随迁移落地；`0005` 修正文件夹同父目录唯一索引，物理字段与逻辑契约的映射见第 2 节及第 9 节。
+实现与迁移基线（2026-12-22）：Drizzle schema 位于 `src/lib/db/schema/`（按 domain 分模块，由 `index.ts` 聚合），迁移文件位于 `src/lib/db/migrations/`，Drizzle 配置为 `drizzle.config.ts`。当前已落地 9 个迁移（`0000_enable_pgvector`、`0001_init_schema`、`0002_add_updated_at_triggers`、`0003_auth_tables`、`0004_auth_updated_at_triggers`、`0005_fix_collections_parent_name_unique`、`0006_add_idempotency_response_json`、`0007_add_import_jobs_reindex_snapshot`、`0008_create_cleanup_jobs`），在全新 PostgreSQL 19.0 + pgvector 1.0.0 上创建 26 张表（21 张业务表 + 4 张认证/注销验证码表 + `cleanup_jobs` 清理任务表）、52 个显式索引、全部命名 CHECK 约束与 20 个 `updated_at` 触发器。Better Auth 1.7.31 认证表与独立的注销验证码表 `account_deletion_codes` 已在 T03 随迁移落地；`0005` 修正文件夹同父目录唯一索引，物理字段与逻辑契约的映射见第 2 节及第 9 节。
 
 ## 1. 通用约束
 
@@ -445,7 +445,7 @@ API 语义：`GET/PATCH /api/v1/settings/general` 仅读写本人行，缺失时
 | created_at | timestamptz | NOT NULL | |
 | finished_at | timestamptz | NULL | |
 
-索引：`INDEX backup_jobs_user_created_idx (user_id, created_at DESC)`、`INDEX backup_jobs_user_status_idx (user_id, status)`、`UNIQUE INDEX backup_jobs_user_active_unique (user_id) WHERE status IN ('queued', 'running')`。命名 CHECK：`backup_jobs_kind_check`、`backup_jobs_encryption_check`、`backup_jobs_status_check`、`backup_jobs_file_size_bytes_check`。
+索引：`INDEX backup_jobs_user_created_idx (user_id, created_at DESC)`、`INDEX backup_jobs_user_status_idx (user_id, status)`、`UNIQUE INDEX backup_jobs_user_active_unique (user_id) WHERE status IN ('queued', 'running')`。命名 CHECK：`backup_jobs_kind_check`、`backup_jobs_encryption_check`、`backup_jobs_status_check`、`backup_jobs_file_size_bytes_check`。API 语义：导出/导入任务通过 BullMQ `ragbase-backup` 异步执行；`options_json` 保存导出 `include_trash`、导入 `overwrite` 及用 `APP_ENCRYPTION_KEY` 加密暂存的密码密文（字段名 `password_ciphertext`，任务进入终态时清除）；`oss_key` 指向私有存储临时导出/导入对象，账号注销时随任务删除并清理对象。
 
 ### cleanup_jobs
 

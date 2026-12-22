@@ -249,6 +249,14 @@
 - 用量摘要：`GET /api/v1/usage/summary?window=24h|7d|30d` 要求登录，缺省 `7d`（非法值 400），仅聚合当前用户 `usage_events` 的滚动窗口数据；`requests` 包含成功和失败调用，`prompt_tokens/completion_tokens/reasoning_tokens/estimated_cost` 为合计，`avg_latency_ms` 仅平均非空 `latency_ms`（无记录为 0），`error_rate=failed/requests`（无请求为 0）；返回比例保留 4 位小数、延迟 2 位、成本 6 位。`GET /api/v1/retrieval-logs` 继续强制按 `user_id=当前用户` 过滤，用量与检索日志均不提供跨用户或管理员接口。
 - 本组接口不新增数据库迁移与第三方依赖；仅新增配置 `QUOTA_MAX_MEMORIES`（默认 200，1–5000）与错误码 `FEEDBACK_NOT_FOUND`/`MEMORY_NOT_FOUND`/`MEMORY_LIMIT_EXCEEDED`，其余复用既有错误码。用户自助记忆、反馈、用量与设置操作不写 `audit_logs`，结构化日志不记录记忆正文、反馈备注、问题/回答或用量明细行。
 
+### 8.6 备份导出/导入与账号注销接口
+
+- 备份任务：`GET /api/v1/backups` 仅返回当前用户任务并按 `created_at DESC, id DESC` 标准分页；`POST /api/v1/backups` 要求登录、显式同源 Origin、严格 JSON（`encryption=none|aes256gcm`、`password` 8–256 位、`include_trash` 默认 false，未知字段 400），支持 `Idempotency-Key` 24 小时幂等；同一用户存在 `queued/running` 任务时返回 `409 BACKUP_IN_PROGRESS`（同键同内容重放原任务，同键异内容 `409 IDEMPOTENCY_CONFLICT`），弱密码返回 `400 BACKUP_PASSWORD_WEAK`。任务通过 BullMQ `ragbase-backup` + 真实 Worker 异步执行，终态清除暂存密码密文与错误详情；`GET /api/v1/backups/{id}` 跨用户统一 `404 BACKUP_NOT_FOUND`，仅成功导出任务返回 900 秒签名下载地址。
+- 备份下载：`GET /api/v1/backups/{id}/download?exp=&sig=` 无需 Cookie，仅校验绑定 `jobId+exp` 的 HMAC-SHA256 短期签名（非法/过期/篡改 `403 FORBIDDEN`），成功流式返回 attachment JSON 且 `cache-control: private, no-store`；任务不存在/非成功导出 `404 BACKUP_NOT_FOUND`，非法 ID `400 VALIDATION_FAILED`。下载链接与密码不写日志。
+- 备份内容与加密：标准备份是 `ragbase-backup` v1 JSON，含知识库/文件夹/资料（含 `raw_text`、解析配置与错误元数据）/分块文本标签元数据/会话与 run（含引用快照）/长期记忆/通用设置；`include_trash=true` 才包含已删顶层条目，不含 `deleting` 知识库；明确排除模型服务/绑定/API Key、向量、OSS 原始文件、Cookie、SMTP 配置、用量与审计。加密信封使用 PBKDF2-HMAC-SHA256 600,000 次（16B salt）+ AES-256-GCM（12B IV、16B tag、32B key、AAD `ragbase:backup:v1`）。
+- 备份导入：`POST /api/v1/backups/import` 为 multipart 严格字段 `file`/`password`/`overwrite`，`overwrite` 必须为字符串 `"true"`，文件最大 50MB；路由先同步解析/验密校验（错密码 `400 BACKUP_DECRYPT_FAILED`，损坏/版本不支持 `422 BACKUP_INVALID_FILE`），不创建任务也不触碰数据；通过后以 `Idempotency-Key` 创建异步任务并私有暂存文件。Worker 在单事务内锁用户、为旧未删文档写 `cleanup_jobs`、清空并重建知识库/文件夹/资料/分块/会话/run/记忆/设置，所有实体生成新 UUID 并重映射引用；文档 `oss_key=null`、未完成状态归一 failed/`IMPORT_FAILED`，分块统一 `index_status=stale` 且不写向量，run `model_id=null`；事务失败整体回滚并记录异步 `BACKUP_IMPORT_FAILED`。成功后按活跃 embedding 绑定为有 `raw_text` 的资料排队 `source_type=reindex` 重建任务，并清理临时导入对象。
+- 账号注销：`POST /api/v1/account/delete` 要求登录、显式同源 Origin 与严格 `{code}`（6 位数字），仅接受 `delete_account` 用途验证码；错误码 `400 ACCOUNT_DELETE_CONFIRMATION_INVALID`（先独立事务消耗验证码，若后续删除事务失败需重新获取码）。成功后 204 并清除 `session`/`__Secure-session` Cookie；旧会话后续访问 401；用户行改为 `deleted`、`email=deleted+<id>@deleted.invalid`、清空展示名/头像/邮箱验证字段；会话、认证账号、登录/注销验证码、会话与 run、反馈、检索日志、记忆、设置、用量事件、幂等账本、模型服务/模型/绑定、备份任务及对象均清理；知识库置 `deleting` 并创建 `cleanup_jobs(knowledge_base)` 异步清理；写审计 `account.delete`（仅计数字段，不记对象 key/正文）。
+
 ## 9. 版本兼容与废弃
 
 - `/api/v1` 内新增可选字段属于向后兼容；删除字段、修改字段含义、收紧校验或改变错误码属于破坏性变更，必须升级版本或提供迁移窗口。

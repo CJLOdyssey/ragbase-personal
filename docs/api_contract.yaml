@@ -793,6 +793,8 @@ components:
           description: failed/requests，保留 4 位小数；无请求为 0
     BackupJob:
       type: object
+      additionalProperties: false
+      required: [id, kind, encryption, status, file_size_bytes, error_code, error_message, download_url, created_at, finished_at]
       properties:
         id:
           type: string
@@ -1173,24 +1175,44 @@ paths:
     post:
       tags: [auth]
       summary: 注销账号（立即生效，不可恢复）
-      description: 需要先通过 /auth/email-code（purpose=delete_account）向当前会话邮箱获取验证码；本接口仅校验 delete_account 用途验证码，不接受登录码。成功后撤销全部会话、立即软删除/匿名化个人数据并释放邮箱。
+      description: 需要先通过 /auth/email-code（purpose=delete_account）向当前会话邮箱获取验证码；本接口仅校验 delete_account 用途验证码，不接受登录码。需要登录与显式同源 Origin。成功后撤销全部会话并清除会话 Cookie、立即删除/匿名化个人数据、释放邮箱（deleted+<id>@deleted.invalid）、将知识库置 deleting 并创建异步清理任务、删除备份任务及其临时对象，写入审计 account.delete。
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
+              additionalProperties: false
               required: [code]
               properties:
                 code:
                   type: string
+                  pattern: '^[0-9]{6}$'
                   minLength: 6
                   maxLength: 6
       responses:
         '204':
-          description: 已注销
+          description: 已注销，清除会话 Cookie
         '400':
-          description: 验证码错误或过期
+          description: 验证码错误、过期或用途不符（ACCOUNT_DELETE_CONFIRMATION_INVALID），或请求体非法（VALIDATION_FAILED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: 未登录或会话无效（UNAUTHENTICATED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 缺少或跨源写请求（FORBIDDEN）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: 服务暂不可用（SERVICE_UNAVAILABLE）
           content:
             application/json:
               schema:
@@ -3986,11 +4008,13 @@ paths:
         - $ref: '#/components/parameters/PageSize'
       responses:
         '200':
-          description: 备份任务列表
+          description: 本人备份任务列表，按 created_at DESC, id DESC 分页
           content:
             application/json:
               schema:
                 type: object
+                additionalProperties: false
+                required: [items, pagination]
                 properties:
                   items:
                     type: array
@@ -3998,9 +4022,28 @@ paths:
                       $ref: '#/components/schemas/BackupJob'
                   pagination:
                     $ref: '#/components/schemas/Pagination'
+        '400':
+          description: 分页参数非法（VALIDATION_FAILED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: 未登录（UNAUTHENTICATED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: 服务暂不可用（SERVICE_UNAVAILABLE）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
     post:
       tags: [backup]
       summary: 创建备份导出任务
+      description: 需要登录、显式同源 Origin 与严格 JSON；同一用户同时只允许一个 queued/running 备份任务，冲突返回 409 BACKUP_IN_PROGRESS。支持 Idempotency-Key 24 小时重放（同键同内容返回原任务，同键异内容 409 IDEMPOTENCY_CONFLICT）。密码少于 8 位返回 400 BACKUP_PASSWORD_WEAK；password 仅用于任务加密暂存密文，终态清除，不落明文。
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
@@ -4009,6 +4052,7 @@ paths:
           application/json:
             schema:
               type: object
+              additionalProperties: false
               properties:
                 encryption:
                   type: string
@@ -4018,7 +4062,8 @@ paths:
                   type: string
                   writeOnly: true
                   minLength: 8
-                  description: encryption=aes256gcm 时必填
+                  maxLength: 256
+                  description: encryption=aes256gcm 时必填且为 8–256 位；encryption=none 时不得传非空密码
                 include_trash:
                   type: boolean
                   default: false
@@ -4036,10 +4081,41 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/BackupJob'
+        '400':
+          description: 请求校验失败（VALIDATION_FAILED）或密码过弱（BACKUP_PASSWORD_WEAK）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: 未登录（UNAUTHENTICATED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 缺少或跨源写请求（FORBIDDEN）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: 已有进行中的备份任务（BACKUP_IN_PROGRESS）或幂等键冲突（IDEMPOTENCY_CONFLICT）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: 服务或队列暂不可用（SERVICE_UNAVAILABLE / QUEUE_UNAVAILABLE）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /backups/{id}:
     get:
       tags: [backup]
       summary: 查询备份任务并获取临时下载地址
+      description: 仅本人任务可见；跨用户或不存在统一返回 404 BACKUP_NOT_FOUND。仅 succeeded 的 export 任务返回短期（900 秒）签名 download_url。
       parameters:
         - $ref: '#/components/parameters/ResourceId'
       responses:
@@ -4049,11 +4125,90 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/BackupJob'
+        '400':
+          description: 任务 ID 非 UUID（VALIDATION_FAILED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: 未登录（UNAUTHENTICATED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: 备份任务不存在或不属于当前用户（BACKUP_NOT_FOUND）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /backups/{id}/download:
+    get:
+      tags: [backup]
+      summary: 通过短期签名下载已完成的备份文件
+      description: 无需 Cookie，仅校验 exp/sig 短期 HMAC 签名（绑定 jobId 与过期时间，TTL 900 秒）并读取私有存储对象流式返回 attachment JSON；响应禁止缓存且不记录签名或文件内容。
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+        - name: exp
+          in: query
+          required: true
+          schema:
+            type: integer
+          description: 签名过期 Unix 时间戳（秒）
+        - name: sig
+          in: query
+          required: true
+          schema:
+            type: string
+            pattern: '^[0-9a-fA-F]{64}$'
+          description: 服务端 HMAC-SHA256 十六进制签名
+      responses:
+        '200':
+          description: 备份文件内容
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                example: private, no-store
+            Content-Disposition:
+              schema:
+                type: string
+                example: attachment; filename="ragbase-backup-<id>.json"
+          content:
+            application/json:
+              schema:
+                type: string
+                format: binary
+        '400':
+          description: 任务 ID 非 UUID（VALIDATION_FAILED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 签名缺失、无效、被篡改或已过期（FORBIDDEN）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: 导出任务不存在、未成功或无下载对象（BACKUP_NOT_FOUND）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: 存储服务暂不可用（SERVICE_UNAVAILABLE）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /backups/import:
     post:
       tags: [backup]
       summary: 导入备份（覆盖当前用户数据，必须显式确认）
-      description: overwrite 必须为 true，否则返回 400 VALIDATION_FAILED；导入事务失败整体回滚。模型服务/绑定/API Key 不在备份内，导入不覆盖这些配置。导入后的分块置 stale 且暂不检索；若已配置默认 Embedding 模型则自动为活跃资料创建重建索引任务，否则需用户先配置 Embedding 模型再手动重建。
+      description: 需要登录与显式同源 Origin；multipart 仅允许 file、password、overwrite 字段，overwrite 必须为字符串 "true"，否则返回 400 VALIDATION_FAILED；文件最大 50MB。加密文件在创建任务前同步校验解密（密码错误 400 BACKUP_DECRYPT_FAILED，损坏/版本不支持 422 BACKUP_INVALID_FILE），失败不创建任务且不触碰现有数据。导入事务失败整体回滚并返回 failed/BACKUP_IMPORT_FAILED；模型服务/绑定/API Key、用量与审计记录不在备份内且不受影响。导入后的分块置 stale 且暂不检索；若已配置默认 Embedding 模型则自动为活跃资料创建重建索引任务，否则需用户先配置 Embedding 模型再手动重建。
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
@@ -4062,19 +4217,23 @@ paths:
           multipart/form-data:
             schema:
               type: object
+              additionalProperties: false
               required: [file, overwrite]
               properties:
                 file:
                   type: string
                   format: binary
+                  description: ragbase-backup v1 JSON 或 AES-256-GCM 加密信封，最大 50MB
                 password:
                   type: string
                   writeOnly: true
                   minLength: 8
+                  maxLength: 256
+                  description: 加密备份必填
                 overwrite:
-                  type: boolean
-                  const: true
-                  description: 必须为 true，表示确认覆盖当前知识库、会话、记忆和通用设置
+                  type: string
+                  const: 'true'
+                  description: 必须为字符串 "true"，表示确认覆盖当前知识库、会话、记忆和通用设置
       responses:
         '202':
           description: 导入处理中
@@ -4082,6 +4241,42 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/BackupJob'
+        '400':
+          description: 请求校验失败（VALIDATION_FAILED）、overwrite 非 true、密码过弱（BACKUP_PASSWORD_WEAK）或解密失败（BACKUP_DECRYPT_FAILED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: 未登录（UNAUTHENTICATED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 缺少或跨源写请求（FORBIDDEN）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: 已有进行中的备份任务（BACKUP_IN_PROGRESS）或幂等键冲突（IDEMPOTENCY_CONFLICT）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: 备份文件损坏、格式或版本不支持（BACKUP_INVALID_FILE；异步事务失败为 BACKUP_IMPORT_FAILED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: 服务、存储或队列暂不可用（SERVICE_UNAVAILABLE / QUEUE_UNAVAILABLE）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /admin/site-config:
     patch:
       tags: [admin]
