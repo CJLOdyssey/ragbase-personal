@@ -131,6 +131,11 @@ npm run lint
 - 测试报告和截图保存到 `output/test_reports/` 或 `output/ui_acceptance/`（按验收类型）；任务队列记录实际命令、结果和证据路径。
 - 报告必须如实列出未执行项、环境缺口和已知限制，不得只写“全部通过”。
 
+### 6.5 知识库列表测试（2026-12-23）
+- 单元：`tests/unit/ui_kb_list.test.ts` 6 用例通过，覆盖相对时间边界与取整、排序稳定性且不修改原数组、创建/编辑表单校验、批量选择切换与可见集裁剪、单删名称精确确认、列表响应防御解析；`output/t22_unit.log`/`tmp/t22_unit.log`（gitignored）。本地未跑全量 Vitest，交远程 CI。
+- 真实浏览器功能验证（临时脚本 `tmp/t22_functional.ts`，本地 `next start -p 3107` + 本地 SMTP sink 真实邮箱验证码登录 + PostgreSQL `embedded-postgres` 19 native 去 pgvector 兼容库 + Redis `/15`，仅用于 UI/API 真实链路，不等价官方 PostgreSQL 19 + pgvector 1.0.0 迁移验证）：11 项通过，覆盖加载骨架与空态、500 错误与重新加载、创建校验与真实 POST、搜索防抖真实 `q` 请求及无结果/清空、排序与 Escape 焦点恢复、更多菜单与 PATCH 编辑、单删错误名称禁用/正确名称解锁/软删 `deleted_at`/撤销恢复 null、批量键盘选择/全选/取消/故障注入部分失败及恢复、批量全部成功删除与恢复、模态框 Escape 与重名 409 内联错误、390×844 批量条几何与无横向溢出；报告与截图存 `output/ui_acceptance/current/knowledge_bases/functional_report.json`、`functional/`（gitignored）。控制台仅记录测试人为触发 500/404/409 的预期资源错误，`pageErrors` 为空。
+- 静态检查：`npm run typecheck`、`npm run lint -- --max-warnings=0`、`npm run build`（Next 16.5.3，构建后恢复 `next-env.d.ts`）通过；本轮未修改后端 API、数据库 schema 或迁移，无新增迁移测试断言；T21 记录的官方迁移/集成测试未在本机实跑仍需远程 CI 或具备官方环境时补跑，不得将兼容库结果视为生产迁移已通过。既有条件性人工阻塞保持队列记录。
+
 ### 6.4 对话页测试（2026-12-23）
 - 单元：`tests/unit/ui_chat_page.test.ts` 7 用例 + `tests/unit/ui_chat_home.test.ts` 6 用例，共 2 文件 13 用例通过（含 citation 百分比取整与新增一位小数 `formatCitationPercentPrecise` 的 clamp/边界/格式断言）；`output/t21_unit.log`（gitignored）。本地未跑全量 Vitest，交远程 CI。
 - 真实浏览器功能验证（临时脚本 `tmp/t21_functional_browser.mjs`，本地 `next start -p 3106` + 真实 Better Auth session + 本地 OpenAI 兼容 HTTP SSE stub + `embedded-postgres` 19 无 pgvector 兼容迁移库，仅用于 UI/SSE 链路，不等价官方 PostgreSQL 19 + pgvector 1.0.0 迁移验证）：13 项通过（Shift+Enter/Enter、真实 SSE 与停止按钮、部分回答保留、DB `cancelled`、流中断保留与重试、重新生成完整回答、反馈点赞持久化、handoff 自动发送与 URL 清理、记忆弹窗与 Escape、无 console/page error）；`tmp/t21_core_browser.mjs` 12 项通过（来源弹窗打开/聚焦 #1/#2、Escape/X/遮罩关闭与焦点恢复、附件 chip、知识库选择、无 console error）；`tmp/t21_feedback_history.mjs` 验证刷新后历史反馈选中态回显。报告均存 `output/ui_acceptance/current/chat/functional/`（gitignored）。

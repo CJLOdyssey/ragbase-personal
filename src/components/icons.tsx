@@ -3,6 +3,7 @@ import type { SVGProps } from 'react';
 export type IconName =
   | 'alert-circle'
   | 'bar-chart'
+  | 'clock'
   | 'book-open'
   | 'box'
   | 'brain'
@@ -15,6 +16,8 @@ export type IconName =
   | 'pencil'
   | 'database'
   | 'file-text'
+  | 'folder'
+  | 'folder-open'
   | 'globe'
   | 'info'
   | 'key'
@@ -25,10 +28,13 @@ export type IconName =
   | 'paperclip'
   | 'plus'
   | 'refresh-cw'
+  | 'search'
   | 'send'
   | 'settings'
   | 'sparkle'
+  | 'sort'
   | 'square'
+  | 'square-check'
   | 'eye'
   | 'thumbs-up'
   | 'thumbs-down'
@@ -38,6 +44,7 @@ export type IconName =
 const ICON_PATHS: Record<IconName, readonly string[]> = {
   'alert-circle': ['M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20Z', 'M12 8v4', 'M12 16h.01'],
   'bar-chart': ['M3 3v18h18', 'M18 17V9', 'M13 17V5', 'M8 17v-3'],
+  clock: ['M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Z', 'M12 7v5l3 2'],
   'book-open': [
     'M12 7v14',
     'M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z',
@@ -68,6 +75,12 @@ const ICON_PATHS: Record<IconName, readonly string[]> = {
     'M10 13h4',
     'M10 17h4',
   ],
+  folder: [
+    'M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z',
+  ],
+  'folder-open': [
+    'm6 14 1.45-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.55 6a2 2 0 0 1-1.94 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4l2 2h4a2 2 0 0 1 2 2v3',
+  ],
   globe: [
     'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20Z',
     'M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20',
@@ -86,6 +99,7 @@ const ICON_PATHS: Record<IconName, readonly string[]> = {
     'm21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48',
   ],
   plus: ['M12 5v14', 'M5 12h14'],
+  search: ['M11 3a8 8 0 1 0 0 16 8 8 0 0 0 0-16Z', 'm21 21-4.3-4.3'],
   send: ['m22 2-7 20-4-9-9-4Z', 'M22 2 11 13'],
   settings: [
     'M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z',
@@ -94,7 +108,9 @@ const ICON_PATHS: Record<IconName, readonly string[]> = {
   sparkle: [
     'm12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z',
   ],
+  sort: ['M3 6h18', 'M7 12h10', 'M10 18h4'],
   square: ['M5 5h14v14H5z'],
+  'square-check': ['M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11', 'm9 11 3 3L22 4'],
   trash: [
     'M3 6h18',
     'M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6',

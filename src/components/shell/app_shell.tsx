@@ -295,51 +295,48 @@ export function AppShell({
         </nav>
 
         <div className="recent-wrap">
-          <button
-            type="button"
-            className="recent-head"
-            aria-expanded={!recentCollapsed}
-            onClick={() => setRecentCollapsed((value) => !value)}
-          >
-            <span>最近对话</span>
-            <span className="rc-count">
-              {sessions.length}
-              <Icon name={recentCollapsed ? 'chevron-down' : 'chevron-up'} size={12} />
-            </span>
-          </button>
-          {!recentCollapsed && sessions.length === 0 ? (
-            <div className="recent-empty">
-              <p>暂无历史对话</p>
-              <button type="button" className="mini-new" onClick={() => navigate('/')}>
-                <Icon name="plus" size={13} />
-                开始新对话
+          {sessions.length === 0 ? (
+            <div className="recent-empty">还没有对话</div>
+          ) : (
+            <>
+              <button
+                type="button"
+                className="recent-head"
+                aria-expanded={!recentCollapsed}
+                onClick={() => setRecentCollapsed((value) => !value)}
+              >
+                <span>最近对话</span>
+                <span className="rc-count">
+                  {sessions.length}
+                  <Icon name={recentCollapsed ? 'chevron-down' : 'chevron-up'} size={12} />
+                </span>
               </button>
-            </div>
-          ) : null}
-          {sessionGroups.map((group) => (
-            <div className="recent-group" key={group.label}>
-              <div className="recent-title">{group.label}</div>
-              {group.items.map((session) => {
-                const href = `/chat/${session.id}`;
-                const active = canonicalPath === href;
-                return (
-                  <Link
-                    key={session.id}
-                    href={href}
-                    className={`recent-item${active ? ' active' : ''}`}
-                    aria-current={active ? 'page' : undefined}
-                    title={session.title}
-                    onClick={() => setMobileOpenPath(null)}
-                  >
-                    <span className="recent-ico">
-                      <Icon name="message-circle" size={13} />
-                    </span>
-                    <span className="recent-label">{session.title}</span>
-                  </Link>
-                );
-              })}
-            </div>
-          ))}
+              {sessionGroups.map((group) => (
+                <div className="recent-group" key={group.label}>
+                  <div className="recent-title">{group.label}</div>
+                  {group.items.map((session) => {
+                    const href = `/chat/${session.id}`;
+                    const active = canonicalPath === href;
+                    return (
+                      <Link
+                        key={session.id}
+                        href={href}
+                        className={`recent-item${active ? ' active' : ''}`}
+                        aria-current={active ? 'page' : undefined}
+                        title={session.title}
+                        onClick={() => setMobileOpenPath(null)}
+                      >
+                        <span className="recent-ico">
+                          <Icon name="message-circle" size={13} />
+                        </span>
+                        <span className="recent-label">{session.title}</span>
+                      </Link>
+                    );
+                  })}
+                </div>
+              ))}
+            </>
+          )}
         </div>
 
         <div className="user-menu-wrap">
