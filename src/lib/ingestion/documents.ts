@@ -1,5 +1,5 @@
 import 'server-only';
-import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, isNull, sql } from 'drizzle-orm';
 import { getDb, type Database } from '@/lib/db/client';
 import { chunks, collections, documents, importJobs, knowledgeBases } from '@/lib/db/schema';
 import { AppError } from '@/lib/errors/app_error';
@@ -21,9 +21,17 @@ type IngestionTransaction = Parameters<Parameters<Database['transaction']>[0]>[0
 type DocumentRow = typeof documents.$inferSelect;
 type ImportJobRow = typeof importJobs.$inferSelect;
 
+export interface DocumentListSummary {
+  total: number;
+  indexed: number;
+  processing: number;
+  failed: number;
+}
+
 export interface DocumentListResult {
   items: DocumentDto[];
   pagination: PaginationDto;
+  summary?: DocumentListSummary;
 }
 
 export interface BatchDocumentResult {
@@ -211,6 +219,16 @@ async function queryDocuments(
   };
 }
 
+function activeDocumentSummaryConditions(userId: string) {
+  return [
+    eq(documents.userId, userId),
+    isNull(documents.deletedAt),
+    eq(knowledgeBases.userId, userId),
+    eq(knowledgeBases.status, 'active'),
+    isNull(knowledgeBases.deletedAt),
+  ];
+}
+
 function buildListConditions(userId: string, query: DocumentListQuery) {
   const conditions: ReturnType<typeof and>[] = [
     eq(documents.userId, userId),
@@ -223,7 +241,24 @@ function buildListConditions(userId: string, query: DocumentListQuery) {
     conditions.push(eq(documents.collectionId, query.collection_id));
   }
   if (query.status) {
-    conditions.push(eq(documents.status, query.status));
+    if (query.status === 'indexed') {
+      conditions.push(
+        and(
+          eq(documents.status, 'indexed'),
+          sql`not (coalesce(${documents.chunkCount}, 0) = 0 and lower(${documents.format}) in ('png', 'jpg', 'jpeg', 'webp', 'gif'))`,
+        )!,
+      );
+    } else {
+      conditions.push(eq(documents.status, query.status));
+    }
+  }
+  if (query.no_index) {
+    conditions.push(
+      and(
+        eq(documents.status, 'indexed'),
+        sql`coalesce(${documents.chunkCount}, 0) = 0 and lower(${documents.format}) in ('png', 'jpg', 'jpeg', 'webp', 'gif')`,
+      )!,
+    );
   }
   if (query.format) {
     conditions.push(eq(documents.format, query.format));
@@ -232,9 +267,34 @@ function buildListConditions(userId: string, query: DocumentListQuery) {
     conditions.push(sql`${documents.tags} @> ARRAY[${query.tag}]::text[]`);
   }
   if (query.q) {
-    conditions.push(sql`${documents.name} ILIKE ${buildLikeContainsPattern(query.q)} ESCAPE '!'`);
+    const pattern = buildLikeContainsPattern(query.q);
+    conditions.push(
+      sql`(${documents.name} ILIKE ${pattern} ESCAPE '!' or ${knowledgeBases.name} ILIKE ${pattern} ESCAPE '!')`,
+    );
+  }
+  if (query.updated_after) {
+    conditions.push(gte(documents.updatedAt, query.updated_after));
   }
   return conditions;
+}
+
+async function queryActiveDocumentSummary(userId: string): Promise<DocumentListSummary> {
+  const [row] = await getDb()
+    .select({
+      total: sql<number>`count(*)::int`,
+      indexed: sql<number>`count(*) filter (where ${documents.status} = 'indexed' and not (coalesce(${documents.chunkCount}, 0) = 0 and lower(${documents.format}) in ('png', 'jpg', 'jpeg', 'webp', 'gif')))::int`,
+      processing: sql<number>`count(*) filter (where ${documents.status} in ('pending', 'processing'))::int`,
+      failed: sql<number>`count(*) filter (where ${documents.status} = 'failed')::int`,
+    })
+    .from(documents)
+    .innerJoin(knowledgeBases, eq(knowledgeBases.id, documents.kbId))
+    .where(and(...activeDocumentSummaryConditions(userId)));
+  return {
+    total: Number(row?.total ?? 0),
+    indexed: Number(row?.indexed ?? 0),
+    processing: Number(row?.processing ?? 0),
+    failed: Number(row?.failed ?? 0),
+  };
 }
 
 /** Lists active documents across the current user's active knowledge bases. */
@@ -242,7 +302,11 @@ export async function listDocuments(
   userId: string,
   query: DocumentListQuery,
 ): Promise<DocumentListResult> {
-  return queryDocuments(getDb(), buildListConditions(userId, query), query);
+  const [result, summary] = await Promise.all([
+    queryDocuments(getDb(), buildListConditions(userId, query), query),
+    queryActiveDocumentSummary(userId),
+  ]);
+  return { ...result, summary };
 }
 
 /** Lists documents in one active knowledge base owned by the current user. */

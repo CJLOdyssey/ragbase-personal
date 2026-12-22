@@ -215,6 +215,14 @@
 - 设置只影响本人界面，不改变服务端权限、模型调用或数据隔离规则；`GET /api/v1/settings/general` 自动补齐默认值并只返回本人设置。`PATCH` 要求显式同源 Origin，仅接受 `theme`/`font_size`/`send_mode`/`accent`/`reduce_motion` 的严格部分更新且至少一个字段；任一字段非法或出现未知字段时整体返回 400 且不产生部分写入，事务保存失败保留原值并提示，不伪报成功。
 - 允许的主题/语义值与原型保持一致：`theme` 为 `light/dark`、`font_size` 整数 12–20、`send_mode` 为 `enter/ctrl_enter`、`accent` 为 `indigo/blue/teal/violet/rose`、`reduce_motion` 为布尔值；前端按实际主题渲染，但界面还原验收以原型最终渲染为准。
 
+### 9.2 全局资料列表
+
+- `GET /api/v1/documents` 仅返回当前用户所属 active 且未删除知识库内的未删除资料，按 `updated_at DESC, id DESC` 排序；跨用户传入他人 `kb_id`/`collection_id` 仅返回空列表，不泄露资源存在性。
+- 搜索参数 `q`（去首尾空白，最长 80 字符）按资料名称或所属知识库名称做字面 ILIKE 包含匹配，转义 `%`/`_`/`!`；`format`/`kb_id`/`collection_id`/`tag` 为精确筛选；`updated_after` 仅返回 `updated_at >=` 指定 ISO 时间的资料。
+- 索引状态：`indexed` 仅返回已索引且非「图片无需索引」存档（图片格式 `png/jpg/jpeg/webp/gif` 且 `chunk_count=0`）的资料；`none` 仅返回上述无需索引图片存档；`failed`/`pending`/`processing` 为精确状态匹配。
+- 响应 `summary` 汇总当前用户全部有效知识库资料（`total`/`indexed`/`processing`/`failed`），`indexed` 同样排除无需索引图片，不随当前筛选或分页变化；界面 KPI 直接使用该值。
+- 全局列表每页 20 条，`totalPages≤1` 不显示分页控件；筛选变更回到第 1 页；批量删除复用 `POST /documents/batch`（逐项软删并释放配额），重试索引复用 `POST /documents/{id}/reindex` 并携带 `Idempotency-Key`，仅返回任务入队状态，不伪报重建完成。
+
 ## 10. 计数与配额口径
 
 | 指标 | 口径 |

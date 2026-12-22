@@ -100,8 +100,11 @@ export interface DocumentListQuery {
   kb_id?: string;
   collection_id?: string;
   status: DocumentStatus | null;
+  /** When true, selects indexed documents with no chunks (image archive only). */
+  no_index: boolean;
   format: DocumentFormat | null;
   tag: string | null;
+  updated_after: Date | null;
 }
 
 export interface UpdateDocumentPatch {
@@ -226,10 +229,12 @@ export function parseDocumentListQuery(
   }
   const q = qRaw?.trim() ?? '';
   const statusRaw = params.get('status');
+  const statusToken = statusRaw?.trim() ?? '';
+  const noIndex = statusToken === 'none';
   const statusResult =
-    statusRaw === null || statusRaw.trim() === ''
+    statusToken === '' || noIndex
       ? null
-      : parseWithSchema(z.enum(['pending', 'processing', 'indexed', 'failed']), statusRaw.trim());
+      : parseWithSchema(z.enum(['pending', 'processing', 'indexed', 'failed']), statusToken);
   const formatRaw = params.get('format');
   let format: DocumentFormat | null = null;
   if (formatRaw !== null && formatRaw.trim() !== '') {
@@ -244,6 +249,15 @@ export function parseDocumentListQuery(
     throw validationError([{ field: 'tag', message: `标签不能超过 ${MAX_TAG_LENGTH} 个字符` }]);
   }
   const tag = tagRaw?.trim() ?? '';
+  const updatedAfterRaw = params.get('updated_after');
+  let updatedAfter: Date | null = null;
+  if (updatedAfterRaw !== null && updatedAfterRaw.trim() !== '') {
+    const parsed = new Date(updatedAfterRaw.trim());
+    if (Number.isNaN(parsed.getTime())) {
+      throw validationError([{ field: 'updated_after', message: 'updated_after 不是有效的时间' }]);
+    }
+    updatedAfter = parsed;
+  }
   return {
     page: pageResult.data,
     page_size: pageSizeResult.data,
@@ -251,8 +265,10 @@ export function parseDocumentListQuery(
     kb_id: options.fixedKbId ?? parseOptionalUuidQuery(params, 'kb_id'),
     collection_id: parseOptionalUuidQuery(params, 'collection_id'),
     status: statusResult,
+    no_index: noIndex,
     format,
     tag: tag.length > 0 ? tag : null,
+    updated_after: updatedAfter,
   };
 }
 

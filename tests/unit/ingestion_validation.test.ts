@@ -316,7 +316,7 @@ describe('upload form, query, patch and batch validation', () => {
   it('validates query filters, patch bodies and action-specific batch payloads', () => {
     const parsedQuery = parseDocumentListQuery(
       new URL(
-        'http://localhost/api/v1/documents?page=2&page_size=10&q=report&status=indexed&format=pdf&tag=manual&kb_id=11111111-1111-4111-8111-111111111111',
+        'http://localhost/api/v1/documents?page=2&page_size=10&q=report&status=indexed&format=pdf&tag=manual&kb_id=11111111-1111-4111-8111-111111111111&updated_after=2026-12-15T00%3A00%3A00.000Z',
       ),
     );
     expect(parsedQuery).toEqual({
@@ -326,9 +326,20 @@ describe('upload form, query, patch and batch validation', () => {
       kb_id: '11111111-1111-4111-8111-111111111111',
       collection_id: undefined,
       status: 'indexed',
+      no_index: false,
       format: 'pdf',
       tag: 'manual',
+      updated_after: new Date('2026-12-15T00:00:00.000Z'),
     });
+    expect(
+      parseDocumentListQuery(new URL('http://localhost/api/v1/documents?status=none')),
+    ).toMatchObject({ status: null, no_index: true, updated_after: null });
+    expectAppError(
+      () =>
+        parseDocumentListQuery(new URL('http://localhost/api/v1/documents?updated_after=bad-date')),
+      'VALIDATION_FAILED',
+      400,
+    );
     expectAppError(
       () => parseDocumentListQuery(new URL('http://localhost/api/v1/documents?page=0')),
       'VALIDATION_FAILED',

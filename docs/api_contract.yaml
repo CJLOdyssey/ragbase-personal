@@ -1594,7 +1594,7 @@ paths:
     get:
       tags: [document]
       summary: 知识库资料列表
-      description: 仅返回当前用户所属 active 知识库中未删除的资料，按 updated_at DESC、id DESC 排序；q 去除首尾空白后最长 80 字符，按名称做字面 ILIKE 包含匹配（%/_/! 已转义）；知识库不存在、已删除或属于他人统一返回 404 KB_NOT_FOUND。
+      description: 仅返回当前用户所属 active 知识库中未删除的资料，按 updated_at DESC、id DESC 排序；q 去除首尾空白后最长 80 字符，按资料名称或所属知识库名称做字面 ILIKE 包含匹配（%/_/! 已转义）；知识库不存在、已删除或属于他人统一返回 404 KB_NOT_FOUND。
       parameters:
         - $ref: '#/components/parameters/Page'
         - $ref: '#/components/parameters/PageSize'
@@ -1610,9 +1610,16 @@ paths:
             format: uuid
         - name: status
           in: query
+          description: none 表示无需索引的图片存档资料（indexed 且 chunk_count=0）。
           schema:
             type: string
-            enum: [pending, processing, indexed, failed]
+            enum: [pending, processing, indexed, failed, none]
+        - name: updated_after
+          in: query
+          description: 仅返回 updated_at 大于等于该 ISO 8601 时间点的资料（用于今天/最近 7 天/最近 30 天筛选）。
+          schema:
+            type: string
+            format: date-time
         - name: format
           in: query
           schema:
@@ -1849,7 +1856,7 @@ paths:
     get:
       tags: [document]
       summary: 全局资料列表（仅本人）
-      description: 仅返回当前用户所属 active 且未删除知识库内的未删除资料，按 updated_at DESC、id DESC 排序；q 去除首尾空白后最长 80 字符，按名称做字面 ILIKE 包含匹配（%/_/! 已转义）；传入他人的 kb_id/collection_id 只会得到空列表，不泄露资源存在性。
+      description: 仅返回当前用户所属 active 且未删除知识库内的未删除资料，按 updated_at DESC、id DESC 排序；q 去除首尾空白后最长 80 字符，按资料名称或所属知识库名称做字面 ILIKE 包含匹配（%/_/! 已转义）；传入他人的 kb_id/collection_id 只会得到空列表，不泄露资源存在性。
       parameters:
         - $ref: '#/components/parameters/Page'
         - $ref: '#/components/parameters/PageSize'
@@ -1897,6 +1904,19 @@ paths:
                       $ref: '#/components/schemas/Document'
                   pagination:
                     $ref: '#/components/schemas/Pagination'
+                  summary:
+                    type: object
+                    description: 当前用户全部有效知识库内资料的状态汇总，不受筛选条件影响。
+                    required: [total, indexed, processing, failed]
+                    properties:
+                      total:
+                        type: integer
+                      indexed:
+                        type: integer
+                      processing:
+                        type: integer
+                      failed:
+                        type: integer
         '400':
           description: 参数非法（VALIDATION_FAILED）
           content:

@@ -664,3 +664,17 @@ ADR 字段：
 - 影响：新增 `src/lib/ingestion/custom_text.ts`、`src/app/api/v1/knowledge-bases/[id]/documents/custom-text/route.ts`、`src/app/(app)/knowledge-bases/[id]/import/{page,knowledge_base_import_client}.tsx`、`src/lib/ui/kb_import.ts`、`tests/unit/ui_kb_import.test.ts`；修改 `src/lib/ingestion/{validation,import_processor,import_jobs}.ts`、`src/app/(app)/knowledge-bases/[id]/knowledge_base_detail_client.tsx`、`src/app/globals.css`、UI/测试规范、README 与本队列；未修改数据库 schema/迁移、依赖或环境变量，版本按 README 2026-12-22 锁定值。下一阶段 T25 全局资料列表 UI-06。
 - 证据：`output/ui_acceptance/current/knowledge_base_import/diff_report.json`（桌面 7 态 0.3923%–0.7437%，移动 7 态 0.713%–1.2435%）、`capture_report.json`、`output/t24_functional.log`、`output/t24_{unit_final,typecheck,lint,prettier,format_check}.log`、`tmp/t24_build18.log`（均 gitignored）。
 - 复审条件：若知识库资料上限提高导致单库资料 >100 条，前端重复预检可能漏检，需评审服务端重复预检接口或分页拉全；若产品要求重复弹窗展示全部重复项或支持逐项混合策略（当前为全局第一项策略，单选按行默认 skip/overwrite/keep 映射），需扩展弹窗状态与服务端参数；若官方 PostgreSQL 19 + pgvector 环境发现 custom_text 事务行为差异或迁移验证失败，需按数据库变更规范补测并修订；若 T25/T26 改变资料状态机或导入任务 DTO，需同步导入成功提示与跳转展示。
+
+
+## ADR-0039：全局资料列表使用服务端 summary 与扩展筛选参数，真实接入重命名/标签/批删/重试（2026-12-23）
+- 背景：T25 需交付 `/knowledge-items` 全局资料列表 UI-06，覆盖跨知识库搜索、知识库/格式/索引状态/更新时间筛选、真实分页、列表/卡片切换、行操作（重命名/标签/删除/重试索引）与批量删除，并要求 0 资料空态、筛选无结果、无知识库安全态及 1440×900/390×844 截图 diff 达阈值。既有 `GET /documents` 仅支持名称搜索与基础状态，缺少无需索引图片筛选、更新时间过滤与跨筛选 KPI 汇总，前端也无法用单次列表准确计算全部资料 KPI。
+- 决策：
+  1. 扩展 `GET /api/v1/documents`：`status=indexed` 排除无需索引的图片存档，新增 `status=none` 仅返回图片零分块存档；新增 `updated_after` ISO 时间过滤；新增 `summary`（total/indexed/processing/failed）由独立聚合查询统计当前用户全部有效知识库资料，不随筛选/分页变化。`q` 在同一次联表查询中匹配资料名或所属知识库名称，保持字面 ILIKE 转义，不新增接口/迁移。
+  2. `/knowledge-items` 为动态页面，服务端壳 + 客户端调用真实知识库列表与 `GET /documents`；搜索 280ms 防抖，使用 AbortController 与请求序号丢弃过期响应；筛选变更回第 1 页；分页每页 20 条，`totalPages≤1` 隐藏控件；列表/卡片切换仅改变呈现。KPI 直接使用服务端 `summary`。
+  3. 行操作全部真实调用既有 API：重命名 PATCH 名称（1–200 字）、标签 PATCH（1–20 个、每项≤50 字符）、单删 DELETE、批量选择后 `POST /documents/batch`、失败资料「重试索引」`POST /documents/{id}/reindex` + `Idempotency-Key`；操作成功刷新列表与 summary，失败透传服务端错误；确认弹窗、加载/错误/空态/无知识库禁用导入提示齐全。
+  4. 视觉按原型 v9 最终规则校准：桌面面板外边距 8px、移动 KPI 2×2 网格、resulthead 换行 gap 4px 10px、清除筛选按钮透明无边框保持行高；移动/桌面 6/6 场景 diff 达阈值（桌面 0.3566%–0.4119%、移动 0.3345%–0.4469%）。
+  5. 验证边界：真实浏览器功能验证使用 embedded-postgres 19 native 去 pgvector 兼容库，仅用于前端/API 真实链路；本任务无数据库 schema/迁移变更，但 T21 及历史迁移在官方 PostgreSQL 19 + pgvector 的集成测试仍需远程 CI 或具备官方环境补跑。
+- 备选方案：让前端逐页拉取全部资料自行计算 KPI（资料多时请求放大且与筛选耦合，拒绝；采用服务端独立 summary 聚合）；将无需索引图片继续计入 `indexed` 或用前端过滤（与 KPI/筛选语义不一致且分页总数会失真，拒绝；后端区分 `none` 与排除规则）；搜索仅匹配资料名（与原型 placeholder「搜索文件名或知识库」不符，拒绝；同查询联表匹配知识库名）；新增专用 summary/筛选接口（增加契约面与联表重复，非必要，拒绝；扩展现有列表响应）。
+- 影响：新增 `src/app/(app)/knowledge-items/{page,knowledge_items_client}.tsx`、`src/lib/ui/knowledge_items.ts`、`tests/unit/ui_knowledge_items.test.ts`；修改 `src/lib/ingestion/{validation,documents}.ts`、`src/components/icons.tsx`、`src/app/globals.css`、`docs/api_contract.yaml`、`tests/unit/ingestion_validation.test.ts`、业务规则/UI/测试规范、README 与本队列；未改数据库 schema/迁移、依赖或环境变量，版本按 README 2026-12-22 锁定值。下一阶段 T26 资料详情与重建 UI-07。
+- 证据：`output/ui_acceptance/current/knowledge_items/diff_report.json`（桌面 3 态 0.3566%–0.4119%，移动 3 态 0.3345%–0.4469%，`ok=true`）、`capture_report.json`、`output/t25_functional.log`、`tmp/t25_{unit,lint,typecheck,format,build7}.log`（均 gitignored）。
+- 复审条件：若后续资料上限大幅提高或 summary 聚合成为高频慢查询，应评估缓存/物化统计并保持 summary 语义不变；若原型把搜索范围改为仅资料名或新增搜索字段，需同步 `q` 契约与测试；若 `status` 枚举或图片无需索引规则调整，需同步后端条件、KPI 排除规则与前端选项；若官方 PostgreSQL 19 + pgvector 环境发现联表搜索/时间过滤行为差异，需按数据库变更规范补测并修订。
