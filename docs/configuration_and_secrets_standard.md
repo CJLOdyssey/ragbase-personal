@@ -53,7 +53,7 @@
 
 | 变量组 | 必需环境 | 默认/说明 |
 |---|---|---|
-| `ALIYUN_OSS_*`（region/endpoint/bucket/access_key_id/access_key_secret/prefix） | 生产必需；开发/测试可选 | 生产全部必填；开发/测试全空时使用本地存储适配器（真实本地文件，不是假成功）；只要填写任一项，则该组必填且校验非占位符 |
+| `ALIYUN_OSS_*`（region/endpoint/bucket/access_key_id/access_key_secret/prefix） | 生产必需；开发/测试可选 | 生产全部必填；开发/测试全空时使用本地存储适配器（真实本地文件，不是假成功）：站点公开资源写 `assets/site/`，用户私有资料写 `tmp/private_storage/ragbase/`（无新增环境变量，位于已忽略的 `tmp/`）；只要填写任一项，则该组必填且校验非占位符；`ALIYUN_OSS_PREFIX` 仅用于用户私有资料前缀，资料对象不设 public-read，不进入 `site/` 公共前缀 |
 | `ALIYUN_SMTP_*`（host/port/secure/user/password）与 `MAIL_FROM` | 生产必需；开发/测试可选 | 生产全部必填；开发/测试全空允许启动，但发送验证码必须返回 `AUTH_SMTP_FAILED` 并记录日志，不伪造发送成功；部分填写视为配置错误 |
 | `AI_PRIMARY_*`（provider/base_url/chat_model/api_key） | 生产必需；开发/测试可选 | 生产必填；首次登录且用户无模型配置时，服务端按预设初始化服务商/模型/绑定并将 Key 加密入库，不覆盖已有配置、不返回前端；开发/测试缺 Key 时 UI 显示未配置，禁止返回假模型回答；仅测试环境可使用受控 ModelGateway 测试适配器 |
 | `AI_EMBEDDING_*`（provider/base_url/model/api_key/dimension） | 生产必需；开发/测试可选 | `AI_EMBEDDING_DIMENSION` P0 固定为 `2048`（每次请求显式传 `dimensions=2048`，匹配 `halfvec(2048)`；实测 AMD 返回 2048 维）；维度变化必须走数据迁移方案，不能只改环境变量；预设 Key 首次登录时加密写入用户 `model_services` |

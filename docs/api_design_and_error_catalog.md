@@ -131,11 +131,11 @@
 | `KB_LIMIT_EXCEEDED` | 409 | 当前用户 active 知识库数量超过 `QUOTA_MAX_KBS`（创建或恢复时校验；`details` 含 `resource`、`limit`、`used`） |
 | `COLLECTION_NOT_FOUND` | 404 | 文件夹不存在或不属于当前用户 |
 | `COLLECTION_NAME_CONFLICT` | 409 | 同一知识库同一父目录（根目录或相同 `parent_id`）下文件夹名称大小写不敏感冲突；不同父目录允许同名 |
-| `DOCUMENT_NOT_FOUND` | 404 | 资料不存在、已删除或不属于当前用户 |
-| `DOCUMENT_DUPLICATE` | 409 | 命中重复文件/同名资料；`details` 返回重复项供用户选择策略 |
-| `DOCUMENT_TOO_LARGE` | 413 | 文件超过 20MB（图片超过 10MB） |
-| `DOCUMENT_TYPE_UNSUPPORTED` | 415 | 扩展名、MIME 或魔数不在支持白名单 |
-| `DOCUMENT_QUOTA_EXCEEDED` | 409 | 存储空间、资料数或单次文件数超过配额 |
+| `DOCUMENT_NOT_FOUND` | 404 | 资料不存在、已删除、所属知识库非 active 或不属于当前用户；列表/批量/编辑/删除/详情统一返回该码且无副作用 |
+| `DOCUMENT_DUPLICATE` | 409 | `duplicate_policy=reject` 命中重复文件/同名资料；`details.duplicates` 为 `{file_index,name,reasons,existing_document_id,existing_name}[]`，`reasons` 取值 `name`/`content`，批内前序文件重复时 `existing_document_id=null`；不创建资料或任务并清理临时对象 |
+| `DOCUMENT_TOO_LARGE` | 413 | 单个文件超过 `QUOTA_MAX_FILE_MB`（初始 20MB；图片超过 `QUOTA_MAX_IMAGE_MB` 初始 10MB）或整个 multipart 请求超限；不落库 |
+| `DOCUMENT_TYPE_UNSUPPORTED` | 415 | 扩展名不在白名单（pdf/docx/pptx/xlsx/md/txt/csv/json/html/png/jpg/webp/gif，`.markdown`/`.htm`/`.jpeg` 归一）或服务端魔数/UTF-8 校验失败；不信任客户端 MIME |
+| `DOCUMENT_QUOTA_EXCEEDED` | 409 | 单次文件数、未删除资料数或存储字节合计超配额；`details` 为 `{resource:'files_per_import'|'documents'|'storage_bytes', limit, used, requested?}`，整批事务回滚 |
 | `DOCUMENT_NOT_READY` | 409 | 资料仍在解析/重建中，当前操作不可执行 |
 | `CHUNK_NOT_FOUND` | 404 | 分块不存在或不属于当前用户 |
 | `IMPORT_FAILED` | 422 | 导入/解析/向量化任务失败（异步记录同码） |
@@ -190,9 +190,10 @@
 
 ## 8. 文件上传与 URL 导入接口
 
-- 上传接口必须校验：文件数、单文件大小、扩展名、MIME、魔数、压缩包/恶意文件风险；文件名随机化，存储 key 带 `user_id` 前缀。
-- 上传成功先持久化 `documents` 与 `import_jobs`，再入队；入队失败要返回明确错误或保留可恢复任务，不能返回假成功。
-- 重复文件默认返回 `409 DOCUMENT_DUPLICATE` 与重复项列表；用户选择 `skip`/`overwrite`/`keep` 后重新提交，不静默覆盖。
+- 上传接口必须校验：同源写来源、文件数（1–`QUOTA_MAX_FILES_PER_IMPORT`）、单文件大小、扩展名白名单、服务端魔数/UTF-8 编码与压缩包/ZIP 结构风险；不信任客户端 MIME 与文件名路径；对象 key 使用 `${prefix}users/${userId}/documents/{uuid}.${ext}` 随机化，写入私有存储且不进入公开 `site/` 前缀。
+- 上传成功先在事务内持久化 `documents` 与 `queued` `import_jobs`、扣减配额并写幂等账本，提交后再由队列模块入队；入队失败要返回明确错误或保留可恢复任务，不能返回假成功。`202` 只表示接受上传，解析完成由任务状态/SSE 反映。
+- 重复文件默认返回 `409 DOCUMENT_DUPLICATE` 与重复项列表；用户选择 `skip`/`overwrite`/`keep` 后重新提交，不静默覆盖。`skip` 在响应 `skipped` 返回 `{file_index,name,reasons,existing_document_ids,existing_names}`；`overwrite` 复用同名（不存在时最早）已有资料并取消其未完成旧任务、清理其他匹配资料及旧分块，提交后尽力删除被替换对象。
+- 上传幂等：`Idempotency-Key` 1–128 个可打印字符；账本按用户+路由模板+key 保存首次 202 响应的 `jobs`/`skipped`（`response_json`，至少 24h）；同 key 同请求哈希重放原响应并清理本次临时对象，不同请求体返回 `409 IDEMPOTENCY_CONFLICT`；4xx/5xx 失败不写账本。
 - URL 导入只允许 `http/https`，由服务端抓取并执行 SSRF 校验、重定向逐跳复验、超时与大小限制；不得让浏览器代抓或绕过。
 - 自定义文本导入按同一资料/分块流水线处理；空内容、超长内容和编码异常返回 `VALIDATION_FAILED`/`IMPORT_FAILED`。
 

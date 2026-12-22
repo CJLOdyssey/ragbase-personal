@@ -77,7 +77,15 @@
 - 资料导入成功前不展示为 `indexed`；前端不得提前伪造完成。
 - 删除资料进入回收站（`deleted_at` 非空）；恢复时若知识库仍在回收站或已为 `deleting`，返回 `409 CONFLICT`，必须先恢复知识库；恢复后重新校验向量索引，缺失/失效分块标 `stale` 并提示/自动重建。
 - 彻底删除资料：事务内物理删除资料及分块/向量记录，OSS 对象清理任务异步执行并重试；回收站中不可恢复。
-- 同名或相同内容指纹的去重提示：用户选择“跳过 / 覆盖 / 仍要导入”，不静默跳过；内容指纹按原始文件字节或自定义文本 UTF-8 字节计算 SHA-256。
+- 同名或相同内容指纹的去重提示：用户选择“跳过 / 覆盖 / 仍要导入”，不静默跳过；内容指纹按原始文件字节或自定义文本 UTF-8 字节计算 SHA-256。去重范围限定为同一未删除知识库内未删除资料及同一批次先前文件（名称大小写不敏感、内容按 SHA-256 相等）：
+  - `reject`（默认）：命中重复时整批返回 `409 DOCUMENT_DUPLICATE`，`details.duplicates` 每项包含 `file_index`、`name`、`reasons`（`name`/`content`）、`existing_document_id`（批内重复为 null）与 `existing_name`；不得创建资料/任务，也不得遗留临时对象。
+  - `skip`：跳过命中重复的文件，在响应 `skipped` 中返回原因与已有资料 ID/名称，只为其余文件创建资料与任务；被跳过文件不得覆盖已有资料。
+  - `keep`：忽略重复继续创建新资料与任务，允许同名同内容并存，但每个文件仍受资料数与存储配额约束。
+  - `overwrite`：按文件顺序处理。命中重复时优先选择同名资料（不区分大小写，最早创建），否则选择最早创建的同内容资料作为主记录；主记录就地更新为新文件元数据并置 `pending`，物理删除其旧分块，取消其未完成（queued/running）旧导入任务并创建新 queued 任务，保留原标签/启用状态，未显式传 `collection_id` 时保留原文件夹；同批其他命中重复资料被物理删除（其历史任务 `document_id` 置空），同批内先前新创建的资料被覆盖时复用该资料与任务，避免重复任务。被替换/删除对象的存储清理在事务提交后尽力执行并记录告警，不改变已提交结果的可用性。
+- 上传校验：multipart 仅接受 `files`、`collection_id`、`chunk_size`、`chunk_overlap`、`duplicate_policy`；单次 1–`QUOTA_MAX_FILES_PER_IMPORT` 个文件，超限 `409 DOCUMENT_QUOTA_EXCEEDED`；文档超 `QUOTA_MAX_FILE_MB`、图片超 `QUOTA_MAX_IMAGE_MB` 返回 `413 DOCUMENT_TOO_LARGE`；格式白名单为 `pdf/docx/pptx/xlsx/md/txt/csv/json/html/png/jpg/webp/gif`（`.markdown` 归一 `md`、`.htm` 归一 `html`、`.jpeg` 归一 `jpg`），按扩展名 + 服务端魔数/UTF-8 校验，不信任客户端 MIME 与文件名路径，非法返回 `415 DOCUMENT_TYPE_UNSUPPORTED`。文档数量不超过 `QUOTA_MAX_DOCUMENTS`、用户未删除资料原始大小合计不超过 `QUOTA_STORAGE_BYTES`，超限在事务内回滚整批并返回 `409 DOCUMENT_QUOTA_EXCEEDED`。上传成功仅表示已持久化 `pending` 资料与 `queued` 导入任务，不代表解析完成；BullMQ 入队与处理由 T09 Worker 链路落地。
+- 资料列表：仅返回当前用户所属 active 且未删除知识库内的未删除资料，按 `updated_at DESC, id DESC` 稳定排序，分页默认 20、最大 100；`q` 最长 80 字符，按名称字面 ILIKE 包含匹配（转义 `%/_/!`）；可按 `kb_id`、`collection_id`、`status`、`format`、`tag` 过滤，跨用户过滤得到空列表；知识库维度列表对不存在/非本人知识库统一 `404 KB_NOT_FOUND`，资料详情对不存在/非本人资料统一 `404 DOCUMENT_NOT_FOUND` 且不返回 `oss_key`。
+- 资料编辑与批量操作：PATCH 至少提供一个字段（`name`/`collection_id`/`tags`/`is_disabled`），未知字段拒绝；`name` 1–255 字符，`tags` 最多 20 个且每项 1–50 字符并去重；`collection_id` 非空时须为同用户同知识库未删除文件夹，否则 `404 COLLECTION_NOT_FOUND`，null 表示根目录。批量操作 `ids` 为 1–100 个不重复 UUID，任何一项不存在/已删除/属于他人整批 `404 DOCUMENT_NOT_FOUND` 且无部分成功；`move` 要求所有资料与目标文件夹同知识库，否则 `400 VALIDATION_FAILED`；`add_tags` 后超过 20 个标签整批回滚 `400 VALIDATION_FAILED`；`delete` 在一个事务内为资料及其未删除分块、未删除导入任务写入同一 `deleted_at`，对象文件保留供回收站恢复或后续清理。
+- 异步创建幂等：上传接口接受可选 `Idempotency-Key`（1–128 可打印字符），按“用户 + 路由模板 + key”保存首次成功 202 响应（含 `jobs` 与 `skipped`）到 `idempotency_keys`，至少保留 24 小时；相同请求哈希重放原响应且不重复创建资料/任务或写入文件，相同 key 不同请求体返回 `409 IDEMPOTENCY_CONFLICT`，失败响应不写入幂等账本。
 - 禁用分块（`enabled = false`）不参与检索，但保留在资料详情中；禁用资料（`is_disabled = true`）不参与检索。
 - 图片资料默认只存档不参与检索；P0 不启用视觉理解，图片不发送给模型；P1 启用时需单独决策并更新接入规范。
 

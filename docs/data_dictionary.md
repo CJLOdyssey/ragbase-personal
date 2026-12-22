@@ -2,7 +2,7 @@
 
 数据库：PostgreSQL 19.0 + pgvector 1.0.0（版本核验日期 2026-12-22）。ORM：Drizzle。所有表主键默认 `uuid`（`gen_random_uuid()`），时间默认 `timestamptz`。字段名使用 `snake_case`，接口 JSON 也保持 `snake_case`。
 
-实现与迁移基线（2026-12-22）：Drizzle schema 位于 `src/lib/db/schema/`（按 domain 分模块，由 `index.ts` 聚合），迁移文件位于 `src/lib/db/migrations/`，Drizzle 配置为 `drizzle.config.ts`。当前已落地 6 个迁移（`0000_enable_pgvector`、`0001_init_schema`、`0002_add_updated_at_triggers`、`0003_auth_tables`、`0004_auth_updated_at_triggers`、`0005_fix_collections_parent_name_unique`），在全新 PostgreSQL 19.0 + pgvector 1.0.0 上创建 25 张表（21 张业务表 + 4 张认证表）、49 个显式索引、全部命名 CHECK 约束与 19 个 `updated_at` 触发器。Better Auth 1.7.31 认证表与独立的注销验证码表 `account_deletion_codes` 已在 T03 随迁移落地；`0005` 修正文件夹同父目录唯一索引，物理字段与逻辑契约的映射见第 2 节及第 9 节。
+实现与迁移基线（2026-12-22）：Drizzle schema 位于 `src/lib/db/schema/`（按 domain 分模块，由 `index.ts` 聚合），迁移文件位于 `src/lib/db/migrations/`，Drizzle 配置为 `drizzle.config.ts`。当前已落地 7 个迁移（`0000_enable_pgvector`、`0001_init_schema`、`0002_add_updated_at_triggers`、`0003_auth_tables`、`0004_auth_updated_at_triggers`、`0005_fix_collections_parent_name_unique`、`0006_add_idempotency_response_json`），在全新 PostgreSQL 19.0 + pgvector 1.0.0 上创建 25 张表（21 张业务表 + 4 张认证表）、49 个显式索引、全部命名 CHECK 约束与 19 个 `updated_at` 触发器。Better Auth 1.7.31 认证表与独立的注销验证码表 `account_deletion_codes` 已在 T03 随迁移落地；`0005` 修正文件夹同父目录唯一索引，物理字段与逻辑契约的映射见第 2 节及第 9 节。
 
 ## 1. 通用约束
 
@@ -436,8 +436,9 @@
 | idempotency_key | varchar(128) | NOT NULL | 客户端请求头 |
 | request_hash | varchar(64) | NOT NULL | 规范化请求体的 SHA-256，用于检测同 key 不同请求 |
 | resource_type | varchar(40) | NOT NULL | `import_job` / `chat_run` / `backup_job` |
-| resource_id | uuid | NULL | 首次创建的资源 ID |
+| resource_id | uuid | NULL | 首次创建的资源 ID（批量创建时为首个资源 ID） |
 | response_status | smallint | NULL | 首次响应状态码 |
+| response_json | jsonb | NULL | 首次成功响应体快照，用于批量上传等多资源结果的原样重放；不含密钥与用户内容 |
 | expires_at | timestamptz | NOT NULL | 至少保留 24 小时或至任务生命周期结束 |
 | created_at | timestamptz | NOT NULL | |
 
@@ -479,10 +480,11 @@
 | `src/lib/db/migrations/0003_auth_tables.sql` | 创建 Better Auth 表 `accounts`、`sessions`、`verifications` 与注销验证码表 `account_deletion_codes`，为 `users` 增加 `email_verified`、`image` 列，并创建 10 个显式索引与相关约束 |
 | `src/lib/db/migrations/0004_auth_updated_at_triggers.sql` | 为 `accounts`、`sessions`、`verifications` 增加 `updated_at` 触发器 |
 | `src/lib/db/migrations/0005_fix_collections_parent_name_unique.sql` | 重建 `collections_kb_parent_name_unique` 为 `(kb_id, parent_id, lower(name))` 部分唯一索引，修正同知识库不同父目录不能同名与前缀索引口径不一致问题；已有数据在无冲突前提下可前滚应用 |
+| `src/lib/db/migrations/0006_add_idempotency_response_json.sql` | 为 `idempotency_keys` 增加可空 `response_json jsonb` 列，保存异步创建接口首次成功响应体以支持批量上传幂等重放；元数据级加列，不重写既有行 |
 
 - 迁移目录：`src/lib/db/migrations/`；Drizzle 配置：`drizzle.config.ts`；schema 入口：`src/lib/db/schema/index.ts`。
 - 执行入口：`npm run db:migrate`（`scripts/db_migrate.ts` → `src/lib/db/migrate.ts`）。运行器先校验 PostgreSQL 主版本为 19，使用会话级 advisory lock `842736251` 串行化并发迁移，调用 Drizzle 迁移器（迁移记录在 `drizzle.__drizzle_migrations`），完成后校验 `vector` 扩展版本为 `1.0.0`。
-- 幂等性：已应用记录由 Drizzle 迁移表保护，重复执行不会重复建表/建索引/建触发器；本地验证输出 `6/6 applied` 且迁移记录数保持 6。
+- 幂等性：已应用记录由 Drizzle 迁移表保护，重复执行不会重复建表/建索引/建触发器；本地验证输出 `7/7 applied` 且迁移记录数保持 7。
 - 测试库要求：`TEST_DATABASE_URL` 必须指向数据库名包含 `test` 的独立 PostgreSQL 19 库，由管理员预先安装 `vector` 1.0.0 扩展；`npm run test:integration` 会清理该库 public schema 与 drizzle schema 后重新迁移，禁止指向开发库或生产库。
 
 ### 9.2 显式索引（49 个）

@@ -1,0 +1,11 @@
+-- Purpose: persist the first successful response for idempotent async create endpoints,
+-- including batch uploads that return multiple import jobs.
+-- Affected objects: idempotency_keys.response_json (nullable jsonb column).
+-- Lock risk: brief ACCESS EXCLUSIVE lock on idempotency_keys; adding a nullable
+-- column without a default is metadata-only on PostgreSQL 19 and does not rewrite rows.
+-- Rollback/forward: prefer forward fix. A one-off rollback may drop the column only
+-- after all running instances stop reading it; existing idempotency rows remain valid.
+-- Verification: SELECT column_name, data_type, is_nullable FROM information_schema.columns
+-- WHERE table_name = 'idempotency_keys' AND column_name = 'response_json';
+-- Expect nullable jsonb. Data dictionary update: docs/data_dictionary.md idempotency_keys.
+ALTER TABLE "idempotency_keys" ADD COLUMN "response_json" jsonb;

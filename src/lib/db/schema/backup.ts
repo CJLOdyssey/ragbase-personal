@@ -68,6 +68,7 @@ export const idempotencyKeys = pgTable(
     resourceType: varchar('resource_type', { length: 40 }).notNull(),
     resourceId: uuid('resource_id'),
     responseStatus: smallint('response_status'),
+    responseJson: jsonb('response_json'),
     expiresAt: nullableTimestampColumn('expires_at').notNull(),
     createdAt: createdAtColumn(),
   },

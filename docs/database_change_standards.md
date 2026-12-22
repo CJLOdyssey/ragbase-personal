@@ -98,12 +98,13 @@
   4. `0003_auth_tables.sql`：Better Auth 表 `accounts`、`sessions`、`verifications` 与应用侧注销验证码表 `account_deletion_codes`；`users` 增加 `email_verified`（默认 false）与 `image`（可空）列；10 个显式索引、外键与命名 CHECK；头部注明非生产回滚需备份后删表/删列、生产优先前滚或恢复备份。
   5. `0004_auth_updated_at_triggers.sql`：为 `accounts`、`sessions`、`verifications` 增加 3 个 `BEFORE UPDATE` 触发器（复用 `set_updated_at()`）。
   6. `0005_fix_collections_parent_name_unique.sql`：将 `collections_kb_parent_name_unique` 重建为 `(kb_id, parent_id, lower(name)) WHERE parent_id IS NOT NULL AND deleted_at IS NULL`，修复同知识库不同父目录无法同名的问题；实施前确认现有 active 非根文件夹在同父目录内无重复，锁表窗口为 DROP/CREATE INDEX 的短时排他锁。
+  7. `0006_add_idempotency_response_json.sql`：为 `idempotency_keys` 增加可空 `response_json jsonb`，保存异步创建接口首次成功响应快照（如批量上传的 `jobs`/`skipped`）；元数据级加列，无既有行重写，旧代码忽略新列可兼容回滚。
 - `npm run db:migrate` 读取 `config/.env.local`（非生产环境，或 `CONFIG_ENV_FILE` 指定文件）中的校验后配置；连接后校验 PostgreSQL 主版本必须为 19，获取会话级 advisory lock `842736251` 防止并发迁移竞争，调用 Drizzle 迁移器记录到 `drizzle.__drizzle_migrations`，最后校验 `vector` 扩展版本为 `1.0.0`。重复执行由迁移表保护，不重复建对象。
 - 每个迁移文件头部均写有目的、影响对象、锁风险、回滚/前滚说明、验证查询与数据字典更新说明；已提交或已应用迁移不可修改/删除，只能追加前向迁移（即使是注释变更也会改变迁移哈希，禁止对已发布文件做“只改注释”的修改）。
 
 ### 9.2 验证、回滚与前滚
 
-- 全新环境验证：准备 PostgreSQL 19 空库并安装 pgvector 1.0.0，执行 `npm run db:migrate`，应输出 `6/6 applied`（25 张表、49 个显式索引、19 个 `updated_at` 触发器）；再次执行仍输出 `6/6 applied` 且对象数量不变。
+- 全新环境验证：准备 PostgreSQL 19 空库并安装 pgvector 1.0.0，执行 `npm run db:migrate`，应输出 `7/7 applied`（25 张表、49 个显式索引、19 个 `updated_at` 触发器）；再次执行仍输出 `7/7 applied` 且对象数量不变。
 - 独立集成测试：`TEST_DATABASE_URL` 必须指向数据库名包含 `test` 的专用测试库；`npm run test:integration` 会清理专用库后验证迁移、表/索引/触发器目录（含 T03 认证表与注销验证码表）、约束/部分唯一索引、`updated_at` 触发器、2048 维 `halfvec` 读写与 HNSW/GIN 查询计划、重复迁移幂等；认证集成测试另在同一测试库验证真实迁移、Redis 限流与本地 SMTP sink 的完整验证码登录链路。测试前需由管理员在测试库预先 `CREATE EXTENSION vector`。
 - 前滚（首选）：对已运行环境的修正，使用新序号迁移文件，先备份，再执行 `npm run db:migrate`；结构加列/加索引优先可空/带默认值/非阻塞方式，长回填拆后台任务。
 - 回滚：禁止直接删除已写入业务数据来逆向迁移；优先回滚应用代码并保留兼容结构，或恢复迁移前备份并评估数据丢失范围。仅在一次性开发/测试环境可按 `docs/data_dictionary.md` 第 9 节清理 public 对象与 `drizzle` schema 后重跑完整迁移链。

@@ -13,6 +13,7 @@ import {
   users,
 } from '@/lib/db/schema';
 import { AppError } from '@/lib/errors/app_error';
+import { isUniqueConstraintViolation } from '@/lib/db/errors';
 import type {
   CollectionDto,
   CreateCollectionInput,
@@ -120,34 +121,6 @@ function kbLimitExceeded(limit: number, used: number): AppError {
     status: 409,
     details: { resource: 'knowledge_bases', limit, used },
   });
-}
-
-interface PgErrorDetails {
-  code?: string;
-  constraint?: string;
-}
-
-function readPgError(error: unknown): PgErrorDetails {
-  let current: unknown = error;
-  for (let depth = 0; depth < 6 && current && typeof current === 'object'; depth += 1) {
-    const candidate = current as { code?: unknown; constraint?: unknown; cause?: unknown };
-    if (typeof candidate.code === 'string') {
-      return {
-        code: candidate.code,
-        constraint: typeof candidate.constraint === 'string' ? candidate.constraint : undefined,
-      };
-    }
-    current = candidate.cause;
-  }
-  return {};
-}
-
-function isUniqueConstraintViolation(error: unknown, constraints: string[]): boolean {
-  const details = readPgError(error);
-  if (details.code !== '23505') {
-    return false;
-  }
-  return details.constraint === undefined || constraints.includes(details.constraint);
 }
 
 function normalizeSettings(value: unknown): Record<string, unknown> {

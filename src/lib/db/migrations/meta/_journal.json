@@ -43,6 +43,13 @@
       "when": 1797926012823,
       "tag": "0005_fix_collections_parent_name_unique",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797927757822,
+      "tag": "0006_add_idempotency_response_json",
+      "breakpoints": true
     }
   ]
 }

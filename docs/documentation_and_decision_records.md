@@ -357,3 +357,21 @@ ADR 字段：
 - 影响：`src/lib/db/schema/knowledge.ts` 与迁移 `0005`、知识库/文件夹服务与 API 路由、错误码联合类型、OpenAPI、业务规则、数据字典、数据库变更规范、可观测性与测试规范；现有代码若依赖旧索引“非根文件夹全库唯一”需调整（当前无此调用方）。
 - 证据：`tests/unit/knowledge_validation.test.ts`、`tests/integration/knowledge_base.integration.test.ts`、`tests/integration/database_migration.integration.test.ts`、本地 `npm run db:migrate` 与定向测试输出。
 - 复审条件：后续需要文件夹级回收站/恢复、资料移动 API 或大规模目录树（需要改用递归 CTE/批量移动）时；若并发量要求提升，再评估锁粒度与索引策略。替代关系：无。
+
+### ADR-0020 资料上传的私有对象存储边界、去重覆盖语义与批量响应幂等
+
+- 状态：accepted
+- 日期：2026-12-22
+- 背景：T06 需要在不伪造 OSS 成功的前提下实现本地私有存储与阿里云 OSS 适配、上传格式/大小校验、四类重复策略、配额、资料列表/编辑/批量操作与幂等创建；现有 `site/` 公开存储仅服务 Logo/Favicon，不能复用为资料私有存储；`idempotency_keys` 原字段只保存单个 `resource_id`，无法原样重放批量上传的 `jobs` 与 `skipped`。
+- 决策：
+  1. 新增 `src/lib/ingestion/storage.ts` 作为资料私有对象存储边界：本地适配器在开发/测试未配置 OSS 时真实写盘到 `tmp/private_storage`（默认根目录，拒绝路径穿越与公共前缀，不提供静态公开访问）；OSS 适配器使用 V1 HTTPS 直接签名（PUT/GET/DELETE 超时 30s/60s/10s，不设置 public-read ACL，由 `ALIYUN_OSS_PREFIX` 约束对象前缀）；生产环境缺 OSS 配置时返回 `503 SERVICE_UNAVAILABLE` 而不回退本地。对象 key 固定为 `${prefix}users/${userId}/documents/${uuid}.${ext}`，随机文件名不保留客户端路径。真实阿里云 OSS 因缺测试 Bucket/RAM 未联调，仅以单元测试验证签名/请求/失败映射，不标记真实 OSS 通过。
+  2. 文件校验以服务端扩展名白名单 + 魔数/UTF-8 内容为准，忽略客户端 MIME；格式为 pdf/docx/pptx/xlsx/md/txt/csv/json/html/png/jpg/webp/gif，别名归一；单批 1–5 个文件（读取 `QUOTA_MAX_FILES_PER_IMPORT`），文本与图片分别受 `QUOTA_MAX_FILE_MB`/`QUOTA_MAX_IMAGE_MB` 限制；文件名去除路径/控制字符且 ≤255 字符；内容指纹为原始字节 SHA-256。错误码固定 `DOCUMENT_TYPE_UNSUPPORTED`(415)、`DOCUMENT_TOO_LARGE`(413)。
+  3. 上传先把全部文件写入私有存储临时对象，再在一个事务内锁定用户行与知识库行，依次执行幂等检查、知识库/文件夹校验、去重、配额校验、资料与 `queued` 导入任务写入及幂等账本写入；任何失败回滚事务并清理本批临时对象；覆盖/跳过/被替换对象在提交后尽力删除，失败仅记录日志不影响已提交结果。事务不调用队列入队；BullMQ 入队与 Worker 由 T09 落地。
+  4. `duplicate_policy` 默认 `reject`（409 与 `details.duplicates`，无持久副作用）；`skip` 写入响应 `skipped` 并为其余文件创建任务；`keep` 全部新建；`overwrite` 逐个文件优先选择同名（不区分大小写、最早创建）否则最早同内容资料为主记录，就地更新元数据并置 `pending`，物理删除主记录旧分块、取消其 queued/running 旧任务并创建一条新 queued 任务，保留主记录旧标签/启用状态及未显式覆盖的文件夹，同时物理删除同批其他命中重复资料（旧任务 `document_id` 置空保留历史），批内先前新创建的资料复用其资料与任务。存活资料最终每个文件仅一条新任务。
+  5. 配额按锁定用户行后的本人未删除资料数与 `sum(size_bytes)` 统计；单次文件数、资料数、存储字节上限统一返回 `409 DOCUMENT_QUOTA_EXCEEDED`（`details.resource/limit/used/requested`），整批原子回滚。
+  6. 追加前向迁移 `0006_add_idempotency_response_json.sql` 为 `idempotency_keys` 增加可空 `response_json jsonb`，上传端点按“用户 + `POST /api/v1/knowledge-bases/{kbId}/documents/upload` + key”记录 24h 幂等账本，请求哈希覆盖知识库/文件夹/分块参数/重复策略及顺序文件名称、大小、哈希、格式；同哈希重放完整 `{jobs,skipped}`，不同请求体返回 `409 IDEMPOTENCY_CONFLICT`，失败响应不记账。不修改已发布迁移。
+  7. 资料列表仅展示本人 active 知识库内未删除资料，按 `updated_at DESC, id DESC` 稳定分页；详情/编辑/删除/批量跨用户或不存在统一 404 且不暴露 `oss_key`；PATCH 与 batch 为严格字段校验并在事务内全量校验原子执行；删除资料以同一时间戳软删除资料及其未删除分块、导入任务，对象文件留待回收站恢复/彻底删除清理。
+- 备选方案：在 Redis 缓存幂等响应（重启/淘汰后丢失，不能满足持久幂等，拒绝）；对批量上传只保存首 job id（无法原样重放 `skipped`/多任务，拒绝）；覆盖时总是新建资料并删除旧资料（丢失原资料 ID、文件夹与标签，破坏引用快照，拒绝）；`reject` 时静默跳过（违反“不静默跳过”规则，拒绝）；事务前不写对象、事务中写对象（外部副作用无法与数据库事务原子提交且长时间持锁，拒绝）；本地未配 OSS 时返回假成功（禁止，拒绝）。
+- 影响：新增 `src/lib/ingestion/{storage,file_validation,validation,documents,upload}.ts`、`src/lib/db/errors.ts`、5 个 `/documents` 与知识库资料路由及 3 个测试文件；`src/lib/errors/app_error.ts` 新增 5 个 `DOCUMENT_*` 错误码；`idempotency_keys.response_json` 迁移 0006 与 Drizzle schema/快照/journal；同步 OpenAPI、业务规则、API 错误目录、数据字典、数据库变更、架构、可观测性、测试规范与 README。本地开发/测试库迁移至 7/7；`tmp/private_storage` 为运行时本地私有目录（位于已忽略的 `tmp/` 下），不进入版本管理。
+- 证据：`tests/unit/ingestion_validation.test.ts`、`tests/unit/object_storage.test.ts`、`tests/integration/documents.integration.test.ts`、`tests/integration/database_migration.integration.test.ts`；本地 `npm run db:migrate` 输出 `7/7 applied`；定向 Vitest 输出保存于 `output/t06_*.log`（gitignored）。
+- 复审条件：真实阿里云 OSS 测试 Bucket/RAM 可用时补联调并核对私有 Bucket 未开启公共读、跨域与生命周期；T09 接入队列入队后需验证“入队失败保留可恢复 queued 任务”的重试/扫描机制；引入 URL 导入、回收站恢复/彻底删除或文件夹级资料移动时复用/扩展本边界；若上传吞吐需要分片/断点续传或大文件直传 OSS 时重新评估当前经服务端的 25MB 上限实现。替代关系：补充 ADR-0018 的公开 `site/` 存储，私有资料不复用该公开适配器。

@@ -160,7 +160,7 @@ describe('database migrations on fresh PostgreSQL 19 + pgvector 1.0.0', () => {
   });
 
   it('creates the full P0 table, index, and trigger catalog', async () => {
-    expect(firstRun).toEqual({ appliedMigrations: 6, totalMigrations: 6 });
+    expect(firstRun).toEqual({ appliedMigrations: 7, totalMigrations: 7 });
 
     const tables = await client.query<{ tablename: string }>(
       "SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename",
@@ -192,6 +192,21 @@ describe('database migrations on fresh PostgreSQL 19 + pgvector 1.0.0', () => {
        WHERE c.relname = 'chunks' AND a.attname = 'embedding'`,
     );
     expect(embeddingColumn.rows[0]?.column_type).toBe('halfvec(2048)');
+
+    const idempotencyResponseColumn = await client.query<{
+      data_type: string;
+      is_nullable: string;
+    }>(
+      `SELECT data_type, is_nullable
+       FROM information_schema.columns
+       WHERE table_schema = 'public'
+         AND table_name = 'idempotency_keys'
+         AND column_name = 'response_json'`,
+    );
+    expect(idempotencyResponseColumn.rows[0]).toEqual({
+      data_type: 'jsonb',
+      is_nullable: 'YES',
+    });
 
     const specialIndexes = await client.query<{ indexname: string; indexdef: string }>(
       `SELECT indexname, indexdef
@@ -421,7 +436,7 @@ describe('database migrations on fresh PostgreSQL 19 + pgvector 1.0.0', () => {
       'SELECT count(*)::int AS count FROM users',
     );
     const secondRun = await runMigrations(testDatabaseUrl);
-    expect(secondRun).toEqual({ appliedMigrations: 6, totalMigrations: 6 });
+    expect(secondRun).toEqual({ appliedMigrations: 7, totalMigrations: 7 });
     const countAfter = await client.query<{ count: number }>(
       'SELECT count(*)::int AS count FROM users',
     );

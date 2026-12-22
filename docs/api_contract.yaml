@@ -1164,6 +1164,7 @@ paths:
     get:
       tags: [document]
       summary: 知识库资料列表
+      description: 仅返回当前用户所属 active 知识库中未删除的资料，按 updated_at DESC、id DESC 排序；q 去除首尾空白后最长 80 字符，按名称做字面 ILIKE 包含匹配（%/_/! 已转义）；知识库不存在、已删除或属于他人统一返回 404 KB_NOT_FOUND。
       parameters:
         - $ref: '#/components/parameters/Page'
         - $ref: '#/components/parameters/PageSize'
@@ -1171,6 +1172,12 @@ paths:
           in: query
           schema:
             type: string
+            maxLength: 80
+        - name: collection_id
+          in: query
+          schema:
+            type: string
+            format: uuid
         - name: status
           in: query
           schema:
@@ -1180,6 +1187,12 @@ paths:
           in: query
           schema:
             type: string
+            enum: [pdf, docx, pptx, xlsx, md, txt, csv, json, html, png, jpg, webp, gif]
+        - name: tag
+          in: query
+          schema:
+            type: string
+            maxLength: 50
       responses:
         '200':
           description: 资料列表
@@ -1194,6 +1207,24 @@ paths:
                       $ref: '#/components/schemas/Document'
                   pagination:
                     $ref: '#/components/schemas/Pagination'
+        '400':
+          description: 参数非法（VALIDATION_FAILED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: 未登录（UNAUTHENTICATED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: 知识库不存在、已删除或不属于当前用户（KB_NOT_FOUND）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /knowledge-bases/{kbId}/collections:
     parameters:
       - name: kbId
@@ -1388,6 +1419,7 @@ paths:
     get:
       tags: [document]
       summary: 全局资料列表（仅本人）
+      description: 仅返回当前用户所属 active 且未删除知识库内的未删除资料，按 updated_at DESC、id DESC 排序；q 去除首尾空白后最长 80 字符，按名称做字面 ILIKE 包含匹配（%/_/! 已转义）；传入他人的 kb_id/collection_id 只会得到空列表，不泄露资源存在性。
       parameters:
         - $ref: '#/components/parameters/Page'
         - $ref: '#/components/parameters/PageSize'
@@ -1395,6 +1427,7 @@ paths:
           in: query
           schema:
             type: string
+            maxLength: 80
         - name: kb_id
           in: query
           schema:
@@ -1414,10 +1447,12 @@ paths:
           in: query
           schema:
             type: string
+            enum: [pdf, docx, pptx, xlsx, md, txt, csv, json, html, png, jpg, webp, gif]
         - name: tag
           in: query
           schema:
             type: string
+            maxLength: 50
       responses:
         '200':
           description: 资料列表
@@ -1432,22 +1467,37 @@ paths:
                       $ref: '#/components/schemas/Document'
                   pagination:
                     $ref: '#/components/schemas/Pagination'
+        '400':
+          description: 参数非法（VALIDATION_FAILED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: 未登录（UNAUTHENTICATED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /documents/batch:
     post:
       tags: [document]
       summary: 批量操作资料（删除/移动/增删标签）
+      description: 需登录并携带同源 Origin 或 Sec-Fetch-Site。ids 为 1–100 个不重复 UUID；任一资料不存在、已删除或属于他人时整批返回 404 DOCUMENT_NOT_FOUND 且不产生部分成功。delete 不接受 collection_id/tags；move 必须提供 collection_id（UUID 或 null），所有资料必须与目标文件夹同知识库，否则 400 VALIDATION_FAILED；add_tags/remove_tags 必须提供 1–20 个去重后各 1–50 字符的 tags，新增后超过 20 个标签整批 400 VALIDATION_FAILED。updated 为匹配并处理的资料数量。
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
+              additionalProperties: false
               required: [ids, action]
               properties:
                 ids:
                   type: array
                   minItems: 1
                   maxItems: 100
+                  uniqueItems: true
                   items:
                     type: string
                     format: uuid
@@ -1458,10 +1508,16 @@ paths:
                   type: string
                   format: uuid
                   nullable: true
+                  description: action=move 时必填；null 表示移动到知识库根目录
                 tags:
                   type: array
+                  minItems: 1
+                  maxItems: 20
                   items:
                     type: string
+                    minLength: 1
+                    maxLength: 50
+                  description: action=add_tags/remove_tags 时必填；重复项按首次出现去重
       responses:
         '200':
           description: 批量操作结果
@@ -1472,10 +1528,35 @@ paths:
                 properties:
                   updated:
                     type: integer
+        '400':
+          description: 参数或 action 专属字段非法、标签超限或跨知识库移动（VALIDATION_FAILED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: 未登录（UNAUTHENTICATED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 写请求来源校验失败（FORBIDDEN）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: 任一资料不存在/属于他人（DOCUMENT_NOT_FOUND）或目标文件夹无效（COLLECTION_NOT_FOUND）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /knowledge-bases/{kbId}/documents/upload:
     post:
       tags: [import]
       summary: 上传本地文件并创建导入任务
+      description: 需登录并携带同源 Origin 或 Sec-Fetch-Site。multipart 仅允许 files、collection_id、chunk_size、chunk_overlap、duplicate_policy 字段；服务端按扩展名白名单与非客户端 MIME 的魔数/UTF-8 内容校验，支持 pdf/docx/pptx/xlsx/md/txt/csv/json/html/png/jpg/webp/gif（.markdown→md、.htm→html、.jpeg→jpg）。单次 1–5 个文件，文档 ≤ QUOTA_MAX_FILE_MB（初始 20MB），图片 ≤ QUOTA_MAX_IMAGE_MB（初始 10MB）。成功后文件写入带 users/{userId}/ 随机前缀的私有对象存储，同一事务内持久化 pending 资料与 queued/upload 导入任务并扣减配额；返回 202 不代表解析完成。duplicate_policy：reject（默认）命中已有或批内同名/同内容时返回 409 且不产生持久副作用；skip 跳过重复项并在 skipped 返回；keep 保留重复继续创建；overwrite 优先覆盖同名资料（否则最早同内容资料），物理清理其旧分块、取消其未完成旧任务并删除同次匹配的其他重复资料，批内重复复用同一资料与任务。带 Idempotency-Key 时同一用户/同一端点/同一请求哈希返回首次 202 响应（包含 skip 的空 jobs），请求体不同返回 409 IDEMPOTENCY_CONFLICT；记录保留 24 小时。
       parameters:
         - name: kbId
           in: path
@@ -1506,13 +1587,13 @@ paths:
                   minimum: 200
                   maximum: 4000
                   default: 1000
-                  description: 最大分块大小（字符），默认与原型一致为 1000
+                  description: 最大分块大小（字符），未提供时读取 RAG_CHUNK_SIZE（初始 1000）
                 chunk_overlap:
                   type: integer
                   minimum: 0
                   maximum: 400
                   default: 64
-                  description: 分块重叠（字符）
+                  description: 分块重叠（字符），必须小于 chunk_size；未提供时读取 RAG_CHUNK_OVERLAP（初始 64）
                 duplicate_policy:
                   type: string
                   enum: [reject, skip, overwrite, keep]
@@ -1520,7 +1601,7 @@ paths:
                   description: 默认 reject；检测到同内容或同名资料时返回 409 与重复项列表，由用户选择 skip/overwrite/keep 后重新提交，不静默跳过
       responses:
         '202':
-          description: 已创建导入任务
+          description: 已持久化资料与导入任务（仅表示接受上传，不代表解析完成）
           content:
             application/json:
               schema:
@@ -1530,14 +1611,74 @@ paths:
                     type: array
                     items:
                       $ref: '#/components/schemas/ImportJob'
+                  skipped:
+                    type: array
+                    description: duplicate_policy=skip 跳过的文件；其他策略为空数组
+                    items:
+                      type: object
+                      properties:
+                        file_index:
+                          type: integer
+                        name:
+                          type: string
+                        reasons:
+                          type: array
+                          items:
+                            type: string
+                            enum: [name, content]
+                        existing_document_ids:
+                          type: array
+                          items:
+                            type: string
+                            format: uuid
+                        existing_names:
+                          type: array
+                          items:
+                            type: string
+        '400':
+          description: multipart/字段/分块参数/幂等键非法（VALIDATION_FAILED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: 未登录（UNAUTHENTICATED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 写请求来源校验失败（FORBIDDEN）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: 知识库不存在/不属于本人（KB_NOT_FOUND）或 collection_id 无效（COLLECTION_NOT_FOUND）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '409':
-          description: 存在重复资料；details.duplicates 返回已有资料 ID/名称，等待用户选择 duplicate_policy 后重试
+          description: 存在重复资料（DOCUMENT_DUPLICATE，details.duplicates 返回 file_index、name、reasons、existing_document_id、existing_name）、文件数/资料数/存储配额超限（DOCUMENT_QUOTA_EXCEEDED）或幂等键请求体不同（IDEMPOTENCY_CONFLICT）
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '413':
-          description: 文件超过大小限制
+          description: 单个文件或整个请求超过大小限制（DOCUMENT_TOO_LARGE）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '415':
+          description: 扩展名、内容魔数或编码不在支持白名单（DOCUMENT_TYPE_UNSUPPORTED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: 对象存储不可用（SERVICE_UNAVAILABLE），不创建资料或任务
           content:
             application/json:
               schema:
@@ -1620,6 +1761,7 @@ paths:
     get:
       tags: [document]
       summary: 资料详情
+      description: 仅返回当前用户所属 active 知识库中未删除的资料；不存在、已删除、知识库非 active 或属于他人统一返回 404 DOCUMENT_NOT_FOUND。响应不包含私有 oss_key。
       responses:
         '200':
           description: 资料详情
@@ -1627,15 +1769,36 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Document'
+        '400':
+          description: ID 非法（VALIDATION_FAILED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: 未登录（UNAUTHENTICATED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: 资料不存在、已删除或属于他人（DOCUMENT_NOT_FOUND）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
     patch:
       tags: [document]
       summary: 编辑资料（重命名、移动、标签、启用/禁用）
+      description: 需登录并携带同源 Origin 或 Sec-Fetch-Site。至少提供一个字段，未知字段（含 user_id/status）返回 400 VALIDATION_FAILED；name 去除首尾空白后 1–255 字符；tags 最多 20 个、每项去除首尾空白后 1–50 字符并去重；collection_id 非空时必须是同用户同知识库未删除文件夹，否则 404 COLLECTION_NOT_FOUND；null 表示移动到根目录。
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
+              additionalProperties: false
+              minProperties: 1
               properties:
                 name:
                   type: string
@@ -1647,8 +1810,11 @@ paths:
                   nullable: true
                 tags:
                   type: array
+                  maxItems: 20
                   items:
                     type: string
+                    minLength: 1
+                    maxLength: 50
                 is_disabled:
                   type: boolean
       responses:
@@ -1658,12 +1824,61 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Document'
+        '400':
+          description: 参数非法或请求体为空（VALIDATION_FAILED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: 未登录（UNAUTHENTICATED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 写请求来源校验失败（FORBIDDEN）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: 资料不存在/已删除/属于他人（DOCUMENT_NOT_FOUND）或目标文件夹无效（COLLECTION_NOT_FOUND）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
     delete:
       tags: [document]
       summary: 将资料移入回收站
+      description: 需登录并携带同源 Origin 或 Sec-Fetch-Site。软删除资料时以同一 deleted_at 同步软删除其未删除分块与导入任务；对象文件保留用于回收站恢复。不存在、已删除或属于他人统一返回 404。
       responses:
         '204':
           description: 已移入回收站
+        '400':
+          description: ID 非法（VALIDATION_FAILED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: 未登录（UNAUTHENTICATED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 写请求来源校验失败（FORBIDDEN）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: 资料不存在、已删除或属于他人（DOCUMENT_NOT_FOUND）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /documents/{id}/reindex:
     post:
       tags: [document]
