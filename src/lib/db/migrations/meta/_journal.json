@@ -36,6 +36,13 @@
       "when": 1797923011082,
       "tag": "0004_auth_updated_at_triggers",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1797926012823,
+      "tag": "0005_fix_collections_parent_name_unique",
+      "breakpoints": true
     }
   ]
 }

@@ -342,3 +342,18 @@ ADR 字段：
 - 影响：新增 `src/lib/site_config/{validation,logo,storage,service,admin}.ts`、`src/lib/auth/account_status.ts`、`scripts/manage_user_status.ts`、三个 API 路由、`src/app/assets/[...slug]/route.ts` 与默认占位资源；`.gitignore` 忽略 `assets/site/*`；无需新增数据库迁移。
 - 证据：`tests/unit/site_config_validation.test.ts`、`tests/unit/logo_validation.test.ts`、`tests/unit/site_config_storage.test.ts`、`tests/integration/site_config.integration.test.ts`、`docs/api_contract.yaml`、`docs/observability_and_logging_standard.md`。
 - 复审条件：T06 引入统一对象存储模块时评估复用同一 OSS 客户端/签名 URL 逻辑；正式品牌 Logo 替换默认占位资源；前端 T32/T35 验证公告条展示关闭与公开页面刷新显示；若未来需要 SVG 精细白名单渲染或图片压缩，再引入受控处理库。
+
+### ADR-0019 知识库与文件夹软删除恢复语义及同父目录唯一索引修正
+
+- 状态：accepted
+- 日期：2026-12-22
+- 背景：T05 落地知识库与文件夹 CRUD 时，数据字典要求文件夹“同父目录唯一”，但基线迁移 `0001` 的 `collections_kb_parent_name_unique` 只包含 `(kb_id, lower(name))` 且排除根目录，导致同一知识库不同父目录下不能同名；此外知识库级联软删除与恢复若只按 `kb_id` 清空 `deleted_at`，会错误复活删除知识库前已单独删除的资料/文件夹。
+- 决策：
+  1. 追加前向迁移 `0005_fix_collections_parent_name_unique.sql`，将非根文件夹唯一索引重建为 `(kb_id, parent_id, lower(name)) WHERE parent_id IS NOT NULL AND deleted_at IS NULL`，根目录继续使用单独部分唯一索引；不改已应用迁移。
+  2. 知识库删除在一个事务内给知识库、未删除文件夹、未删除资料/分块/导入任务写入同一个显式 `deleted_at`（保留先前已删除子资源的原时间戳）；恢复仅恢复 `deleted_at` 与被删除知识库相同的行，并重新校验 active 名称冲突、配额及分块向量完整性（`indexed` 且 `embedding IS NULL` 改为 `stale`）。
+  3. 文件夹删除软删除该文件夹及全部后代文件夹，并将子树内未删除资料移动到被删除文件夹的父目录（根则置空）避免资料丢失；移动文件夹前检查父子环，重名按目标父目录校验；跨用户与不存在统一 404。
+  4. 用户自助知识库/文件夹写接口使用显式同源 Origin/Sec-Fetch-Site 校验，日志仅记录 ID 与变更字段名，不写业务正文。
+- 备选方案：保持旧索引并把文件夹名做成知识库全局唯一（改变用户预期，拒绝）；恢复时清空该知识库下全部子资源的 `deleted_at`（会复活已删除资料，拒绝）；删除文件夹时级联软删除资料（可能误删资料内容，拒绝）；删除文件夹时把子文件夹上移并在冲突时失败（会产生删除被重名阻塞的异常路径，不采用）；新增 `deleted_by_cascade` 字段（需要额外迁移且当前时间戳精确匹配已足够，暂不采用）。
+- 影响：`src/lib/db/schema/knowledge.ts` 与迁移 `0005`、知识库/文件夹服务与 API 路由、错误码联合类型、OpenAPI、业务规则、数据字典、数据库变更规范、可观测性与测试规范；现有代码若依赖旧索引“非根文件夹全库唯一”需调整（当前无此调用方）。
+- 证据：`tests/unit/knowledge_validation.test.ts`、`tests/integration/knowledge_base.integration.test.ts`、`tests/integration/database_migration.integration.test.ts`、本地 `npm run db:migrate` 与定向测试输出。
+- 复审条件：后续需要文件夹级回收站/恢复、资料移动 API 或大规模目录树（需要改用递归 CTE/批量移动）时；若并发量要求提升，再评估锁粒度与索引策略。替代关系：无。

@@ -126,11 +126,11 @@
 
 | 错误码 | HTTP | 触发条件 |
 |---|---|---|
-| `KB_NOT_FOUND` | 404 | 知识库不存在、已删除或不属于当前用户 |
+| `KB_NOT_FOUND` | 404 | 知识库不存在、已删除或不属于当前用户（普通 CRUD 与回收站恢复均用于不存在/非本人资源；恢复本人 active/deleting 知识库返回 409 CONFLICT） |
 | `KB_NAME_CONFLICT` | 409 | 同用户知识库名称冲突（大小写不敏感） |
-| `KB_LIMIT_EXCEEDED` | 409 | 知识库数量超过配额 |
+| `KB_LIMIT_EXCEEDED` | 409 | 当前用户 active 知识库数量超过 `QUOTA_MAX_KBS`（创建或恢复时校验；`details` 含 `resource`、`limit`、`used`） |
 | `COLLECTION_NOT_FOUND` | 404 | 文件夹不存在或不属于当前用户 |
-| `COLLECTION_NAME_CONFLICT` | 409 | 同知识库内文件夹名称冲突 |
+| `COLLECTION_NAME_CONFLICT` | 409 | 同一知识库同一父目录（根目录或相同 `parent_id`）下文件夹名称大小写不敏感冲突；不同父目录允许同名 |
 | `DOCUMENT_NOT_FOUND` | 404 | 资料不存在、已删除或不属于当前用户 |
 | `DOCUMENT_DUPLICATE` | 409 | 命中重复文件/同名资料；`details` 返回重复项供用户选择策略 |
 | `DOCUMENT_TOO_LARGE` | 413 | 文件超过 20MB（图片超过 10MB） |

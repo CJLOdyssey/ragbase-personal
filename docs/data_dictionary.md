@@ -2,7 +2,7 @@
 
 数据库：PostgreSQL 19.0 + pgvector 1.0.0（版本核验日期 2026-12-22）。ORM：Drizzle。所有表主键默认 `uuid`（`gen_random_uuid()`），时间默认 `timestamptz`。字段名使用 `snake_case`，接口 JSON 也保持 `snake_case`。
 
-实现与迁移基线（2026-12-22）：Drizzle schema 位于 `src/lib/db/schema/`（按 domain 分模块，由 `index.ts` 聚合），迁移文件位于 `src/lib/db/migrations/`，Drizzle 配置为 `drizzle.config.ts`。当前已落地 5 个迁移（`0000_enable_pgvector`、`0001_init_schema`、`0002_add_updated_at_triggers`、`0003_auth_tables`、`0004_auth_updated_at_triggers`），在全新 PostgreSQL 19.0 + pgvector 1.0.0 上创建 25 张表（21 张业务表 + 4 张认证表）、49 个显式索引、全部命名 CHECK 约束与 19 个 `updated_at` 触发器。Better Auth 1.7.31 认证表与独立的注销验证码表 `account_deletion_codes` 已在 T03 随迁移落地，物理字段与逻辑契约的映射见第 2 节及第 9 节。
+实现与迁移基线（2026-12-22）：Drizzle schema 位于 `src/lib/db/schema/`（按 domain 分模块，由 `index.ts` 聚合），迁移文件位于 `src/lib/db/migrations/`，Drizzle 配置为 `drizzle.config.ts`。当前已落地 6 个迁移（`0000_enable_pgvector`、`0001_init_schema`、`0002_add_updated_at_triggers`、`0003_auth_tables`、`0004_auth_updated_at_triggers`、`0005_fix_collections_parent_name_unique`），在全新 PostgreSQL 19.0 + pgvector 1.0.0 上创建 25 张表（21 张业务表 + 4 张认证表）、49 个显式索引、全部命名 CHECK 约束与 19 个 `updated_at` 触发器。Better Auth 1.7.31 认证表与独立的注销验证码表 `account_deletion_codes` 已在 T03 随迁移落地；`0005` 修正文件夹同父目录唯一索引，物理字段与逻辑契约的映射见第 2 节及第 9 节。
 
 ## 1. 通用约束
 
@@ -144,7 +144,7 @@
 | created_at / updated_at | timestamptz | NOT NULL | |
 | deleted_at | timestamptz | NULL | |
 
-索引：`UNIQUE INDEX collections_kb_parent_name_unique ON collections (kb_id, lower(name)) WHERE parent_id IS NOT NULL AND deleted_at IS NULL`；根目录另建 `UNIQUE INDEX collections_kb_root_name_unique ON collections (kb_id, lower(name)) WHERE parent_id IS NULL AND deleted_at IS NULL`；`INDEX collections_user_kb_idx (user_id, kb_id)`。命名 CHECK：`collections_name_length_check`（`btrim(name)` 1–120 字符）。
+索引：`UNIQUE INDEX collections_kb_parent_name_unique ON collections (kb_id, parent_id, lower(name)) WHERE parent_id IS NOT NULL AND deleted_at IS NULL`（`0005` 修正，按父目录隔离重名）；根目录另建 `UNIQUE INDEX collections_kb_root_name_unique ON collections (kb_id, lower(name)) WHERE parent_id IS NULL AND deleted_at IS NULL`；`INDEX collections_user_kb_idx (user_id, kb_id)`。命名 CHECK：`collections_name_length_check`（`btrim(name)` 1–120 字符）。
 
 ### documents（资料）
 
@@ -478,10 +478,11 @@
 | `src/lib/db/migrations/0002_add_updated_at_triggers.sql` | 创建 `set_updated_at()` 函数与 16 个 `BEFORE UPDATE` 触发器 |
 | `src/lib/db/migrations/0003_auth_tables.sql` | 创建 Better Auth 表 `accounts`、`sessions`、`verifications` 与注销验证码表 `account_deletion_codes`，为 `users` 增加 `email_verified`、`image` 列，并创建 10 个显式索引与相关约束 |
 | `src/lib/db/migrations/0004_auth_updated_at_triggers.sql` | 为 `accounts`、`sessions`、`verifications` 增加 `updated_at` 触发器 |
+| `src/lib/db/migrations/0005_fix_collections_parent_name_unique.sql` | 重建 `collections_kb_parent_name_unique` 为 `(kb_id, parent_id, lower(name))` 部分唯一索引，修正同知识库不同父目录不能同名与前缀索引口径不一致问题；已有数据在无冲突前提下可前滚应用 |
 
 - 迁移目录：`src/lib/db/migrations/`；Drizzle 配置：`drizzle.config.ts`；schema 入口：`src/lib/db/schema/index.ts`。
 - 执行入口：`npm run db:migrate`（`scripts/db_migrate.ts` → `src/lib/db/migrate.ts`）。运行器先校验 PostgreSQL 主版本为 19，使用会话级 advisory lock `842736251` 串行化并发迁移，调用 Drizzle 迁移器（迁移记录在 `drizzle.__drizzle_migrations`），完成后校验 `vector` 扩展版本为 `1.0.0`。
-- 幂等性：已应用记录由 Drizzle 迁移表保护，重复执行不会重复建表/建索引/建触发器；本地验证输出 `5/5 applied` 且迁移记录数保持 5。
+- 幂等性：已应用记录由 Drizzle 迁移表保护，重复执行不会重复建表/建索引/建触发器；本地验证输出 `6/6 applied` 且迁移记录数保持 6。
 - 测试库要求：`TEST_DATABASE_URL` 必须指向数据库名包含 `test` 的独立 PostgreSQL 19 库，由管理员预先安装 `vector` 1.0.0 扩展；`npm run test:integration` 会清理该库 public schema 与 drizzle schema 后重新迁移，禁止指向开发库或生产库。
 
 ### 9.2 显式索引（49 个）
@@ -494,7 +495,7 @@
 | `verifications` | `verifications_identifier_idx`、`verifications_expires_at_idx` |
 | `account_deletion_codes` | `account_deletion_codes_user_status_idx`、`account_deletion_codes_email_created_idx`、`account_deletion_codes_status_expires_idx` |
 | `knowledge_bases` | `knowledge_bases_user_name_unique`（partial expression）、`knowledge_bases_user_updated_at_idx` |
-| `collections` | `collections_kb_parent_name_unique`、`collections_kb_root_name_unique`、`collections_user_kb_idx` |
+| `collections` | `collections_kb_parent_name_unique`（`(kb_id, parent_id, lower(name))` partial expression）、`collections_kb_root_name_unique`（partial expression）、`collections_user_kb_idx` |
 | `documents` | `documents_kb_status_idx`、`documents_user_updated_at_idx`、`documents_kb_content_hash_idx`、`documents_kb_lower_name_idx` |
 | `chunks` | `chunks_document_chunk_unique`（partial）、`chunks_kb_enabled_idx`、`chunks_user_kb_idx`、`chunks_embedding_hnsw_idx`（HNSW `halfvec_cosine_ops`）、`chunks_text_fts_idx`（GIN `to_tsvector('simple', text)`） |
 | `import_jobs` | `import_jobs_user_kb_created_idx`、`import_jobs_user_status_idx` |

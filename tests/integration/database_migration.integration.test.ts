@@ -160,7 +160,7 @@ describe('database migrations on fresh PostgreSQL 19 + pgvector 1.0.0', () => {
   });
 
   it('creates the full P0 table, index, and trigger catalog', async () => {
-    expect(firstRun).toEqual({ appliedMigrations: 5, totalMigrations: 5 });
+    expect(firstRun).toEqual({ appliedMigrations: 6, totalMigrations: 6 });
 
     const tables = await client.query<{ tablename: string }>(
       "SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename",
@@ -201,7 +201,8 @@ describe('database migrations on fresh PostgreSQL 19 + pgvector 1.0.0', () => {
            'chunks_embedding_hnsw_idx',
            'chunks_text_fts_idx',
            'users_email_lower_unique',
-           'backup_jobs_user_active_unique'
+           'backup_jobs_user_active_unique',
+           'collections_kb_parent_name_unique'
          )`,
     );
     const definitions = new Map(specialIndexes.rows.map((row) => [row.indexname, row.indexdef]));
@@ -213,6 +214,9 @@ describe('database migrations on fresh PostgreSQL 19 + pgvector 1.0.0', () => {
     expect(definitions.get('users_email_lower_unique')).toContain('lower(');
     expect(definitions.get('backup_jobs_user_active_unique')).toContain('UNIQUE INDEX');
     expect(definitions.get('backup_jobs_user_active_unique')).toContain('WHERE');
+    expect(definitions.get('collections_kb_parent_name_unique')).toContain('UNIQUE INDEX');
+    expect(definitions.get('collections_kb_parent_name_unique')).toContain('parent_id');
+    expect(definitions.get('collections_kb_parent_name_unique')).toContain('lower(');
   });
 
   it('enforces constraints, partial unique indexes, and updated_at triggers', async () => {
@@ -417,7 +421,7 @@ describe('database migrations on fresh PostgreSQL 19 + pgvector 1.0.0', () => {
       'SELECT count(*)::int AS count FROM users',
     );
     const secondRun = await runMigrations(testDatabaseUrl);
-    expect(secondRun).toEqual({ appliedMigrations: 5, totalMigrations: 5 });
+    expect(secondRun).toEqual({ appliedMigrations: 6, totalMigrations: 6 });
     const countAfter = await client.query<{ count: number }>(
       'SELECT count(*)::int AS count FROM users',
     );

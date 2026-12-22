@@ -4,11 +4,11 @@
 
 ## 当前状态
 
-- 阶段：工程脚手架、质量门禁、P0 数据库 schema 与迁移链、认证后端、站点配置与管理员能力已落地；其余业务接口与页面尚未开始开发。
+- 阶段：工程脚手架、质量门禁、P0 数据库 schema 与迁移链、认证后端、站点配置与管理员能力、知识库与文件夹后端已落地；其余业务接口与页面尚未开始开发。
 - 原型：`docs/prototype/ragbase_personal.html`，仅作为页面、交互和文案基线，不作为生产实现。
 - 开发环境：本机云主机 `vm`，Node.js `22.24.0`，npm `10.9.9`；本地 PostgreSQL `19.0` + pgvector `1.0.0`、Redis `8.12.2`、Playwright `1.66.1` + Chromium 已就绪。
 - 工程脚手架：Next.js `16.5.3`、React `19.3.1`、TypeScript `7.1.2`、Tailwind CSS `4.3.5`、ESLint、Prettier、Vitest、Pino、Zod 已落地并锁定精确依赖；`npm run build` 与 `GET /api/v1/health` 已验证。
-- 数据库基线：Drizzle schema `src/lib/db/schema/` 与迁移链 `src/lib/db/migrations/` 已建立（`0000_enable_pgvector`、`0001_init_schema`、`0002_add_updated_at_triggers`、`0003_auth_tables`、`0004_auth_updated_at_triggers`），创建 25 张表（21 张 P0 业务表 + 4 张认证/注销验证码表）、49 个显式索引（含 `halfvec(2048)` + HNSW 与 GIN 全文索引）与 19 个 `updated_at` 触发器；认证后端（Better Auth emailOTP + 会话、SMTP 适配、Redis 限流与错误映射）及站点配置/管理员能力（公开站点配置、管理员 PATCH 与审计、Logo 上传与本地/OSS 适配、账号停用恢复脚本）已落地，详见 `docs/data_dictionary.md` 第 9 节与 `docs/development_task_queue.md`。
+- 数据库基线：Drizzle schema `src/lib/db/schema/` 与迁移链 `src/lib/db/migrations/` 已建立（`0000_enable_pgvector`、`0001_init_schema`、`0002_add_updated_at_triggers`、`0003_auth_tables`、`0004_auth_updated_at_triggers`、`0005_fix_collections_parent_name_unique`），创建 25 张表（21 张 P0 业务表 + 4 张认证/注销验证码表）、49 个显式索引（含 `halfvec(2048)` + HNSW 与 GIN 全文索引）与 19 个 `updated_at` 触发器；认证后端（Better Auth emailOTP + 会话、SMTP 适配、Redis 限流与错误映射）、站点配置/管理员能力（公开站点配置、管理员 PATCH 与审计、Logo 上传与本地/OSS 适配、账号停用恢复脚本）及知识库/文件夹 API（列表/创建/详情/编辑/删除/恢复、分页搜索、配额、跨用户 404、软删除级联与恢复、同父目录重名约束）已落地，详见 `docs/data_dictionary.md` 第 9 节与 `docs/development_task_queue.md`。
 - 正式域名：`odopen.top` 的二级子域名待定，代码禁止写死域名，统一读取 `PUBLIC_BASE_URL`。
 - 公开上线：需要隐私政策、用户协议、ICP 备案信息展示和合规确认。
 

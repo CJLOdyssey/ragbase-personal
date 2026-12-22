@@ -55,6 +55,7 @@ components:
       schema:
         type: integer
         minimum: 1
+        maximum: 1000000
         default: 1
     PageSize:
       name: page_size
@@ -866,13 +867,17 @@ paths:
     get:
       tags: [knowledge-base]
       summary: 知识库列表
+      description: 仅返回当前用户未删除（active）的知识库，按 updated_at 降序、id 降序稳定分页；q 对名称做大小写不敏感的字面子串匹配；deleted/deleting 不在本接口返回。
       parameters:
         - $ref: '#/components/parameters/Page'
         - $ref: '#/components/parameters/PageSize'
         - name: q
           in: query
+          required: false
+          description: 名称搜索关键词，去除首尾空白后按字面匹配，最长 80 字符
           schema:
             type: string
+            maxLength: 80
       responses:
         '200':
           description: 知识库列表
@@ -887,15 +892,29 @@ paths:
                       $ref: '#/components/schemas/KnowledgeBase'
                   pagination:
                     $ref: '#/components/schemas/Pagination'
+        '400':
+          description: 分页或搜索参数非法（VALIDATION_FAILED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: 未登录（UNAUTHENTICATED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
     post:
       tags: [knowledge-base]
       summary: 创建知识库
+      description: 需登录并携带同源 Origin 或 Sec-Fetch-Site。名称去除首尾空白后在当前用户 active 知识库中大小写不敏感唯一；达到 QUOTA_MAX_KBS 时返回 409 KB_LIMIT_EXCEEDED。
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
+              additionalProperties: false
               required: [name]
               properties:
                 name:
@@ -905,12 +924,20 @@ paths:
                 description:
                   type: string
                   maxLength: 500
+                  nullable: true
                 avatar:
                   type: string
+                  maxLength: 32
+                  nullable: true
                 embedding_model_id:
                   type: string
                   format: uuid
                   nullable: true
+                  description: 必须为当前用户已启用且服务 active 的 embedding 模型
+                settings:
+                  type: object
+                  additionalProperties: true
+                  description: 检索设置对象，整体原样存储，JSON 序列化后最大 16KB
       responses:
         '201':
           description: 创建成功
@@ -918,8 +945,32 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/KnowledgeBase'
+        '400':
+          description: 参数非法或模型类型不合法（VALIDATION_FAILED / MODEL_CONFIG_INVALID）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: 未登录（UNAUTHENTICATED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 写请求来源校验失败（FORBIDDEN）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: 引用的 embedding 模型不存在或不属于当前用户（MODEL_NOT_FOUND）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '409':
-          description: 名称重复
+          description: 名称冲突（KB_NAME_CONFLICT）或数量超限（KB_LIMIT_EXCEEDED）
           content:
             application/json:
               schema:
@@ -930,6 +981,7 @@ paths:
     get:
       tags: [knowledge-base]
       summary: 知识库详情
+      description: 仅返回当前用户 active 且未删除的知识库；deleted、deleting 或属于他人统一返回 404 KB_NOT_FOUND。document_count 为未删除资料数，chunk_count 为未删除且 enabled 的分块数。
       responses:
         '200':
           description: 知识库详情
@@ -937,31 +989,58 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/KnowledgeBase'
+        '400':
+          description: ID 非法（VALIDATION_FAILED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: 未登录（UNAUTHENTICATED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: 知识库不存在、已删除或不属于当前用户（KB_NOT_FOUND）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
     patch:
       tags: [knowledge-base]
       summary: 编辑知识库
+      description: 需登录并携带同源 Origin 或 Sec-Fetch-Site。partial update，至少提供一个字段；settings 为整体替换而非深合并；unknown 字段（含 user_id/status）拒绝；仅 active 知识库可编辑。
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
+              additionalProperties: false
+              minProperties: 1
               properties:
                 name:
                   type: string
+                  minLength: 1
                   maxLength: 80
                 description:
                   type: string
                   maxLength: 500
+                  nullable: true
                 avatar:
                   type: string
+                  maxLength: 32
+                  nullable: true
                 embedding_model_id:
                   type: string
                   format: uuid
                   nullable: true
+                  description: 传 null 清除绑定；非 null 必须为当前用户已启用的 embedding 模型
                 settings:
                   type: object
                   additionalProperties: true
+                  description: 整体替换，JSON 序列化后最大 16KB
       responses:
         '200':
           description: 已更新
@@ -969,17 +1048,72 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/KnowledgeBase'
+        '400':
+          description: 参数非法或模型类型不合法（VALIDATION_FAILED / MODEL_CONFIG_INVALID）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: 未登录（UNAUTHENTICATED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 写请求来源校验失败（FORBIDDEN）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: 知识库或 embedding 模型不存在（KB_NOT_FOUND / MODEL_NOT_FOUND）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: 名称冲突（KB_NAME_CONFLICT）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
     delete:
       tags: [knowledge-base]
       summary: 将知识库移入回收站
+      description: 需登录并携带同源 Origin 或 Sec-Fetch-Site。在一个事务内把知识库置为 deleted，并对同级文件夹、未删除资料、分块与导入任务写入相同的 deleted_at；先前已软删除的子资源保留原 deleted_at。
       responses:
         '204':
           description: 已移入回收站
+        '400':
+          description: ID 非法（VALIDATION_FAILED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: 未登录（UNAUTHENTICATED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 写请求来源校验失败（FORBIDDEN）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: 知识库不存在或不属于当前用户（KB_NOT_FOUND）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /knowledge-bases/{id}/restore:
     post:
       tags: [trash]
       summary: 恢复回收站中的知识库
-      description: 仅 deleted 状态可恢复；若用户已有同名未删除知识库返回 409 CONFLICT。
+      description: 需登录并携带同源 Origin 或 Sec-Fetch-Site。仅当前用户 deleted 状态可恢复，清空该知识库 deleted_at 并只恢复 deleted_at 与知识库相同的级联子资源；先前单独删除的子资源保持删除。active/deleting 状态恢复返回 409 CONFLICT；已有同名 active 知识库返回 409 CONFLICT；恢复会使 active 知识库数量超过 QUOTA_MAX_KBS 时返回 409 KB_LIMIT_EXCEEDED。恢复的分块若 index_status=indexed 且 embedding 为空，会标记为 stale。
       parameters:
         - $ref: '#/components/parameters/ResourceId'
       responses:
@@ -989,6 +1123,36 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/KnowledgeBase'
+        '400':
+          description: ID 非法（VALIDATION_FAILED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: 未登录（UNAUTHENTICATED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 写请求来源校验失败（FORBIDDEN）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: 知识库不存在或不属于当前用户（KB_NOT_FOUND）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: 非 deleted 状态或同名冲突（CONFLICT），或数量超限（KB_LIMIT_EXCEEDED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /knowledge-bases/{kbId}/documents:
     parameters:
       - name: kbId
@@ -1041,24 +1205,45 @@ paths:
     get:
       tags: [knowledge-base]
       summary: 知识库文件夹列表
+      description: 仅返回当前用户所属 active 知识库下未删除的文件夹，按 created_at 升序、id 升序；返回扁平数组，调用方通过 parent_id 还原树结构。知识库不存在、已删除或属于他人统一返回 404 KB_NOT_FOUND。
       responses:
         '200':
-          description: 文件夹树
+          description: 文件夹扁平列表
           content:
             application/json:
               schema:
                 type: array
                 items:
                   $ref: '#/components/schemas/Collection'
+        '400':
+          description: 知识库 ID 非法（VALIDATION_FAILED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: 未登录（UNAUTHENTICATED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: 知识库不存在、已删除或不属于当前用户（KB_NOT_FOUND）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
     post:
       tags: [knowledge-base]
       summary: 创建文件夹
+      description: 需登录并携带同源 Origin 或 Sec-Fetch-Site。同一知识库同一父目录（根目录或相同 parent_id）下文件夹名称去除首尾空白后大小写不敏感唯一；父文件夹不存在、已删除、跨知识库或属于他人返回 404 COLLECTION_NOT_FOUND。
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
+              additionalProperties: false
               required: [name]
               properties:
                 name:
@@ -1069,6 +1254,7 @@ paths:
                   type: string
                   format: uuid
                   nullable: true
+                  description: 省略或 null 表示根目录
       responses:
         '201':
           description: 已创建
@@ -1076,18 +1262,51 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Collection'
+        '400':
+          description: 参数非法（VALIDATION_FAILED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: 未登录（UNAUTHENTICATED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 写请求来源校验失败（FORBIDDEN）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: 知识库或父文件夹不存在（KB_NOT_FOUND / COLLECTION_NOT_FOUND）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: 同目录文件夹重名（COLLECTION_NAME_CONFLICT）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /collections/{id}:
     parameters:
       - $ref: '#/components/parameters/ResourceId'
     patch:
       tags: [knowledge-base]
       summary: 重命名或移动文件夹
+      description: 需登录并携带同源 Origin 或 Sec-Fetch-Site。partial update，至少提供一个字段；parent_id 传 null 移动到根目录；不能移动到自身或其后代，否则返回 400 VALIDATION_FAILED；移动到目标父目录后若同级存在同名（大小写不敏感）文件夹返回 409 COLLECTION_NAME_CONFLICT。
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
+              additionalProperties: false
+              minProperties: 1
               properties:
                 name:
                   type: string
@@ -1104,12 +1323,67 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Collection'
+        '400':
+          description: 参数非法或移动到自身/后代（VALIDATION_FAILED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: 未登录（UNAUTHENTICATED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 写请求来源校验失败（FORBIDDEN）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: 文件夹或目标父文件夹不存在（COLLECTION_NOT_FOUND）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: 同目录文件夹重名（COLLECTION_NAME_CONFLICT）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
     delete:
       tags: [knowledge-base]
       summary: 将文件夹移入回收站
+      description: 需登录并携带同源 Origin 或 Sec-Fetch-Site。软删除该文件夹及其全部后代文件夹（写入相同 deleted_at），并将子树内未删除资料移动到被删除文件夹的父目录（若为根目录则 collection_id 置空）以保持资料可访问；其他资料不受影响。
       responses:
         '204':
           description: 已移入回收站
+        '400':
+          description: ID 非法（VALIDATION_FAILED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: 未登录（UNAUTHENTICATED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 写请求来源校验失败（FORBIDDEN）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: 文件夹不存在或不属于当前用户（COLLECTION_NOT_FOUND）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /documents:
     get:
       tags: [document]

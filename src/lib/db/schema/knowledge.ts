@@ -80,7 +80,7 @@ export const collections = pgTable(
   },
   (table) => [
     uniqueIndex('collections_kb_parent_name_unique')
-      .on(table.kbId, sql`lower(${table.name})`)
+      .on(table.kbId, table.parentId, sql`lower(${table.name})`)
       .where(sql`${table.parentId} IS NOT NULL AND ${table.deletedAt} IS NULL`),
     uniqueIndex('collections_kb_root_name_unique')
       .on(table.kbId, sql`lower(${table.name})`)
