@@ -70,7 +70,7 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 | ID | 任务/交付 | 验收标准 | 人类操作 | 依赖 | 状态 |
 |---|---|---|---|---|---|
 | T00 | 环境与依赖就绪：核对 Node/npm/git，确认 PostgreSQL 19.0 + pgvector 1.0.0、Redis 8.12.2、Playwright 浏览器；初始化本地 Git（如缺失） | 版本输出与基线一致；`SELECT version()` 为 PostgreSQL 19.x，`vector` 扩展为 1.0.0，Redis `INFO server` 为 8.12.x，Playwright 为 1.66.1；缺失时给出准确缺口与安装/连接方案；不写入任何密钥；远程仓库为 `CJLOdyssey/ragbase-personal`（public） | 条件：无 root/无法安装或需外部测试库时，人类安装或提供测试连接串；仓库已创建，仅需后续确认 CI secrets | 无 | done |
-| T01 | Next.js 工程脚手架与质量门禁：按编码/配置/测试规范落地精确依赖、TS strict、ESLint、格式化工具、Tailwind 4 token 基础、Vitest、Playwright、Zod 环境校验、Pino、license 核对、脚本、目录结构、`/api/v1/health` | `package.json` 为精确版本并生成 lockfile；`npm run typecheck`、`lint`、`format:check`、`config:check`、`test:unit`、`build` 通过；health 接口 200；目录、框架例外、命名与注释符合 AGENTS/coding_standards；依赖许可证清单已生成且无未批准许可证；无 `^`/`~` 浮动版本、无真实密钥 | 无 | T00 | pending |
+| T01 | Next.js 工程脚手架与质量门禁：按编码/配置/测试规范落地精确依赖、TS strict、ESLint、格式化工具、Tailwind 4 token 基础、Vitest、Playwright、Zod 环境校验、Pino、license 核对、脚本、目录结构、`/api/v1/health` | `package.json` 为精确版本并生成 lockfile；`npm run typecheck`、`lint`、`format:check`、`config:check`、`test:unit`、`build` 通过；health 接口 200；目录、框架例外、命名与注释符合 AGENTS/coding_standards；依赖许可证清单已生成且无未批准许可证；无 `^`/`~` 浮动版本、无真实密钥 | 无 | T00 | done |
 | T02 | 数据库 schema 与迁移：按数据字典与数据库变更规范建 P0 表、约束、索引；`chunks.embedding halfvec(2048)` + HNSW `halfvec_cosine_ops`；Drizzle 迁移链 | 在全新 PostgreSQL 19.0 + pgvector 1.0.0 上迁移成功；表/字段/索引与数据字典一致；`halfvec` 与 HNSW 索引存在且可写入/查询 2048 维向量；`npm run db:migrate` 可重复执行；迁移符合 database_change_standards 并有回滚/前滚说明 | 条件：缺少 T00 数据库时阻塞；提供测试库连接或授权安装 | T00,T01 | pending |
 | T03 | 认证后端：Better Auth emailOTP + 会话；阿里云 SMTP 适配；发送/校验/退出/退出全部/me；Redis 限流；错误映射 | AUTH-01 至 AUTH-07 通过（测试传输验证验证码哈希、一次性、5 次尝试、10 分钟过期、60 秒/每小时/IP 限流、Cookie 属性、30 天会话/滑动续期、无用户枚举）；验证码按用途独立存储与校验；日志不含验证码/密钥；生产 SMTP 缺配置时明确失败，不伪造发送 | 条件：真实阿里云 SMTP 联调需提供 host/port/user/password/from 到 `config/.env.local` 并配置 SPF/DKIM/DMARC；未提供则 `awaiting_human` | T02 | pending |
 
@@ -164,3 +164,11 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 - 证据路径：`output/t00_environment_check.txt`（gitignored 的本地证据）
 - 阻塞或人类动作：无；T00 所需运行环境已就绪，未写入或输出任何密钥
 - 下一步：T01 Next.js 工程脚手架与质量门禁（依赖 T00 已满足）；T02 数据库迁移将在 T01 后执行
+
+### 2026-12-22 14:28 T01
+- 结果：done
+- 改动文件：`package.json`、`package-lock.json`、`.npmrc`、`tsconfig.json`、`next.config.ts`、`next-env.d.ts`、`eslint.config.mjs`、`.prettierrc.json`、`.prettierignore`、`postcss.config.mjs`、`vitest.config.ts`、`src/app/*`、`src/lib/*`、`scripts/*`、`tests/*`、`README.md`、`docs/architecture_and_deployment.md`、`docs/coding_standards.md`、`docs/dependency_and_license_policy.md`、`docs/dependency_license_report.md`、`docs/documentation_and_decision_records.md`（ADR-0014/0015）；实现提交 `a0d9410`（`chore(infra): scaffold Next.js project and quality gates`）
+- 实际执行命令与结果：`npm install --registry=https://registry.npmjs.org --no-audit --no-fund` 安装 656 个包并生成 lockfile（精确版本，无 `^`/`~`）；`npm run format:check` 通过；`npm run typecheck`（tsc 7.1.2）通过；`npm run lint`（ESLint 10.17.0，零 warning）通过；`npm run config:check` 通过（读取本地 `config/.env.local`，只输出通过标记不打印配置值）；`npm run test:unit` 5 个测试文件、22 个测试全部通过；`npm run build`（Next 16.5.3 Turbopack）通过，路由 `/`、`/_not-found`、`/api/v1/health`；`npm run license:report` 与 `npm run license:check` 通过（653 个第三方条目、0 个未批准、7 个已评审例外）；`npm ci --dry-run` 通过；生产环境无环境变量执行 `next start` 退出码为 1 且只列出缺失/无效字段名；用合成 production 环境启动后 `GET /api/v1/health` 返回 200 `{status:"ok",version:"0.1.0"}` 并回显 `x-request-id:req_runtime_check_12345`，`cache-control:no-store`
+- 证据路径：`output/t01_format_check.log`、`output/t01_typecheck.log`、`output/t01_lint.log`、`output/t01_config_check.log`、`output/t01_test_unit.log`、`output/t01_build.log`、`output/t01_license_check.log`、`output/t01_runtime_health.log`、`output/t01_invalid_start.log`、`output/t01_npm_ci_dry_run.log`、`output/npm_install.log`、`output/dependency_report/licenses.json`（均为 gitignored 的本地证据）
+- 阻塞或人类动作：无。许可证弱 copyleft 例外（MPL-2.0 / LGPL-3.0-or-later，仅用于未修改的构建/测试工具与可选原生库）已按 ADR-0015 作工程评审；公开上线前仍需人类确认 notice 保留与源码提供义务。其余上线阻塞项（OSS/SMTP 凭据、域名/备案/协议/生产资源）不阻塞本任务
+- 下一步：T02 数据库 schema 与迁移（依赖 T00/T01 已满足）；按数据字典与数据库变更规范实现 P0 表、约束、索引与 Drizzle 迁移链
