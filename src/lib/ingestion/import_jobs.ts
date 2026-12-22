@@ -103,7 +103,7 @@ export async function retryImportJob(userId: string, jobId: string): Promise<Imp
     }
 
     let resetStage: 'upload' | 'parse' | 'embed' = 'upload';
-    if (job.sourceType === 'upload') {
+    if (job.sourceType === 'upload' || job.sourceType === 'url') {
       if (!job.documentId) {
         throw new AppError({
           code: 'DOCUMENT_NOT_FOUND',
@@ -117,7 +117,9 @@ export async function retryImportJob(userId: string, jobId: string): Promise<Imp
         .where(and(eq(documents.id, job.documentId), eq(documents.userId, userId)))
         .limit(1)
         .for('update');
-      if (!doc || !doc.ossKey) {
+      const hasSource =
+        doc && (job.sourceType === 'upload' ? Boolean(doc.ossKey) : Boolean(doc.sourceRef));
+      if (!doc || !hasSource) {
         throw new AppError({
           code: 'DOCUMENT_NOT_FOUND',
           message: '资料不存在或已被删除',
@@ -136,6 +138,7 @@ export async function retryImportJob(userId: string, jobId: string): Promise<Imp
           rawText: null,
         })
         .where(and(eq(documents.id, doc.id), eq(documents.userId, userId)));
+      resetStage = job.sourceType === 'url' ? 'parse' : 'upload';
     } else if (job.sourceType === 'reindex') {
       if (!job.documentId) {
         throw new AppError({
@@ -270,7 +273,7 @@ export async function cancelImportJob(userId: string, jobId: string): Promise<Im
       throw importNotCancellable();
     }
     const now = new Date();
-    if (job.documentId && job.sourceType === 'upload') {
+    if (job.documentId && (job.sourceType === 'upload' || job.sourceType === 'url')) {
       const [doc] = await tx
         .select()
         .from(documents)

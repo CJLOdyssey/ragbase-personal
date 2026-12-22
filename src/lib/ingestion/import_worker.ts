@@ -18,6 +18,7 @@ import {
   type ImportCancelSubscription,
   type ImportJobPayload,
 } from './queue';
+import type { UrlDocumentFetcher } from './url_fetcher';
 
 export interface ImportWorkerHandle {
   worker: Worker<ImportJobPayload>;
@@ -29,6 +30,8 @@ export interface CreateImportWorkerOptions {
   startRecovery?: boolean;
   recoverIntervalMs?: number;
   requestId?: string;
+  /** Overrides the webpage fetcher for controlled network-boundary tests. */
+  urlFetcher?: UrlDocumentFetcher;
 }
 
 function retryDelay(attemptsMade: number): number {
@@ -69,6 +72,7 @@ export async function createImportWorker(
           attempt: job.attemptsMade,
           signal: controller.signal,
           ...(job.data.requestId ? { requestId: job.data.requestId } : {}),
+          ...(options.urlFetcher ? { urlFetcher: options.urlFetcher } : {}),
         });
       } catch (error) {
         if (error instanceof ImportProcessingFailure) {

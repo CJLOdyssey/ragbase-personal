@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { AppError } from '@/lib/errors/app_error';
 import { SUPPORTED_DOCUMENT_FORMATS, type DocumentFormat } from './file_validation';
 import { DEFAULT_CHUNK_OVERLAP, DEFAULT_CHUNK_SIZE } from './chunking';
+import { MAX_IMPORT_URLS, normalizeHttpUrl } from './url_policy';
 
 export type DocumentStatus = 'pending' | 'processing' | 'indexed' | 'failed';
 export type ImportJobStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled';
@@ -78,6 +79,10 @@ export interface UpdateChunkPatch {
 export interface ReindexDocumentInput {
   chunk_size: number;
   chunk_overlap: number;
+}
+
+export interface ImportUrlInput {
+  urls: string[];
 }
 
 export interface DocumentSkippedDto {
@@ -530,4 +535,53 @@ export function parseReindexDocumentInput(raw: unknown): ReindexDocumentInput {
     ]);
   }
   return { chunk_size: chunkSize, chunk_overlap: chunkOverlap };
+}
+
+const importUrlSchema = z
+  .object({
+    urls: z
+      .array(z.string())
+      .min(1, '至少需要提供一个 URL')
+      .max(MAX_IMPORT_URLS, `单次最多导入 ${MAX_IMPORT_URLS} 个 URL`),
+  })
+  .strict();
+
+/**
+ * Validates the strict URL import body, normalizes http/https URLs and rejects
+ * duplicated, credentialed, localhost, metadata or literal private-IP targets.
+ * DNS answers are revalidated by the worker immediately before each connection.
+ */
+export function parseImportUrlInput(raw: unknown): ImportUrlInput {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw validationError([{ field: '', message: '请求体必须为对象' }]);
+  }
+  const parsed = importUrlSchema.safeParse(raw);
+  if (!parsed.success) {
+    throw validationError(mapZodIssues(parsed.error));
+  }
+  const urls: string[] = [];
+  const seen = new Set<string>();
+  for (let index = 0; index < parsed.data.urls.length; index += 1) {
+    const rawUrl = parsed.data.urls[index] ?? '';
+    const normalized = normalizeHttpUrl(rawUrl);
+    if (!normalized.ok) {
+      if (normalized.kind === 'invalid') {
+        throw validationError([{ field: `urls.${index}`, message: normalized.message }]);
+      }
+      throw new AppError({
+        code: 'URL_FORBIDDEN',
+        message: normalized.message,
+        status: 400,
+        details: { reason: normalized.reason, url_index: index },
+      });
+    }
+    if (seen.has(normalized.href)) {
+      throw validationError([
+        { field: `urls.${index}`, message: '同一请求中不能重复导入相同的 URL' },
+      ]);
+    }
+    seen.add(normalized.href);
+    urls.push(normalized.href);
+  }
+  return { urls };
 }

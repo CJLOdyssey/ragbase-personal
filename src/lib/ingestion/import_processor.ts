@@ -8,7 +8,7 @@ import {
   importJobs as importJobsTable,
   knowledgeBases,
 } from '@/lib/db/schema';
-import { AppError } from '@/lib/errors/app_error';
+import { AppError, type ErrorCode } from '@/lib/errors/app_error';
 import { getLogger } from '@/lib/logger';
 import { ModelGateway } from '@/lib/model/gateway';
 import { EMBEDDING_DIMENSION } from '@/lib/model/provider_client';
@@ -25,6 +25,7 @@ import {
   type ReindexSnapshot,
 } from './reindex';
 import type { ImportJobStage, ImportJobStatus } from './validation';
+import { fetchUrlDocument, UrlFetchError, type UrlDocumentFetcher } from './url_fetcher';
 
 type ImportTx = Parameters<Parameters<Database['transaction']>[0]>[0];
 
@@ -39,7 +40,7 @@ export class ImportJobCancelledError extends Error {
 export class ImportProcessingFailure extends Error {
   readonly retryable: boolean;
   readonly finalAttempt: boolean;
-  readonly publicCode: string;
+  readonly publicCode: ErrorCode;
   readonly causeCode: string;
 
   constructor(options: {
@@ -47,12 +48,13 @@ export class ImportProcessingFailure extends Error {
     retryable: boolean;
     finalAttempt: boolean;
     causeCode: string;
+    publicCode?: ErrorCode;
   }) {
     super(options.message);
     this.name = 'ImportProcessingFailure';
     this.retryable = options.retryable;
     this.finalAttempt = options.finalAttempt;
-    this.publicCode = 'IMPORT_FAILED';
+    this.publicCode = options.publicCode ?? 'IMPORT_FAILED';
     this.causeCode = options.causeCode;
   }
 }
@@ -63,6 +65,7 @@ export interface ProcessImportJobInput {
   attempt: number;
   signal: AbortSignal;
   requestId?: string;
+  urlFetcher?: UrlDocumentFetcher;
 }
 
 export interface ProcessImportJobOutcome {
@@ -78,6 +81,9 @@ interface JobSnapshot {
   documentName: string;
   documentFormat: string;
   documentType: string;
+  sourceType: string;
+  source: string;
+  sourceRef: string;
   ossKey: string;
   rawText: string;
   documentTags: string[];
@@ -202,6 +208,14 @@ async function startAttempt(
         details: { reason: 'document_missing', retryable: false },
       });
     }
+    if (job.sourceType === 'url' && !doc.sourceRef?.trim()) {
+      throw new AppError({
+        code: 'IMPORT_FAILED',
+        message: 'URL 资料缺少来源地址',
+        status: 422,
+        details: { reason: 'source_missing', retryable: false },
+      });
+    }
     const [kb] = await tx
       .select({ id: knowledgeBases.id })
       .from(knowledgeBases)
@@ -279,6 +293,9 @@ async function startAttempt(
           documentName: doc.name,
           documentFormat: doc.format,
           documentType: doc.docType,
+          sourceType: job.sourceType,
+          source: doc.source,
+          sourceRef: doc.sourceRef ?? '',
           ossKey: doc.ossKey ?? '',
           rawText: doc.rawText ?? '',
           documentTags: Array.isArray(doc.tags) ? doc.tags : [],
@@ -316,6 +333,9 @@ async function startAttempt(
         documentName: doc.name,
         documentFormat: doc.format,
         documentType: doc.docType,
+        sourceType: job.sourceType,
+        source: doc.source,
+        sourceRef: doc.sourceRef ?? '',
         ossKey: doc.ossKey ?? '',
         rawText: doc.rawText ?? '',
         documentTags: Array.isArray(doc.tags) ? doc.tags : [],
@@ -361,6 +381,7 @@ async function commitSuccess(input: {
   cleanedText: string | null;
   chunks: DocumentChunk[];
   embeddings: number[][];
+  sourceMetadata?: { sizeBytes: number; mimeType: string; contentHash: string };
 }): Promise<void> {
   await getDb().transaction(async (tx: ImportTx) => {
     const [job] = await tx
@@ -451,6 +472,13 @@ async function commitSuccess(input: {
         errorMessage: null,
         chunkCount: input.chunks.length,
         rawText: input.cleanedText,
+        ...(input.sourceMetadata
+          ? {
+              sizeBytes: input.sourceMetadata.sizeBytes,
+              mimeType: input.sourceMetadata.mimeType,
+              contentHash: input.sourceMetadata.contentHash,
+            }
+          : {}),
       })
       .where(and(eq(documentsTable.id, input.documentId), eq(documentsTable.userId, input.userId)));
     await tx
@@ -558,7 +586,16 @@ function classifyFailure(error: unknown): {
   message: string;
   retryable: boolean;
   causeCode: string;
+  publicCode: ErrorCode;
 } {
+  if (error instanceof UrlFetchError) {
+    return {
+      message: sanitizeMessage(error.message),
+      retryable: error.retryable,
+      causeCode: error.reason,
+      publicCode: error.code,
+    };
+  }
   if (error instanceof AppError) {
     const retryableDetail = error.details?.retryable;
     const cancelledDetail = error.details?.cancelled === true;
@@ -572,6 +609,7 @@ function classifyFailure(error: unknown): {
         message: sanitizeMessage(error.message),
         retryable,
         causeCode: error.code,
+        publicCode: 'IMPORT_FAILED',
       };
     }
     if (error.code === 'MODEL_UNAVAILABLE') {
@@ -579,6 +617,7 @@ function classifyFailure(error: unknown): {
         message: sanitizeMessage(`向量化失败：${error.message}`),
         retryable,
         causeCode: error.code,
+        publicCode: 'IMPORT_FAILED',
       };
     }
     if (error.code === 'MODEL_CONFIG_INVALID' || error.code === 'MODEL_NOT_CONFIGURED') {
@@ -586,6 +625,7 @@ function classifyFailure(error: unknown): {
         message: sanitizeMessage(`向量化失败：${error.message}`),
         retryable: false,
         causeCode: error.code,
+        publicCode: 'IMPORT_FAILED',
       };
     }
     if (error.code === 'SERVICE_UNAVAILABLE') {
@@ -593,15 +633,22 @@ function classifyFailure(error: unknown): {
         message: '读取原始文件失败，请稍后重试',
         retryable: true,
         causeCode: error.code,
+        publicCode: 'IMPORT_FAILED',
       };
     }
     return {
       message: '导入处理失败，请稍后重试',
       retryable: true,
       causeCode: error.code,
+      publicCode: 'IMPORT_FAILED',
     };
   }
-  return { message: '导入处理失败，请稍后重试', retryable: true, causeCode: 'UNEXPECTED_ERROR' };
+  return {
+    message: '导入处理失败，请稍后重试',
+    retryable: true,
+    causeCode: 'UNEXPECTED_ERROR',
+    publicCode: 'IMPORT_FAILED',
+  };
 }
 
 async function recordFailure(input: {
@@ -609,7 +656,7 @@ async function recordFailure(input: {
   userId: string;
   documentId: string | null;
   attempt: number;
-  failure: { message: string; retryable: boolean; causeCode: string };
+  failure: { message: string; retryable: boolean; causeCode: string; publicCode: ErrorCode };
   requestId?: string;
   forceFailed?: boolean;
   fromStatuses?: readonly ImportJobStatus[];
@@ -633,7 +680,7 @@ async function recordFailure(input: {
       .set({
         ...(finalAttempt ? { status: 'failed' as ImportJobStatus, finishedAt: now } : {}),
         retryCount,
-        errorCode: 'IMPORT_FAILED',
+        errorCode: input.failure.publicCode,
         errorMessage: input.failure.message,
       })
       .where(and(eq(importJobsTable.id, job.id), eq(importJobsTable.userId, job.userId)));
@@ -647,7 +694,7 @@ async function recordFailure(input: {
           userId: job.userId,
           documentId: job.documentId,
           snapshot: snapshot as DocumentReindexSnapshot,
-          jobErrorCode: 'IMPORT_FAILED',
+          jobErrorCode: input.failure.publicCode,
           jobErrorMessage: input.failure.message,
         });
       } else if (snapshot?.mode === 'chunk') {
@@ -661,7 +708,11 @@ async function recordFailure(input: {
     }
     await tx
       .update(documentsTable)
-      .set({ status: 'failed', errorCode: 'IMPORT_FAILED', errorMessage: input.failure.message })
+      .set({
+        status: 'failed',
+        errorCode: input.failure.publicCode,
+        errorMessage: input.failure.message,
+      })
       .where(
         and(
           eq(documentsTable.id, job.documentId),
@@ -678,13 +729,14 @@ async function recordFailure(input: {
     attempt: input.attempt + 1,
     retry_count: retryCount,
     cause_code: input.failure.causeCode,
-    error_code: 'IMPORT_FAILED',
+    error_code: input.failure.publicCode,
   });
   return new ImportProcessingFailure({
     message: input.failure.message,
     retryable: input.failure.retryable,
     finalAttempt,
     causeCode: input.failure.causeCode,
+    publicCode: input.failure.publicCode,
   });
 }
 
@@ -855,44 +907,66 @@ export async function processImportJob(
       return { status: 'succeeded', chunkCount: 0 };
     }
 
-    await updateStage({
-      jobId: job.id,
-      userId: job.userId,
-      stage: 'parse',
-      progress: 10,
-      signal: input.signal,
-    });
     let cleanedText: string;
     let parsedBlocks: Parameters<typeof chunkDocument>[0]['blocks'];
-    if (job.reindexSnapshot?.mode === 'document' && !job.ossKey) {
-      if (!job.rawText.trim()) {
-        throw new AppError({
-          code: 'IMPORT_FAILED',
-          message: '资料原始文件不存在',
-          status: 422,
-          details: { reason: 'source_missing', retryable: false },
-        });
-      }
-      cleanedText = job.rawText;
-      parsedBlocks = [{ text: job.rawText, metadata: {} }];
-    } else {
-      if (!job.ossKey) {
-        throw new AppError({
-          code: 'IMPORT_FAILED',
-          message: '资料原始文件不存在',
-          status: 422,
-          details: { reason: 'source_missing', retryable: false },
-        });
-      }
-      const storage = createPrivateObjectStorage(getServerConfig());
-      const buffer = await storage.getObject(job.ossKey);
+    let sourceMetadata: { sizeBytes: number; mimeType: string; contentHash: string } | undefined;
+    if (job.sourceType === 'url') {
+      const fetcher = input.urlFetcher ?? fetchUrlDocument;
+      const fetched = await fetcher(job.sourceRef, input.signal);
       await assertNotCancelled(job.id, input.signal);
-      const parsed = await parseDocument({
-        format: job.documentFormat as Parameters<typeof parseDocument>[0]['format'],
-        buffer,
+      await updateStage({
+        jobId: job.id,
+        userId: job.userId,
+        stage: 'parse',
+        progress: 10,
+        signal: input.signal,
       });
+      const parsed = await parseDocument({ format: 'html', buffer: fetched.buffer });
       cleanedText = parsed.cleanedText;
       parsedBlocks = parsed.blocks;
+      sourceMetadata = {
+        sizeBytes: fetched.sizeBytes,
+        mimeType: fetched.mimeType,
+        contentHash: fetched.contentHash,
+      };
+    } else {
+      await updateStage({
+        jobId: job.id,
+        userId: job.userId,
+        stage: 'parse',
+        progress: 10,
+        signal: input.signal,
+      });
+      if (job.reindexSnapshot?.mode === 'document' && !job.ossKey) {
+        if (!job.rawText.trim()) {
+          throw new AppError({
+            code: 'IMPORT_FAILED',
+            message: '资料原始文件不存在',
+            status: 422,
+            details: { reason: 'source_missing', retryable: false },
+          });
+        }
+        cleanedText = job.rawText;
+        parsedBlocks = [{ text: job.rawText, metadata: {} }];
+      } else {
+        if (!job.ossKey) {
+          throw new AppError({
+            code: 'IMPORT_FAILED',
+            message: '资料原始文件不存在',
+            status: 422,
+            details: { reason: 'source_missing', retryable: false },
+          });
+        }
+        const storage = createPrivateObjectStorage(getServerConfig());
+        const buffer = await storage.getObject(job.ossKey);
+        await assertNotCancelled(job.id, input.signal);
+        const parsed = await parseDocument({
+          format: job.documentFormat as Parameters<typeof parseDocument>[0]['format'],
+          buffer,
+        });
+        cleanedText = parsed.cleanedText;
+        parsedBlocks = parsed.blocks;
+      }
     }
     await assertNotCancelled(job.id, input.signal);
 
@@ -984,6 +1058,7 @@ export async function processImportJob(
       cleanedText,
       chunks: docChunks,
       embeddings,
+      ...(sourceMetadata ? { sourceMetadata } : {}),
     });
     getLogger().info({
       event: 'import.job_succeeded',
