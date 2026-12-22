@@ -131,6 +131,12 @@ npm run lint
 - 测试报告和截图保存到 `output/test_reports/` 或 `output/ui_acceptance/`（按验收类型）；任务队列记录实际命令、结果和证据路径。
 - 报告必须如实列出未执行项、环境缺口和已知限制，不得只写“全部通过”。
 
+### 6.6 知识库详情测试（2026-12-23）
+- 单元：`tests/unit/ui_kb_detail.test.ts` 19 用例通过，覆盖资料排序及 `updated_at/id` 同值 tie-break 与服务端一致、筛选/标签解析、状态映射、历史去重裁剪、结果摘要与 token 估算兜底、批量操作与模态校验等纯函数；`npx vitest run tests/unit/ui_kb_detail.test.ts` → 19 passed，`tests/unit/retrieval_scoring.test.ts` 17 passed（2 文件 36 用例，`tmp/t23_unit_final.log`）。本地未跑全量 Vitest，交远程 CI。
+- 真实浏览器功能验证（`tmp/t23_functional.ts`，本地 `next start -p 3107` + 真实邮箱验证码登录 + `embedded-postgres` 19 native 无 pgvector 兼容库 + Redis `/15`）：9 步全部通过（核心加载真实 API/信息、新建文件夹、批量标签与标签筛选、`q` 搜索、搜索配置 PATCH、真实检索降级 keyword 与引用/60 token、无结果空态、`processing` 轮询与失败弹窗、空库/无库不崩溃）；报告与截图存 `output/ui_acceptance/current/knowledge_base_detail/functional_report.json`、`functional/`（gitignored），`pageErrors=[]`、无意外 console error。
+- 视觉回归：采集脚本 `tmp/t23_capture_kb.ts` + `tmp/t23_diff.py` 对 5 状态×2 视口计算 RGB 任一通道绝对差 >8：桌面 0.5660%/0.5494%/0.6388%/0.9946%/0.6355%（≤1.0%），移动 1.1380%/0.9117%/1.3525%/0.9628%/0.9737%（≤1.5%），10/10 达标；关键几何误差 ≤1px（≤2px），见 `diff_report.json`、`geometry_report.json`（gitignored）。
+- 静态检查：`npx tsc --noEmit`、`npm run build`（Next 16.5.3，构建后恢复 `next-env.d.ts`）通过；后端仅在检索 citation 增加可空 `token_count`（取 `chunks.token_count`，不改表结构/迁移/依赖/错误码）；T21 记录的官方 PostgreSQL 19 + pgvector 迁移/集成测试本机仍未实跑，需远程 CI 或具备官方环境时补跑，兼容库结果不等价生产迁移。既有条件性人工阻塞保持队列记录。
+
 ### 6.5 知识库列表测试（2026-12-23）
 - 单元：`tests/unit/ui_kb_list.test.ts` 6 用例通过，覆盖相对时间边界与取整、排序稳定性且不修改原数组、创建/编辑表单校验、批量选择切换与可见集裁剪、单删名称精确确认、列表响应防御解析；`output/t22_unit.log`/`tmp/t22_unit.log`（gitignored）。本地未跑全量 Vitest，交远程 CI。
 - 真实浏览器功能验证（临时脚本 `tmp/t22_functional.ts`，本地 `next start -p 3107` + 本地 SMTP sink 真实邮箱验证码登录 + PostgreSQL `embedded-postgres` 19 native 去 pgvector 兼容库 + Redis `/15`，仅用于 UI/API 真实链路，不等价官方 PostgreSQL 19 + pgvector 1.0.0 迁移验证）：11 项通过，覆盖加载骨架与空态、500 错误与重新加载、创建校验与真实 POST、搜索防抖真实 `q` 请求及无结果/清空、排序与 Escape 焦点恢复、更多菜单与 PATCH 编辑、单删错误名称禁用/正确名称解锁/软删 `deleted_at`/撤销恢复 null、批量键盘选择/全选/取消/故障注入部分失败及恢复、批量全部成功删除与恢复、模态框 Escape 与重名 409 内联错误、390×844 批量条几何与无横向溢出；报告与截图存 `output/ui_acceptance/current/knowledge_bases/functional_report.json`、`functional/`（gitignored）。控制台仅记录测试人为触发 500/404/409 的预期资源错误，`pageErrors` 为空。

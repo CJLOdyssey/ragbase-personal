@@ -473,6 +473,10 @@ components:
           type: string
         chunk_index:
           type: integer
+        token_count:
+          type: integer
+          nullable: true
+          description: 分块表记录的 token 数；缺失时前端以文本长度估算兜底
         similarity:
           type: number
         text:

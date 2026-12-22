@@ -39,7 +39,23 @@ export type IconName =
   | 'thumbs-up'
   | 'thumbs-down'
   | 'trash'
-  | 'x';
+  | 'x'
+  | 'list'
+  | 'inbox'
+  | 'file-image'
+  | 'file-spreadsheet'
+  | 'presentation'
+  | 'maximize'
+  | 'play'
+  | 'image'
+  | 'external-link'
+  | 'tag'
+  | 'arrow-up'
+  | 'arrow-down'
+  | 'circle-check'
+  | 'circle-alert'
+  | 'circle-dot'
+  | 'upload';
 
 const ICON_PATHS: Record<IconName, readonly string[]> = {
   'alert-circle': ['M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20Z', 'M12 8v4', 'M12 16h.01'],
@@ -119,6 +135,53 @@ const ICON_PATHS: Record<IconName, readonly string[]> = {
     'M14 11v6',
   ],
   x: ['M18 6 6 18', 'm6 6 12 12'],
+  list: ['M8 6h13', 'M8 12h13', 'M8 18h13', 'M3 6h.01', 'M3 12h.01', 'M3 18h.01'],
+  inbox: [
+    'M22 12h-6l-2 3h-4l-2-3H2',
+    'M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11Z',
+  ],
+  'file-image': [
+    'M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z',
+    'M14 2v4a2 2 0 0 0 2 2h4',
+    'M10 13a2 2 0 1 0 0-4 2 2 0 0 0 0 4Z',
+    'm20 18-3.5-3.5a1.5 1.5 0 0 0-2 0L7 22',
+  ],
+  'file-spreadsheet': [
+    'M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z',
+    'M14 2v4a2 2 0 0 0 2 2h4',
+    'M8 13h2',
+    'M14 13h2',
+    'M8 17h2',
+    'M14 17h2',
+  ],
+  presentation: ['M2 3h20', 'M21 3v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V3', 'm7 21 5-5 5 5'],
+  maximize: [
+    'M8 3H5a2 2 0 0 0-2 2v3',
+    'M21 8V5a2 2 0 0 0-2-2h-3',
+    'M3 16v3a2 2 0 0 0 2 2h3',
+    'M16 21h3a2 2 0 0 0 2-2v-3',
+  ],
+  play: ['m6 3 14 9-14 9V3Z'],
+  image: [
+    'M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z',
+    'M9 10a2 2 0 1 0 0-4 2 2 0 0 0 0 4Z',
+    'm21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21',
+  ],
+  'external-link': [
+    'M15 3h6v6',
+    'M10 14 21 3',
+    'M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6',
+  ],
+  tag: [
+    'M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42Z',
+    'M7.5 7.5h.01',
+  ],
+  'arrow-up': ['m5 12 7-7 7 7', 'M12 19V5'],
+  'arrow-down': ['M12 5v14', 'm19 12-7 7-7-7'],
+  'circle-check': ['M22 11.08V12a10 10 0 1 1-5.93-9.14', 'm9 11 3 3L22 4'],
+  'circle-alert': ['M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20Z', 'M12 8v4', 'M12 16h.01'],
+  'circle-dot': ['M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20Z', 'M12 12h.01'],
+  upload: ['M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4', 'm17 8-5-5-5 5', 'M12 3v12'],
   copy: ['M8 8h12v12H8z', 'M16 8V4H4v12h4'],
   pencil: ['M17 3a2.85 2.85 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z', 'm15 5 4 4'],
   'refresh-cw': [

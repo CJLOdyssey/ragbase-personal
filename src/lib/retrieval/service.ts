@@ -15,6 +15,7 @@ export interface RetrievalCitation {
   chunk_id: string;
   document_name: string;
   chunk_index: number;
+  token_count: number | null;
   similarity: number;
   text: string;
   metadata: Record<string, unknown>;
@@ -63,6 +64,7 @@ interface CandidateRow {
   documentId: string;
   kbId: string;
   chunkIndex: number;
+  tokenCount: number | null;
   text: string;
   metadata: unknown;
   documentName: string;
@@ -108,6 +110,7 @@ function candidateSelection() {
     documentId: chunks.documentId,
     kbId: chunks.kbId,
     chunkIndex: chunks.chunkIndex,
+    tokenCount: chunks.tokenCount,
     text: chunks.text,
     metadata: chunks.metadataJson,
     documentName: documents.name,
@@ -441,6 +444,7 @@ export async function searchKnowledgeChunks(
     chunk_id: candidate.chunkId,
     document_name: candidate.documentName,
     chunk_index: candidate.chunkIndex,
+    token_count: candidate.tokenCount,
     similarity: roundScore(score),
     text: candidate.text,
     metadata: normalizeMetadata(candidate.metadata),
