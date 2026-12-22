@@ -711,6 +711,8 @@ components:
           enum: [rag, no_hit]
     Memory:
       type: object
+      additionalProperties: false
+      required: [id, content, enabled, created_at, updated_at, deleted_at]
       properties:
         id:
           type: string
@@ -730,13 +732,50 @@ components:
           type: string
           format: date-time
           nullable: true
+    MemoryCreateRequest:
+      type: object
+      additionalProperties: false
+      required: [content]
+      properties:
+        content:
+          type: string
+          maxLength: 500
+          description: 服务端去除首尾空白后须为 1–500 字符
+    MemoryUpdateRequest:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        content:
+          type: string
+          maxLength: 500
+        enabled:
+          type: boolean
+    MemorySettings:
+      type: object
+      additionalProperties: false
+      required: [enabled]
+      properties:
+        enabled:
+          type: boolean
+    MemorySettingsUpdate:
+      type: object
+      additionalProperties: false
+      required: [enabled]
+      properties:
+        enabled:
+          type: boolean
     UsageSummary:
       type: object
+      additionalProperties: false
+      required: [window, requests, prompt_tokens, completion_tokens, reasoning_tokens, estimated_cost, avg_latency_ms, error_rate]
       properties:
         window:
           type: string
+          enum: [24h, 7d, 30d]
         requests:
           type: integer
+          description: 成功和失败调用总数
         prompt_tokens:
           type: integer
         completion_tokens:
@@ -745,10 +784,13 @@ components:
           type: integer
         estimated_cost:
           type: number
+          description: 当前用户 usage_events.estimated_cost 合计，保留 6 位小数
         avg_latency_ms:
           type: number
+          description: 仅对非空 latency_ms 取平均，保留 2 位小数；无记录为 0
         error_rate:
           type: number
+          description: failed/requests，保留 4 位小数；无请求为 0
     BackupJob:
       type: object
       properties:
@@ -786,6 +828,8 @@ components:
           nullable: true
     Feedback:
       type: object
+      additionalProperties: false
+      required: [id, run_id, query, answer, rating, note, status, created_at, updated_at]
       properties:
         id:
           type: string
@@ -814,8 +858,50 @@ components:
         updated_at:
           type: string
           format: date-time
+    FeedbackCreateRequest:
+      type: object
+      additionalProperties: false
+      required: [rating]
+      properties:
+        rating:
+          type: string
+          enum: [up, down]
+        note:
+          type: string
+          maxLength: 1000
+    FeedbackUpdateRequest:
+      type: object
+      additionalProperties: false
+      required: [note]
+      properties:
+        note:
+          type: string
+          maxLength: 1000
+          description: 允许空字符串以清除备注（归一为 null）
     UserSettings:
       type: object
+      additionalProperties: false
+      required: [theme, font_size, send_mode, accent, reduce_motion]
+      properties:
+        theme:
+          type: string
+          enum: [light, dark]
+        font_size:
+          type: integer
+          minimum: 12
+          maximum: 20
+        send_mode:
+          type: string
+          enum: [enter, ctrl_enter]
+        accent:
+          type: string
+          enum: [indigo, blue, teal, violet, rose]
+        reduce_motion:
+          type: boolean
+    UserSettingsUpdate:
+      type: object
+      additionalProperties: false
+      minProperties: 1
       properties:
         theme:
           type: string
@@ -1113,6 +1199,7 @@ paths:
     get:
       tags: [settings]
       summary: 获取本人通用设置
+      description: 要求登录；缺省返回 theme=light、font_size=14、send_mode=enter、accent=blue、reduce_motion=false，并自动补齐缺失设置行。
       responses:
         '200':
           description: 通用设置
@@ -1120,15 +1207,22 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/UserSettings'
+        '401':
+          description: 未登录（UNAUTHENTICATED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
     patch:
       tags: [settings]
       summary: 更新本人通用设置
+      description: 要求登录与显式同源 Origin；请求体为严格的部分更新且至少一个字段，未知字段/类型/范围错误返回 400 且不产生任何部分写入；单条 SQL 事务原子保存，失败保留原值。
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/UserSettings'
+              $ref: '#/components/schemas/UserSettingsUpdate'
       responses:
         '200':
           description: 已更新
@@ -1136,6 +1230,24 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/UserSettings'
+        '400':
+          description: 请求体校验失败（VALIDATION_FAILED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: 未登录（UNAUTHENTICATED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 缺少显式同源 Origin（FORBIDDEN）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /knowledge-bases:
     get:
       tags: [knowledge-base]
@@ -2848,6 +2960,7 @@ paths:
     post:
       tags: [chat]
       summary: 提交回答反馈
+      description: 要求登录与显式同源 Origin；仅允许当前用户自己的 chat_run，跨用户/不存在返回 404 CHAT_RUN_NOT_FOUND；服务端快照 question/answer，rating 为 up/down，note 去首尾空白后 ≤1000 字符（空白归一为 null），status 固定 pending 且不接受客户端指定。
       parameters:
         - $ref: '#/components/parameters/ResourceId'
       requestBody:
@@ -2855,22 +2968,43 @@ paths:
         content:
           application/json:
             schema:
-              type: object
-              required: [rating]
-              properties:
-                rating:
-                  type: string
-                  enum: [up, down]
-                note:
-                  type: string
-                  maxLength: 1000
+              $ref: '#/components/schemas/FeedbackCreateRequest'
       responses:
         '201':
           description: 已提交
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Feedback'
+        '400':
+          description: 请求体校验失败（VALIDATION_FAILED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: 未登录（UNAUTHENTICATED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 缺少显式同源 Origin（FORBIDDEN）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: 对话运行记录不存在或不属于当前用户（CHAT_RUN_NOT_FOUND）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /feedbacks:
     get:
       tags: [chat]
       summary: 本人反馈与质量观察列表
+      description: 要求登录，仅返回当前用户反馈，按 created_at DESC、id DESC 分页；默认 page_size=20、最大 100。
       parameters:
         - $ref: '#/components/parameters/Page'
         - $ref: '#/components/parameters/PageSize'
@@ -2888,23 +3022,31 @@ paths:
                       $ref: '#/components/schemas/Feedback'
                   pagination:
                     $ref: '#/components/schemas/Pagination'
+        '400':
+          description: 分页参数非法（VALIDATION_FAILED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: 未登录（UNAUTHENTICATED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /feedbacks/{id}:
     parameters:
       - $ref: '#/components/parameters/ResourceId'
     patch:
       tags: [chat]
       summary: 修改本人反馈备注
+      description: 要求登录与显式同源 Origin；请求体仅允许 note，空白字符串归一为 null；rating/status 等字段均拒绝且不会改变；跨用户或不存在返回 404 FEEDBACK_NOT_FOUND。
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              type: object
-              required: [note]
-              properties:
-                note:
-                  type: string
-                  maxLength: 1000
+              $ref: '#/components/schemas/FeedbackUpdateRequest'
       responses:
         '200':
           description: 已更新
@@ -2912,6 +3054,30 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Feedback'
+        '400':
+          description: 请求体校验失败（VALIDATION_FAILED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: 未登录（UNAUTHENTICATED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 缺少显式同源 Origin（FORBIDDEN）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: 反馈不存在或不属于当前用户（FEEDBACK_NOT_FOUND）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /model-services:
     get:
       tags: [model]
@@ -3402,6 +3568,7 @@ paths:
     get:
       tags: [memory]
       summary: 长期记忆列表
+      description: 要求登录，仅返回当前用户未软删除的记忆，按 updated_at DESC、id DESC 排序，受 QUOTA_MAX_MEMORIES 上限约束。
       responses:
         '200':
           description: 记忆列表
@@ -3411,21 +3578,22 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/Memory'
+        '401':
+          description: 未登录（UNAUTHENTICATED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
     post:
       tags: [memory]
       summary: 添加长期记忆
+      description: 要求登录与显式同源 Origin；content 去首尾空白后须为 1–500 字符且拒绝未知字段；用户行锁内检查未删除记忆数量上限，超限返回 409 MEMORY_LIMIT_EXCEEDED。
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              type: object
-              required: [content]
-              properties:
-                content:
-                  type: string
-                  minLength: 1
-                  maxLength: 500
+              $ref: '#/components/schemas/MemoryCreateRequest'
       responses:
         '201':
           description: 已添加
@@ -3433,24 +3601,43 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Memory'
+        '400':
+          description: 请求体校验失败（VALIDATION_FAILED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: 未登录（UNAUTHENTICATED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 缺少显式同源 Origin（FORBIDDEN）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: 单条长度或记忆数量超过上限（MEMORY_LIMIT_EXCEEDED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /memories/{id}:
     parameters:
       - $ref: '#/components/parameters/ResourceId'
     patch:
       tags: [memory]
       summary: 编辑记忆或启停
+      description: 要求登录与显式同源 Origin；仅允许 content/enabled 且至少一个字段；跨用户、不存在或已软删除统一返回 404 MEMORY_NOT_FOUND。
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              type: object
-              properties:
-                content:
-                  type: string
-                  maxLength: 500
-                enabled:
-                  type: boolean
+              $ref: '#/components/schemas/MemoryUpdateRequest'
       responses:
         '200':
           description: 已更新
@@ -3458,46 +3645,119 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Memory'
+        '400':
+          description: 请求体校验失败（VALIDATION_FAILED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: 未登录（UNAUTHENTICATED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 缺少显式同源 Origin（FORBIDDEN）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: 记忆不存在或不属于当前用户（MEMORY_NOT_FOUND）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: 内容长度超过上限（MEMORY_LIMIT_EXCEEDED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
     delete:
       tags: [memory]
       summary: 将记忆移入回收站
+      description: 要求登录与显式同源 Origin；仅软删除当前用户未删除记忆（写 deleted_at），重复删除或跨用户返回 404 MEMORY_NOT_FOUND。
       responses:
         '204':
           description: 已移入回收站
+        '401':
+          description: 未登录（UNAUTHENTICATED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 缺少显式同源 Origin（FORBIDDEN）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: 记忆不存在或不属于当前用户（MEMORY_NOT_FOUND）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /memory-settings:
     get:
       tags: [memory]
       summary: 获取长期记忆总开关
+      description: 要求登录；缺省返回 enabled=true。
       responses:
         '200':
           description: 设置
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  enabled:
-                    type: boolean
+                $ref: '#/components/schemas/MemorySettings'
+        '401':
+          description: 未登录（UNAUTHENTICATED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
     patch:
       tags: [memory]
       summary: 更新长期记忆总开关
+      description: 要求登录与显式同源 Origin；关闭后会话问答不注入任何长期记忆。
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              type: object
-              required: [enabled]
-              properties:
-                enabled:
-                  type: boolean
+              $ref: '#/components/schemas/MemorySettingsUpdate'
       responses:
         '200':
           description: 已更新
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MemorySettings'
+        '400':
+          description: 请求体校验失败（VALIDATION_FAILED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: 未登录（UNAUTHENTICATED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 缺少显式同源 Origin（FORBIDDEN）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /usage/summary:
     get:
       tags: [usage]
       summary: 用量统计
+      description: 要求登录，仅聚合当前用户 usage_events；window 为相对当前时间的滚动窗口，requests 含成功与失败调用，avg_latency_ms 仅平均非空 latency，error_rate=failed/requests（无请求为 0）；比例保留 4 位小数、延迟 2 位、成本 6 位。
       parameters:
         - name: window
           in: query
@@ -3512,6 +3772,18 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/UsageSummary'
+        '400':
+          description: window 非法（VALIDATION_FAILED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: 未登录（UNAUTHENTICATED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /retrieval-logs:
     get:
       tags: [usage]

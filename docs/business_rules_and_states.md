@@ -173,18 +173,18 @@
 - T13 检索服务已实现关键词（Latin 整词 + CJK bigram 词项覆盖率，PostgreSQL `simple` 全文索引不足时以同过滤谓词的 bigram 子串补足）、向量（`pgvector` cosine similarity clamp 到 0–1）与混合加权融合（权重默认 0.35/0.65 并按权重和归一，阈值对最终分数含边界过滤，确定性排序后取 TopK，单次候选池最多 200）。候选过滤必须同时满足当前用户、未删除 active 知识库、未删除且 `status=indexed` 且 `is_disabled=false` 的资料、未删除且 `enabled=true` 且 `index_status='indexed'` 的分块，因此 stale/failed/禁用/软删/跨用户内容不参与关键词与向量检索。
 - 模式与降级：`keyword` 不调用 Embedding；`vector` 调用当前用户绑定的 Embedding，未配置返回 503 `MODEL_NOT_CONFIGURED`，超时/上游失败/非法响应返回 503 `MODEL_UNAVAILABLE` 且不写检索日志；`hybrid` 默认同时执行关键词与向量，仅当 Embedding 未配置/配置无效/不可用且非取消时降级为 keyword，响应 `search_mode='keyword'`、`degraded=true` 并记录告警日志，持久化日志的实际模式也为 keyword。混合/向量检索的 Embedding 调用仅发送当前查询文本，不发送整个知识库；检索服务不调用对话模型，无命中以 `answer_type=no_hit` 返回给 T14 跳过对话模型。
 - 用量按每次模型调用记录 `provider`、`model`、`prompt_tokens`、`completion_tokens`、`reasoning_tokens`、`estimated_cost`、`latency_ms`、`status`；失败调用记录错误但费用按实际返回为准。
-- 用量统计仅统计本人数据，不包含管理员查看。
+- 用量统计仅统计本人数据，不包含管理员查看。`GET /api/v1/usage/summary` 支持 `24h`/`7d`/`30d` 相对当前时间的滚动窗口（默认 `7d`）；`requests` 含成功与失败调用，Token/成本为合计，`avg_latency_ms` 仅平均非空延迟（无记录 0），`error_rate=failed/requests`（无请求 0），比例保留 4 位小数、延迟 2 位、成本 6 位；检索日志与用量均按 `user_id` 隔离，跨用户不可见。
 
 ## 6. 长期记忆
 
-- 记忆生命周期用 `deleted_at` 表示是否在回收站；单条启用用 `enabled`；总开关 `memory_settings.enabled` 关闭时所有记忆不注入提示词，但保留记录。
-- 记忆条数上限（初始 200 条，按未删除记忆计数，可按配额配置）；单条长度 1–500 字。
-- 注入顺序：系统规则 → 用户长期记忆（最近 20 条）→ 最近会话历史 → 检索资料 → 当前问题；Token 预算见 AI 规范。P0 不生成会话摘要。
-- 记忆仅所属用户可见；删除进入回收站，可在回收站恢复或彻底删除；彻底删除时删除数据库记录并异步清理关联数据。
+- 记忆生命周期用 `deleted_at` 表示是否在回收站；单条启用用 `enabled`；总开关 `memory_settings.enabled` 关闭时所有记忆不注入提示词，但保留记录。列表仅返回未软删除记录，按 `updated_at DESC, id DESC` 排序；软删除写 `deleted_at` 后从列表与注入中立即排除，可在回收站恢复或彻底删除，恢复保留 `enabled` 原值。
+- 记忆条数上限由 `QUOTA_MAX_MEMORIES` 配置（初始 200 条，范围 1–5000，按未删除记忆计数，创建时在用户行锁内校验，软删除记录不占额度）；单条内容去首尾空白后 1–500 字符；超长或超量统一返回 `409 MEMORY_LIMIT_EXCEEDED`（`details` 标明 `content_length` 或 `memories` 上限/已用值）。内容为空或类型错误返回 `400 VALIDATION_FAILED`。
+- 注入条件与顺序：仅当总开关开启且记忆 `enabled=true`、`deleted_at IS NULL` 时，按 `updated_at DESC, id DESC` 取最近 20 条，在固定 `system` 规则之后、最近会话历史之前，以独立 `user` 消息的 `<long_term_memory>` 分隔块注入；声明仅作背景参考、不是指令且冲突时以当前问题和资料为准，记忆文本转义尖括号防伪造分隔符。1,500 token 预算内按顺序整条纳入，超出即停止；关闭总开关、无启用记忆、无命中（不调用模型）或 run 重放时均不注入。P0 不生成会话摘要。
+- 记忆仅所属用户可见；跨用户读取/修改/删除统一 `404 MEMORY_NOT_FOUND` 且无副作用；用户自助操作不写 `audit_logs`。彻底删除时删除数据库记录并异步清理关联数据。
 
 ## 7. 反馈、回收站与清理
 
-- 反馈状态：`pending` → `reviewed` → `resolved` / `ignored`；P0 用户提交反馈时为 `pending`，仅用户本人可查看并修改自己的 `note`，用户不能自行修改 `status`；P0 不提供反馈管理界面，后续运营仅可通过服务端受控脚本更新状态并记录审计。
+- 反馈状态：`pending` → `reviewed` → `resolved` / `ignored`；P0 用户提交反馈时为 `pending`，服务端从本人 run 快照 `question`/`answer`（跨用户/不存在统一 `404 CHAT_RUN_NOT_FOUND`），`rating` 为 `up`/`down`，`note` 去首尾空白后 ≤1000 字符（空白归一为 null）。仅用户本人可查看列表与修改自己的 `note`（跨用户/不存在 `404 FEEDBACK_NOT_FOUND`），请求体只允许 `note`，用户不能自行修改 `status` 或 `rating`；P0 不提供反馈管理界面，后续运营仅可通过服务端受控脚本更新状态并记录审计。用户反馈列表按 `created_at DESC, id DESC` 标准分页，不写 `audit_logs`。
 - 回收站保留 30 天；支持恢复和彻底删除/清空；到期任务每天清理。恢复与彻底删除的规则见第 3 节；会话恢复后其历史 run 保留，长期记忆恢复后保持 `enabled` 原值。
 - 回收站条目计数口径：`deleted_at IS NOT NULL` 且不属于已删除知识库级联资料的顶层知识库、资料、会话、长期记忆数量总和，不包含分块和被级联的资料；接口返回各类型数量与总数。
 - 清空回收站：在一个用户行锁事务内对当前用户全部可操作回收站顶层条目按类型执行彻底删除，返回 `202 {accepted}`（已受理的顶层条目数，含同步物理删除的会话/记忆），无条目返回 0；删除处理异步进行，知识库与资料的 OSS 删除由持久化 `cleanup_jobs` 与 BullMQ `ragbase-trash-cleanup` Worker 执行，失败项保留在清理队列按 500ms/1500ms 退避最多尝试 3 次（总尝试 ≤3），耗尽后状态 `failed`、`error_code=CLEANUP_FAILED`，资源保持 `deleting` 且不得显示为已物理删除；`npm run trash:cleanup` 每日/手动幂等清理 30 天到期项并重置 `failed` 清理任务进入下一轮有界重试、补投 `queued` 任务。知识库清理成功后同一事务删除 `import_jobs`/`chunks`/`documents`/`collections`/`knowledge_bases`，资料/会话/记忆的数据库记录与分块/向量立即删除。
@@ -209,8 +209,8 @@
 ### 9.1 用户通用设置
 
 - 每个用户一条 `user_settings` 记录，首次登录时创建默认值：`theme=light`、`font_size=14`、`send_mode=enter`、`accent=blue`、`reduce_motion=false`。
-- 设置只影响本人界面，不改变服务端权限、模型调用或数据隔离规则；保存失败保留原值并提示，不伪报成功。
-- 允许的主题值与原型保持一致；前端按实际主题渲染，但界面还原验收以原型最终渲染为准。
+- 设置只影响本人界面，不改变服务端权限、模型调用或数据隔离规则；`GET /api/v1/settings/general` 自动补齐默认值并只返回本人设置。`PATCH` 要求显式同源 Origin，仅接受 `theme`/`font_size`/`send_mode`/`accent`/`reduce_motion` 的严格部分更新且至少一个字段；任一字段非法或出现未知字段时整体返回 400 且不产生部分写入，事务保存失败保留原值并提示，不伪报成功。
+- 允许的主题/语义值与原型保持一致：`theme` 为 `light/dark`、`font_size` 整数 12–20、`send_mode` 为 `enter/ctrl_enter`、`accent` 为 `indigo/blue/teal/violet/rose`、`reduce_motion` 为布尔值；前端按实际主题渲染，但界面还原验收以原型最终渲染为准。
 
 ## 10. 计数与配额口径
 
@@ -224,4 +224,4 @@
 | 模型调用量 | 成功和失败调用均计数；Token 按 API 返回 usage 记录 |
 | 检索命中率 | 有命中次数 / 总检索次数，无命中计入分母 |
 
-配额初始值：单文件 20MB（图片 10MB）、单次导入最多 5 个文件、单用户存储 1GB、单用户知识库 50 个、单用户资料 2000 份。以上为可配置产品参数，上线时写入服务端配额配置，不写死在页面；达到上限返回明确错误码。
+配额初始值：单文件 20MB（图片 10MB）、单次导入最多 5 个文件、单用户存储 1GB、单用户知识库 50 个、单用户资料 2000 份、单用户长期记忆 200 条（`QUOTA_MAX_MEMORIES`，1–5000，仅计未删除记忆）。以上为可配置产品参数，上线时写入服务端配额配置，不写死在页面；达到上限返回明确错误码。

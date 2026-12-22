@@ -18,6 +18,7 @@ import {
 import { AppError, type ErrorCode } from '@/lib/errors/app_error';
 import { parseIdempotencyKey } from '@/lib/ingestion/validation';
 import { getLogger } from '@/lib/logger';
+import { loadPromptMemories } from '@/lib/memory/service';
 import {
   CHAT_MAX_OUTPUT_TOKENS,
   CHAT_PHASE_BUDGET_MS,
@@ -1501,12 +1502,22 @@ export async function startPreparedRun(input: {
     input.userId,
     run.attachmentDocumentIds,
   );
+  const memories = await loadPromptMemories(input.userId);
   const prompt = buildChatPrompt({
     question: run.question,
     citations,
     history,
     attachments: attachmentExcerpts,
+    memories,
   });
+  if (prompt.memoriesIncluded > 0) {
+    getLogger().info({
+      event: 'chat.memory_injected',
+      msg: 'long-term memories injected into prompt',
+      run_id: run.id,
+      count: prompt.memoriesIncluded,
+    });
+  }
 
   const totalUsage: ChatUsage = { prompt_tokens: 0, completion_tokens: 0, reasoning_tokens: 0 };
   const clientAbortBridge = new AbortController();

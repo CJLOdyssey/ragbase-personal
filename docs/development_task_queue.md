@@ -94,7 +94,7 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 |---|---|---|---|---|---|
 | T13 | 混合检索与检索日志：关键词 + pgvector cosine、分数融合、阈值/TopK、过滤、`/knowledge-bases/{id}/search`、`/retrieval-logs` | 默认 TopK=5、阈值 0.35 可配置；只检索本人、未删除、启用且 `index_status=indexed` 的分块；无命中返回 `no_hit` 且不调模型；检索日志只对本人可见；排序与融合单元/集成测试通过；RAG-02/03/04/08 的逻辑通过 | 无 | T10 | done |
 | T14 | 会话与 SSE 流式问答：会话 CRUD、runs 状态机、检索、提示词组装、AMD 主流式/天翼降级、SSE 事件、引用快照、取消/重试 | RAG-01/05/06/07/09/10/11/12 通过；事件包含 `meta/retrieval/delta/done`；总预算 120 秒，主模型重试耗尽后超时/5xx/限流才降级并标 `provider_fallback`；取消为 `cancelled`，无输出失败为 `failed`、已输出失败为 `partial`，重试创建新 run；引用可回溯且资料删除后保留快照；未选知识库/附件或无命中不调模型；附件仅允许本人已索引文本资料；提示词注入不改变系统约束 | 条件：真实 AMD/天翼联调需 Key；未提供时用可控流式测试替身验证协议，不标真实模型通过 | T13,T08 | done |
-| T15 | 长期记忆、反馈、用量、通用设置：记忆 CRUD/总开关/最近 20 条注入、反馈 note、`/usage/summary`、`/settings/general` | 记忆上限/长度/隔离/软删除/最近 20 条顺序正确；关闭总开关不注入；反馈用户只能改自己的 `note`；用量与检索日志仅本人；设置默认值 `theme=light`、`font_size=14`、`send_mode=enter`、`accent=blue`、`reduce_motion=false`；保存失败保留原值 | 无 | T14 | pending |
+| T15 | 长期记忆、反馈、用量、通用设置：记忆 CRUD/总开关/最近 20 条注入、反馈 note、`/usage/summary`、`/settings/general` | 记忆上限/长度/隔离/软删除/最近 20 条顺序正确；关闭总开关不注入；反馈用户只能改自己的 `note`；用量与检索日志仅本人；设置默认值 `theme=light`、`font_size=14`、`send_mode=enter`、`accent=blue`、`reduce_motion=false`；保存失败保留原值 | 无 | T14 | done |
 | T16 | 备份导出/导入与账号注销：`/backups`、异步备份、JSON/加密备份（PBKDF2 600k + AES-256-GCM）、覆盖导入回滚、`/account/delete` | DATA-01 至 DATA-06、AUTH-08、AUTH-09 通过；标准备份不含 API Key/模型配置/向量/Cookie/SMTP 配置；密码 <8 位拒绝；错密码失败且不破坏现有数据；`overwrite=true` 必填且失败整体回滚；导入后分块 stale 并提示/排队重建；注销立即生效、全部会话失效、邮箱匿名化释放、异步清理任务创建；确认文案明确“不可恢复” | 无 | T05,T12,T15 | pending |
 
 ### M3 前端还原

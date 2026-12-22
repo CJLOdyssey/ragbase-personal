@@ -44,6 +44,7 @@ describe('server configuration', () => {
       storageBytes: 1073741824,
       maxKbs: 50,
       maxDocuments: 2000,
+      maxMemories: 200,
     });
     expect(config.site.faviconUrl).toBe('/assets/logo/default_favicon.svg');
   });
@@ -152,6 +153,18 @@ describe('server configuration', () => {
     expect(sharedKeyError.message).toContain('AI_PRIMARY_API_KEY');
     expect(sharedKeyError.message).not.toContain('synthetic_embedding_api_key');
     expect(sharedKeyError.message).not.toContain('synthetic_primary_api_key');
+  });
+
+  it('validates the long-term memory quota bounds', () => {
+    expect(parseServerEnv(makeValidDevEnv({ QUOTA_MAX_MEMORIES: '5000' })).quota.maxMemories).toBe(
+      5000,
+    );
+    expect(expectConfigError(makeValidDevEnv({ QUOTA_MAX_MEMORIES: '0' })).message).toContain(
+      'QUOTA_MAX_MEMORIES',
+    );
+    expect(expectConfigError(makeValidDevEnv({ QUOTA_MAX_MEMORIES: '5001' })).message).toContain(
+      'QUOTA_MAX_MEMORIES',
+    );
   });
 
   it('rejects dangerous site URLs', () => {

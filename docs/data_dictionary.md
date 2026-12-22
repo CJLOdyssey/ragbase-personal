@@ -371,7 +371,7 @@
 
 索引：`INDEX(user_id, created_at DESC)`、`INDEX(user_id, model_name)`。
 
-会话问答实现语义补充：创建 run 在会话行锁事务中检查同一会话无其他进行中 run（`pending`/`retrieving`/`generating`），会话存在进行中 run 时禁止删除；会话细节按创建时间升序返回 runs。`Idempotency-Key` 以 `resource_type='chat_run'` 保存首次创建 run 的 `{run_id}`（`response_status=200`，TTL 24 小时），同键同 hash 重放原 run 的 SSE（不重复调用模型），同键异 hash 返回冲突，原 run 仍进行中返回 409。回复生成/取消/失败/部分失败均在同一行更新终态与 usage 累计值；每次主/备用模型 HTTP 尝试单独写 `usage_events`（`operation='chat'`、`status='success'/'failed'`、`estimated_cost` 由集中价格表计算，未核验单价记 0，不伪造费用）。
+会话问答实现语义补充：创建 run 在会话行锁事务中检查同一会话无其他进行中 run（`pending`/`retrieving`/`generating`），会话存在进行中 run 时禁止删除；会话细节按创建时间升序返回 runs。`Idempotency-Key` 以 `resource_type='chat_run'` 保存首次创建 run 的 `{run_id}`（`response_status=200`，TTL 24 小时），同键同 hash 重放原 run 的 SSE（不重复调用模型），同键异 hash 返回冲突，原 run 仍进行中返回 409。回复生成/取消/失败/部分失败均在同一行更新终态与 usage 累计值；每次主/备用模型 HTTP 尝试单独写 `usage_events`（`operation='chat'`、`status='success'/'failed'`、`estimated_cost` 由集中价格表计算，未核验单价记 0，不伪造费用）。用量摘要 `GET /api/v1/usage/summary` 按当前用户与 `24h`/`7d`/`30d` 滚动窗口聚合 `usage_events`（默认 `7d`）：`requests` 含成功和失败，tokens 与 `estimated_cost` 求和（成本保留 6 位小数），`avg_latency_ms` 仅平均非空值（无记录 0，保留 2 位），`error_rate=failed/requests`（无请求 0，保留 4 位）；不返回明细行。
 
 ## 7. 记忆、反馈、回收站与备份
 
@@ -387,7 +387,7 @@
 | created_at / updated_at | timestamptz | NOT NULL | |
 | deleted_at | timestamptz | NULL | 回收站 |
 
-索引：`INDEX(user_id, updated_at DESC) WHERE deleted_at IS NULL`。条数上限按未删除记录计数。
+索引：`INDEX(user_id, updated_at DESC) WHERE deleted_at IS NULL`。条数上限按未删除记录计数。API 语义：列表仅含当前用户 `deleted_at IS NULL`，按 `updated_at DESC, id DESC` 排序；创建/更新严格 trim，内容 1–500 字符；未删除总数受 `QUOTA_MAX_MEMORIES` 限制并在用户行锁事务内校验，超限或超长返回 `MEMORY_LIMIT_EXCEEDED`；跨用户/不存在/已删除统一 `MEMORY_NOT_FOUND`；DELETE 为软删除；提示词仅注入总开关与单条均启用且未删除的最近 20 条。
 
 ### memory_settings
 
@@ -396,6 +396,8 @@
 | user_id | uuid | PK | |
 | enabled | boolean | NOT NULL DEFAULT true | 总开关 |
 | updated_at | timestamptz | NOT NULL | |
+
+API 语义：登录初始化缺失时默认 `enabled=true`；`GET/PATCH /api/v1/memory-settings` 仅读写本人行，关闭后提示词不注入任何长期记忆，但保留记忆记录；`PATCH` 要求显式同源 Origin 且严格校验未知字段。
 
 ### user_settings
 
@@ -408,6 +410,8 @@
 | accent | varchar(20) | NOT NULL DEFAULT 'blue' | `indigo` / `blue` / `teal` / `violet` / `rose` |
 | reduce_motion | boolean | NOT NULL DEFAULT false | 减少动效 |
 | updated_at | timestamptz | NOT NULL | |
+
+API 语义：`GET/PATCH /api/v1/settings/general` 仅读写本人行，缺失时自动补齐默认值 `light/14/enter/blue/false`；`PATCH` 为严格部分更新（至少一字段、未知字段整体 400）并在单事务内原子保存；`accent` 仅允许 `indigo/blue/teal/violet/rose`。无 schema 变更。
 
 ### feedbacks
 
@@ -423,7 +427,7 @@
 | status | varchar(20) | NOT NULL DEFAULT 'pending' | `pending` / `reviewed` / `resolved` / `ignored`；P0 用户仅创建 `pending`，状态由服务端/运维更新 |
 | created_at / updated_at | timestamptz | NOT NULL | |
 
-索引：`INDEX feedbacks_user_created_idx (user_id, created_at DESC)`。命名 CHECK：`feedbacks_rating_check`、`feedbacks_status_check`。
+索引：`INDEX feedbacks_user_created_idx (user_id, created_at DESC)`。命名 CHECK：`feedbacks_rating_check`、`feedbacks_status_check`。API 语义：`POST /api/v1/chat/runs/{id}/feedback` 校验本人 run（否则 `CHAT_RUN_NOT_FOUND`），服务端复制 run 的 question/answer 快照，`rating` 为 `up/down`、`note` trim 后 ≤1000（空白归一 null）、`status` 固定写 `pending`；列表按 `created_at DESC, id DESC` 标准分页并仅限本人；`PATCH /api/v1/feedbacks/{id}` 仅允许修改 `note`（空串归一 null），禁止修改 `rating`/`status`，跨用户/不存在 `FEEDBACK_NOT_FOUND`；无唯一约束，每次提交新增一条。
 
 ### backup_jobs
 

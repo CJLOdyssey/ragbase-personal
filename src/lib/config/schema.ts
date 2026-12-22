@@ -222,6 +222,7 @@ const baseEnvSchema = z.object({
   ),
   QUOTA_MAX_KBS: integerWithDefault(50, (schema) => schema.positive()),
   QUOTA_MAX_DOCUMENTS: integerWithDefault(2000, (schema) => schema.positive()),
+  QUOTA_MAX_MEMORIES: integerWithDefault(200, (schema) => schema.positive().max(5000)),
   SITE_LOGO_URL: stringWithDefault('/assets/logo/default_logo.svg'),
   SITE_FAVICON_URL: stringWithDefault('/assets/logo/default_favicon.svg'),
 });
@@ -537,6 +538,7 @@ export type ServerConfig = {
     storageBytes: number;
     maxKbs: number;
     maxDocuments: number;
+    maxMemories: number;
   };
   site: {
     logoUrl: string;
@@ -657,6 +659,7 @@ export function parseServerEnv(raw: Record<string, string | undefined>): ServerC
       storageBytes: value.QUOTA_STORAGE_BYTES,
       maxKbs: value.QUOTA_MAX_KBS,
       maxDocuments: value.QUOTA_MAX_DOCUMENTS,
+      maxMemories: value.QUOTA_MAX_MEMORIES,
     },
     site: {
       logoUrl: value.SITE_LOGO_URL,

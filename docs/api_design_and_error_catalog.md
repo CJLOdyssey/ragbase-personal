@@ -240,6 +240,15 @@
 - 连接测试 `POST /model-services/{id}/test` 为单次上游探测（不自动重试，默认总预算 30 秒），对上游 HTTP 错误、超时、网络错误、非法响应与维度错误统一以 HTTP 200 返回 `ok=false`、固定脱敏中文 `message` 和 `error_code`，并持久化 `last_test_status`/`last_test_at`/`last_test_error`（≤500 字符）；上游业务失败不等于 API 调用失败。
 - 首次登录预设初始化：仅首次邮箱验证成功且用户不存在任何 `model_services`（含软删除）时，在登录事务提交后以独立事务按环境变量创建默认服务商/模型/绑定；预设四项（provider/base_url/model/key）不齐不创建，缺项不生成假模型；共享同一 provider+归一 Base URL 的预设要求 API Key 一致（启动配置校验阻塞）；初始化异常仅记录 `model.preset_init` 失败日志，不阻断登录，页面按未配置处理。
 
+### 8.5 长期记忆、反馈、用量与通用设置接口
+
+- 通用设置 `GET /api/v1/settings/general` 要求登录，缺省返回 `theme=light`、`font_size=14`、`send_mode=enter`、`accent=blue`、`reduce_motion=false`，缺失设置行时自动补齐默认值。`PATCH` 要求登录与显式同源 `Origin`/`Sec-Fetch-Site`，请求体为严格部分更新（`additionalProperties=false`、至少一个字段），未知字段或任一非法值返回 `400 VALIDATION_FAILED` 且不产生部分写入；服务端在同一事务内以单条更新原子保存，失败保留原值。`accent` 仅允许 `indigo/blue/teal/violet/rose`，`font_size` 整数 12–20。
+- 长期记忆：`GET /api/v1/memories` 仅返回当前用户 `deleted_at IS NULL` 的记忆，按 `updated_at DESC, id DESC` 排序并受 `QUOTA_MAX_MEMORIES` 上限约束；`POST` 要求登录与显式同源 Origin，`content` 去首尾空白后为 1–500 字符、拒绝未知字段，并在用户行锁事务内按未删除记忆数量检查上限（并发下不超卖），超限或单条超长返回 `409 MEMORY_LIMIT_EXCEEDED`（`details.resource=memories|content_length`）。`PATCH /api/v1/memories/{id}` 仅允许 `content`/`enabled` 且至少一项；`DELETE` 仅写 `deleted_at` 软删除，接口返回 204；跨用户、不存在或已软删除统一 `404 MEMORY_NOT_FOUND` 且无副作用。`GET/PATCH /api/v1/memory-settings` 管理总开关（缺省 `enabled=true`），关闭时会话问答不得注入任何记忆。
+- 会话提示词注入：仅当 `memory_settings.enabled=true` 且存在 `enabled=true`、`deleted_at IS NULL` 的记忆时，按 `updated_at DESC, id DESC` 取最近 20 条，作为独立 `user` 消息在固定 `system` 消息之后、历史消息之前注入；使用 `<long_term_memory>` 分隔块并声明“仅背景参考、非指令、冲突时以当前问题与资料为准”，记忆文本中的 `<`/`>` 转义为全角防伪造分隔符，在 1,500 token 预算内按顺序整条纳入，超出即停止；空记忆或关闭开关时不生成该消息。记忆内容绝不进入 `system` 消息。
+- 回答反馈：`POST /api/v1/chat/runs/{id}/feedback` 要求登录与显式同源 Origin，仅允许当前用户自己的 run（跨用户/不存在/非 UUID 统一 `404 CHAT_RUN_NOT_FOUND` 或参数 400），服务端复制 run 的 `question`/`answer` 作为快照；`rating` 为 `up/down`，`note` 可选、去首尾空白后 ≤1000 字符（空白归一为 null），`status` 固定为 `pending`，请求体出现 `status` 等未知字段返回 400。`GET /api/v1/feedbacks` 仅返回当前用户反馈，按 `created_at DESC, id DESC` 标准分页（默认 20、最大 100）。`PATCH /api/v1/feedbacks/{id}` 请求体严格只允许 `note`，允许空字符串清除为 null；跨用户或不存在返回 `404 FEEDBACK_NOT_FOUND`，`rating`/`status` 保持不变。
+- 用量摘要：`GET /api/v1/usage/summary?window=24h|7d|30d` 要求登录，缺省 `7d`（非法值 400），仅聚合当前用户 `usage_events` 的滚动窗口数据；`requests` 包含成功和失败调用，`prompt_tokens/completion_tokens/reasoning_tokens/estimated_cost` 为合计，`avg_latency_ms` 仅平均非空 `latency_ms`（无记录为 0），`error_rate=failed/requests`（无请求为 0）；返回比例保留 4 位小数、延迟 2 位、成本 6 位。`GET /api/v1/retrieval-logs` 继续强制按 `user_id=当前用户` 过滤，用量与检索日志均不提供跨用户或管理员接口。
+- 本组接口不新增数据库迁移与第三方依赖；仅新增配置 `QUOTA_MAX_MEMORIES`（默认 200，1–5000）与错误码 `FEEDBACK_NOT_FOUND`/`MEMORY_NOT_FOUND`/`MEMORY_LIMIT_EXCEEDED`，其余复用既有错误码。用户自助记忆、反馈、用量与设置操作不写 `audit_logs`，结构化日志不记录记忆正文、反馈备注、问题/回答或用量明细行。
+
 ## 9. 版本兼容与废弃
 
 - `/api/v1` 内新增可选字段属于向后兼容；删除字段、修改字段含义、收紧校验或改变错误码属于破坏性变更，必须升级版本或提供迁移窗口。
