@@ -57,6 +57,13 @@
       "when": 1797934641981,
       "tag": "0007_add_import_jobs_reindex_snapshot",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1797937174931,
+      "tag": "0008_create_cleanup_jobs",
+      "breakpoints": true
     }
   ]
 }

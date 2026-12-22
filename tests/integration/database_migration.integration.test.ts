@@ -24,6 +24,7 @@ const EXPECTED_TABLES = [
   'chat_runs',
   'chat_sessions',
   'chunks',
+  'cleanup_jobs',
   'collections',
   'documents',
   'feedbacks',
@@ -63,6 +64,9 @@ const EXPECTED_EXPLICIT_INDEXES = [
   'chunks_kb_enabled_idx',
   'chunks_text_fts_idx',
   'chunks_user_kb_idx',
+  'cleanup_jobs_active_resource_unique',
+  'cleanup_jobs_status_updated_idx',
+  'cleanup_jobs_user_status_idx',
   'collections_kb_parent_name_unique',
   'collections_kb_root_name_unique',
   'collections_user_kb_idx',
@@ -160,7 +164,7 @@ describe('database migrations on fresh PostgreSQL 19 + pgvector 1.0.0', () => {
   });
 
   it('creates the full P0 table, index, and trigger catalog', async () => {
-    expect(firstRun).toEqual({ appliedMigrations: 8, totalMigrations: 8 });
+    expect(firstRun).toEqual({ appliedMigrations: 9, totalMigrations: 9 });
 
     const tables = await client.query<{ tablename: string }>(
       "SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename",
@@ -171,7 +175,7 @@ describe('database migrations on fresh PostgreSQL 19 + pgvector 1.0.0', () => {
       "SELECT indexname FROM pg_indexes WHERE schemaname = 'public' ORDER BY indexname",
     );
     const indexNames = indexes.rows.map((row) => row.indexname);
-    expect(indexNames).toHaveLength(74);
+    expect(indexNames).toHaveLength(78);
     expect(indexNames).toEqual(expect.arrayContaining(EXPECTED_EXPLICIT_INDEXES));
 
     const triggers = await client.query<{ count: number }>(
@@ -183,7 +187,7 @@ describe('database migrations on fresh PostgreSQL 19 + pgvector 1.0.0', () => {
          AND NOT t.tgisinternal
          AND t.tgname LIKE 'trg_%_updated_at'`,
     );
-    expect(triggers.rows[0]?.count).toBe(19);
+    expect(triggers.rows[0]?.count).toBe(20);
 
     const embeddingColumn = await client.query<{ column_type: string }>(
       `SELECT format_type(a.atttypid, a.atttypmod) AS column_type
@@ -232,7 +236,8 @@ describe('database migrations on fresh PostgreSQL 19 + pgvector 1.0.0', () => {
            'chunks_text_fts_idx',
            'users_email_lower_unique',
            'backup_jobs_user_active_unique',
-           'collections_kb_parent_name_unique'
+           'collections_kb_parent_name_unique',
+           'cleanup_jobs_active_resource_unique'
          )`,
     );
     const definitions = new Map(specialIndexes.rows.map((row) => [row.indexname, row.indexdef]));
@@ -247,6 +252,8 @@ describe('database migrations on fresh PostgreSQL 19 + pgvector 1.0.0', () => {
     expect(definitions.get('collections_kb_parent_name_unique')).toContain('UNIQUE INDEX');
     expect(definitions.get('collections_kb_parent_name_unique')).toContain('parent_id');
     expect(definitions.get('collections_kb_parent_name_unique')).toContain('lower(');
+    expect(definitions.get('cleanup_jobs_active_resource_unique')).toContain('UNIQUE INDEX');
+    expect(definitions.get('cleanup_jobs_active_resource_unique')).toContain('WHERE');
   });
 
   it('enforces constraints, partial unique indexes, and updated_at triggers', async () => {
@@ -451,7 +458,7 @@ describe('database migrations on fresh PostgreSQL 19 + pgvector 1.0.0', () => {
       'SELECT count(*)::int AS count FROM users',
     );
     const secondRun = await runMigrations(testDatabaseUrl);
-    expect(secondRun).toEqual({ appliedMigrations: 8, totalMigrations: 8 });
+    expect(secondRun).toEqual({ appliedMigrations: 9, totalMigrations: 9 });
     const countAfter = await client.query<{ count: number }>(
       'SELECT count(*)::int AS count FROM users',
     );
@@ -466,6 +473,6 @@ describe('database migrations on fresh PostgreSQL 19 + pgvector 1.0.0', () => {
          AND NOT t.tgisinternal
          AND t.tgname LIKE 'trg_%_updated_at'`,
     );
-    expect(triggers.rows[0]?.count).toBe(19);
+    expect(triggers.rows[0]?.count).toBe(20);
   });
 });

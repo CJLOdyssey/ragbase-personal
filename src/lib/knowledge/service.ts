@@ -1,5 +1,5 @@
 import 'server-only';
-import { and, asc, desc, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNotNull, isNull, ne, sql } from 'drizzle-orm';
 import { getServerConfig } from '@/lib/config/server';
 import { getDb, type Database } from '@/lib/db/client';
 import {
@@ -292,6 +292,31 @@ export async function listKnowledgeBases(
 /** Returns one active knowledge base owned by the current user, or 404. */
 export async function getKnowledgeBase(userId: string, kbId: string): Promise<KnowledgeBaseDto> {
   return getDb().transaction((tx) => selectActiveKnowledgeBaseDto(tx, userId, kbId));
+}
+
+/**
+ * Lists soft-deleted knowledge bases for the recycle bin, newest first.
+ *
+ * `deleting` rows are excluded because their purge has already been accepted
+ * and they can no longer be restored or selected again.
+ */
+export async function listDeletedKnowledgeBases(
+  userId: string,
+  limit: number,
+): Promise<KnowledgeBaseDto[]> {
+  const rows = await getDb()
+    .select(kbSelection)
+    .from(knowledgeBases)
+    .where(
+      and(
+        eq(knowledgeBases.userId, userId),
+        eq(knowledgeBases.status, 'deleted'),
+        isNotNull(knowledgeBases.deletedAt),
+      ),
+    )
+    .orderBy(desc(knowledgeBases.deletedAt), desc(knowledgeBases.id))
+    .limit(limit);
+  return rows.map(toKnowledgeBaseDto);
 }
 
 /**

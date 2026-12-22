@@ -22,7 +22,9 @@
     "license:report": "tsx scripts/generate_license_report.ts",
     "license:check": "tsx scripts/check_licenses.ts",
     "user:status": "tsx scripts/manage_user_status.ts",
-    "worker:import": "tsx src/workers/import_worker.ts"
+    "worker:import": "tsx src/workers/import_worker.ts",
+    "worker:cleanup": "tsx src/workers/cleanup_worker.ts",
+    "trash:cleanup": "tsx scripts/cleanup_trash.ts"
   },
   "dependencies": {
     "ai": "7.1.17",
