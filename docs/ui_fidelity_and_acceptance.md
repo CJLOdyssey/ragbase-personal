@@ -61,6 +61,8 @@
 
 开发要求：把这些变量沉淀为全局 design token，保留页面级 light/dark scope；组件直接引用 token；禁止使用 Tailwind 默认色板、默认圆角或默认阴影覆盖原型。图标使用原型同款或视觉一致的图标集，禁止用文字/emoji 替代。
 
+> 基准采集补充（2026-12-22）：原型最终生效脚本 `applySettings()` 固定 `document.documentElement.dataset.theme='light'`，因此原型基准中 light 为最终渲染权威基准；dark 基准由脚本在运行时设置 `data-theme="dark"` 应用原型自带 dark CSS 得到，标记为 `forced_dark_reference`，仅作深色 token/样式参考，正式版仍必须按本规范实现并逐页验收 light/dark，深色页面需对照原型 dark CSS 变量逐页复核并保存自检记录。
+
 ## 3. 页面与范围清单
 
 原型已有页面按以下路由和视图逐项验收；新增 P0 页面单独列出。
@@ -110,18 +112,40 @@
 
 每页至少在 1440、390 两个视口做截图 diff；响应式规则有改动的页面加测 1280、760、360 及对应临界宽度。
 
-### 4.2 基准数据
+### 4.2 基准数据（2026-12-22 已锁定）
 
-- 生成两套确定性数据：`visual_baseline_dataset_a`（空态/首次使用）与 `visual_baseline_dataset_b`（含知识库、资料、对话、引用、记忆、回收站）。
+- 两套确定性数据夹具保存于仓库，页面固定时钟为 `2026-12-22T12:00:00+08:00`，所有 ISO 时间固定：
+  - `tests/fixtures/ui/visual_baseline_dataset_a.json`：空态/首次使用（无知识库、资料、会话、记忆、回收站、用量与模型服务；sha256 `53f5e339dfc5e8ce525c9fe754708d9e33d4d17ff7fe1ace55db84c35336ba5e`）
+  - `tests/fixtures/ui/visual_baseline_dataset_b.json`：完整演示数据（3 知识库、5 资料、1 会话/2 run（含引用与记忆引用）、2 条长期记忆、1 条回收站、2 条用量、1 个模型服务+3 个模型绑定；含占位假 Key `sk-visual-baseline-placeholder-a9f2`，不是真实凭据；sha256 `65dd79e88cde6e7a521623b84299bcc470e648d411cdb7e246bf2c6ddb92a1fc`）
 - 原型截图与正式版截图使用同一套内容、同一路由、同一视口、同一主题、同一滚动位置和同一展开状态。
 - 动态内容（时间、ID、用户名、头像、模型返回文本）在对比前用 mask 标记；mask 区域由 AI 结合 DOM/几何与视觉自检核对结构、字号、间距，不因 mask 跳过检查。
+- 最终渲染 token 摘要固定保存于 `tests/fixtures/ui/prototype_design_tokens.json`（由采集脚本从 computed style 提取，完整 60 组详见 `output/ui_acceptance/baseline/tokens.json`）。
 
-### 4.3 基准采集
+### 4.3 基准采集（2026-12-22 已执行）
 
-1. 使用 Playwright 1.66.1 加载 `docs/prototype/ragbase_personal.html`，按页面清单采集基准截图，保存到 `output/ui_acceptance/baseline/<route>/<viewport>/<state>.png`。
-2. 正式版实现后，用同一脚本采集正式版截图，路径为 `output/ui_acceptance/current/<route>/<viewport>/<state>.png`。
-3. 生成并排对比图与 diff 图，路径为 `output/ui_acceptance/diff/`，同时保存检查结果 JSON。
-4. 基准截图一旦确认，后续如原型未变不得重拍覆盖；业务变更需更新基准时，必须记录变更原因并重新验收。
+1. 使用 Playwright 1.66.1 加载 `docs/prototype/ragbase_personal.html`，按页面清单采集基准截图，保存到 `output/ui_acceptance/baseline/<route>/<viewport>/<caseId>__<theme>__<viewport>.png`。脚本为 `scripts/capture_ui_baseline.ts`，命令 `npm run ui:baseline`（支持 `--force`、`--only <caseId|slug>`、`--out <dir>`；本地 `PLAYWRIGHT_BROWSERS_PATH` 缺失时自动回退 `~/.cache/ms-playwright`）。
+2. 采集结果：共 67 个用例、284 张基准图、60 组最终渲染 computed style token，全部用例 0 console/page error、0 遗漏、PNG 尺寸与视口一致、文件 SHA-256 与 `manifest.json` 一致：
+   - 15 个主路由（home、chat、kb-list、kb-detail、kb-import、items、item-detail、item-reindex、ai-services、usage、settings-general、settings-memory、settings-data、about、not-found）× 6 视口（1440×900、1280×800、980×900、760×900、390×844、360×800）× light+forced dark = 180 张；
+   - 4 个兼容别名（`/models`、`/settings/ai`、`/trash`、`/memories`）× 1440/390 × light = 8 张；
+   - 9 个空态/首次使用用例 × 1440/390 × light = 18 张；
+   - 39 个组件与页面状态用例（无模型、浮层/抽屉/确认/Toast、空库/失败/检索测试、导入各步骤/重复文件、筛选/卡片/重建、模型默认/全部、设置/记忆/数据/重置/加密弹窗、登录/注册/错误等）× 1440/390 × light = 78 张。
+3. 采集脚本输出：`output/ui_acceptance/baseline/manifest.json`（原型 SHA-256、数据集 SHA-256、视口/主题/用例清单、每张截图 SHA-256、原型缺口与 UI-01~UI-17 状态覆盖矩阵）、`tokens.json`、`coverage.json`；这些产物与截图均在 gitignored 的 `output/`，可重复生成，仓库只提交夹具、token 摘要与脚本。
+4. 正式版实现后，用同一脚本/视口/数据集采集正式版截图，路径为 `output/ui_acceptance/current/<route>/<viewport>/<state>.png`。
+5. 生成并排对比图与 diff 图，路径为 `output/ui_acceptance/diff/`，同时保存检查结果 JSON。
+6. 基准截图一旦确认，后续如原型未变不得重拍覆盖；脚本默认跳过已存在截图并比对原型 SHA-256，原型变化或确需重拍时必须使用 `--force` 并记录变更原因后重新验收。
+7. 确定性措施：每个截图用例独立 browser context（空存储，禁用原型 localStorage/IndexedDB 持久化）、冻结页面时钟、禁用过渡/动画与 caret、浏览器 `reducedMotion=reduce`、`deviceScaleFactor=1`；导航后等待原型 `hashchange` 处理完毕再注入瞬时界面状态并渲染，避免原型 hashchange 清空 `ui.kbTab`/`ui.kbTest`/`ui.chatMemoriesOpen` 等状态。
+
+### 4.4 原型缺口与状态覆盖登记（不伪造基准）
+
+`manifest.json` 的 `prototypeGaps` 与 `stateCoverage` 已如实登记以下缺口，正式版实现对应任务必须补齐并在自检记录登记：
+
+- 新增 P0 页面 UI-15 站点配置/Logo 管理、UI-16 隐私政策/用户协议、UI-17 备案与页脚在原型中不存在，无原型基准图；沿用本规范锁定 token 与组件样式实现，由正式版截图自检。
+- UI-11 注销账号入口与确认弹窗未在原型最终渲染中实现；正式版按 UI-11 与设置页危险区样式补齐，后端 `/api/v1/account/delete` 已交付。
+- UI-14 原型登录/注册为本地假登录，正式版保留弹窗布局骨架并改为真实邮箱验证码交互；`baseline/login/` 记录原型已有视图供布局对照。
+- 原型最终固定 light；dark 为 `forced_dark_reference`，正式版 dark 以原型 dark CSS 变量为参考逐页复核。
+- UI-06 资料管理无知识库状态：原型 `viewItems()` 直接读取 `state.kbs[0].id`，`state.kbs` 为空会运行时抛错；`items_empty` 基准使用保留知识库并清空 `items/chunks` 的 0 资料空态（dataset_b），无知识库场景由正式版增加空态与禁用导入守卫。
+- 部分加载/错误状态原型未定义（如 KB 列表加载/错误、用量加载/错误、重建处理中/失败、对话流式失败中间帧）；`stateCoverage` 已标注说明，正式版沿用相邻空态/Toast/确认框样式实现并补充自检。
+- 企业版路由 `/monitoring`、`/retrieval-logs`、`/admin-users` 在原型中重定向回首页，不纳入个人版页面验收。
 
 ## 5. 验收方法
 
