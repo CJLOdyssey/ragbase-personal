@@ -140,3 +140,7 @@ npm run lint
 - [ ] 未使用真实密钥/隐私数据；测试替身不伪造生产成功。
 - [ ] 全量测试已由远程 CI 执行；T37 建立 CI 之前的脚手架/文档任务若尚不能跑全量，必须明确记录未跑项与后续补跑入口，不得标为“全量通过”。
 - [ ] 失败与 flaky 有记录、负责人和修复计划。
+
+### 6.1 全局壳与共享组件测试（2026-12-22）
+- 单元：`tests/unit/ui_routes.test.ts`、`tests/unit/ui_api_client.test.ts` 覆盖路由注册/兼容别名/hash 解析/受保护判断/安全 next，以及 API 客户端 JSON/FormData/204/错误信封/网络错误归一/AbortError 保留。
+- 真实浏览器：本地开发库（9/9 迁移）+ 临时 SMTP sink + `NODE_ENV=development next start` 走真实邮箱验证码登录；Playwright 固定时钟采集桌面/移动/深色壳层并验证未登录跳转、兼容别名、账户菜单键盘焦点、移动端展开/关闭、0 console/page error；临时探针页验证 Modal/ConfirmDialog/Toast/Tabs/Pagination/ErrorBoundary 交互与焦点行为，证据为 `output/t18_shell_report.json`、`output/t18_probe_report.json` 与 `output/ui_acceptance/current/shell/diff_report.json`（均 gitignored）。本地只跑定向单测与壳层验证，全量 Vitest 仍由远程 CI 执行。

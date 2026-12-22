@@ -219,3 +219,8 @@
 - 业务状态与异常：`docs/business_rules_and_states.md`
 - 测试与发布：`docs/test_acceptance_and_runbook.md`
 - 本规范与上述文档冲突时，以用户确认的范围与最新指令为准；界面还原要求以本规范为强制验收依据。
+
+### 6.1 全局壳层验收记录（2026-12-22）
+- 受保护应用壳 `src/components/shell/app_shell.tsx` 按 T17 原型最终 CSS 实现桌面侧栏 260×900、主区 x=292 宽 1148、品牌 BrandLogo 32px + 18px/700 站点名、折叠按钮 32×32 白底细边框、新建对话按钮 40px 高白底圆角 10px、最近会话分组/26px 图标底座、账户栏 54px 高 `#f5f8fc` 圆角 10px 与版本 pill；≤980 窄屏默认 64px 常驻图标栏，展开为 260px 浮层 + 全宽遮罩。
+- 视觉 diff 口径：从 T17 基准 `core_home__light__desktop_1440x900.png` 与 `core_home__light__mobile_390x844.png` 裁出侧栏区域（桌面 260×900、移动 64×844），与正式版 `desktop_sidebar_light.png`/`mobile_sidebar_light.png` 比较，差异像素定义为 RGB 任一通道绝对差 >8；最终桌面 0.743%（阈值 ≤1.0%）、移动 0.526%（阈值 ≤1.5%），关键矩形误差 ≤2px。对比图与报告保存在 `output/ui_acceptance/current/shell/`（gitignored）。
+- 交互与焦点：截图脚本真实登录链路验证未登录跳登录、兼容别名服务端/客户端跳转、账户菜单键盘打开/首项获焦/ESC 恢复焦点、移动端图标栏展开/遮罩关闭；临时探针页验证 Modal 焦点陷阱/ESC/遮罩/滚动锁与焦点恢复、ConfirmDialog busy 阻断、Toast 自动消失、Tabs 方向键/Home/End、Pagination 翻页与 ErrorBoundary 降级，探针页已删除。页面正文仍为「暂未开放」占位，待后续页面任务替换。

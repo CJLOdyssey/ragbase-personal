@@ -567,3 +567,17 @@ ADR 字段：
 - 影响：新增 `scripts/capture_ui_baseline.ts`、`package.json` 的 `ui:baseline` 脚本与 3 个 `tests/fixtures/ui/` 夹具/token 摘要文件；同步 `docs/ui_fidelity_and_acceptance.md`、`docs/testing_standards.md`、`README.md` 与任务队列；未改原型、未改业务源码/数据库/迁移/依赖，数据库与版本锁定不变。后续 UI 任务以 `output/ui_acceptance/baseline/` 与 `manifest.json` 为 diff 输入，正式版截图放 `current/`、diff 放 `diff/`，基准重拍必须记录原因。
 - 证据：`output/ui_acceptance/baseline/manifest.json`、`tokens.json`、`coverage.json` 与 284 张 PNG（均 gitignored）；`tests/fixtures/ui/{visual_baseline_dataset_a.json,visual_baseline_dataset_b.json,prototype_design_tokens.json}`；采集与验证日志 `output/t17_capture_final.log`、`output/t17_capture_repeat_final.log`、`output/t17_typecheck.log`、`output/t17_lint.log`、`output/t17_format_check.log`。实际采集：67 用例/284 张/60 组 token，0 error、0 missing；重复运行 3s 跳过并保持 284/60；PNG 尺寸与 SHA-256 全量脚本校验通过；本地未跑全量 Vitest（交远程 CI）。
 - 复审条件：原型文件变更或新增页面时须 `--force` 重拍并记录原因；正式版进入稳定 UI 实现后若要新增 dark 权威基准、更新截图 diff 脚本或调整 mask，需先修订 `docs/ui_fidelity_and_acceptance.md` 并复审；原型缺口页面（UI-15~17、注销入口、无知识库资料页、加载/错误态）落地后需更新 stateCoverage 与自检记录；若 Playwright 版本升级或默认浏览器路径策略变化，需复跑采集确定性检查并更新锁定版本说明。
+
+## ADR-0032：全局壳、共享组件与前端 API 客户端（2026-12-22）
+- 背景：T17 已锁定原型基准与 computed token，但正式版尚无受保护应用壳、统一路由/认证守卫与共享交互组件；同时既有 Next 动态路由在同一路径层级同时存在 `[id]` 与 `[kb_id]`，启动时报 slug 名冲突，阻断真实页面验证。
+- 决策：
+  1. 以 `src/lib/ui/routes.ts` 作为唯一前端路由注册表，集中声明主路由、4 个兼容别名、原型 hash 路由解析、受保护/公开路径、标题、`isKnownAppPath` 与 `safeNextPath`；服务端 `next.config.ts` 提供 4 个别名 redirect，客户端保留 hash 入口兼容。
+  2. 受保护布局 `src/app/(app)/layout.tsx` 通过 `getSessionLookup` 校验真实会话，无会话 `redirect('/login')`；并行加载通用设置、公开站点配置和最近 20 条会话传入 `AppShell`，不使用假登录或占位成功状态。公开页 `/login`、`/privacy`、`/terms` 当前为明确占位。
+  3. `AppShell` 按 T17 最终 CSS 与 light override 精确还原壳层几何与配色；默认站点 Logo 路径回退到原型渐变 F `BrandLogo`（已有自定义 Logo 时仍走 `next/image`）；折叠偏好经 `useSyncExternalStore` 写入 `ragbase_sidebar_collapsed`；≤980 窄屏默认 64px 图标栏、展开为 260px 浮层+遮罩。
+  4. 共享组件 `Modal`（portal/焦点陷阱/ESC/滚动锁/焦点恢复）、`ConfirmDialog`（danger/busy 阻断）、`Toast`（自动消失+计时器清理）、`DropdownMenu`（键盘导航）、`Pagination`、`Tabs`（方向键/Home/End）与 `ErrorBoundary` 统一承载后续页面交互，不各自重写。
+  5. `globals.css` 以 T17 `tokens.json` 的 light/dark 根变量重写锁定 token，浅色为默认并叠加原型 v20/light scope 覆盖，深色在 `[data-theme='dark']` 下保留 forced-dark 参考值。
+  6. 修复动态路由冲突：将 `knowledge-bases/[kb_id]/{collections,documents,search}` 合并至 `[id]/`，路由参数统一为 `id`，同步集成测试 import 与 params；不改变 API URL 契约。
+- 备选方案：用弹窗/遮蔽层替换侧栏（违反已确认信息架构，拒绝）；用客户端 `fetch` 判断登录（存在闪烁且泄露受保护布局，拒绝）；保留双动态段并逐个重命名（Next 仍禁止同级不同 slug，拒绝）；逐页重复编写 Modal/Toast（交互与焦点行为不一致，拒绝）。
+- 影响：新增路由/API 客户端/图标/壳层/共享组件/公开占位页与单测；修改 `globals.css`、`layout.tsx`、`next.config.ts`、知识库动态路由与 7 个集成测试；不改数据库、迁移、依赖或环境变量；后续页面任务只填充各页面正文，不重复实现壳层与基础组件。
+- 证据：`output/ui_acceptance/current/shell/diff_report.json`（桌面 0.743%、移动 0.526%）、`output/t18_shell_report.json`（真实认证/路由/菜单/移动端交互）、`output/t18_probe_report.json`（Modal/Confirm/Toast/Tabs/Pagination/ErrorBoundary）、`output/t18_{unit,typecheck,lint,format,config,license,build}.log`（均 gitignored 本地证据）。
+- 复审条件：页面任务若需改变壳层布局、路由别名或共享组件交互，必须先更新 UI 规范并重拍壳层 diff；若正式版本 Logo 资源就绪，可移除默认路径回退；若 Next 支持同级多动态段命名或路由结构变更，需同步更新本 ADR 与 API 路由测试。
