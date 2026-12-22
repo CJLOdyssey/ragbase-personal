@@ -89,7 +89,11 @@ flowchart LR
 
 ### 3.4 Logo 与站点配置
 
-`site_config` 单行表保存 `site_name`、`logo_url`、`favicon_url`、`icp_number`、`privacy_policy_url`、`terms_url`、`announcement`。前端通过 `GET /api/v1/site-config` 获取并注入；公开页面不缓存超过 60 秒。管理员上传新 Logo 到 OSS `site/` 公开站点前缀后更新 `logo_url`，无需重新部署；用户资料仍保存在私有前缀。Logo 只接受 PNG/JPG/WebP/SVG，≤2MB；位图 32–2000px，SVG 必须无脚本、无事件属性、无外部引用并通过消毒。公告为纯文本 ≤500 字符。
+`site_config` 单行表保存 `site_name`、`logo_url`、`favicon_url`、`icp_number`、`privacy_policy_url`、`terms_url`、`announcement`。首次 `GET /api/v1/site-config` 时按 `APP_NAME`、`SITE_LOGO_URL`、`SITE_FAVICON_URL` 初始化默认行；响应 `Cache-Control: no-store`（立即生效且不超过 60 秒），前端通过该接口获取并注入。管理员通过 `PATCH /api/v1/admin/site-config` 更新配置，每次请求同时校验 `role=admin` 与当前 `ADMIN_EMAILS`，Cookie 写请求校验同源 Origin，变更与前后值原子写入 `audit_logs`（`site_config.update`）。
+
+Logo 上传 `POST /api/v1/admin/site-config/logo`（multipart 字段 `file`）先按魔数识别 PNG/JPG/WebP/SVG（不信任文件名与客户端 MIME），位图 32–2000px 且 ≤2MB，SVG 拒绝脚本/事件属性/外部引用/DOCTYPE 并去除注释；通过后上传到 OSS `site/` 公开前缀并写 `site_config.logo_url` 与审计。生产环境使用阿里云 OSS 适配器；开发/测试未配置 OSS 时使用真实本地文件适配器写入 `assets/site/` 并由 `/assets/[...slug]` 路由提供公开访问（不是假成功分支），默认占位 Logo/Favicon 位于 `assets/logo/`。上传成功但配置写入失败时会尽力删除刚上传的对象。公告为纯文本 ≤500 字符；登录页与主界面顶部公告条的展示/关闭由前端任务实现。
+
+受控账号状态脚本：`npm run user:status -- suspend|restore <email> "<reason>"`，仅允许 `active → suspended`（同事务撤销全部会话）与 `suspended → active`，每次变更写入 `audit_logs`（`account.suspend` / `account.restore`），已注销账号不可变更；不提供绕过审计的后台入口。
 
 ## 4. 安全边界
 

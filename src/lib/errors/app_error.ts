@@ -20,7 +20,11 @@ export type ErrorCode =
   | 'AUTH_IP_RATE_LIMITED'
   | 'AUTH_SMTP_FAILED'
   | 'ACCOUNT_SUSPENDED'
-  | 'ACCOUNT_DELETE_CONFIRMATION_INVALID';
+  | 'ACCOUNT_DELETE_CONFIRMATION_INVALID'
+  | 'SITE_CONFIG_INVALID'
+  | 'LOGO_TYPE_UNSUPPORTED'
+  | 'LOGO_TOO_LARGE'
+  | 'LOGO_DIMENSIONS_INVALID';
 
 /** Structured API error body matching the public error contract. */
 export interface ErrorResponseBody {

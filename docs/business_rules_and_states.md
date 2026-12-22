@@ -41,7 +41,7 @@
 ### 2.3 管理员身份
 
 - `ADMIN_EMAILS` 是唯一管理员授权清单；用户登录成功时按 `lower(email)` 同步 `users.role`（在清单内为 `admin`，否则为 `user`），管理员接口每次请求同时校验会话用户 `role=admin` 且邮箱仍在 `ADMIN_EMAILS` 中；从清单移除后下一次管理员请求即失效，无需等待会话过期。
-- P0 不提供用户管理后台；`suspended → deleted`、`suspended → active` 等运维操作只能由已授权管理员通过受控运维脚本执行并写入 `audit_logs`，不得提供绕过审计的数据库手工改状态入口。
+- P0 不提供用户管理后台；`active → suspended`、`suspended → active` 与 `suspended → deleted` 等运维操作只能由已授权管理员通过受控运维脚本执行并写入 `audit_logs`，不得提供绕过审计的数据库手工改状态入口。当前脚本入口：`npm run user:status -- suspend|restore <email> "<reason>"`（同事务状态变更+撤销全部会话+审计；已注销账号不可变更）。
 
 ## 3. 知识库、资料与分块
 

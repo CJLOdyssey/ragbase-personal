@@ -325,3 +325,20 @@ ADR 字段：
 - 影响：`users` 表需补 Better Auth 核心字段 `email_verified`、`image`（迁移 `0003_auth_tables`）；认证相关迁移新增 `accounts`、`sessions`、`verifications`、`account_deletion_codes` 四张表；数据字典、数据库变更规范、测试规范与可观测性规范同步更新。
 - 证据：`src/lib/auth/*`、`src/app/api/v1/auth/*/route.ts`、`src/lib/http/api_route.ts`、`tests/integration/auth.integration.test.ts`、`tests/support/smtp_sink.ts`、`docs/data_dictionary.md` 第 2/9 节。
 - 复审条件：Better Auth 改为同步返回发送错误或支持新用户 `checkVerificationOTP`；会话改为数据库存储哈希令牌；引入多设备会话管理 UI 需保留历史退出时间时。替代关系：补充 ADR-0003 的落地细节。
+
+### ADR-0018 站点配置与 Logo 上传采用服务端魔数校验、双存储适配与受控运维脚本
+
+- 状态：accepted
+- 日期：2026-12-22
+- 背景：站点配置需要管理员即时更新、公开读取不超过 60 秒、危险 URL 与脚本 SVG 必须被拒绝、Logo 上传需真实落盘/上传并写审计；同时运维需要受控的账号停用/恢复入口且不提供用户管理后台。
+- 决策：
+  1. `site_config` 不通过迁移预置业务文案；首次 `GET /api/v1/site-config` 在行锁事务内按 `APP_NAME`、`SITE_LOGO_URL`、`SITE_FAVICON_URL` 初始化 id=1 默认行，之后只由管理员更新。公开接口返回 `Cache-Control: no-store`，满足“公开缓存不超过 60 秒”且更新立即生效。
+  2. 管理员接口使用统一守卫 `requireAdminSession`，每次请求同时校验会话用户 `role=admin` 与当前 `ADMIN_EMAILS`（小写规范化），Cookie 写请求要求显式同源 Origin/Sec-Fetch-Site；拒绝写入 `admin.access_denied` 审计。站点 PATCH 与审计在同一数据库事务内完成，保存 `changed_fields` 与完整配置前后值（均为公开内容）。
+  3. 配置校验将 Logo/Favicon 限制为站内安全 `/assets/...` 路径或 HTTPS 地址，协议地址限制为 `#/...` 或 HTTPS，拒绝 `javascript:`、`data:`、`file:`、`vbscript:`、`http:`、路径穿越与未知字段，统一返回 `SITE_CONFIG_INVALID` 且不回显原值。
+  4. Logo 上传不信任客户端文件名或 MIME：服务端按魔数识别 PNG/JPEG/WebP/SVG，自实现位图头解析等宽高校验 32–2000px、大小 ≤2MB；SVG 拒绝 DOCTYPE/实体/script/事件属性/外部 href/危险 `url()`/`<style>` 等并移除注释后保存消毒结果。对象名使用 UUID 随机生成。
+  5. 存储适配在 OSS 已配置时使用阿里云 OSS V1 签名的 HTTPS `fetch` 直传（`PUT`/`DELETE`，带 `x-oss-object-acl: public-read` 与 10 秒超时）写入顶层公开 `site/` 前缀（`ALIYUN_OSS_PREFIX` 仅用于用户私有资料）；不使用 `ali-oss` SDK 打包，避免其 `urllib → proxy-agent` 可选依赖在 Next.js Turbopack 构建/代理环境中解析失败；开发/测试未配置 OSS 时使用真实本地文件适配器写入 `assets/site/`，由 `/assets/[...slug]` 路由提供只读公开访问，默认占位 Logo/Favicon 位于 `assets/logo/`。该本地适配器不是假成功分支；生产缺 OSS 配置由启动校验阻止。对象上传成功后再写数据库，数据库更新失败时尽力删除刚上传对象。
+  6. 运维脚本 `scripts/manage_user_status.ts`（`npm run user:status`）直接使用 Drizzle + pg 连接与无 `server-only` 的 `account_status` 核心，避免 CLI 依赖 Next 运行时；仅允许 `active → suspended`（同事务删除全部会话）与 `suspended → active`，原因必填 ≤500 字符，写入 `account.suspend`/`account.restore` 审计；恢复后可再次登录。
+- 备选方案：用迁移预置固定默认站点内容（无法反映环境默认 Logo 配置，拒绝）；把 Logo 交给客户端 MIME/文件名判断（可伪造，拒绝）；SVG 仅靠 `<script>` 正则（可被事件属性/外部 href 绕过，拒绝）；引入新图像处理依赖（增加许可与构建风险，当前自实现解析满足 P0 校验，拒绝）；为管理员停用提供后台页面（超出 P0 范围，拒绝）。
+- 影响：新增 `src/lib/site_config/{validation,logo,storage,service,admin}.ts`、`src/lib/auth/account_status.ts`、`scripts/manage_user_status.ts`、三个 API 路由、`src/app/assets/[...slug]/route.ts` 与默认占位资源；`.gitignore` 忽略 `assets/site/*`；无需新增数据库迁移。
+- 证据：`tests/unit/site_config_validation.test.ts`、`tests/unit/logo_validation.test.ts`、`tests/unit/site_config_storage.test.ts`、`tests/integration/site_config.integration.test.ts`、`docs/api_contract.yaml`、`docs/observability_and_logging_standard.md`。
+- 复审条件：T06 引入统一对象存储模块时评估复用同一 OSS 客户端/签名 URL 逻辑；正式品牌 Logo 替换默认占位资源；前端 T32/T35 验证公告条展示关闭与公开页面刷新显示；若未来需要 SVG 精细白名单渲染或图片压缩，再引入受控处理库。

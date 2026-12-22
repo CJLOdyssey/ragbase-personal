@@ -124,6 +124,7 @@ components:
           format: date-time
     SiteConfig:
       type: object
+      additionalProperties: false
       properties:
         site_name:
           type: string
@@ -657,6 +658,7 @@ paths:
       tags: [public]
       security: []
       summary: 获取站点公开配置（Logo、站点名、备案号、公告）
+      description: 首次访问时按服务端配置初始化默认站点配置行；响应使用 no-store（0 秒缓存，满足公开缓存不超过 60 秒），管理员更新后立即生效。
       responses:
         '200':
           description: 站点配置（公开缓存不超过 60 秒）
@@ -664,6 +666,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SiteConfig'
+        '503':
+          description: 数据库或服务暂不可用
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /auth/email-code:
     post:
       tags: [auth]
@@ -2333,13 +2341,17 @@ paths:
     patch:
       tags: [admin]
       summary: 管理员更新站点配置（站点名、Logo、备案号、公告、协议地址）
-      description: 管理员请求需同时满足 role=admin 且邮箱在 ADMIN_EMAILS 中；变更写入 audit_logs。announcement 最多 500 字符纯文本。
+      description: >
+        管理员请求需同时满足 role=admin 且邮箱在当前 ADMIN_EMAILS 清单中（每次请求校验）；Cookie 认证写请求必须携带同源 Origin 或同源 Sec-Fetch-Site。
+        请求为部分更新，至少包含一个已知字段，拒绝未知字段与危险 URL；变更与前后值写入 audit_logs。announcement 最多 500 字符纯文本。
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/SiteConfig'
+              allOf:
+                - $ref: '#/components/schemas/SiteConfig'
+                - minProperties: 1
       responses:
         '200':
           description: 已更新，前端下次读取立即生效
@@ -2347,8 +2359,26 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SiteConfig'
+        '400':
+          description: 配置校验失败（SITE_CONFIG_INVALID）或请求体非法
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: 未登录或会话无效
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '403':
-          description: 非管理员
+          description: 非管理员、已移出 ADMIN_EMAILS 或来源不受信任
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: 数据库或服务暂不可用
           content:
             application/json:
               schema:
@@ -2381,3 +2411,39 @@ paths:
                     type: string
                   site_config:
                     $ref: '#/components/schemas/SiteConfig'
+        '400':
+          description: 文件不安全或内容校验失败（SITE_CONFIG_INVALID / LOGO_DIMENSIONS_INVALID / VALIDATION_FAILED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: 未登录或会话无效
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 非管理员、已移出 ADMIN_EMAILS 或来源不受信任
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '413':
+          description: 文件超过 2MB（LOGO_TOO_LARGE）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '415':
+          description: Logo 格式不受支持（LOGO_TYPE_UNSUPPORTED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: 存储服务未配置或不可用（SERVICE_UNAVAILABLE）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
