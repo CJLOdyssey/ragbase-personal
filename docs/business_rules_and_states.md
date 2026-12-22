@@ -162,7 +162,9 @@
 
 ### 5.3 检索日志与用量
 
-- 检索日志记录：查询、知识库、命中数、TopK、延迟、是否无命中、引用列表；仅所属用户可见。
+- 检索日志记录：查询、实际有效知识库 ID、实际检索模式（`keyword`/`vector`/`hybrid`）、TopK、阈值、命中数、最低/最高最终分数（无命中为 null）、延迟、`rerank_enabled=false` 与引用摘要列表（知识库/资料/分块 ID、资料名、分块序号、最终相似度、metadata、`document_deleted`；不保存分块正文快照）。无论有命中还是 `answer_type=no_hit`，成功完成的检索都必须写入一条日志；认证、校验、归属或 Embedding 调用失败不写假日志。仅所属用户可见，默认分页 20、最大 100，按创建时间倒序；检索日志不是审计日志，用户自助检索不写 `audit_logs`。
+- T13 检索服务已实现关键词（Latin 整词 + CJK bigram 词项覆盖率，PostgreSQL `simple` 全文索引不足时以同过滤谓词的 bigram 子串补足）、向量（`pgvector` cosine similarity clamp 到 0–1）与混合加权融合（权重默认 0.35/0.65 并按权重和归一，阈值对最终分数含边界过滤，确定性排序后取 TopK，单次候选池最多 200）。候选过滤必须同时满足当前用户、未删除 active 知识库、未删除且 `status=indexed` 且 `is_disabled=false` 的资料、未删除且 `enabled=true` 且 `index_status='indexed'` 的分块，因此 stale/failed/禁用/软删/跨用户内容不参与关键词与向量检索。
+- 模式与降级：`keyword` 不调用 Embedding；`vector` 调用当前用户绑定的 Embedding，未配置返回 503 `MODEL_NOT_CONFIGURED`，超时/上游失败/非法响应返回 503 `MODEL_UNAVAILABLE` 且不写检索日志；`hybrid` 默认同时执行关键词与向量，仅当 Embedding 未配置/配置无效/不可用且非取消时降级为 keyword，响应 `search_mode='keyword'`、`degraded=true` 并记录告警日志，持久化日志的实际模式也为 keyword。混合/向量检索的 Embedding 调用仅发送当前查询文本，不发送整个知识库；检索服务不调用对话模型，无命中以 `answer_type=no_hit` 返回给 T14 跳过对话模型。
 - 用量按每次模型调用记录 `provider`、`model`、`prompt_tokens`、`completion_tokens`、`reasoning_tokens`、`estimated_cost`、`latency_ms`、`status`；失败调用记录错误但费用按实际返回为准。
 - 用量统计仅统计本人数据，不包含管理员查看。
 

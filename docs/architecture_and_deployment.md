@@ -103,6 +103,8 @@ T12 增加回收站与持久清理链路：新增 `cleanup_jobs` 表（迁移 `0
 
 浏览器 `POST /api/v1/chat/sessions/{id}/runs` → 校验会话归属 → 保存 run → 检索：关键词（PostgreSQL 全文/trigram）+ 向量（pgvector cosine）→ 阈值过滤与融合排序 → 无命中直接返回 `no_hit` → 有命中则组装系统提示、长期记忆、资料片段、问题 → 调用主模型（AMD `DeepSeek-V4.1-Flash`）→ SSE 输出 `meta`、`retrieval`、`delta`、`done` → 保存回答、引用、用量、检索日志。
 
+T13 已交付独立检索基础层 `src/lib/retrieval/`：`validation.ts`（严格请求/模式/分页与配置解析）、`scoring.ts`（关键词词项、覆盖率、加权融合、阈值与稳定排序）、`service.ts`（本人 active 范围解析、关键词 FTS + bigram 兜底、pgvector `halfvec(2048)` 向量候选、混合融合与 Embedding 降级、检索日志持久化）与 `logs.ts`（仅本人分页日志查询）。对外提供 `POST /api/v1/knowledge-bases/{kb_id}/search` 与 `GET /api/v1/retrieval-logs`；单 KB 路由先做 `getKnowledgeBase` 归属/active 校验（跨用户/删除返回 404 `KB_NOT_FOUND`），服务层多 KB 入口只保留本人 active 知识库，供 T14 会话多库检索与附件复用。查询 Embedding 只通过既有 `ModelGateway.embedTexts` 调用当前用户绑定模型，不新增独立服务、迁移、队列或部署组件；检索服务不调用对话模型，T14 负责把 `answer_type=no_hit`、引用、会话/运行 ID 接入问答与 SSE，并继续写入 `session_id/run_id`。日志与审计边界：每次成功检索（含无命中）写入 `retrieval_logs` 的 `sources_json` 仅保存引用摘要，不保存分块正文或查询向量；`GET /api/v1/retrieval-logs` 按 `user_id` 强隔离，不写 `audit_logs`。
+
 降级：主模型在首次尝试外的 2 次重试耗尽后仍超时/5xx/限流，且已配置备用模型时，切换天翼 AI `Xing4.1-Preview`，在事件中标记 `provider_fallback`；备用模型执行相同尝试约束，整体仍受 120 秒对话模型阶段总预算约束；仍失败则返回 `MODEL_UNAVAILABLE`，保留问题允许重试。用户取消不重试、不降级。
 
 ### 3.5 Logo 与站点配置

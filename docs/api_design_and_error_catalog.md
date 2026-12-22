@@ -212,6 +212,18 @@
 - `POST /api/v1/trash/empty` 在一个用户行锁事务内处理全部顶层条目，返回 `{accepted}` 为已受理顶层条目数（含会话/记忆等同步物理删除项），无条目返回 0 且可重复调用；500ms/1500ms 退避与队列补投由清理服务统一负责，不暴露内部清理任务 ID 给前端。
 - 定时清理脚本 `npm run trash:cleanup` 幂等扫描超过 30 天的顶层回收站条目执行上述彻底删除，并重置 `failed` 清理任务进入下一轮有界重试、补投 `queued` 任务；重复执行不重复计数或创建重复活动任务。
 
+### 8.4 混合检索与检索日志约定
+
+- `POST /api/v1/knowledge-bases/{kbId}/search` 要求登录并校验显式同源 `Origin`/`Sec-Fetch-Site`；`kbId` 须为当前用户 `active` 且未删除知识库，不存在/已删除/正在删除/他人统一 `404 KB_NOT_FOUND`，且在任何 Embedding 调用或日志写入前拒绝。请求体严格只允许 `query`（trim 后 1–4000 字符）、`top_k`（1–20，缺省取 `RAG_TOP_K`，默认 5）、`threshold`（0–1，缺省取 `RAG_SIMILARITY_THRESHOLD`，默认 0.35，按四位小数归一）与 `search_mode`（`keyword`/`vector`/`hybrid`，缺省 `hybrid`）；未知字段/非法值返回 `400 VALIDATION_FAILED` 与 `details.issues`。
+- 检索范围必须同时满足：`chunks.user_id=当前用户` 且 `knowledge_bases.user_id=当前用户`、`chunks.deleted_at IS NULL`、`chunks.enabled=true`、`chunks.index_status='indexed'`、`documents.deleted_at IS NULL`、`documents.status='indexed'`、`documents.is_disabled=false`、`knowledge_bases.status='active'`、`knowledge_bases.deleted_at IS NULL`；知识库 ID 限定在当前用户范围内，多知识库服务入参混入他人/已删除 KB 时静默排除不泄漏。`stale`/`failed` 分块、禁用分块/资料、软删资料、非 active 知识库与他人数据均不返回。
+- 关键词：提取小写拉丁/数字词与 CJK 连续串的重叠 bigram（单字保留 unigram）作为查询词，关键词分数为命中不同查询词数占查询词总数的比例（0–1）。先使用 PostgreSQL `simple` 全文索引与 `plainto_tsquery` 取候选，若候选数不足阈值或为 0 则用相同过滤谓词的 `strpos(lower(text), term)` bigram 子串路径补足，两路合并去重；仅使用已绑定查询参数，不拼接 SQL。
+- 向量：调用当前用户绑定的 Embedding 模型（每次显式 `dimensions=2048`，带请求取消信号与网关 60 秒总超时），将查询向量以参数化 `::halfvec(2048)` 绑定执行 `embedding <=> query::halfvec(2048)` cosine 距离排序，向量分数为 `clamp(1 - distance, 0, 1)`。`vector` 模式 Embedding 未配置返回 `503 MODEL_NOT_CONFIGURED`，上游超时/5xx/非法响应返回 `503 MODEL_UNAVAILABLE`，失败请求不写检索日志。
+- 混合融合：`hybrid` 模式并行执行关键词与向量候选查询；分数=`clamp(weight_k*keyword_score + weight_v*vector_score, 0, 1)/clamp(weight_k+weight_v)`，权重取 `RAG_HYBRID_KEYWORD_WEIGHT`/`RAG_HYBRID_VECTOR_WEIGHT`（默认 0.35/0.65，两权重均非正时退回算术平均）。按最终分数 `>= threshold`（含边界）过滤，依次按最终分数、关键词分数、向量分数降序、资料内 `chunk_index` 升序、`chunk_id` 字典序排序后截取 TopK；所有模式单次候选池上限 200。
+- 降级：仅 `hybrid` 在 Embedding 未配置（`MODEL_NOT_CONFIGURED`）、配置无效（`MODEL_CONFIG_INVALID`）或不可用（`MODEL_UNAVAILABLE`）且非取消时降级为关键词检索，记录 `retrieval.embedding_fallback` 告警日志，响应 `search_mode='keyword'`、`degraded=true`；`vector` 不降级，取消不降级。`keyword` 模式完全不调用 Embedding。T13 检索服务不调用任何对话模型；`answer_type=no_hit` 表示应跳过对话模型，由 T14 会话问答沿用该结果与固定资料不足文案。
+- 响应：`answer_type`（`rag`/`no_hit`）、`search_mode`（实际执行模式）、`degraded`、`top_k`、`threshold`、`hit_count`、`latency_ms`、`citations`。每条引用含 `kb_id`、`document_id`、`chunk_id`、`document_name`、`chunk_index`、`similarity`（最终分数四舍五入 6 位）、`text`、`metadata`、`document_deleted=false`；无命中返回 `answer_type=no_hit`、`hit_count=0`、`citations=[]`，仍写入一条检索日志。
+- 检索日志：`GET /api/v1/retrieval-logs` 要求登录且只按 `user_id=当前用户` 查询，按 `created_at DESC, id DESC` 使用标准分页（默认 20、最大 100，非法 `page`/`page_size` 返回 `VALIDATION_FAILED`）。每条返回 `id`、`query`、`kb_ids`（实际有效本人 active 知识库 ID）、`search_mode`（实际模式）、`top_k`、`threshold`、`hit_count`、`min_score`/`max_score`（无命中为 null）、`latency_ms`、`rerank_enabled=false`、`sources`（仅引用摘要，不含 `text` 正文快照）、`created_at`。只有成功完成并持久化日志的检索会写表；认证/校验/归属/Embedding 失败不写假日志。用户自助检索与日志查看不写 `audit_logs`。
+- 本接口复用既有错误码 `VALIDATION_FAILED`、`UNAUTHENTICATED`、`FORBIDDEN`、`KB_NOT_FOUND`、`MODEL_NOT_CONFIGURED`、`MODEL_UNAVAILABLE`，不新增错误码；结构化日志事件与字段见 `docs/observability_and_logging_standard.md`。
+
 ### 8.1 模型服务与绑定接口
 
 - 所有模型写接口（`POST/PATCH/DELETE` 与 `PUT /model-bindings`）要求登录并校验显式同源 `Origin` / `Sec-Fetch-Site`；请求体严格拒绝未知字段，`provider_key` 归一为小写并匹配 `^[a-z0-9][a-z0-9_-]*$`，`base_url` 仅允许 `http/https`、拒绝用户名密码/查询串/片段并去除末尾斜杠（最长 500 字符），模型 Key 为 8–512 个非空白字符。

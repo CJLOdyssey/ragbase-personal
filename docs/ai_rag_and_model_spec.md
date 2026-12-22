@@ -93,6 +93,13 @@ P0：PDF、DOCX、TXT、MD、CSV、JSON、HTML、XLSX、PPTX、网页 URL、自�
 - 不启用 Rerank：`rerank_enabled=false`，前端不展示 Rerank 开关或仅展示“未配置”。
 - 查询扩展/改写作为 P1，不在 P0 引入额外模型调用，避免成本不可控。
 
+T13 已落地的检索语义（实现与契约基线）：
+- 关键词查询词：Latin/数字连续词保持整词，CJK 连续串生成重叠 bigram（单字保留 unigram），去重后最多 32 项；关键词分数为命中不同查询词数 / 查询词总数（0–1）。候选先查 PostgreSQL `simple` 全文索引，候选不足时用同一过滤谓词的 bigram 子串匹配补足，合并去重；所有 SQL 使用绑定参数。
+- 向量分数为 `clamp(1 - (embedding <=> query::halfvec(2048)), 0, 1)`；查询 Embedding 单次调用带 60 秒总超时与请求取消信号；数据过滤固定包含当前用户、active 未删除知识库、未删除且 `indexed` 且未禁用资料、未删除且 `enabled` 且 `index_status='indexed'` 分块。
+- 混合分数 = `(keyword_weight * keyword_score + vector_weight * vector_score) / (keyword_weight + vector_weight)`（权重为 0–1，默认 0.35/0.65；两权重均非正时取算术平均），最终结果按分数 `>= threshold` 含边界过滤，依次按最终分数、关键词分数、向量分数降序、`chunk_index` 升序、`chunk_id` 升序稳定截取 TopK。
+- `hybrid` 仅 Embedding 未配置、配置无效或不可用时降级为关键词并在结果标记 `degraded=true`、`search_mode=keyword`，同时记录 `retrieval.embedding_fallback`；`vector` 模式 Embedding 失败返回 503 且不降级；取消不降级；`keyword` 模式不调用 Embedding。T13 不调用对话模型，无命中时返回 `answer_type=no_hit` 供 T14 跳过对话模型。
+- 每次成功检索（含无命中）写入 `retrieval_logs`，记录实际模式、有效本人知识库 ID、分数范围、延迟与不含正文快照的引用摘要；默认 90 天保留期清理归后续日志/备份任务。
+
 ### 4.2 无命中策略
 
 满足以下任一条件视为无命中：

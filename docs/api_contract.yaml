@@ -455,6 +455,9 @@ components:
     Citation:
       type: object
       properties:
+        kb_id:
+          type: string
+          format: uuid
         document_id:
           type: string
           format: uuid
@@ -463,6 +466,8 @@ components:
           format: uuid
         document_name:
           type: string
+        chunk_index:
+          type: integer
         similarity:
           type: number
         text:
@@ -472,6 +477,70 @@ components:
           additionalProperties: true
         document_deleted:
           type: boolean
+    RetrievalLogSource:
+      type: object
+      description: 检索日志中的引用摘要，不含分块正文快照
+      properties:
+        kb_id:
+          type: string
+          format: uuid
+        document_id:
+          type: string
+          format: uuid
+        chunk_id:
+          type: string
+          format: uuid
+        document_name:
+          type: string
+        chunk_index:
+          type: integer
+        similarity:
+          type: number
+        metadata:
+          type: object
+          additionalProperties: true
+        document_deleted:
+          type: boolean
+    RetrievalLog:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        query:
+          type: string
+        kb_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+        search_mode:
+          type: string
+          enum: [keyword, vector, hybrid]
+        top_k:
+          type: integer
+        threshold:
+          type: number
+          nullable: true
+        hit_count:
+          type: integer
+        min_score:
+          type: number
+          nullable: true
+        max_score:
+          type: number
+          nullable: true
+        latency_ms:
+          type: integer
+        rerank_enabled:
+          type: boolean
+        sources:
+          type: array
+          items:
+            $ref: '#/components/schemas/RetrievalLogSource'
+        created_at:
+          type: string
+          format: date-time
     ChatRun:
       type: object
       properties:
@@ -2280,6 +2349,14 @@ paths:
     post:
       tags: [knowledge-base]
       summary: 知识库检索测试（非流式）
+      description: >-
+        要求登录并校验显式同源 Origin/Sec-Fetch-Site；知识库须为当前用户 active 且未删除，否则 404 KB_NOT_FOUND。
+        请求体严格只允许 query、top_k、threshold、search_mode。只检索当前用户、未删除、启用且 index_status=indexed
+        的分块以及未删除、未禁用、index_status=indexed 的所属资料和 active 且未删除的知识库；stale/failed/禁用/已删除分块不返回。
+        keyword 模式不调用 Embedding；vector 模式调用当前用户绑定的 Embedding 模型，失败返回 503；
+        hybrid 为默认模式，Embedding 未配置或不可用时降级为 keyword 并在响应中标记 degraded=true、search_mode=keyword。
+        融合分数按可配置权重归一（默认 0.35 关键词 + 0.65 向量），阈值按包含边界的最终分数过滤后取 TopK；
+        无命中返回 answer_type=no_hit、hit_count=0、citations=[] 并仍记录检索日志。本接口不调用对话模型。
       parameters:
         - name: kbId
           in: path
@@ -2293,34 +2370,93 @@ paths:
           application/json:
             schema:
               type: object
+              additionalProperties: false
               required: [query]
               properties:
                 query:
                   type: string
                   minLength: 1
+                  maxLength: 4000
+                  description: 去除首尾空白后的检索问题，最多 4000 字符
                 top_k:
                   type: integer
                   minimum: 1
                   maximum: 20
                   default: 5
+                  description: 缺省取服务端 RAG_TOP_K 配置（默认 5）
                 threshold:
                   type: number
                   minimum: 0
                   maximum: 1
+                  default: 0.35
+                  description: 缺省取服务端 RAG_SIMILARITY_THRESHOLD 配置（默认 0.35），按四位小数归一
+                search_mode:
+                  type: string
+                  enum: [keyword, vector, hybrid]
+                  default: hybrid
+                  description: keyword=仅关键词；vector=仅向量；hybrid=关键词+向量融合并允许 Embedding 不可用时降级关键词
       responses:
         '200':
-          description: 检索结果
+          description: 检索结果（有命中 answer_type=rag；无命中 answer_type=no_hit）
           content:
             application/json:
               schema:
                 type: object
+                required:
+                  [answer_type, search_mode, degraded, top_k, threshold, hit_count, latency_ms, citations]
                 properties:
+                  answer_type:
+                    type: string
+                    enum: [rag, no_hit]
+                  search_mode:
+                    type: string
+                    enum: [keyword, vector, hybrid]
+                    description: 实际执行模式；hybrid 降级时为 keyword
+                  degraded:
+                    type: boolean
+                    description: hybrid 因 Embedding 未配置或不可用而降级为 keyword 时为 true
+                  top_k:
+                    type: integer
+                  threshold:
+                    type: number
+                  hit_count:
+                    type: integer
                   latency_ms:
                     type: integer
                   citations:
                     type: array
                     items:
                       $ref: '#/components/schemas/Citation'
+        '400':
+          description: 请求参数不合法或包含未知字段（VALIDATION_FAILED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: 未登录（UNAUTHENTICATED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 跨源请求（FORBIDDEN）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: 知识库不存在、已删除、正在删除或不属于当前用户（KB_NOT_FOUND）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: vector 模式未配置 Embedding（MODEL_NOT_CONFIGURED）或 Embedding 服务不可用/返回无效维度（MODEL_UNAVAILABLE）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /chat/sessions:
     get:
       tags: [chat]
@@ -3160,6 +3296,10 @@ paths:
     get:
       tags: [usage]
       summary: 本人检索日志
+      description: >-
+        要求登录，仅返回当前用户检索日志，按 created_at、id 倒序分页；默认 page_size=20、最大 100。
+        sources 仅包含引用摘要（知识库/资料/分块 ID、资料名、分块序号、最终相似度、metadata、document_deleted），
+        不包含分块正文快照、查询向量或 Embedding 密钥。
       parameters:
         - $ref: '#/components/parameters/Page'
         - $ref: '#/components/parameters/PageSize'
@@ -3174,10 +3314,21 @@ paths:
                   items:
                     type: array
                     items:
-                      type: object
-                      additionalProperties: true
+                      $ref: '#/components/schemas/RetrievalLog'
                   pagination:
                     $ref: '#/components/schemas/Pagination'
+        '400':
+          description: 分页参数不合法（VALIDATION_FAILED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: 未登录（UNAUTHENTICATED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /trash:
     get:
       tags: [trash]

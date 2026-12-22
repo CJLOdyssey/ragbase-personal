@@ -333,22 +333,24 @@
 | 字段 | 类型 | 约束 | 说明 |
 |---|---|---|---|
 | id | uuid | PK | |
-| user_id | uuid | NOT NULL | |
-| session_id | uuid | NULL | |
-| run_id | uuid | NULL | |
-| query | text | NOT NULL | |
-| kb_ids | uuid[] | NOT NULL DEFAULT '{}' | |
-| search_mode | varchar(20) | NOT NULL | `keyword` / `vector` / `hybrid` |
-| top_k | integer | NOT NULL | |
-| threshold | numeric(5,4) | NULL | |
-| hit_count | integer | NOT NULL | |
-| min_score / max_score | numeric(8,6) | NULL | |
-| latency_ms | integer | NOT NULL | |
+| user_id | uuid | NOT NULL | 仅本人检索日志可见；联合检索不跨用户 |
+| session_id | uuid | NULL | 会话问答接入后写入；独立知识库检索测试为空 |
+| run_id | uuid | NULL | 会话问答接入后写入；独立知识库检索测试为空 |
+| query | text | NOT NULL | 去除首尾空白后的检索问题，最多 4000 字符 |
+| kb_ids | uuid[] | NOT NULL DEFAULT '{}' | 实际生效的本人 active 知识库 ID（排序去重）；多库入参中他人/已删除 KB 被排除且不记录 |
+| search_mode | varchar(20) | NOT NULL | 实际执行模式 `keyword` / `vector` / `hybrid`；hybrid 降级时记录 `keyword` |
+| top_k | integer | NOT NULL | 实际生效 TopK（1–20，缺省取配置默认 5） |
+| threshold | numeric(5,4) | NULL | 实际生效阈值（四位小数，缺省取配置默认 0.3500） |
+| hit_count | integer | NOT NULL | 命中引用数；无命中为 0 |
+| min_score / max_score | numeric(8,6) | NULL | 命中引用的最低/最高最终分数；无命中为 NULL |
+| latency_ms | integer | NOT NULL | 检索耗时（毫秒，含 Embedding 调用与评分排序） |
 | rerank_enabled | boolean | NOT NULL DEFAULT false | 个人版固定 false |
-| sources_json | jsonb | NOT NULL DEFAULT '[]' | 来源摘要，不含正文全文可用快照 |
-| created_at | timestamptz | NOT NULL | |
+| sources_json | jsonb | NOT NULL DEFAULT '[]' | 引用摘要数组（kb_id/document_id/chunk_id/document_name/chunk_index/similarity/metadata/document_deleted），不含 `text` 正文快照或查询向量 |
+| created_at | timestamptz | NOT NULL | 检索日志排序键（配合 id 倒序稳定分页） |
 
 索引：`INDEX(user_id, created_at DESC)`、`INDEX(user_id, hit_count)`。
+
+检索范围与写入约定（T13）：只读取当前用户、`status='active'` 且未删除的知识库，未删除、`status='indexed'` 且 `is_disabled=false` 的资料，以及未删除、`enabled=true` 且 `index_status='indexed'` 的分块；关键词与向量候选均应用同一过滤谓词。每次成功检索（含 `no_hit`）写入一条日志，认证/校验/归属/Embedding 失败不写日志；`sources_json` 中最终 `similarity` 与 API 引用值一致（6 位小数）。
 
 ### usage_events
 
