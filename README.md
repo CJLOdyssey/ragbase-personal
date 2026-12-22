@@ -136,6 +136,12 @@ npm run dev
 - 发布流程：里程碑完成后开 `develop → main` PR，CI 通过后由用户合并；`main` 的保护规则不依赖个别人工批准，因为当前只有单一 GitHub 账号，无法自审自批。
 - 等 GitHub Actions 工作流建立后，再为 `main` 添加 required status checks；当前先启用 PR、禁直推、禁强推、禁删除与线性历史。
 
+### 提交与外部标识规则
+
+- 提交信息统一使用 `<type>(<scope>): <subject>`（如 `feat(auth): add email otp login`），具体 type、scope、破坏性变更和正文要求见 `AGENTS.md` 的「Git 规范」。
+- 分支名、提交信息、PR、代码注释、TODO 和测试名均不引用 `M0`–`M4`、`T00`–`T38`、对话/定时任务 ID；这些编号只用于任务队列。需要追踪时，由任务队列记录对应提交 hash。
+- 代码注释规范见 `AGENTS.md` 的「注释规范」：解释原因、边界和业务不变量，不写任务编号或变更历史。
+
 ## 开发原则
 
 - 前端界面必须与 `docs/prototype/ragbase_personal.html` 保持一致，按 `docs/ui_fidelity_and_acceptance.md` 由 AI 逐页截图 diff 并自动修正到达标，未通过不得上线。
