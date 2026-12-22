@@ -1915,15 +1915,17 @@ paths:
     post:
       tags: [document]
       summary: 重新处理资料（重建分块与向量，返回 ImportJob 且 source_type=reindex）
-      description: 资料置 processing，旧分块置 stale 并排除检索；重建成功原子替换并恢复 indexed，失败/取消时恢复原分块状态。资料已有进行中的导入/重建任务时返回 409 CONFLICT。
+      description: 需登录并携带同源 Origin 或 Sec-Fetch-Site。请求体省略或空对象时使用默认 chunk_size=1000、chunk_overlap=64，未知字段、非整数或越界返回 400 VALIDATION_FAILED。单事务内锁定用户/资料、保存旧资料状态与旧分块状态快照、将资料置 processing、旧分块置 stale 并从检索排除，再创建 queued 的 ImportJob（stage=parse）并记录可选 Idempotency-Key（24h，请求哈希覆盖 document_id/chunk_size/chunk_overlap）。成功时 Worker 原子替换分块、写新分块配置并恢复 indexed；失败或取消时按快照恢复原分块状态（原资料 indexed 则恢复可检索，无原索引则资料保持 failed），保留任务失败/取消状态与安全错误摘要。资料已有 queued/running 导入或重建任务时返回 409 CONFLICT；同 key 同请求体重放首次 202 响应，不同请求体返回 409 IDEMPOTENCY_CONFLICT；入队失败返回 503 QUEUE_UNAVAILABLE 但保留 queued 行供恢复扫描。
       parameters:
         - $ref: '#/components/parameters/ResourceId'
         - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
+        required: false
         content:
           application/json:
             schema:
               type: object
+              additionalProperties: false
               properties:
                 chunk_size:
                   type: integer
@@ -1942,17 +1944,49 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ImportJob'
-  /documents/{documentId}/chunks:
+        '400':
+          description: ID 或请求体参数非法（VALIDATION_FAILED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: 未登录（UNAUTHENTICATED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 写请求来源校验失败（FORBIDDEN）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: 资料不存在、已删除或属于他人（DOCUMENT_NOT_FOUND）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: 资料已有进行中的导入/重建任务（CONFLICT）或幂等键请求体冲突（IDEMPOTENCY_CONFLICT）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: 任务队列暂不可用但 queued 任务已保留（QUEUE_UNAVAILABLE）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /documents/{id}/chunks:
     get:
       tags: [document]
       summary: 资料分块列表
+      description: 登录后仅可查看本人 active 知识库内未删除资料的分块；按 chunk_index 升序稳定分页，跨用户/不存在统一 404 DOCUMENT_NOT_FOUND，不返回已软删除分块。重建期间旧分块仍可列出但 index_status=stale。
       parameters:
-        - name: documentId
-          in: path
-          required: true
-          schema:
-            type: string
-            format: uuid
+        - $ref: '#/components/parameters/ResourceId'
         - $ref: '#/components/parameters/Page'
         - $ref: '#/components/parameters/PageSize'
       responses:
@@ -1969,35 +2003,96 @@ paths:
                       $ref: '#/components/schemas/Chunk'
                   pagination:
                     $ref: '#/components/schemas/Pagination'
+        '400':
+          description: ID 或分页参数非法（VALIDATION_FAILED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: 未登录（UNAUTHENTICATED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: 资料不存在、已删除或属于他人（DOCUMENT_NOT_FOUND）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /chunks/{id}:
     parameters:
       - $ref: '#/components/parameters/ResourceId'
     patch:
       tags: [document]
       summary: 编辑或启用/禁用分块
-      description: 修改 text 后将该分块 index_status 置 stale 并排除检索，后台重建向量成功后恢复 indexed；重建失败置 failed 仍不参与检索。仅修改 enabled/tags 不触发重建。
+      description: 需登录并携带同源 Origin 或 Sec-Fetch-Site；请求体至少含 text/enabled/tags 之一，未知字段返回 400 VALIDATION_FAILED，text 去除首尾空白后 1–10000 字符，tags 规则同资料（最多 20 个、每项 1–50 字符并去重）。仅允许资料 status=indexed 时编辑，否则 409 DOCUMENT_NOT_READY；跨用户/不存在统一 404 CHUNK_NOT_FOUND。修改 text 时立即重算 SHA-256 content_hash、清空 embedding 并置 index_status=stale，同一事务创建 source_type=reindex、stage=embed 的后台任务并在响应中返回 stale 快照；stale 分块不参与关键词/向量检索，重建成功后原子恢复 indexed 并写回新 2048 维向量，失败置 failed 且保留新文本、不参与检索，可通过重试任务重新处理。仅修改 enabled/tags 或 text 未变化不触发重建。若编辑期间被更新的文本任务覆盖，旧任务取消跳过，不覆盖新内容。
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
+              additionalProperties: false
+              minProperties: 1
               properties:
                 text:
                   type: string
+                  minLength: 1
+                  maxLength: 10000
                 enabled:
                   type: boolean
                 tags:
                   type: array
+                  maxItems: 20
                   items:
                     type: string
+                    minLength: 1
+                    maxLength: 50
       responses:
         '200':
-          description: 已更新，后台触发向量重建
+          description: 已更新；修改 text 时返回 index_status=stale 并已提交后台重建任务
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Chunk'
+        '400':
+          description: ID 或请求体非法（VALIDATION_FAILED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: 未登录（UNAUTHENTICATED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 写请求来源校验失败（FORBIDDEN）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: 分块不存在、已删除或属于他人（CHUNK_NOT_FOUND）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: 资料尚未索引或正在重建（DOCUMENT_NOT_READY）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: 任务队列暂不可用但 queued 重建任务已保留（QUEUE_UNAVAILABLE）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /import-jobs/{id}:
     parameters:
       - $ref: '#/components/parameters/ResourceId'

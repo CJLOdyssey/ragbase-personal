@@ -2,7 +2,7 @@
 
 数据库：PostgreSQL 19.0 + pgvector 1.0.0（版本核验日期 2026-12-22）。ORM：Drizzle。所有表主键默认 `uuid`（`gen_random_uuid()`），时间默认 `timestamptz`。字段名使用 `snake_case`，接口 JSON 也保持 `snake_case`。
 
-实现与迁移基线（2026-12-22）：Drizzle schema 位于 `src/lib/db/schema/`（按 domain 分模块，由 `index.ts` 聚合），迁移文件位于 `src/lib/db/migrations/`，Drizzle 配置为 `drizzle.config.ts`。当前已落地 7 个迁移（`0000_enable_pgvector`、`0001_init_schema`、`0002_add_updated_at_triggers`、`0003_auth_tables`、`0004_auth_updated_at_triggers`、`0005_fix_collections_parent_name_unique`、`0006_add_idempotency_response_json`），在全新 PostgreSQL 19.0 + pgvector 1.0.0 上创建 25 张表（21 张业务表 + 4 张认证表）、49 个显式索引、全部命名 CHECK 约束与 19 个 `updated_at` 触发器。Better Auth 1.7.31 认证表与独立的注销验证码表 `account_deletion_codes` 已在 T03 随迁移落地；`0005` 修正文件夹同父目录唯一索引，物理字段与逻辑契约的映射见第 2 节及第 9 节。
+实现与迁移基线（2026-12-22）：Drizzle schema 位于 `src/lib/db/schema/`（按 domain 分模块，由 `index.ts` 聚合），迁移文件位于 `src/lib/db/migrations/`，Drizzle 配置为 `drizzle.config.ts`。当前已落地 8 个迁移（`0000_enable_pgvector`、`0001_init_schema`、`0002_add_updated_at_triggers`、`0003_auth_tables`、`0004_auth_updated_at_triggers`、`0005_fix_collections_parent_name_unique`、`0006_add_idempotency_response_json`、`0007_add_import_jobs_reindex_snapshot`），在全新 PostgreSQL 19.0 + pgvector 1.0.0 上创建 25 张表（21 张业务表 + 4 张认证表）、49 个显式索引、全部命名 CHECK 约束与 19 个 `updated_at` 触发器。Better Auth 1.7.31 认证表与独立的注销验证码表 `account_deletion_codes` 已在 T03 随迁移落地；`0005` 修正文件夹同父目录唯一索引，物理字段与逻辑契约的映射见第 2 节及第 9 节。
 
 ## 1. 通用约束
 
@@ -198,6 +198,8 @@
 
 索引：`UNIQUE INDEX chunks_document_chunk_unique (document_id, chunk_index) WHERE deleted_at IS NULL`、`INDEX chunks_kb_enabled_idx (kb_id, enabled)`、`INDEX chunks_user_kb_idx (user_id, kb_id)`、`INDEX chunks_embedding_hnsw_idx USING hnsw (embedding halfvec_cosine_ops)`、`INDEX chunks_text_fts_idx USING gin (to_tsvector('simple', text))`。
 
+实现语义补充（T10）：分块文本编辑时立即更新 `text` 与 `content_hash`（SHA-256）、将 `embedding` 清空并把 `index_status` 置 `stale`；后台单块向量重建成功后原子写回 `halfvec(2048)` 并置 `indexed`。`enabled`/`tags` 更新不改变 `index_status` 也不触发重建。关键词与向量检索必须过滤 `deleted_at IS NULL AND enabled = true AND index_status = 'indexed'` 且所属资料 `deleted_at IS NULL AND status = 'indexed'`，stale/failed 分块不返回。文档重建期间旧分块保留原向量但状态为 `stale`，成功提交时物理删除并整体替换，失败/取消按 `import_jobs.reindex_snapshot_json` 恢复原状态。
+
 命名 CHECK：`chunks_chunk_index_check`（`chunk_index >= 0`）、`chunks_token_count_check`（`token_count` 为空或 ≥0）、`chunks_index_status_check`（`pending` / `indexed` / `stale` / `failed`）、`chunks_content_hash_not_blank_check`（`char_length(content_hash) = 64`）。`user_id` 与 `kb_id` 为冗余过滤列，不设外键；应用写入时必须与所属文档保持一致。
 
 ### import_jobs
@@ -216,12 +218,15 @@
 | error_code | varchar(64) | NULL | |
 | error_message | text | NULL | |
 | started_at / finished_at | timestamptz | NULL | |
+| reindex_snapshot_json | jsonb | NULL | T10 重建快照：`{mode:'document', previous_document_status, previous_parse_config, target_parse_config, previous_error_code, previous_error_message, chunks:[{id,index_status}]}` 或 `{mode:'chunk', chunk_id, content_hash}`；失败/取消按此恢复原状态 |
 | created_at / updated_at | timestamptz | NOT NULL | |
 | deleted_at | timestamptz | NULL | 随知识库/资料进入回收站时软删除 |
 
 索引：`INDEX(user_id, kb_id, created_at DESC)`、`INDEX(user_id, status)`。
 
 实现语义补充（T09，未改表结构）：`import_jobs` 同时作为 BullMQ 队列载荷与持久状态源，BullMQ 队列名 `ragbase-document-import`、job 名 `process-document`、确定性 BullMQ job id 为数据库 `import_jobs.id`（手动重试/恢复先替换旧 BullMQ 记录再入队）。Worker 领取 `queued/running` 后写 `running`、`stage=parse`、`progress=5` 并更新 `started_at`，后续阶段基线为 `parse/10 → clean/25 → chunk/40 → embed/50..85 → index/90 → index/100`；成功时同一事务再次锁任务/资料/知识库、确认仍 `running` 且资料未删，物理删除旧 chunks 后插入带 2048 维向量的 `chunks`（`index_status=indexed`、`enabled=true`），写 `documents.raw_text`/`chunk_count` 并置任务 `succeeded`。失败统一向用户写 `error_code=IMPORT_FAILED` 与安全 `error_message`；第 1/2 次失败保留 `running` 并递增 `retry_count`（0–2），第 3 次或不可重试错误置任务 `failed` 与资料 `failed`（保留原文件）。`queued/running` 取消时任务置 `cancelled`，首次上传尚未 `indexed` 的资料及未删除 chunks 写 `deleted_at`（保留资料行与原始文件供手动重试恢复）；`failed/cancelled` 手动重试重置同一任务并复用 `document_id`。图片资料仅存档成功（`indexed`、`chunk_count=0`）。
+
+实现语义补充（T10）：`import_jobs.reindex_snapshot_json` 为可空 jsonb 列（迁移 `0007`），仅在 `source_type=reindex` 时由服务端写入，不对 API 直接暴露。文档重建快照保存重建前资料状态、原 `parse_config_json`、目标分块参数、错误信息与旧分块 `id/index_status` 数组；创建事务将旧分块置 `stale`、资料置 `processing` 并写目标配置，自动重试期间保持隐藏；最终失败/取消时逐块恢复原状态，并把资料恢复为 `indexed`（原资料已索引）或 `failed`（无原索引），前者恢复原错误字段、后者保留本次失败安全摘要；手动重试同一任务时按快照目标配置重新隐藏旧分块并置 `processing`。分块文本编辑创建 `stage=embed` 的 `reindex` 任务，只重算该分块向量；提交前校验 `content_hash` 仍匹配且状态仍 `stale`，否则将旧任务置 `cancelled` 跳过；最终失败仅把匹配该指纹的 stale 分块置 `failed`，取消保持 `stale`，均不破坏资料其他分块。Worker 兜底失败复用同一恢复逻辑。
 
 ## 5. 模型服务
 

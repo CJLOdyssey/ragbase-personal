@@ -100,12 +100,13 @@
 - 任务取消：仅 `queued` 或 `running` 且在 `index` 阶段提交前生效；`succeeded` / `failed` 不可取消，否则返回 `IMPORT_NOT_CANCELLABLE`。取消后先中止上游请求，再回滚/丢弃未提交的部分数据：首次导入对尚未 `indexed` 的资料及未删除 chunks 软删除（保留任务、资料行与原始文件供手动重试，检索不可见）；重建索引（T10）恢复原分块的原状态；任务置 `cancelled`，不得留下可检索的半成品。
 - 入队与恢复：上传/重试/恢复在数据库事务提交后入队；队列/Redis 不可用返回 `503 QUEUE_UNAVAILABLE`，但已持久化的 `documents(pending)` 与 `import_jobs(queued)` 保留，随后由恢复扫描（Worker 启动时及每 30s 扫描超过 5s 未更新的 queued 行，必要时替换旧 BullMQ 完成/失败记录）补投。重复投递通过任务状态检查幂等跳过已终态任务；Worker 崩溃兜底失败只更新仍为 queued/running 的任务与资料，不覆盖已取消状态。
 - 重建索引任务也使用 `import_jobs` 记录，`source_type=reindex`、`document_id` 指向被重建资料；资料状态置 `processing`，旧分块置 `stale` 并从检索排除，成功时原子替换分块并置 `indexed`，失败或取消时恢复原分块的原状态（原资料已 `indexed` 则恢复可检索；无原索引则资料保持 `failed`）并保留错误/取消状态。
+- 重建实现语义（T10）：`import_jobs.reindex_snapshot_json` 持久化重建前资料状态、原分块状态数组、原分块配置与本次目标分块配置；任务创建与资料/旧分块隐藏在同一事务完成，`documents.parse_config_json` 在创建时写入目标参数。文档重建成功时物理删除旧分块并插入新分块、资料置 `indexed`；第 1/2 次失败保持 `processing` 与 `stale` 以便自动重试，第 3 次失败或 Worker 兜底失败/取消时在同一事务恢复快照，目标参数留存于快照供同一任务手动重试时重新应用。`POST /documents/{id}/reindex` 支持 `Idempotency-Key`（24h，响应 `{job}` 语义的原任务 DTO，哈希覆盖资料与分块参数）；资料存在任意 `queued/running` 导入或重建任务时返回 `409 CONFLICT`。分块文本编辑的后台向量重建也创建 `import_jobs(source_type=reindex, stage=embed)`，快照记录 `chunk_id/content_hash`：仅重新向量化该分块并原子恢复 `indexed`；若编辑在运行中被再次修改，旧任务提交前发现指纹不一致则置 `cancelled` 跳过，不覆盖新文本；失败最终将仍匹配该指纹且为 `stale` 的分块置 `failed`（保留新文本与空向量），取消则保留 `stale`。
 
 ### 3.4 分块
 
 - 分块属于资料，删除资料时级联删除。
 - 分块编辑后必须重新计算内容指纹和向量；编辑后立即将 `index_status` 置为 `stale`，**stale 分块在重建完成前不参与向量检索和关键词检索**（避免新旧内容混用）；后台重建成功后原子切换为 `indexed` 并恢复检索；重建失败保留新文本但置为 `failed`（仍不参与检索），展示失败原因并允许重新处理。
-- 分块启用/禁用切换立即生效；禁用分块 `enabled=false` 不参与检索，`index_status` 不因启停改变。
+- 分块启用/禁用切换立即生效；禁用分块 `enabled=false` 不参与检索，`index_status` 不因启停改变。仅修改 `enabled` 或 `tags`（或 `text` 归一后与当前一致）不创建重建任务；编辑 API 要求资料当前 `status=indexed` 且未在重建中，否则返回 `409 DOCUMENT_NOT_READY`，跨用户/不存在分块统一 `404 CHUNK_NOT_FOUND`。分块文本最大 10000 字符；`tags` 最多 20 个、每项 1–50 字符并去重。分块列表按 `chunk_index` 升序分页（默认 20、最大 100）。检索查询必须同时过滤 `chunks.deleted_at IS NULL`、`chunks.enabled=true`、`chunks.index_status='indexed'`（以及所属资料未删除且 `indexed`），从而保证 stale/failed 分块既不参与关键词检索也不参与向量近邻检索；重建成功前后的旧分块替换与状态恢复均不得返回半成品。
 - 分块顺序按 `chunk_index` 稳定排序；分块长度和重叠以 `ai_rag_and_model_spec.md` 为准。实现约束：同一来源区块（PDF 页、PPTX 幻灯片、XLSX 工作表或最近标题章节）内先按段落贪心合并，单段超过 `chunk_size` 时按字符窗口切分；相邻块/窗口保留最多 `chunk_overlap` 字符重叠（段落接近上限无法容纳重叠前缀时允许更少），不拆分 UTF-16 代理对；`content_hash` 为清洗后分块文本的 SHA-256；metadata 仅允许 `page`/`slide`/`sheet`/`heading` 四个可选键，写入 `chunks.metadata_json`。
 - 解析与清洗失败语义：T07 解析库对不支持格式、非 UTF-8/含二进制控制字符、空文档、无文本层 PDF、损坏 ZIP/PDF、加密文档与未知解析异常分别映射 `IMPORT_FAILED` 的可识别 `reason`，失败不返回部分文本；清洗保留段落边界、去控制/零宽字符、压缩空行、去除明显独立页码与跨页重复首尾页眉页脚；图片仅存档不进入解析，扫描版 PDF 不伪造 OCR 结果。
 
