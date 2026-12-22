@@ -43,7 +43,7 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 1. 读取 `AGENTS.md`、`README.md`、本队列，以及 README 文档索引中与当前任务相关的全部规范；至少覆盖适用的 Git、编码、API 与错误码、配置与密钥、测试、数据库变更、CI/发布、可观测性、文档与决策、依赖许可证规范，以及原型/UI/验收规范。
 2. 同步项目进度：若项目目录不存在，从 `https://github.com/CJLOdyssey/ragbase-personal.git` 克隆并切到 `develop`；目录存在时执行 `git fetch origin develop`、`git checkout develop`、`git pull --ff-only`，再读取本队列的任务状态、末尾执行记录和最近提交。若本地有未提交改动，先记录并保留，不覆盖；若与 `origin/develop` 不一致，以 `origin/develop` 为最新进度基线并说明差异。
 3. 检查 `tmp/cron_task.lock`：存在且未超过 80 分钟则跳过；不存在或已过期则写入任务 ID、开始时间和进程信息。结束时必须释放。
-4. 记录开始前状态：项目目录、当前分支（默认 `develop`）、已有修改和远程分支；不得覆盖或撤销非本轮改动。日常任务提交并推送到 `develop`，禁止直接推送 `main`；里程碑完成后通过 `develop → main` PR 合并。
+4. 记录开始前状态：项目目录、当前分支（默认 `develop`）、已有修改和远程分支；不得覆盖或撤销非本轮改动。日常任务按 `docs/git_workflow.md` 提交并推送 `develop`（AI 单一执行者可直接推送；存在并行人类改动或必须 PR 时开分支 PR 并记录 `awaiting_human`），禁止直接推送 `main`；里程碑完成后通过 `develop → main` PR 合并。
 5. 选任务：优先续做 `in_progress`；否则按编号选第一个依赖满足且未阻塞的 `pending`。若全部阻塞，更新阻塞清单并结束。
 6. 按 `AGENTS.md` 的「开发 Skill 按需启用」判断并读取本任务命中的 Skill 及其 references，再开始实现或修改测试：服务端/API/数据库/队列/存储/模型网关/部署脚本 → `doubao-coding-develop-backend-features/SKILL.md`；页面/组件/交互/样式/响应式/前端数据/视觉基线 → `doubao-coding-develop-frontend-features/SKILL.md`；编写/修改/修复/运行单元测试或回归验证 → `doubao-coding-develop-unit-tests/SKILL.md`（写测试前必须读 JS/TS 适配器）。全栈任务叠加前后端 Skill；涉及测试再加单元测试 Skill；纯文档或仅核对不强制加载。禁止凭记忆跳过命中的 Skill。
 7. 新里程碑首次运行或距上次版本核验超过 7 天时，按 `README.md` 的版本规则复查 npm/官方发布页；只记录核对结果，不擅自升级已验证版本。
@@ -71,31 +71,31 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 |---|---|---|---|---|---|
 | T00 | 环境与依赖就绪：核对 Node/npm/git，确认 PostgreSQL 19.0 + pgvector 1.0.0、Redis 8.12.2、Playwright 浏览器；初始化本地 Git（如缺失） | 版本输出与基线一致；`SELECT version()` 为 PostgreSQL 19.x，`vector` 扩展为 1.0.0，Redis `INFO server` 为 8.12.x，Playwright 为 1.66.1；缺失时给出准确缺口与安装/连接方案；不写入任何密钥；远程仓库为 `CJLOdyssey/ragbase-personal`（public） | 条件：无 root/无法安装或需外部测试库时，人类安装或提供测试连接串；仓库已创建，仅需后续确认 CI secrets | 无 | pending |
 | T01 | Next.js 工程脚手架与质量门禁：按编码/配置/测试规范落地精确依赖、TS strict、ESLint、格式化工具、Tailwind 4 token 基础、Vitest、Playwright、Zod 环境校验、Pino、license 核对、脚本、目录结构、`/api/v1/health` | `package.json` 为精确版本并生成 lockfile；`npm run typecheck`、`lint`、`format:check`、`config:check`、`test:unit`、`build` 通过；health 接口 200；目录、框架例外、命名与注释符合 AGENTS/coding_standards；依赖许可证清单已生成且无未批准许可证；无 `^`/`~` 浮动版本、无真实密钥 | 无 | T00 | pending |
-| T02 | 数据库 schema 与迁移：按数据字典与数据库变更规范建 P0 表、约束、索引；`chunks.embedding halfvec(4096)` + HNSW `halfvec_cosine_ops`；Drizzle 迁移链 | 在全新 PostgreSQL 19.0 + pgvector 1.0.0 上迁移成功；表/字段/索引与数据字典一致；`halfvec` 与 HNSW 索引存在且可写入/查询 4096 维向量；`npm run db:migrate` 可重复执行；迁移符合 database_change_standards 并有回滚/前滚说明 | 条件：缺少 T00 数据库时阻塞；提供测试库连接或授权安装 | T00,T01 | pending |
-| T03 | 认证后端：Better Auth emailOTP + 会话；阿里云 SMTP 适配；发送/校验/退出/退出全部/me；Redis 限流；错误映射 | AUTH-01 至 AUTH-07 通过（测试传输验证验证码哈希、一次性、5 次尝试、10 分钟过期、60 秒/每小时/IP 限流、Cookie 属性、无用户枚举）；日志不含验证码/密钥；生产 SMTP 缺配置时明确失败，不伪造发送 | 条件：真实阿里云 SMTP 联调需提供 host/port/user/password/from 到 `config/.env.local` 并配置 SPF/DKIM/DMARC；未提供则 `awaiting_human` | T02 | pending |
+| T02 | 数据库 schema 与迁移：按数据字典与数据库变更规范建 P0 表、约束、索引；`chunks.embedding halfvec(2048)` + HNSW `halfvec_cosine_ops`；Drizzle 迁移链 | 在全新 PostgreSQL 19.0 + pgvector 1.0.0 上迁移成功；表/字段/索引与数据字典一致；`halfvec` 与 HNSW 索引存在且可写入/查询 2048 维向量；`npm run db:migrate` 可重复执行；迁移符合 database_change_standards 并有回滚/前滚说明 | 条件：缺少 T00 数据库时阻塞；提供测试库连接或授权安装 | T00,T01 | pending |
+| T03 | 认证后端：Better Auth emailOTP + 会话；阿里云 SMTP 适配；发送/校验/退出/退出全部/me；Redis 限流；错误映射 | AUTH-01 至 AUTH-07 通过（测试传输验证验证码哈希、一次性、5 次尝试、10 分钟过期、60 秒/每小时/IP 限流、Cookie 属性、30 天会话/滑动续期、无用户枚举）；验证码按用途独立存储与校验；日志不含验证码/密钥；生产 SMTP 缺配置时明确失败，不伪造发送 | 条件：真实阿里云 SMTP 联调需提供 host/port/user/password/from 到 `config/.env.local` 并配置 SPF/DKIM/DMARC；未提供则 `awaiting_human` | T02 | pending |
 
 ### M1 知识库与导入后端
 
 | ID | 任务/交付 | 验收标准 | 人类操作 | 依赖 | 状态 |
 |---|---|---|---|---|---|
-| T04 | 站点配置与管理员能力：GET `/site-config`、PATCH `/admin/site-config`、Logo 上传；默认 Logo/Favicon；URL 校验；审计日志 | SITE-01 至 SITE-03 通过；普通用户改配置 403；`javascript:`/`data:` 被拒；Logo 仅允许 PNG/JPG/WebP/SVG 且 ≤2MB；更新后公开接口 60 秒内生效；审计记录完整 | 条件：正式品牌名、Logo、备案号、协议链接上线前提供；开发用默认占位 | T03 | pending |
+| T04 | 站点配置与管理员能力：GET `/site-config`、PATCH `/admin/site-config`、Logo 上传；默认 Logo/Favicon；URL/公告校验；审计日志；管理员停用/恢复账号的受控脚本 | SITE-01 至 SITE-04、AUTH-10 通过；普通用户或已移出 `ADMIN_EMAILS` 的用户改配置 403；登录同步 `role` 且管理接口双重校验 `ADMIN_EMAILS`；停用撤销全部会话并审计，恢复后可登录；`javascript:`/`data:`、超尺寸/含脚本 SVG 被拒；Logo 仅允许 PNG/JPG/WebP/SVG 且 ≤2MB、位图 32–2000px，SVG 消毒；公告 ≤500 纯文本并正确展示/关闭；更新后公开接口 60 秒内生效；审计记录完整 | 条件：正式品牌名、Logo、备案号、协议链接上线前提供；开发用默认占位 | T03 | pending |
 | T05 | 知识库、文件夹与用户隔离：列表/创建/详情/编辑/删除/恢复；collections CRUD；分页与重名规则 | KB-01 至 KB-04 通过；同用户名称大小写不敏感唯一；跨用户访问统一 404；删除级联软删除；恢复后资料/分块可访问；接口测试覆盖成功/失败/边界 | 无 | T03 | pending |
 | T06 | 上传、去重与存储适配：本地测试适配器 + 阿里云 OSS 适配器；`duplicate_policy`；配额；`/documents` 列表/批量/编辑；导入任务创建 | 支持格式/大小/数量校验；同一文件重复按 reject(409 列表)/skip/overwrite/keep 执行；配额返回明确错误；上传写入私有存储并创建 `documents`+`import_jobs`；跨用户隔离；DOC-02、DOC-04 通过；无假成功 | 条件：生产/测试 OSS 需提供 Bucket 与 RAM 配置；缺失时只用本地适配器测试，不标真实 OSS 通过 | T05,T02 | pending |
 | T07 | 文档解析与分块库：TXT/MD/CSV/JSON/HTML/PDF/DOCX/PPTX/XLSX 解析、清洗、分块 | 各格式 fixture 解析成功；乱码/损坏文件返回可识别错误；分块默认 1000 字符、重叠 64 字符，`chunk_index` 稳定；单元测试覆盖各解析器、空文件、超长文本、格式异常 | 无 | T01 | pending |
-| T08 | 模型服务、密钥加密与绑定：服务商/模型 CRUD、连接测试、默认/备用绑定；AES-256-GCM 加密；脱敏返回 | MODEL-01 至 MODEL-04 通过；密钥只存密文，接口/日志只显示尾号；未绑定不可删除；测试连接暴露延迟/错误摘要但不泄露 Key；绑定变更对新请求生效；未配置模型不返回假回答 | 条件：真实联调需 AMD/天翼 Key 与至少 32 字节 `ENCRYPTION_KEY` 写入 env；提供后补实测，不伪造 | T03,T02 | pending |
-| T09 | 导入 Worker：BullMQ 队列、状态机、进度/阶段、重试/取消、Embedding 调用、写 chunks | DOC-01、DOC-03 通过；`queued→running→succeeded/failed/cancelled`；重试最多 2 次；失败保留原文件与错误原因；取消后可检索状态正确；Embedding 通过 ModelGateway，Worker 不直接读密钥明文 | 条件：真实 Embedding 联调需 AMD Key；缺失时用测试适配器验证管线，不标真实向量化通过 | T06,T07,T08 | pending |
-| T10 | 分块编辑、stale 与重建索引：分块列表/编辑、文档重建、原子切换 | DOC-05、DOC-05A、DOC-06 通过；保存编辑后 `index_status=stale`，重建完成前关键词与向量检索均不返回该分块；重算指纹与向量后原子切回 `indexed` 并返回新内容；跨用户隔离 | 无（真实 Embedding 依赖 T08 Key） | T09 | pending |
+| T08 | 模型服务、密钥加密与绑定：服务商/模型 CRUD、连接测试、默认/备用绑定、首次登录环境预设初始化；AES-256-GCM 加密；脱敏返回 | MODEL-01 至 MODEL-04 通过；首次登录且无配置时按环境预设初始化默认服务商/模型/绑定且不覆盖已有配置；缺预设不创建假模型；密钥只存密文，接口/日志只显示尾号；被绑定或知识库引用的模型/服务不可删除（409 `MODEL_IN_USE`）；测试连接暴露延迟/错误摘要但不泄露 Key；绑定变更对新请求生效；未配置模型不返回假回答 | 条件：真实联调需 AMD/天翼 Key 与 32 字节 base64 `APP_ENCRYPTION_KEY` 写入 env；提供后补实测，不伪造 | T03,T02 | pending |
+| T09 | 导入 Worker：BullMQ 队列、状态机、进度/阶段、重试/取消、Embedding 调用、写 chunks | DOC-01、DOC-03 通过；`queued→running→succeeded/failed/cancelled`；首次之外最多自动重试 2 次（总尝试 ≤3，`retry_count` 0–2），手动重试重置计数；失败保留原文件与错误原因；取消只允许 index 提交前且不得留下可检索半成品；Embedding 请求显式 `dimensions=2048`，通过 ModelGateway，Worker 不直接读密钥明文 | 条件：真实 Embedding 联调需 AMD Key；缺失时用测试适配器验证管线，不标真实向量化通过 | T06,T07,T08 | pending |
+| T10 | 分块编辑、stale 与重建索引：分块列表/编辑、文档重建、原子切换 | DOC-05、DOC-05A、DOC-06 通过；保存编辑后 `index_status=stale`，重建完成前关键词与向量检索均不返回该分块；重算指纹与向量后原子切回 `indexed` 并返回新内容；文档重建期间旧分块 stale 且不检索，成功替换，失败/取消恢复原分块状态；跨用户隔离 | 无（真实 Embedding 依赖 T08 Key） | T09 | pending |
 | T11 | URL 导入与 SSRF 防护：服务端抓取、DNS/IP 校验、重定向复验、连接固定已校验 IP、超时/大小/类型限制、HTML 抽取 | 禁止私网/回环/链路本地/云元数据 IP 与危险协议；每次重定向重新校验；DNS rebinding 防护测试通过；超时、反爬、登录墙、非 HTML 失败有明确提示；不写成浏览器跨域；成功创建任务并解析 | 无 | T09 | pending |
-| T12 | 回收站与清理任务：`/trash` 列表/恢复/彻底删除/清空；30 天到期清理；OSS/分块/向量异步清理；计数 | KB-03、DATA-04 通过；回收站只含本人数据；计数含知识库/资料/会话/记忆，不含分块；恢复后索引必要时重建；彻底删除不可恢复并清理关联资源；定时清理任务可重复执行 | 无（生产 OSS 清理需 T06 配置） | T05,T06,T10 | pending |
+| T12 | 回收站与清理任务：`/trash` 列表/恢复/彻底删除/清空；30 天到期清理；OSS/分块/向量异步清理；计数 | KB-03、DATA-04 通过；回收站只含本人顶层条目；计数含顶层知识库/资料/会话/记忆，不含级联资料和分块；恢复后索引必要时重建；彻底删除返回 202/清空接口存在，知识库经历 `deleting` 后物理删除，删除后不可恢复；定时清理任务可重复执行 | 无（生产 OSS 清理需 T06 配置） | T05,T06,T10 | pending |
 
 ### M2 检索问答与数据后端
 
 | ID | 任务/交付 | 验收标准 | 人类操作 | 依赖 | 状态 |
 |---|---|---|---|---|---|
 | T13 | 混合检索与检索日志：关键词 + pgvector cosine、分数融合、阈值/TopK、过滤、`/knowledge-bases/{id}/search`、`/retrieval-logs` | 默认 TopK=5、阈值 0.35 可配置；只检索本人、未删除、启用且 `index_status=indexed` 的分块；无命中返回 `no_hit` 且不调模型；检索日志只对本人可见；排序与融合单元/集成测试通过；RAG-02/03/04/08 的逻辑通过 | 无 | T10 | pending |
-| T14 | 会话与 SSE 流式问答：会话 CRUD、runs 状态机、检索、提示词组装、AMD 主流式/天翼降级、SSE 事件、引用快照、取消/重试 | RAG-01/05/06/09/10 通过；事件包含 `meta/retrieval/delta/done`；主模型超时/5xx 才降级并标 `provider_fallback`；取消上游请求并保留 partial/cancelled；引用可回溯且资料删除后保留快照；无命中不调模型；提示词注入不改变系统约束 | 条件：真实 AMD/天翼联调需 Key；未提供时用可控流式测试替身验证协议，不标真实模型通过 | T13,T08 | pending |
+| T14 | 会话与 SSE 流式问答：会话 CRUD、runs 状态机、检索、提示词组装、AMD 主流式/天翼降级、SSE 事件、引用快照、取消/重试 | RAG-01/05/06/07/09/10/11/12 通过；事件包含 `meta/retrieval/delta/done`；总预算 120 秒，主模型重试耗尽后超时/5xx/限流才降级并标 `provider_fallback`；取消为 `cancelled`，无输出失败为 `failed`、已输出失败为 `partial`，重试创建新 run；引用可回溯且资料删除后保留快照；未选知识库/附件或无命中不调模型；附件仅允许本人已索引文本资料；提示词注入不改变系统约束 | 条件：真实 AMD/天翼联调需 Key；未提供时用可控流式测试替身验证协议，不标真实模型通过 | T13,T08 | pending |
 | T15 | 长期记忆、反馈、用量、通用设置：记忆 CRUD/总开关/最近 20 条注入、反馈 note、`/usage/summary`、`/settings/general` | 记忆上限/长度/隔离/软删除/最近 20 条顺序正确；关闭总开关不注入；反馈用户只能改自己的 `note`；用量与检索日志仅本人；设置默认值 `theme=light`、`font_size=14`、`send_mode=enter`、`accent=blue`、`reduce_motion=false`；保存失败保留原值 | 无 | T14 | pending |
-| T16 | 备份导出/导入与账号注销：`/backups`、异步备份、JSON/加密备份（PBKDF2 600k + AES-256-GCM）、导入回滚、`/account/delete` | DATA-01 至 DATA-05、AUTH-08 通过；标准备份不含 API Key/Cookie/SMTP 配置；密码 <8 位拒绝；错密码失败且不破坏现有数据；导入失败回滚；注销立即生效、全部会话失效、邮箱匿名化释放、异步清理任务创建；确认文案明确“不可恢复” | 无 | T05,T12,T15 | pending |
+| T16 | 备份导出/导入与账号注销：`/backups`、异步备份、JSON/加密备份（PBKDF2 600k + AES-256-GCM）、覆盖导入回滚、`/account/delete` | DATA-01 至 DATA-06、AUTH-08、AUTH-09 通过；标准备份不含 API Key/模型配置/向量/Cookie/SMTP 配置；密码 <8 位拒绝；错密码失败且不破坏现有数据；`overwrite=true` 必填且失败整体回滚；导入后分块 stale 并提示/排队重建；注销立即生效、全部会话失效、邮箱匿名化释放、异步清理任务创建；确认文案明确“不可恢复” | 无 | T05,T12,T15 | pending |
 
 ### M3 前端还原
 
@@ -105,7 +105,7 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 |---|---|---|---|---|---|
 | T17 | 原型基准采集：Playwright 加载 `docs/prototype/ragbase_personal.html`，采集全部路由/状态、1440/390/1280/760/360 视口，锁定两套数据集与 design token | 脚本可重复运行；基准图保存 `output/ui_acceptance/baseline/`；路由/主题/状态清单完整；token 取自最终渲染；不改原型；无遗漏页面 | 可选：查看基准是否完整；不阻塞后续实现 | T00 | pending |
 | T18 | 全局壳与通用组件：侧栏 260px、顶栏、路由与兼容别名、主题/浅色 scope、认证守卫、API 客户端、Toast/Modal/Confirm/Dropdown/分页/Tabs/错误边界 | 壳层 1440/390 截图 diff 达标；路由跳转与兼容别名正确；未登录跳登录；弹窗遮罩/ESC/焦点/关闭正确；不加自创视觉；不覆盖原型 token；交互状态测试通过 | 无；AI 自检截图 diff 并自动修正，达标即 done | T17,T03,T04 | pending |
-| T19 | 登录/注册 UI-14：邮箱输入、验证码、倒计时、协议确认、错误/锁定/SMTP 失败 | 新 P0 页面沿用原型 token 与组件语法；真实认证 API 接入；错误/倒计时/锁定状态齐全；1440/390 无溢出；截图和 diff 保存；E2E 登录通过 | 无（AI 自检截图 diff 并自动修正）；真实邮件联调为条件项：需 T03 的 SMTP 凭据 | T18,T03 | pending |
+| T19 | 登录/注册 UI-14（原型已有弹窗的交互改造）：邮箱输入、验证码、倒计时、协议确认、错误/账号停用/SMTP 失败 | 保留原型登录弹窗布局骨架与 token，替换为真实邮箱验证码交互，不重复计为新增 P0 页面；真实认证 API 接入；错误/倒计时/锁定/停用状态齐全；1440/390 无溢出；截图和 diff 保存；E2E 登录通过 | 无（AI 自检截图 diff 并自动修正）；真实邮件联调为条件项：需 T03 的 SMTP 凭据 | T18,T03 | pending |
 | T20 | 首页/新对话 UI-01：知识库选择、输入区、附件、欢迎区与空/未配置模型/生成/无命中/错误状态 | 与基准 1440/390 逐项一致；接入真实知识库与模型绑定状态；空态/错误/生成状态不伪造；无命中提示与原型一致；P0/P1=0 | 无；AI 自检截图 diff 并自动修正，达标即 done | T18,T13,T08 | pending |
 | T21 | 对话页 UI-02：消息流、引用卡片、反馈、输入区、流式/停止/失败/空会话 | 接入 SSE 与取消；引用展开/跳转；流式不破坏布局；长文本/多引用/失败状态正确；1440/390 diff 达标；截图与记录齐全 | 无；AI 自检截图 diff 并自动修正，达标即 done | T20,T14 | pending |
 | T22 | 知识库列表 UI-03：搜索、新建、批量操作、空态/无结果/加载/错误 | 创建/编辑/删除/恢复流程可用；空态与搜索无结果区分；批量选择/确认框正确；1440/390 diff 达标 | 无；AI 自检截图 diff 并自动修正，达标即 done | T18,T05 | pending |
@@ -117,7 +117,7 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 | T28 | 用量统计 UI-08A：统计卡片、筛选窗口、明细、空/加载/错误 | 数据来自 `/usage/summary`；切换窗口正确；无用量与加载失败可区分；不显示他人数据；1440/390 diff 达标 | 无；AI 自检截图 diff 并自动修正，达标即 done | T18,T15 | pending |
 | T29 | 通用设置 UI-09 + 关于 UI-12：偏好表单、主题切换、保存失败、版本/合规信息 | 默认值与业务规则一致；保存失败不伪报成功；主题切换不破坏各页 scope；关于页版本/备案信息来自站点配置；1440/390 diff 达标 | 无；AI 自检截图 diff 并自动修正，达标即 done | T18,T15,T04 | pending |
 | T30 | 长期记忆 UI-10：总开关、列表、增删改、空态、关闭状态 | 与真实 API 连通；关闭状态与空态正确；长度/错误提示完整；1440/390 diff 达标 | 无；AI 自检截图 diff 并自动修正，达标即 done | T18,T15 | pending |
-| T31 | 数据与回收站 UI-11：备份导出/导入、加密密码确认、覆盖确认、回收站恢复/清空、注销账号二次确认+验证码 | 所有危险操作二次确认且说明影响；导出/导入任务状态真实；错密码/损坏文件错误可读；注销文案明确不可恢复；1440/390 diff 达标 | 无；AI 自检截图 diff 并自动修正，达标即 done | T18,T16,T12 | pending |
+| T31 | 数据与回收站 UI-11：备份导出/导入、加密密码确认、覆盖确认（提交 `overwrite=true`）、回收站恢复/清空、注销账号二次确认+验证码 | 所有危险操作二次确认且说明影响；导出/导入任务状态真实；错密码/损坏文件错误可读；导入后提示重建索引；注销文案明确不可恢复；1440/390 diff 达标 | 无；AI 自检截图 diff 并自动修正，达标即 done | T18,T16,T12 | pending |
 | T32 | 站点管理 UI-15 + 隐私政策/用户协议/备案 UI-16/17：管理员配置、Logo 上传、公开协议页、页脚备案 | 普通用户看不到管理入口；Logo 上传后公开页刷新生效；协议/备案页可访问且同 token 风格；无危险 URL；1440/390 diff 达标 | 无（AI 自检截图 diff 并自动修正）；上线前需提供正式协议文本、ICP 备案号与主体信息 | T18,T04 | pending |
 | T33 | 响应式、全局状态与视觉总收口：1440/390/1280/760/360、所有弹窗/菜单/Toast/空错加载、长文本、溢出与 P2 清单 | 全部 UI 清单逐页 diff 达标；无横向溢出/重叠/裁切；P0/P1=0；P2 逐条登记；`output/ui_acceptance/` 有基准/正式/diff/记录；AI 自检修正闭环 | 无；AI 自检并自动修正，达标即 done | T18–T32 | pending |
 
@@ -126,8 +126,8 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 | ID | 任务/交付 | 验收标准 | 人类操作 | 依赖 | 状态 |
 |---|---|---|---|---|---|
 | T34 | 安全与接口回归测试：越权、认证/限流、SSRF、上传、XSS/CSRF、配额、密钥泄漏扫描、备份回滚 | 相关安全用例通过；跨用户读写均拒绝且无副作用；日志/响应/备份无密钥或验证码；定向测试记录真实；不跑全量本地测试 | 无 | T03–T16 | pending |
-| T35 | E2E 全流程与截图 diff 报告：登录→建库→导入→问答→模型→回收站→Logo；生成汇总报告 | E2E 在本地/测试环境通过；失败截图与 diff 保留；报告列出每页差异、P0/P1/P2 与结论；不自动修改阈值或 mask 规避失败 | 可选：查看报告；UI 最终确认由 T33 完成 | T33,T34 | pending |
-| T36 | AI 评测与真实模型联调：30–50 条脱敏评测集，直接命中/跨文档/无命中/冲突/噪声/注入；AMD/天翼/Embedding 实测 | 输出 `output/eval_<version>.json` 含模型、参数、样本数、指标、日期；无命中拒答率 100%、Top5 命中率 ≥85%、引用准确率 ≥90%、有用性 ≥80%、流式失败率 <2% 或记录未达标原因；不伪造分数 | 必须：提供真实模型 Key、评测资料/问题，并人工抽检引用准确率与有用性 | T14,T09,T08 | pending |
+| T35 | E2E 全流程与截图 diff 报告：登录→建库→导入→问答→模型→回收站→Logo；生成汇总报告 | E2E 在本地/测试环境通过；失败截图与 diff 保留；报告列出每页差异、P0/P1/P2 与结论；不自动修改阈值或 mask 规避失败 | 无用户逐页确认；UI 最终验收由 T33 的 AI 自检记录收口 | T33,T34 | pending |
+| T36 | AI 评测与真实模型联调：30–50 条脱敏评测集，直接命中/跨文档/无命中/冲突/噪声/注入；AMD/天翼/Embedding 实测 | 输出 `output/eval_<version>.json` 含模型、参数、样本数、指标、日期；无命中拒答率 100%、Top5 命中率 ≥85%、引用准确率 ≥90%、有用性 ≥80%、流式失败率 <2%、上游首包延迟 P95 ≤5 秒（可读首字延迟单独记录）或记录未达标原因；不伪造分数 | 必须：提供真实模型 Key、评测资料/问题，并人工抽检引用准确率与有用性 | T14,T09,T08 | pending |
 | T37 | 远程 CI 与部署脚本：按 ci_cd_and_release_standard、testing_standards、observability 规范建立 GitHub Actions 全量检查、Compose/systemd/Nginx 配置、迁移/备份/恢复/回滚脚本、环境变量校验 | CI 执行 `npm ci`、config:check、typecheck、lint、format:check、全量单元/集成测试、构建和发布前全量 gate；部署脚本在测试环境 dry-run 通过；Nginx 上传 ≥25MB、SSE 关闭缓冲、HTTPS 跳转配置；回滚和恢复步骤有记录；CI 已推送并在 GitHub Actions 真实运行；同时为 `main` 增加 required status checks（`main` 已开启 PR、禁直推、禁强推、禁删除；`develop` 已开启禁强推、禁删除） | 必须：确认分支保护与 CI secrets；提供服务器/域名/DNS/TLS/OSS/PG/Redis 资源后才能生产部署 | T34,T35 | pending |
 | T38 | 上线总验收与生产发布：全部检查清单、生产部署、冒烟、监控与回滚记录 | 全部正式开发规范（见 README 文档索引）与代码一致；P0 成功/失败/边界通过；UI AI 自检逐页记录齐全且阈值达标；模型/Embedding/SMTP 生产实测；密钥轮换未入库；域名/HTTPS/ICP/隐私政策/用户协议/Logo 配置；备份可恢复；监控告警与回滚已确认；无未披露限制 | 必须：人类完成法务文本、ICP/生成式 AI 合规确认、DNS/TLS/生产资源、密钥轮换，并批准生产发布；AI 不自行上线 | T33,T36,T37 | pending |
 

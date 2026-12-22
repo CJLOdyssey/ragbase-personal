@@ -29,7 +29,8 @@
 
 规则：
 
-- 小型、低风险且范围单一的改动可直接提交到 `develop`；涉及多模块、迁移、认证、权限、支付/额度的改动必须走分支 PR。
+- 小型、低风险且范围单一的改动可直接提交到 `develop`；涉及多模块、迁移、认证、权限、支付/额度的改动由人类/多人协作时走分支 PR。
+- AI 定时任务在单一执行者且无并行人类改动时，完成与 PR 同等的自检、定向测试和文档同步后，可直接提交并推送 `develop`；若改动触及 `main`、生产部署或存在并行人类改动，则必须停下并记录 `awaiting_human`。`main` 始终只接受 PR。
 - 分支保持短生命周期；同一分支只解决一个主题，不顺手混入无关重构。
 - 分支合并到 `develop` 后及时删除远端分支；本地未合并分支不得随意删除。
 
@@ -103,7 +104,7 @@ docs(api): add stable error code catalog
 chore(deps): pin next to verified baseline
 feat(db)!: replace vector column with halfvec index
 
-BREAKING CHANGE: existing 4096-dimensional vector rows must be re-embedded into chunks.embedding.
+BREAKING CHANGE: existing 4096-dimensional vector rows must be re-embedded into chunks.embedding with dimensions=2048.
 ```
 
 ### 4.5 外部标识禁令

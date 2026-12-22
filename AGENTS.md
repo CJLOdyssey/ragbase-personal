@@ -8,7 +8,7 @@
 
 ## 不可违反的规则
 
-1. **密钥安全**：API Key、SMTP 密码、数据库密码、Session Secret 只从环境变量读取。禁止写进代码、文档、测试 fixture、日志或 Git 提交。前端不得直接调用模型服务商。
+1. **密钥安全**：SMTP 密码、数据库密码、Redis 密码、Session Secret、`APP_ENCRYPTION_KEY`、OSS AccessKey 及系统预设模型 Key 只从环境变量读取；用户模型 API Key 只由服务端接收并以 AES-256-GCM 加密入库。任何真实密钥禁止写进代码、文档、测试 fixture、日志或 Git 提交；前端不得直接调用模型服务商，接口只返回掩码尾号。
 2. **真实数据链路**：生产代码禁止依赖 localStorage 保存业务数据；浏览器只保存必要的 UI 偏好和非敏感缓存。业务数据以 PostgreSQL 为准，向量索引以 pgvector 为准，文件以 OSS 为准。
 3. **用户隔离**：任何查询、更新、删除都必须带 `user_id = current_user.id` 条件；禁止只凭对象 ID 查询后返回。
 4. **不编造**：模型名、API 地址、库版本、标准/备案结论必须以官方文档或实测结果为依据。不确定时先查证并更新文档，不能猜测。
@@ -24,13 +24,13 @@
 
 - Next.js App Router + React + TypeScript。
 - 服务端：Route Handlers / Server Actions，所有外部输入用 Zod 校验。
-- 数据库：PostgreSQL + pgvector，Drizzle ORM 迁移；Embedding 4096 维使用 `halfvec(4096)` + `halfvec_cosine_ops` HNSW，禁止对 `vector(4096)` 直接建 HNSW 索引。
+- 数据库：PostgreSQL + pgvector，Drizzle ORM 迁移；Embedding 请求固定 `dimensions=2048`，使用 `halfvec(2048)` + `halfvec_cosine_ops` HNSW；禁止对 4096 维向量建 HNSW（`halfvec` 上限 4000 维）。
 - 队列：Redis + BullMQ，文件解析、索引重建、导入任务异步执行。
 - 认证：Better Auth，邮箱验证码登录，会话 Cookie `HttpOnly`、`Secure`、`SameSite=Lax/Strict`。
 - AI：服务端统一 Provider 层调用，OpenAI 兼容协议；流式回答使用 SSE。
 - 对象存储：阿里云 OSS，私有 Bucket，通过短期签名 URL 访问。
 - 邮件：阿里云 SMTP，服务端 Nodemailer 发送。
-- 测试：Vitest 单元/接口测试 + Playwright E2E；本地只运行与改动相关的定向测试，全量回归在发布前集中执行。
+- 测试：Vitest 单元/接口测试 + Playwright E2E；本地只运行与改动相关的定向测试，全量回归交由远程 GitHub CI 执行（CI 建立前按测试规范记录未跑项，不得伪称全量通过）。
 
 ## 开发 Skill 按需启用
 
@@ -56,7 +56,7 @@ Skill 根目录：当前环境为 `/home/user/.doubao/agent_mode/workspace/.skil
 
 完整细则见 `docs/git_workflow.md`；以下为不可违反的摘要。
 
-1. 分支：`main` 仅用于可发布版本；`develop` 为日常集成分支；较大改动从 `develop` 拉出 `feature/<slug>`、修复用 `fix/<slug>`、文档用 `docs/<slug>`、测试用 `test/<slug>`、工程/依赖用 `chore/<slug>`，通过 PR 回到 `develop`。`slug` 只使用小写字母、数字、连字符，2–5 个英文词，不含中文、空格、人名、里程碑或任务编号。
+1. 分支：`main` 仅用于可发布版本；`develop` 为日常集成分支；较大改动从 `develop` 拉出 `feature/<slug>`、修复用 `fix/<slug>`、文档用 `docs/<slug>`、测试用 `test/<slug>`、工程/依赖用 `chore/<slug>`、紧急修复用 `hotfix/<slug>`，通过 PR 回到 `develop`（`hotfix` 合并后按发布流程进入 `main`）。AI 定时任务在单一执行者且无并行人类改动时，完成同等自检后可直接推送 `develop`，不得直接推 `main`。`slug` 只使用小写字母、数字、连字符，2–5 个英文词，不含中文、空格、人名、里程碑或任务编号。
 2. 提交信息统一使用 Conventional Commits：`<type>(<scope>): <subject>`。`type` 仅用 `feat`、`fix`、`refactor`、`perf`、`test`、`docs`、`chore`、`build`、`ci`、`style`、`revert`；`scope` 用模块名（如 `auth`、`kb`、`documents`、`chat`、`models`、`ui`、`db`、`infra`）；`subject` 用祈使句说明实际变化，不超过 72 个字符，不以句号结尾。破坏性变更在 type/scope 后加 `!`，并在 footer 写 `BREAKING CHANGE: 具体影响`。
 3. 正文按需写“为什么改、影响范围、如何验证”，每行不超过 72 个字符。提交信息必须自洽，不打开任务队列也能理解；禁止只写 `update`、`fix bug`、`完成任务` 等空泛描述。
 4. 外部标识：里程碑编号（`M0`–`M4`）、任务编号（`T00`–`T38`）、对话/定时任务/工具运行 ID 只存在于 `docs/development_task_queue.md` 等项目管理文档，不写进分支名、提交标题或正文、PR 标题或正文、代码注释、TODO 和测试名。追踪关系由任务队列的执行记录主动引用提交 hash，Git 历史不反向依赖任务编号。确实需要关联外部 Issue 时可在 footer 写 `Refs: #123`，但标题仍须自述变更。
@@ -71,7 +71,7 @@ Skill 根目录：当前环境为 `/home/user/.doubao/agent_mode/workspace/.skil
 - 文件可以归入已有目录时，不新建目录；确需新增一级/二级目录时先说明用途并等待确认。
 - 代码标识符：变量/函数 `camelCase`，类型/组件 `PascalCase`，数据库表和字段 `snake_case`，环境变量 `UPPER_SNAKE_CASE`。
 - API 路径统一 `/api/v1/...`；存储 key、队列名、事件名统一小写加下划线/连字符，写入数据字典后不得改名。
-- 枚举值统一小写加下划线（如 `processing_failed`），前后端共享同一份枚举定义，不能在页面里硬编码另一套。
+- 枚举值统一小写加下划线（如 `no_hit`、`pending`），前后端共享同一份枚举定义，不能在页面里硬编码另一套。
 
 ## 注释规范
 

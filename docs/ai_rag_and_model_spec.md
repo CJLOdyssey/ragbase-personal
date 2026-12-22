@@ -9,7 +9,7 @@
 | 用途 | Provider Key | Base URL | 模型 ID | 实测结果 | 备注 |
 |---|---|---|---|---|---|
 | 对话主模型 | `amd` | `https://developer.amd.com.cn/radeon/api/v1` | `DeepSeek-V4.1-Flash` | `POST /chat/completions` 200，返回 `OK` | AMD 模型列表包含该模型 |
-| Embedding | `amd` | `https://developer.amd.com.cn/radeon/api/v1` | `Qwen3-Embedding-8B` | `POST /embeddings` 200，返回 4096 维向量 | usage: prompt_tokens=3 |
+| Embedding | `amd` | `https://developer.amd.com.cn/radeon/api/v1` | `Qwen3-Embedding-8B` | `POST /embeddings` 200；默认 4096 维；传 `dimensions=2048` 实测返回 2048 维向量 | usage: prompt_tokens=3 |
 | 对话备用模型 | `teleai` | `https://api-maas.teleai.com.cn/v1` | `Xing4.1-Preview` | `POST /chat/completions` 200，返回 `OK`；`model=xing4.1-preview` | 默认返回 `reasoning_content`；模型名区分大小写 |
 
 AMD `/models` 实际返回的模型列表包含：`DeepSeek-V4.1-Flash`、`Qwen3-Embedding-8B`、`DeepSeek-V4-Flash`、`GLM-5.3-Flash`、`Qwen3.8-27B`、`Qwen3.8-Flash-Next`、`Qwen4-35B-A3B`（以及其他模型）。**未发现 Rerank 模型**，因此个人版不启用 Rerank。
@@ -41,13 +41,13 @@ ModelGateway
 
 统一能力：
 
-- 超时：连接/首字 15 秒，单次对话总超时 120 秒；Embedding 60 秒；超时取消请求并释放并发。
-- 重试：网络错误、429、5xx 最多 2 次指数退避（500ms、1500ms）；4xx 参数错误不重试。
-- 降级：主对话模型失败（超时/5xx/限流）时，若已配置 `fallback_chat` 且状态有效，切换天翼 AI `Xing4.1-Preview`，记录 `provider_fallback=true`；Embedding 失败则任务标记失败并允许重试，不静默改用其他维度模型。
+- 超时：单次对话的模型阶段总预算 120 秒（从发起模型请求到结束，含重试与降级）；每次 HTTP 尝试的连接/首字超时 15 秒；单次 Embedding 调用总预算 60 秒（含重试）。超时取消请求并释放并发。
+- 重试：仅对网络错误、超时、429、5xx 重试；每个服务商在首次尝试之外最多自动重试 2 次，即最多 3 次尝试，退避 500ms、1500ms；`retry_count` 记录已重试次数（0–2）。4xx 参数错误不重试；用户取消不重试。
+- 降级：主对话模型在重试耗尽后仍失败（超时/5xx/限流）时，若已配置 `fallback_chat` 且绑定模型有效，再切换天翼 AI `Xing4.1-Preview` 并记录 `provider_fallback=true`；备用模型使用同样的单次尝试超时、重试上限和总预算约束，整体仍不超过 120 秒。4xx 参数错误不触发降级。Embedding 失败则任务标记失败并允许重试，不静默改用其他维度模型。
 - 流式：OpenAI 兼容 SSE 解析，统一输出 `delta`、`reasoning_delta`（内部字段）。天翼 AI 的 `reasoning_content` 归入思考过程，不混入最终引用回答。
-- 取消：浏览器断开连接时通过 AbortSignal 取消上游请求，服务端记录 `cancelled`。
-- 用量：每次调用记录 provider、model、prompt/completion/reasoning tokens、估算成本、延迟、状态；失败也记录。
-- 密钥保护：`model_services.api_key_ciphertext` 使用 AES-256-GCM，主密钥来自 KMS 或 `APP_ENCRYPTION_KEY`；解密只在服务端调用瞬间进行，禁止返回前端。
+- 取消：浏览器断开连接或用户点击停止时通过 AbortSignal 取消上游请求，服务端记录 `cancelled`，不再重试或降级。
+- 用量：每次尝试记录 provider、model、prompt/completion/reasoning tokens、估算成本、延迟、状态、`provider_fallback`；失败也记录，但不重复计费未返回 usage 的失败尝试。
+- 密钥保护：`model_services.api_key_ciphertext` 使用 AES-256-GCM，主密钥来自 KMS 或 `APP_ENCRYPTION_KEY`；解密只在服务端调用瞬间进行，禁止返回前端。环境变量中的系统预设模型 Key 仅在首次登录初始化默认模型服务时由服务端读取并加密写入该用户的 `model_services`，不覆盖用户已有配置，不返回前端或写入日志。
 
 ## 3. 知识库导入与分块
 
@@ -60,8 +60,10 @@ P0：PDF、DOCX、TXT、MD、CSV、JSON、HTML、XLSX、PPTX、网页 URL、自�
 ### 3.2 处理流水线
 
 ```text
-上传 OSS → 格式识别 → 文本提取 → 清洗 → 分块 → Embedding → 写入 PostgreSQL/pgvector → 状态 indexed
+上传 OSS → 格式识别 → 文本提取 → 清洗 → 分块 → Embedding(dimensions=2048) → 写入 PostgreSQL/pgvector → 状态 indexed
 ```
+
+- Embedding 请求统一显式传 `dimensions=2048`，响应必须为 2048 维；缺维、错维或非有限数值按 `IMPORT_FAILED` 失败，不写入向量。默认 4096 维响应不直接入库。
 
 - 文本清洗：去除控制字符、统一空白、压缩连续空行、去除明显页码/页眉页脚；保留原文在 OSS，清洗文本用于检索。
 - 分块参数初始值与原型一致：`chunk_size=1000 字符`（范围 200–4000）、`chunk_overlap=64 字符`（范围 0–400，建议为最大分块的 5%–15%），按段落优先、超长再按字符长度切分；用户可在导入/重建页调整。`token_count` 仅用于上下文预算估算，不把字符参数换算成固定 token 承诺。
@@ -76,12 +78,12 @@ P0：PDF、DOCX、TXT、MD、CSV、JSON、HTML、XLSX、PPTX、网页 URL、自�
 | 模式 | 实现 | 使用条件 |
 |---|---|---|
 | 关键词检索 | PostgreSQL 全文索引 / trigram（中文使用合适分词或 bigram/trigram 适配） | 始终可用，作为兜底 |
-| 向量检索 | `pgvector` cosine distance，HNSW 索引；向量按 4096 维输出后存为 `halfvec(4096)` | 已配置并可用 Embedding 模型 |
+| 向量检索 | `pgvector` cosine distance，HNSW 索引；Embedding 请求固定 `dimensions=2048`，存为 `halfvec(2048)` | 已配置并可用 Embedding 模型 |
 | 混合检索 | 关键词分数 + 向量分数加权融合 | 默认；权重可配置，如 0.35 关键词 + 0.65 向量，需用评测集校准 |
 
 - 检索默认 `top_k=5`、相似度阈值 0.35（初始值，需评测校准），按用户配置覆盖；最多返回 20 条。
 - 多知识库联合检索：按知识库分别过滤后合并排序，不跨用户。
-- 向量存储：`Qwen3-Embedding-8B` 输出 4096 维，pgvector `vector` 类型的 HNSW 索引上限为 2000 维，不能直接建索引；P0 统一存为 `halfvec(4096)` 并建 `halfvec_cosine_ops` HNSW 索引，锁定 pgvector 1.0.0（支持 PostgreSQL 15+，要求 ≥0.7 能力基线）。上线前用评测集核对半精度召回率，召回下降超过 5 个百分点时先评估量化/降维方案，不得静默忽略。
+- 向量存储：AMD `Qwen3-Embedding-8B` 默认输出 4096 维，但实测支持 `dimensions=2048` 并返回 2048 维；pgvector `vector` 的 HNSW 上限 2000 维、`halfvec` 的 HNSW 上限 4000 维，4096 维超出 HNSW 上限。P0 固定请求 `dimensions=2048`，统一存为 `halfvec(2048)` 并建 `halfvec_cosine_ops` HNSW 索引，锁定 pgvector 1.0.0（支持 PostgreSQL 15+，要求 ≥0.7 能力基线）。上线前用评测集核对半精度召回率，召回下降超过 5 个百分点时评估量化/降维方案，不得静默忽略。
 - 不启用 Rerank：`rerank_enabled=false`，前端不展示 Rerank 开关或仅展示“未配置”。
 - 查询扩展/改写作为 P1，不在 P0 引入额外模型调用，避免成本不可控。
 
@@ -89,9 +91,10 @@ P0：PDF、DOCX、TXT、MD、CSV、JSON、HTML、XLSX、PPTX、网页 URL、自�
 
 满足以下任一条件视为无命中：
 
-1. 过滤后候选数为 0；
-2. 最高相关分数低于阈值；
-3. 所有候选分块被禁用或属于已删除资料。
+1. 未选择任何可用知识库/附件；
+2. 过滤后候选数为 0；
+3. 最高相关分数低于阈值；
+4. 所有候选分块被禁用或属于已删除资料。
 
 无命中时必须返回固定文案，例如：“在你选择的知识库资料中没有找到足够依据，暂时无法回答这个问题。可以换个问法，或补充相关文档后再试。”不调用对话模型，不编造引用，`answer_type=no_hit`。
 
@@ -116,7 +119,7 @@ P0：PDF、DOCX、TXT、MD、CSV、JSON、HTML、XLSX、PPTX、网页 URL、自�
 3. 最近会话历史（按 Token 预算截断，保留最近轮次；P0 不生成会话摘要）。
 4. 检索资料（按相关度排序，带编号与 metadata）。
 5. 用户当前问题。
-6. 附件文本或图片（仅当用户配置了具备视觉能力的模型且显式发送时；P0 图片默认只存档）。
+6. 附件文本（仅限用户本次关联的已索引文本资料；P0 图片默认只存档，不发送给模型，视觉理解属于 P1）。
 
 ### 5.3 Token 预算（初始值，可配置）
 
@@ -153,22 +156,24 @@ P0：PDF、DOCX、TXT、MD、CSV、JSON、HTML、XLSX、PPTX、网页 URL、自�
 | 回答有用性 | 人工抽检 ≥ 80% 回答包含关键要点 |
 | 检索命中 | 标准问题 Top5 命中率 ≥ 85% |
 | 流式失败率 | 正常网络下 < 2% |
-| P95 首字延迟 | ≤ 5 秒（不含模型自身长思考导致的首 token 延迟，需单独监控） |
+| 上游首包延迟 | 从服务端发起主模型请求到收到上游首个可解析 SSE chunk（含 `reasoning_content`）的 P95 ≤ 5 秒 |
+| 可读首字延迟 | 从服务端发起主模型请求到收到首个正式回答 `content` delta 的 P95 单独监控并记录，不纳入 5 秒门槛，用于评估模型思考耗时 |
 
 指标为初始验收目标，不是对外承诺；上线后用真实数据校准并更新文档。
 
 ## 8. 成本与配额
 
 - 每次调用记录 token 与估算成本；页面展示按用户配置的价格表估算，不伪装为供应商账单。
-- 单用户默认限额：每日对话请求次数、每日 Embedding token、存储容量；超限返回 `QUOTA_EXCEEDED`，不静默降级到假回答。
+- 单用户默认配额以 `business_rules_and_states.md` 第 10 节为准（存储容量、知识库数、资料数、单文件/单次导入）；P0 不设每日对话请求或每日 Embedding token 硬限额。未来增加日限额时须先补配置、错误详情与验收，超限返回 `QUOTA_EXCEEDED`，不静默降级到假回答。
 - 备用模型仅用于主模型错误/超时，不用于常规省钱切换（除非用户显式配置）。
 - 成本估算公式：`(prompt_tokens × 输入单价 + completion_tokens × 输出单价 + reasoning_tokens × 对应单价)`；价格表集中配置，不散落在代码里。
 
 ## 9. 运行时配置字段
 
-环境变量见 `config/.env.example`。数据库中的模型服务由用户在页面配置；系统默认建议值：
+环境变量见 `config/.env.example`。数据库中的模型服务由用户在页面配置；系统默认建议值与首次登录初始化规则如下：
 
+- 仅在首次登录且该用户没有任何 `model_services` 记录（含软删除）时，服务端按环境变量预设创建默认服务商、模型与绑定：`chat` 绑定 AMD `DeepSeek-V4.1-Flash`、`embedding` 绑定 AMD `Qwen3-Embedding-8B`、`fallback_chat` 在 `AI_FALLBACK_ENABLED=true` 且 Key 有效时绑定天翼 AI `Xing4.1-Preview`。Key 只在服务端加密写入该用户的 `model_services.api_key_ciphertext`，不返回前端，不覆盖已有配置；缺少对应环境变量时不创建该服务商/绑定，页面显示未配置并引导用户配置。用户之后删除全部服务商不会被再次初始化。
 - 默认对话：AMD `DeepSeek-V4.1-Flash`（`https://developer.amd.com.cn/radeon/api/v1`）
-- 默认 Embedding：AMD `Qwen3-Embedding-8B`（同 Base URL）
-- 备用对话：天翼 AI `Xing4.1-Preview`（`https://api-maas.teleai.com.cn/v1`）
+- 默认 Embedding：AMD `Qwen3-Embedding-8B`（同 Base URL，请求 `dimensions=2048`）
+- 备用对话：天翼 AI `Xing4.1-Preview`（`https://api-maas.teleai.com.cn/v1`），仅当 `AI_FALLBACK_ENABLED=true`
 - Rerank：不启用

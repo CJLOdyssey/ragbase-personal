@@ -55,8 +55,8 @@
 |---|---|---|
 | `ALIYUN_OSS_*`（region/endpoint/bucket/access_key_id/access_key_secret/prefix） | 生产必需；开发/测试可选 | 生产全部必填；开发/测试全空时使用本地存储适配器（真实本地文件，不是假成功）；只要填写任一项，则该组必填且校验非占位符 |
 | `ALIYUN_SMTP_*`（host/port/secure/user/password）与 `MAIL_FROM` | 生产必需；开发/测试可选 | 生产全部必填；开发/测试全空允许启动，但发送验证码必须返回 `AUTH_SMTP_FAILED` 并记录日志，不伪造发送成功；部分填写视为配置错误 |
-| `AI_PRIMARY_*`（provider/base_url/chat_model/api_key） | 生产必需；开发/测试可选 | 生产必填；开发/测试缺 Key 时 UI 显示未配置，禁止返回假模型回答；仅测试环境可使用受控 ModelGateway 测试适配器 |
-| `AI_EMBEDDING_*`（provider/base_url/model/api_key/dimension） | 生产必需；开发/测试可选 | `AI_EMBEDDING_DIMENSION` P0 固定为 `4096`；维度变化必须走数据迁移方案，不能只改环境变量 |
+| `AI_PRIMARY_*`（provider/base_url/chat_model/api_key） | 生产必需；开发/测试可选 | 生产必填；首次登录且用户无模型配置时，服务端按预设初始化服务商/模型/绑定并将 Key 加密入库，不覆盖已有配置、不返回前端；开发/测试缺 Key 时 UI 显示未配置，禁止返回假模型回答；仅测试环境可使用受控 ModelGateway 测试适配器 |
+| `AI_EMBEDDING_*`（provider/base_url/model/api_key/dimension） | 生产必需；开发/测试可选 | `AI_EMBEDDING_DIMENSION` P0 固定为 `2048`（每次请求显式传 `dimensions=2048`，匹配 `halfvec(2048)`；实测 AMD 返回 2048 维）；维度变化必须走数据迁移方案，不能只改环境变量；预设 Key 首次登录时加密写入用户 `model_services` |
 | `AI_FALLBACK_ENABLED` 与 `AI_FALLBACK_*` | `AI_FALLBACK_ENABLED=true` 时必需 | 仅允许 `true`/`false`；启用时 provider/base_url/chat_model/api_key 必填，`AI_FALLBACK_MAX_COMPLETION_TOKENS` 为正整数；生产默认启用需有有效 Key |
 
 ### 3.4 RAG、配额与站点默认值
@@ -68,7 +68,7 @@
 | `RAG_HYBRID_KEYWORD_WEIGHT` / `RAG_HYBRID_VECTOR_WEIGHT` | 均在 0–1，且两者之和为 1（允许浮点误差 ≤0.001） |
 | `RAG_RERANK_ENABLED` | 仅 `true`/`false`；当前 AMD 无 Rerank 模型，生产必须为 `false`，启用前需有实现与评测 |
 | `QUOTA_*` | 均须为正整数且符合产品配额；`QUOTA_MAX_FILES_PER_IMPORT` 1–5，`QUOTA_STORAGE_BYTES` 足够容纳单文件上限 |
-| `SITE_LOGO_URL` / `SITE_FAVICON_URL` | 允许站内 `/assets/...` 或 https URL；禁止 `javascript:`、`data:`、`file:`；仅作为首次初始化默认值，后续由 `site_config` 管理 |
+| `SITE_LOGO_URL` / `SITE_FAVICON_URL` | 允许站内 `/assets/...`、https URL 或 OSS 公开站点前缀（`site/`）资源；禁止 `javascript:`、`data:`、`file:`；仅作为首次初始化默认值，后续由 `site_config` 管理 |
 
 ## 4. 启动校验与失败策略
 

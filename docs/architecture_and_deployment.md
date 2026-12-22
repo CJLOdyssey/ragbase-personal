@@ -45,7 +45,7 @@ flowchart LR
 | UI | React + TypeScript | 19.3.1 / 7.1.2 | 前端与严格类型 |
 | 样式 | Tailwind CSS | 4.3.5 | 设计 token 与响应式 |
 | ORM | Drizzle ORM + pg | 0.45.4 / 8.23.1 | 类型安全 SQL 与迁移 |
-| 数据库 | PostgreSQL + pgvector | 19.0 / 1.0.0 | 业务数据、全文 + 向量检索（`halfvec(4096)`）；pgvector 1.0.0 文档确认 `halfvec` HNSW 支持至 4000 维 |
+| 数据库 | PostgreSQL + pgvector | 19.0 / 1.0.0 | 业务数据、全文 + 向量检索（`halfvec(2048)`，请求 `dimensions=2048`）；`halfvec` HNSW 上限 4000 维，默认 4096 维不可建 HNSW |
 | 缓存与队列 | Redis + BullMQ + ioredis | Redis 8.12.2 / BullMQ 6.9.0 / ioredis 6.2.0 | 队列、限流、短期缓存 |
 | 反向代理 | Nginx stable | 1.30.9 | TLS、反向代理、静态缓存、上传大小限制 |
 | 认证 | Better Auth（emailOTP 插件 + 会话管理） | 1.7.31 | 邮箱验证码登录、会话管理；限流与注销验证码由应用路由层封装 |
@@ -75,25 +75,25 @@ flowchart LR
 
 ### 3.2 导入与索引
 
-浏览器上传 → Route Handler 校验格式/大小 → 写入 OSS（私有 Bucket，key 带 `user_id` 前缀）→ 创建 `documents` + `import_jobs` → 入 BullMQ → Worker 下载文件 → 解析 → 清洗 → 分块 → 调用 AMD `Qwen3-Embedding-8B` → 写 chunks 与 pgvector → 更新 `documents.status=indexed` → 前端轮询/SSE 获取进度。
+浏览器上传 → Route Handler 校验格式/大小 → 写入 OSS（私有 Bucket，key 带 `user_id` 前缀）→ 创建 `documents` + `import_jobs` → 入 BullMQ → Worker 下载文件 → 解析 → 清洗 → 分块 → 调用 AMD `Qwen3-Embedding-8B`（显式 `dimensions=2048`）→ 写 chunks 与 `halfvec(2048)` → 更新 `documents.status=indexed` → 前端轮询/SSE 获取进度。
 
-失败策略：Worker 抛错记录 `error_code`、`error_message`；最多自动重试 2 次（指数退避）；仍失败进入 `failed`，不阻塞队列。
+失败策略：Worker 抛错记录 `error_code`、`error_message`；首次尝试之外最多自动重试 2 次（总尝试 ≤3，退避 500ms、1500ms）；仍失败进入 `failed`，不阻塞队列。手动重试复用同一任务并重置计数，失败/取消前不得留下可检索半成品。
 
 ### 3.3 问答
 
 浏览器 `POST /api/v1/chat/sessions/{id}/runs` → 校验会话归属 → 保存 run → 检索：关键词（PostgreSQL 全文/trigram）+ 向量（pgvector cosine）→ 阈值过滤与融合排序 → 无命中直接返回 `no_hit` → 有命中则组装系统提示、长期记忆、资料片段、问题 → 调用主模型（AMD `DeepSeek-V4.1-Flash`）→ SSE 输出 `meta`、`retrieval`、`delta`、`done` → 保存回答、引用、用量、检索日志。
 
-降级：主模型超时/5xx 且已配置备用模型时，切换天翼 AI `Xing4.1-Preview`，在事件中标记 `provider_fallback`；仍失败则返回 `MODEL_UNAVAILABLE`，保留问题允许重试。
+降级：主模型在首次尝试外的 2 次重试耗尽后仍超时/5xx/限流，且已配置备用模型时，切换天翼 AI `Xing4.1-Preview`，在事件中标记 `provider_fallback`；备用模型执行相同尝试约束，整体仍受 120 秒对话模型阶段总预算约束；仍失败则返回 `MODEL_UNAVAILABLE`，保留问题允许重试。用户取消不重试、不降级。
 
 ### 3.4 Logo 与站点配置
 
-`site_config` 单行表保存 `site_name`、`logo_url`、`favicon_url`、`icp_number`、协议链接。前端通过 `GET /api/v1/site-config` 获取并注入；公开页面不缓存超过 60 秒。管理员上传新 Logo 到 OSS 后更新 `logo_url`，无需重新部署。Logo 文件只接受 PNG/JPG/WebP/SVG，限制 2MB，服务端校验 MIME 与尺寸。
+`site_config` 单行表保存 `site_name`、`logo_url`、`favicon_url`、`icp_number`、`privacy_policy_url`、`terms_url`、`announcement`。前端通过 `GET /api/v1/site-config` 获取并注入；公开页面不缓存超过 60 秒。管理员上传新 Logo 到 OSS `site/` 公开站点前缀后更新 `logo_url`，无需重新部署；用户资料仍保存在私有前缀。Logo 只接受 PNG/JPG/WebP/SVG，≤2MB；位图 32–2000px，SVG 必须无脚本、无事件属性、无外部引用并通过消毒。公告为纯文本 ≤500 字符。
 
 ## 4. 安全边界
 
 - 浏览器 ↔ Web：全站 HTTPS，Secure Cookie，CSRF 防护，输入校验，CSP。
 - Web ↔ 模型服务商：只允许服务端出站；Key 来自环境变量或加密存储，不返回前端。
-- Web/Worker ↔ OSS：私有 Bucket + 最小权限 RAM；下载使用短期签名 URL。
+- Web/Worker ↔ OSS：默认私有 Bucket + 最小权限 RAM；用户文件下载使用短期签名 URL；仅 `site/` 前缀的 Logo/Favicon 公开读，禁止把用户资料写入该前缀。
 - Web/Worker ↔ PostgreSQL/Redis：仅内网访问，强密码，最小权限账号。
 - 管理员：独立角色校验 + 审计日志；默认不能读取用户知识库正文，如需排障必须临时授权并记录。
 
@@ -123,7 +123,7 @@ flowchart LR
 - 域名：绑定 `PUBLIC_BASE_URL=https://<子域名>.odopen.top`；DNS 解析和证书签发由人类提供后配置，不在代码写死。
 - HTTPS：Let's Encrypt 或阿里云证书；HTTP 自动跳转 HTTPS。
 - 邮件：阿里云 SMTP；发信域名配置 SPF、DKIM、DMARC；SMTP 密码仅环境变量。
-- 对象存储：阿里云 OSS 私有 Bucket，按用户目录隔离；生命周期规则清理临时导出和备份文件。
+- 对象存储：阿里云 OSS 默认私有 Bucket，按用户目录隔离；仅 `site/` 公开站点前缀用于 Logo/Favicon；生命周期规则清理临时导出和备份文件。
 
 ### 环境变量
 

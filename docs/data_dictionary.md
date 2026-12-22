@@ -8,7 +8,7 @@
 - `created_at` / `updated_at`：`timestamptz NOT NULL DEFAULT now()`；`updated_at` 由数据库触发器或 ORM 更新。
 - `deleted_at`：`timestamptz NULL`；未删除为 `NULL`。
 - 金额/成本使用 `numeric(12,6)`，币种 `currency` 默认 `CNY`。
-- 向量维度以 Embedding 模型实际输出为准。AMD `Qwen3-Embedding-8B` 实测输出 **4096 维**，P0 固定使用 **`halfvec(4096)`**；切换其他维度模型必须新建列/表并重建索引，禁止运行时随意改维度。pgvector 的 `vector` 类型 HNSW/IVFFlat 索引最多支持 2000 维，`halfvec` 最多支持 4000 维，因此 4096 维不能直接对 `vector(4096)` 建 HNSW 索引；P0 使用 `halfvec(4096)` + `halfvec_cosine_ops` HNSW，锁定 pgvector 1.0.0（支持 PostgreSQL 15+，要求 ≥ 0.7 能力基线），并在评测中验证半精度召回率。
+- 向量维度以 Embedding 模型实际输出为准。AMD `Qwen3-Embedding-8B` 默认输出 4096 维，实测请求参数 `dimensions=2048` 返回 **2048 维**；P0 固定请求 `dimensions=2048` 并使用 **`halfvec(2048)`**。pgvector 的 `vector` 类型 HNSW 索引最多 2000 维，`halfvec` 最多 4000 维，因此 4096 维不能建 HNSW；P0 使用 `halfvec(2048)` + `halfvec_cosine_ops` HNSW，锁定 pgvector 1.0.0（支持 PostgreSQL 15+，要求 ≥ 0.7 能力基线）。切换其他维度模型必须新建列/表并重建索引，禁止运行时随意改维度。
 - 除 `users`、`sessions`、`email_verification_codes`、`site_config`、`audit_logs` 等账号、全局配置和审计表外，用户拥有的业务表含 `user_id uuid NOT NULL REFERENCES users(id)` 并建立 `(user_id, ...)` 复合索引。
 
 ## 2. 账号与会话
@@ -20,17 +20,18 @@
 | id | uuid | PK | 用户 ID |
 | email | varchar(320) | NOT NULL | 邮箱，统一转小写；唯一性由表达式索引保证；注销时改写为不可投递的 `deleted+<user_id>@invalid.local` 以释放原邮箱 |
 | display_name | varchar(80) | NULL | 显示名，默认邮箱前缀；注销时清空 |
-| role | varchar(20) | NOT NULL DEFAULT 'user' | `user` / `admin` |
+| role | varchar(20) | NOT NULL DEFAULT 'user' | `user` / `admin`；登录时按 `ADMIN_EMAILS` 同步，管理员接口同时校验 `ADMIN_EMAILS` |
 | status | varchar(20) | NOT NULL DEFAULT 'active' | `active` / `suspended` / `deleted` |
 | email_verified_at | timestamptz | NULL | 完成验证码登录的时间 |
 | last_active_at | timestamptz | NULL | 最近活跃时间 |
 | deleted_at | timestamptz | NULL | 注销软删除时间 |
+| created_at / updated_at | timestamptz | NOT NULL | |
 
 索引：`UNIQUE INDEX users_email_lower_unique ON users (lower(email))`、`INDEX(status)`。
 
 ### email_verification_codes（逻辑契约；物理表以 Better Auth emailOTP 迁移为准）
 
-> 认证实现固定为 Better Auth 1.7.31 + emailOTP 插件；插件负责验证码生成、哈希、过期与尝试次数（`allowedAttempts=5`、`expiresIn=600`）。若插件表缺少 `purpose=delete_account` 或 `ip_hash` 字段，只新增应用侧审计表 `email_otp_audit` 记录限流与用途，不复制或改写插件校验状态。落地时以实际迁移结果回写本节。
+> 认证实现固定为 Better Auth 1.7.31 + emailOTP 插件；login 验证码由插件负责生成、哈希、过期与尝试次数（`allowedAttempts=5`、`expiresIn=600`）。P0 必须保证 `login` 与 `delete_account` 用途隔离：若插件表不能保存/区分 `purpose=delete_account`，则注销验证码使用应用侧独立表 `account_deletion_codes` 并按同样规则校验，不得让两类验证码共用同一校验状态，也不得只增加审计表而共用验证码；落地时以实际迁移结果回写本节。
 
 | 字段 | 类型 | 约束 | 说明 |
 |---|---|---|---|
@@ -45,6 +46,8 @@
 | created_at | timestamptz | NOT NULL | |
 
 索引：`(email, purpose, created_at DESC)`、`(status, expires_at)`。
+
+若实现为应用侧独立表 `account_deletion_codes`，字段同上并增加 `user_id uuid NOT NULL` 绑定当前会话用户，索引增加 `(user_id, status, expires_at)`；仅存哈希，不存明文，校验成功后立即置 `used`。
 
 ### sessions（由 Better Auth 会话管理；逻辑字段）
 
@@ -69,12 +72,12 @@
 |---|---|---|---|
 | id | smallint | PK DEFAULT 1 | 单行配置 |
 | site_name | varchar(80) | NOT NULL | 站点名称 |
-| logo_url | text | NOT NULL | Logo 地址，允许 HTTPS 或站内 `/assets/...` |
+| logo_url | text | NOT NULL | Logo 地址，允许 HTTPS（含 OSS `site/` 公开前缀）或站内 `/assets/...` |
 | favicon_url | text | NULL | Favicon 地址 |
 | icp_number | varchar(80) | NULL | ICP 备案号 |
-| privacy_policy_url | text | NULL | 隐私政策地址 |
-| terms_url | text | NULL | 用户协议地址 |
-| announcement | text | NULL | 全站公告 |
+| privacy_policy_url | text | NULL | 隐私政策地址（站内 `#/privacy` 或 HTTPS） |
+| terms_url | text | NULL | 用户协议地址（站内 `#/terms` 或 HTTPS） |
+| announcement | varchar(500) | NULL | 全站公告纯文本 |
 | updated_by | uuid | FK users.id NULL | 修改管理员 |
 | updated_at | timestamptz | NOT NULL | |
 
@@ -90,7 +93,7 @@
 | description | text | NULL | |
 | avatar | varchar(32) | NULL | 图标 key |
 | embedding_model_id | uuid | FK models.id NULL | 为空表示跟随默认绑定 |
-| kb_type | varchar(20) | NOT NULL DEFAULT 'dataset' | `dataset` / `website` / `api`；个人版默认 `dataset` |
+| kb_type | varchar(20) | NOT NULL DEFAULT 'dataset' | P0 固定 `dataset`；`website` / `api` 不在 P0 创建入口出现，启用前必须更新业务规则 |
 | status | varchar(20) | NOT NULL DEFAULT 'active' | `active` / `deleting` / `deleted` |
 | settings_json | jsonb | NOT NULL DEFAULT '{}' | 检索参数：mode、top_k、threshold、rerank=false、citation_limit |
 | created_at / updated_at | timestamptz | NOT NULL | |
@@ -110,6 +113,8 @@
 | created_at / updated_at | timestamptz | NOT NULL | |
 | deleted_at | timestamptz | NULL | |
 
+索引：`UNIQUE(kb_id, parent_id, lower(name)) WHERE parent_id IS NOT NULL AND deleted_at IS NULL`；根目录另建 `UNIQUE(kb_id, lower(name)) WHERE parent_id IS NULL AND deleted_at IS NULL`。
+
 ### documents（资料）
 
 | 字段 | 类型 | 约束 | 说明 |
@@ -128,7 +133,7 @@
 | oss_key | text | NULL | OSS 对象键 |
 | content_hash | varchar(64) | NULL | SHA-256 内容指纹，用于重复检测 |
 | raw_text | text | NULL | 清洗前的可检索文本（小文件）；大文件放 OSS |
-| parse_config_json | jsonb | NOT NULL DEFAULT '{}' | 分块参数、OCR/图片索引开关 |
+| parse_config_json | jsonb | NOT NULL DEFAULT '{}' | 分块参数；P0 不启用 OCR/图片索引（属 P1），不写入启用标志 |
 | status | varchar(20) | NOT NULL DEFAULT 'pending' | `pending` / `processing` / `indexed` / `failed` |
 | error_code | varchar(64) | NULL | 失败错误码 |
 | error_message | text | NULL | 面向用户的失败原因（不暴露堆栈） |
@@ -155,7 +160,7 @@
 | metadata_json | jsonb | NOT NULL DEFAULT '{}' | 页码、章节、来源锚点 |
 | enabled | boolean | NOT NULL DEFAULT true | 是否参与检索 |
 | content_hash | varchar(64) | NOT NULL | 分块内容哈希 |
-| embedding | halfvec(4096) | NULL | 4096 维向量的半精度存储；满足 pgvector HNSW 4000 维上限；Qwen3-Embedding-8B 实测 4096 维 |
+| embedding | halfvec(2048) | NULL | 请求 `dimensions=2048` 的半精度存储；满足 pgvector HNSW 4000 维上限；4096 维不能建 HNSW |
 | index_status | varchar(20) | NOT NULL DEFAULT 'pending' | `pending` / `indexed` / `stale` / `failed` |
 | created_at / updated_at | timestamptz | NOT NULL | |
 | deleted_at | timestamptz | NULL | |
@@ -169,22 +174,23 @@
 | id | uuid | PK | |
 | user_id | uuid | NOT NULL | |
 | kb_id | uuid | NOT NULL | |
-| document_id | uuid | FK documents.id NULL | 导入后关联 |
-| idempotency_key | varchar(128) | NULL | 客户端幂等键，同用户唯一 |
-| source_type | varchar(20) | NOT NULL | `upload` / `url` / `custom_text` |
+| document_id | uuid | FK documents.id NULL | 导入/重建后关联；重建任务必填 |
+| source_type | varchar(20) | NOT NULL | `upload` / `url` / `custom_text` / `reindex` |
 | status | varchar(20) | NOT NULL DEFAULT 'queued' | `queued` / `running` / `succeeded` / `failed` / `cancelled`；批量导入的多个文件各自创建 job，由前端汇总部分成功 |
-| stage | varchar(20) | NOT NULL DEFAULT 'upload' | `upload` / `parse` / `clean` / `chunk` / `embed` / `index` |
+| stage | varchar(20) | NOT NULL DEFAULT 'upload' | `upload` / `parse` / `clean` / `chunk` / `embed` / `index`；重建任务从 `parse` 开始 |
 | progress | smallint | NOT NULL DEFAULT 0 | 0–100 |
-| retry_count | smallint | NOT NULL DEFAULT 0 | 自动重试次数 |
+| retry_count | smallint | NOT NULL DEFAULT 0 | 自动重试次数，0–2（首次尝试之外最多 2 次） |
 | error_code | varchar(64) | NULL | |
 | error_message | text | NULL | |
 | started_at / finished_at | timestamptz | NULL | |
 | created_at / updated_at | timestamptz | NOT NULL | |
 | deleted_at | timestamptz | NULL | 随知识库/资料进入回收站时软删除 |
 
-索引：`INDEX(user_id, kb_id, created_at DESC)`、`UNIQUE(user_id, idempotency_key)`。
+索引：`INDEX(user_id, kb_id, created_at DESC)`、`INDEX(user_id, status)`。
 
 ## 5. 模型服务
+
+> 仅首次登录且用户无模型服务记录（含软删除）时，服务端按环境变量预设写入默认服务商/模型/绑定；Key 加密存储，不覆盖已有记录，用户删除后不再初始化。环境变量与初始化规则见 `docs/ai_rag_and_model_spec.md`。
 
 ### model_services
 
@@ -215,7 +221,7 @@
 | service_id | uuid | FK model_services.id NOT NULL | |
 | name | varchar(160) | NOT NULL | 模型 ID，如 `DeepSeek-V4.1-Flash` |
 | model_type | varchar(20) | NOT NULL | `chat` / `embedding` |
-| capabilities_json | jsonb | NOT NULL DEFAULT '{}' | `streaming`、`vision`、`thinking` 等 |
+| capabilities_json | jsonb | NOT NULL DEFAULT '{}' | 能力标记（如 `streaming`、`thinking`）；P0 不启用 `vision` |
 | enabled | boolean | NOT NULL DEFAULT true | |
 | created_at / updated_at | timestamptz | NOT NULL | |
 | deleted_at | timestamptz | NULL | |
@@ -228,7 +234,7 @@
 |---|---|---|---|
 | id | uuid | PK | |
 | user_id | uuid | NOT NULL | |
-| binding_key | varchar(30) | NOT NULL | `chat` / `embedding` / `fallback_chat` / `vision` |
+| binding_key | varchar(30) | NOT NULL | `chat` / `embedding` / `fallback_chat`；P0 不提供 `vision` 绑定 |
 | model_id | uuid | FK models.id NOT NULL | |
 | created_at / updated_at | timestamptz | NOT NULL | |
 
@@ -260,17 +266,19 @@
 | question | text | NOT NULL | |
 | answer | text | NULL | 最终/流式累计回答 |
 | thinking | text | NULL | 模型思考摘要（如返回） |
-| answer_type | varchar(20) | NOT NULL DEFAULT 'rag' | `rag` / `no_hit` / `direct` |
-| kb_ids | uuid[] | NOT NULL DEFAULT '{}' | 实际检索知识库 |
+| answer_type | varchar(20) | NOT NULL DEFAULT 'rag' | `rag` / `no_hit`；未选择知识库/附件也记为 `no_hit` |
+| kb_ids | uuid[] | NOT NULL DEFAULT '{}' | 实际检索知识库（含附件所属知识库） |
+| attachment_document_ids | uuid[] | NOT NULL DEFAULT '{}' | 本次关联的文本资料 ID（最多 5 个） |
 | model_id | uuid | NULL | 实际使用模型 |
+| provider_fallback | boolean | NOT NULL DEFAULT false | 是否切换到备用对话模型 |
 | status | varchar(20) | NOT NULL DEFAULT 'pending' | `pending` / `retrieving` / `generating` / `completed` / `failed` / `partial` / `cancelled` |
-| citations_json | jsonb | NOT NULL DEFAULT '[]' | 引用快照：document_id、chunk_id、name、similarity、text、page |
+| citations_json | jsonb | NOT NULL DEFAULT '[]' | 引用快照：document_id、chunk_id、document_name、similarity、text、metadata、document_deleted |
 | error_code | varchar(64) | NULL | |
 | latency_ms | integer | NULL | |
 | prompt_tokens / completion_tokens / reasoning_tokens | integer | NOT NULL DEFAULT 0 | 模型返回 usage |
 | created_at / updated_at | timestamptz | NOT NULL | |
 
-索引：`INDEX(session_id, created_at)`、`INDEX(user_id, created_at DESC)`；全文索引用于会话搜索（或应用层 `ILIKE` + trigram）。
+索引：`INDEX(session_id, created_at)`、`INDEX(user_id, created_at DESC)`。P0 会话搜索对当前用户 `chat_sessions.title` 与 `chat_runs.question` 使用 `ILIKE` 包含查询并强制分页上限；后续如加 `pg_trgm` GIN 索引须走迁移与依赖核验。
 
 ### retrieval_logs
 
@@ -302,7 +310,7 @@
 | user_id | uuid | NOT NULL | |
 | provider_key | varchar(40) | NOT NULL | |
 | model_name | varchar(160) | NOT NULL | |
-| operation | varchar(30) | NOT NULL | `chat` / `embedding` / `connection_test` / `vision` |
+| operation | varchar(30) | NOT NULL | `chat` / `embedding` / `connection_test`；`vision` 属 P1，P0 不写入 |
 | status | varchar(20) | NOT NULL | `success` / `failed` |
 | prompt_tokens / completion_tokens / reasoning_tokens | integer | NOT NULL DEFAULT 0 | |
 | estimated_cost | numeric(12,6) | NOT NULL DEFAULT 0 | |
@@ -325,7 +333,9 @@
 | enabled | boolean | NOT NULL DEFAULT true | 单条启用状态 |
 | source_run_id | uuid | NULL | 来源回答 |
 | created_at / updated_at | timestamptz | NOT NULL | |
-| deleted_at | timestamptz | NULL | |
+| deleted_at | timestamptz | NULL | 回收站 |
+
+索引：`INDEX(user_id, updated_at DESC) WHERE deleted_at IS NULL`。条数上限按未删除记录计数。
 
 ### memory_settings
 
@@ -358,7 +368,7 @@
 | answer | text | NULL | |
 | rating | varchar(10) | NOT NULL | `up` / `down` |
 | note | varchar(1000) | NULL | 用户补充 |
-| status | varchar(20) | NOT NULL DEFAULT 'pending' | `pending` / `reviewed` / `resolved` / `ignored` |
+| status | varchar(20) | NOT NULL DEFAULT 'pending' | `pending` / `reviewed` / `resolved` / `ignored`；P0 用户仅创建 `pending`，状态由服务端/运维更新 |
 | created_at / updated_at | timestamptz | NOT NULL | |
 
 ### backup_jobs
@@ -369,13 +379,34 @@
 | user_id | uuid | NOT NULL | |
 | kind | varchar(20) | NOT NULL | `export` / `import` |
 | encryption | varchar(20) | NOT NULL DEFAULT 'none' | `none` / `aes256gcm` |
-| status | varchar(20) | NOT NULL DEFAULT 'queued' | `queued` / `running` / `succeeded` / `failed` / `cancelled` |
-| options_json | jsonb | NOT NULL DEFAULT '{}' | 导出/导入选项：是否包含回收站、是否包含设置等 |
-| oss_key | text | NULL | 临时导出文件 |
+| status | varchar(20) | NOT NULL DEFAULT 'queued' | `queued` / `running` / `succeeded` / `failed` / `cancelled`；同一用户同时只允许一个进行中任务 |
+| options_json | jsonb | NOT NULL DEFAULT '{}' | 导出/导入选项：`include_trash`、`overwrite` 等 |
+| oss_key | text | NULL | 临时导出文件；导入文件上传后的临时 key |
 | file_size_bytes | bigint | NULL | |
 | error_code / error_message | varchar(64) / text | NULL | |
 | created_at | timestamptz | NOT NULL | |
 | finished_at | timestamptz | NULL | |
+
+索引：`INDEX(user_id, created_at DESC)`、`INDEX(user_id, status)`。
+
+### idempotency_keys
+
+用于契约中声明支持 `Idempotency-Key` 的异步创建接口；同一用户、同一端点、同一 key 返回同一结果，不重复创建任务或扣配额。
+
+| 字段 | 类型 | 约束 | 说明 |
+|---|---|---|---|
+| id | uuid | PK | |
+| user_id | uuid | NOT NULL | |
+| endpoint | varchar(160) | NOT NULL | `METHOD /api/v1/...` 路由模板 |
+| idempotency_key | varchar(128) | NOT NULL | 客户端请求头 |
+| request_hash | varchar(64) | NOT NULL | 规范化请求体的 SHA-256，用于检测同 key 不同请求 |
+| resource_type | varchar(40) | NOT NULL | `import_job` / `chat_run` / `backup_job` |
+| resource_id | uuid | NULL | 首次创建的资源 ID |
+| response_status | smallint | NULL | 首次响应状态码 |
+| expires_at | timestamptz | NOT NULL | 至少保留 24 小时或至任务生命周期结束 |
+| created_at | timestamptz | NOT NULL | |
+
+索引：`UNIQUE(user_id, endpoint, idempotency_key)`、`INDEX(expires_at)`。
 
 ### audit_logs
 

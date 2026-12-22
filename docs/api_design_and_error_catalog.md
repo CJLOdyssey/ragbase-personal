@@ -40,8 +40,9 @@
 
 ## 5. 幂等、并发与状态码
 
-- 创建异步任务、导入、备份、问答 run 等可重复提交接口支持 `Idempotency-Key`；同一用户 + 同一接口 + 同一 key 返回同一结果，不重复创建任务或扣配额。
-- 同一幂等键但请求体不同返回 `409 IDEMPOTENCY_CONFLICT`；幂等记录至少保留 24 小时或与任务生命周期一致。
+- 异步创建接口（导入、问答 run、备份创建/导入、资料重建）在 OpenAPI 中显式声明 `Idempotency-Key` 参数；同一用户 + 同一端点 + 同一 key 返回同一资源，不重复创建任务或扣配额；未在契约声明该参数的接口不支持幂等头，按普通请求处理。
+- 幂等记录保存到 `idempotency_keys` 表（同一用户、同一端点、同一 key 唯一），至少保留 24 小时或与任务生命周期一致。
+- 同一幂等键但请求体不同返回 `409 IDEMPOTENCY_CONFLICT`。
 - 并发冲突（重复名称、资源被绑定、会话已有进行中回答、任务不可重试/取消）返回 `409` 与具体错误码，不能覆盖或静默成功。
 - 状态码约定：
 
@@ -52,8 +53,8 @@
 | 202 | 已接受异步任务（如上传/备份）且任务已持久化 |
 | 204 | 无响应体成功（退出、发送验证码等） |
 | 400 | 参数/格式/业务前置校验失败 |
-| 401 | 未登录、会话无效或验证码无效/过期 |
-| 403 | 已登录但无角色权限 |
+| 401 | 未登录、会话无效或已过期 |
+| 403 | 已登录但无角色/权限，或账号已停用（`ACCOUNT_SUSPENDED`） |
 | 404 | 资源不存在或对当前用户不可见（含跨用户） |
 | 409 | 名称重复、状态冲突、幂等冲突、配额/绑定冲突 |
 | 413 | 请求体或文件超过限制 |
@@ -118,7 +119,8 @@
 | `AUTH_EMAIL_RATE_LIMITED` | 429 | 同邮箱发送/验证触发频率限制 |
 | `AUTH_IP_RATE_LIMITED` | 429 | 同 IP 触发发送频率限制 |
 | `AUTH_SMTP_FAILED` | 503 | 验证码邮件发送失败，未返回假成功 |
-| `ACCOUNT_DELETE_CONFIRMATION_INVALID` | 400 | 注销账号时确认验证码无效或过期 |
+| `ACCOUNT_SUSPENDED` | 403 | 验证码正确但账号处于 `suspended`，不创建会话 |
+| `ACCOUNT_DELETE_CONFIRMATION_INVALID` | 400 | 注销账号时确认验证码无效或过期（仅接受 `delete_account` 用途） |
 
 ### 6.3 知识库、资料与导入
 
@@ -142,7 +144,7 @@
 | `URL_FORBIDDEN` | 400 | URL 协议、域名或解析出的 IP 被 SSRF 规则拒绝 |
 | `URL_FETCH_FAILED` | 422 | 目标不可达、非 HTML、反爬或抓取内容不可用 |
 | `URL_TOO_LARGE` | 413 | 抓取响应体超过 10MB |
-| `URL_TIMEOUT` | 504 | 抓取超时（15 秒上限） |
+| `URL_TIMEOUT` | 504 | URL 导入任务抓取超时（15 秒上限）；异步任务中作为 `error_code` 记录，同步校验场景才返回 HTTP 504 |
 
 ### 6.4 模型与问答
 
@@ -151,7 +153,7 @@
 | `MODEL_SERVICE_NOT_FOUND` | 404 | 模型服务商不存在或不属于当前用户 |
 | `MODEL_NOT_FOUND` | 404 | 模型不存在或不属于当前用户 |
 | `MODEL_CONFIG_INVALID` | 400 | Base URL、模型名、类型或参数配置非法 |
-| `MODEL_IN_USE` | 409 | 服务商/模型被默认或备用绑定引用，禁止删除 |
+| `MODEL_IN_USE` | 409 | 服务商/模型被默认/备用绑定或未删除知识库的 `embedding_model_id` 引用，禁止删除 |
 | `MODEL_NOT_CONFIGURED` | 503 | 未配置可用对话/Embedding 模型，不能生成假回答 |
 | `MODEL_UNAVAILABLE` | 503 | 模型服务超时、限流或上游失败且无可用降级 |
 | `CHAT_SESSION_NOT_FOUND` | 404 | 会话不存在或不属于当前用户 |
@@ -170,7 +172,7 @@
 | `BACKUP_DECRYPT_FAILED` | 400 | 加密备份密码错误或密文校验失败 |
 | `BACKUP_INVALID_FILE` | 422 | 备份文件损坏、格式或版本不支持 |
 | `BACKUP_IMPORT_FAILED` | 422 | 导入事务失败，原数据已回滚 |
-| `BACKUP_IN_PROGRESS` | 409 | 同一用户已有冲突中的备份任务 |
+| `BACKUP_IN_PROGRESS` | 409 | 同一用户已有进行中的导出或导入任务 |
 | `TRASH_ITEM_NOT_FOUND` | 404 | 回收站条目不存在或不属于当前用户 |
 | `SITE_CONFIG_INVALID` | 400 | 站点名称、Logo/协议/备案 URL 非法或协议不允许 |
 | `LOGO_TYPE_UNSUPPORTED` | 415 | Logo 不是 PNG/JPG/WebP/SVG |
@@ -180,10 +182,10 @@
 ## 7. SSE 流式问答约定
 
 - 入口为 `POST /api/v1/chat/sessions/{id}/runs`，成功响应 `text/event-stream`，禁止代理缓冲；服务端设置合理超时并响应客户端断开/取消。
-- 事件顺序固定：`meta` → `retrieval` → `delta*` → `done`；失败时发送 `error` 并以 `data: [DONE]` 结束。事件名和关键字段必须与 OpenAPI 契约一致。
-- `meta` 至少包含 `run_id`、模型绑定与是否降级的信息；`retrieval` 包含引用/检索摘要；`delta` 为增量文本；`done` 包含最终状态、用量或可追踪信息；`error` 使用正式错误码并带 `request_id`。
-- 无命中不调用模型，通过 `done` 状态 `no_hit` 或契约约定的非错误结果表达，不伪造引用。
-- 客户端断开时取消上游请求并保存 cancelled/partial 状态；不得继续计费或留下无限运行任务。
+- 事件顺序固定：`meta` → `retrieval` → `delta*` → `done`；上游失败时发送 `error` 后以 `data: [DONE]` 结束，不再发送 `done`。事件名和关键字段必须与 OpenAPI 契约一致。
+- `meta` 至少包含 `run_id`、模型绑定与是否降级的信息；`retrieval` 包含引用/检索摘要；`delta` 为增量文本；`done` 包含最终状态（`completed`/`cancelled`）、用量或可追踪信息；`error` 使用正式错误码并带 `request_id` 与已持久化的最终状态（`failed` 或 `partial`）。
+- 无命中不调用模型，通过 `done` 的 `status=completed` + `answer_type=no_hit` 表达，不伪造引用。
+- 用户点击停止或客户端断开时取消上游请求并保存 `cancelled`；连接仍可写时发送 `done`（`status=cancelled`）后 `[DONE]`。上游在产生任何有效 `content` delta 之前失败保存 `failed`，已产生有效 `content` delta 后失败保存 `partial`，均发送 `error` 后 `[DONE]`；不得继续计费或留下无限运行任务。SSE 中断后的重试通过 `POST /chat/runs/{id}/retry` 创建新 run，不修改原 run。
 - SSE 数据不得包含密钥、内部提示词原文或未脱敏日志字段。
 
 ## 8. 文件上传与 URL 导入接口

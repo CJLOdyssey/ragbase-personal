@@ -142,7 +142,7 @@ ADR 字段：
 
 ### ADR-0002 向量检索使用 halfvec(4096) 与 HNSW
 
-- 状态：accepted
+- 状态：superseded by ADR-0012（2026-12-22 复审发现 4096 超出 halfvec HNSW 4000 维上限）
 - 日期：2026-12-22
 - 背景：AMD `Qwen3-Embedding-8B` 实测输出 4096 维，pgvector 的 `vector(4096)` 不支持 HNSW（上限 2000 维）。
 - 决策：`chunks.embedding` 使用 `halfvec(4096)`，HNSW 索引使用 `halfvec_cosine_ops`，锁定 pgvector 1.0.0；更换模型或维度必须新建列/表并重嵌入。
@@ -249,3 +249,25 @@ ADR 字段：
 - 影响：每次开发前需判断任务类型并读取对应 Skill；Skill 是工作方法，不替代正式规范、验收证据、75 分钟时间盒和单主任务约束，也不创建额外子 Agent。
 - 证据：`AGENTS.md`、`README.md`、`docs/development_task_queue.md`、`docs/coding_standards.md`、`docs/testing_standards.md`。
 - 复审条件：Skill 目录/名称变化，或项目新增其他开发工作流 Skill 时。
+
+### ADR-0012 Embedding 固定 2048 维并使用 halfvec(2048) HNSW
+
+- 状态：accepted；替代 ADR-0002
+- 日期：2026-12-22
+- 背景：复审发现 ADR-0002 的 `halfvec(4096)` 与 pgvector 约束冲突：`vector` 的 HNSW 上限为 2000 维，`halfvec` 的 HNSW 上限为 4000 维，4096 维无法建立 HNSW 索引。文档自身也写明 halfvec HNSW 上限 4000，形成不可执行决策。2026-12-22 对 AMD `Qwen3-Embedding-8B` 实测 `dimensions=2048` 返回 2048 维向量，HTTP 200。
+- 决策：所有 Embedding 请求显式传 `dimensions=2048`；`chunks.embedding` 使用 `halfvec(2048)` + `halfvec_cosine_ops` HNSW，`AI_EMBEDDING_DIMENSION=2048`；响应维度非 2048 按 `IMPORT_FAILED` 失败，不写入向量。切换维度模型必须新建列/表并重建索引，不得原地改维度。
+- 备选方案：4096 维无 HNSW 暴力检索（10 万级分块性能不可接受）；使用其他 Embedding 模型（未完成真实评测与费用核验）；丢弃 HNSW 改用其他向量库（增加部署与运维面）。均不作为 P0。
+- 影响：半精度 + 降维召回率需在上线前评测，召回下降超过 5 个百分点必须评估并记录；数据字典、AI 规范、架构、迁移规范、环境变量与任务验收同步改为 2048。
+- 证据：`docs/ai_rag_and_model_spec.md`、`docs/data_dictionary.md`、`config/.env.example`。
+- 复审条件：Embedding 模型变更、pgvector HNSW 上限变化或评测显示召回不达标时。
+
+### ADR-0013 首次登录按环境预设初始化模型服务，用户密钥加密入库
+
+- 状态：accepted
+- 日期：2026-12-22
+- 背景：文档一方面要求用户页面配置模型服务并将 API Key 加密存入 `model_services`，另一方面 AGENTS/安全规范写“API Key 只从环境变量读取”，且默认模型策略未说明新用户初始来源，存在所有权与首次使用断点。
+- 决策：环境变量保存系统预设供应商/模型/Key；用户首次登录且无模型服务记录时，服务端按预设创建服务商、模型与绑定，并将 Key 加密写入该用户 `model_services.api_key_ciphertext`；不覆盖已有配置，不返回前端，缺预设时不创建并显示未配置。用户后续可新增/轮换自己的 Key；删除被绑定或知识库引用的模型/服务需先解除引用。
+- 备选方案：所有用户共享环境 Key 且不落库（与多用户模型配置/轮换/额度归属冲突）；要求每个新用户手工配置（首次问答前多一步，但可作为缺省失败兜底，已保留提示与引导）。
+- 影响：AGENTS 与安全规范区分基础设施/预设密钥（环境变量）与用户模型 Key（加密数据库）；备份不包含模型服务与 Key，导入后不覆盖；首次登录初始化与模型连接测试纳入验收。
+- 证据：`docs/business_rules_and_states.md`、`docs/ai_rag_and_model_spec.md`、`docs/security_privacy_compliance.md`、`docs/development_task_queue.md`。
+- 复审条件：引入系统级共享配额/计费、KMS 托管密钥或团队模型配置时。
