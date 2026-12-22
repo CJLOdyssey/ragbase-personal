@@ -103,7 +103,11 @@ export async function retryImportJob(userId: string, jobId: string): Promise<Imp
     }
 
     let resetStage: 'upload' | 'parse' | 'embed' = 'upload';
-    if (job.sourceType === 'upload' || job.sourceType === 'url') {
+    if (
+      job.sourceType === 'upload' ||
+      job.sourceType === 'url' ||
+      job.sourceType === 'custom_text'
+    ) {
       if (!job.documentId) {
         throw new AppError({
           code: 'DOCUMENT_NOT_FOUND',
@@ -118,7 +122,12 @@ export async function retryImportJob(userId: string, jobId: string): Promise<Imp
         .limit(1)
         .for('update');
       const hasSource =
-        doc && (job.sourceType === 'upload' ? Boolean(doc.ossKey) : Boolean(doc.sourceRef));
+        doc &&
+        (job.sourceType === 'upload'
+          ? Boolean(doc.ossKey)
+          : job.sourceType === 'url'
+            ? Boolean(doc.sourceRef)
+            : Boolean((doc.rawText ?? '').trim()));
       if (!doc || !hasSource) {
         throw new AppError({
           code: 'DOCUMENT_NOT_FOUND',
@@ -135,10 +144,10 @@ export async function retryImportJob(userId: string, jobId: string): Promise<Imp
           errorCode: null,
           errorMessage: null,
           chunkCount: 0,
-          rawText: null,
+          ...(job.sourceType === 'upload' || job.sourceType === 'url' ? { rawText: null } : {}),
         })
         .where(and(eq(documents.id, doc.id), eq(documents.userId, userId)));
-      resetStage = job.sourceType === 'url' ? 'parse' : 'upload';
+      resetStage = job.sourceType === 'upload' ? 'upload' : 'parse';
     } else if (job.sourceType === 'reindex') {
       if (!job.documentId) {
         throw new AppError({

@@ -1,4 +1,5 @@
 import 'server-only';
+import { createHash } from 'node:crypto';
 import { and, eq, isNull } from 'drizzle-orm';
 import { getServerConfig } from '@/lib/config/server';
 import { getDb, type Database } from '@/lib/db/client';
@@ -212,6 +213,14 @@ async function startAttempt(
       throw new AppError({
         code: 'IMPORT_FAILED',
         message: 'URL 资料缺少来源地址',
+        status: 422,
+        details: { reason: 'source_missing', retryable: false },
+      });
+    }
+    if (job.sourceType === 'custom_text' && !(doc.rawText ?? '').trim()) {
+      throw new AppError({
+        code: 'IMPORT_FAILED',
+        message: '自定义文本内容缺失',
         status: 422,
         details: { reason: 'source_missing', retryable: false },
       });
@@ -910,7 +919,22 @@ export async function processImportJob(
     let cleanedText: string;
     let parsedBlocks: Parameters<typeof chunkDocument>[0]['blocks'];
     let sourceMetadata: { sizeBytes: number; mimeType: string; contentHash: string } | undefined;
-    if (job.sourceType === 'url') {
+    if (job.sourceType === 'custom_text') {
+      await updateStage({
+        jobId: job.id,
+        userId: job.userId,
+        stage: 'parse',
+        progress: 10,
+        signal: input.signal,
+      });
+      cleanedText = job.rawText;
+      parsedBlocks = [{ text: job.rawText, metadata: {} }];
+      sourceMetadata = {
+        sizeBytes: Buffer.byteLength(job.rawText, 'utf8'),
+        mimeType: 'text/plain; charset=utf-8',
+        contentHash: createHash('sha256').update(job.rawText, 'utf8').digest('hex'),
+      };
+    } else if (job.sourceType === 'url') {
       const fetcher = input.urlFetcher ?? fetchUrlDocument;
       const fetched = await fetcher(job.sourceRef, input.signal);
       await assertNotCancelled(job.id, input.signal);

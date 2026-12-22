@@ -551,6 +551,33 @@ const importUrlSchema = z
  * duplicated, credentialed, localhost, metadata or literal private-IP targets.
  * DNS answers are revalidated by the worker immediately before each connection.
  */
+export interface CustomTextInput {
+  name: string;
+  text: string;
+}
+
+const customTextSchema = z
+  .object({
+    name: z.string().trim().min(1, '资料名称不能为空').max(255, '资料名称最多 255 个字符'),
+    text: z.string().min(1, '资料内容不能为空').max(500000, '资料内容最多 500000 个字符'),
+  })
+  .strict();
+
+/** Validates a custom-text import body; whitespace-only content is rejected. */
+export function parseCustomTextInput(raw: unknown): CustomTextInput {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw validationError([{ field: '', message: '请求体必须为对象' }]);
+  }
+  const parsed = customTextSchema.safeParse(raw);
+  if (!parsed.success) {
+    throw validationError(mapZodIssues(parsed.error));
+  }
+  if (!parsed.data.text.trim()) {
+    throw validationError([{ field: 'text', message: '资料内容不能为空' }]);
+  }
+  return parsed.data;
+}
+
 export function parseImportUrlInput(raw: unknown): ImportUrlInput {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     throw validationError([{ field: '', message: '请求体必须为对象' }]);

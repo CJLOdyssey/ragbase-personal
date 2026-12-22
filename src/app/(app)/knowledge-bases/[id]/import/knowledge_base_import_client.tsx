@@ -1,0 +1,1188 @@
+'use client';
+
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { Icon } from '@/components/icons';
+import { useToast } from '@/components/ui/toast';
+import { ApiError, apiRequest, getApiErrorMessage } from '@/lib/ui/api_client';
+import {
+  buildPreviewChunks,
+  detectImportDuplicates,
+  formatImportSize,
+  importFileFormat,
+  isImageImportName,
+  parseImportUrls,
+  stepButtonLabel,
+  validateCustomText,
+  validateImportFile,
+} from '@/lib/ui/kb_import';
+import type { DuplicateAction, DuplicateMatch, ImportSource } from '@/lib/ui/kb_import';
+
+interface ExistingDocument {
+  id: string;
+  name: string;
+}
+interface SourceItem {
+  id: string;
+  name: string;
+  size: number;
+  format: string;
+  kind: ImportSource;
+  file?: File;
+  url?: string;
+  text: string;
+  readError: string | null;
+  uploading: boolean;
+  progress: number;
+  status: 'waiting' | 'creating' | 'finish' | 'error';
+  error: string | null;
+  overwrite: boolean;
+}
+interface Params {
+  trainingType: 'chunk' | 'qa';
+  chunkSettingMode: 'auto' | 'custom';
+  chunkSize: number;
+  conditionLength: number;
+  includeTitle: boolean;
+  autoIndexes: boolean;
+}
+
+const DEFAULT_PARAMS: Params = {
+  trainingType: 'chunk',
+  chunkSettingMode: 'auto',
+  chunkSize: 1000,
+  conditionLength: 1000,
+  includeTitle: false,
+  autoIndexes: false,
+};
+const STEP_LABELS = ['选择文件', '参数设置', '数据预览', '确认上传'] as const;
+const TEXT_EXTS = new Set([
+  'txt',
+  'md',
+  'markdown',
+  'csv',
+  'tsv',
+  'json',
+  'html',
+  'htm',
+  'xml',
+  'yaml',
+  'yml',
+  'log',
+  'js',
+  'ts',
+  'py',
+  'css',
+  'sql',
+  'ipynb',
+]);
+
+function uid(): string {
+  return `src_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+}
+async function readText(file: File): Promise<string> {
+  const ext = importFileFormat(file.name);
+  if (isImageImportName(file.name) || !TEXT_EXTS.has(ext)) {
+    await file.arrayBuffer();
+    return '';
+  }
+  let text = await file.text();
+  if ((ext === 'html' || ext === 'htm') && text.trim()) {
+    try {
+      const doc = new DOMParser().parseFromString(text, 'text/html');
+      doc.querySelectorAll('script,style,noscript,svg').forEach((node) => node.remove());
+      text = (doc.body.textContent ?? '').replace(/\n{3,}/g, '\n\n').trim();
+    } catch {
+      // Keep original text if HTML parsing is unavailable.
+    }
+  }
+  return text.length > 1_200_000 ? text.slice(0, 1_200_000) : text;
+}
+function errInfo(error: unknown): { message: string; code: string } {
+  if (error instanceof ApiError) return { message: error.message, code: error.code };
+  return { message: getApiErrorMessage(error), code: 'REQUEST_FAILED' };
+}
+function errorRow(entry: SourceItem, message: string): SourceItem {
+  return { ...entry, status: 'error', error: message };
+}
+
+export function KnowledgeBaseImportClient({
+  kbId,
+  initialSource,
+}: {
+  kbId: string;
+  initialSource: ImportSource;
+}) {
+  const router = useRouter();
+  const { showToast } = useToast();
+  const [kb, setKb] = useState<{ id: string; name: string } | null>(null);
+  const [boot, setBoot] = useState<'loading' | 'ready' | 'missing' | 'error'>('loading');
+  const [bootMessage, setBootMessage] = useState('');
+  const [source] = useState<ImportSource>(initialSource);
+  const [step, setStep] = useState(0);
+  const [sources, setSources] = useState<SourceItem[]>([]);
+  const [params, setParams] = useState<Params>(DEFAULT_PARAMS);
+  const [processOpen, setProcessOpen] = useState(true);
+  const [previewId, setPreviewId] = useState<string | null>(null);
+  const [urlInput, setUrlInput] = useState('');
+  const [selector, setSelector] = useState('');
+  const [customName, setCustomName] = useState('');
+  const [customText, setCustomText] = useState('');
+  const [customError, setCustomError] = useState('');
+  const [existing, setExisting] = useState<ExistingDocument[]>([]);
+  const [duplicates, setDuplicates] = useState<DuplicateMatch[]>([]);
+  const [choices, setChoices] = useState<DuplicateAction[]>([]);
+  const [uploading, setUploading] = useState(false);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const finishTimer = useRef<number | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    const load = async () => {
+      await Promise.resolve();
+      if (!active) return;
+      try {
+        const [kbRaw, docsRaw] = await Promise.all([
+          apiRequest<{ id: string; name: string }>(`/api/v1/knowledge-bases/${kbId}`),
+          apiRequest<{ items?: ExistingDocument[] }>(
+            `/api/v1/knowledge-bases/${kbId}/documents?page=1&page_size=100`,
+          ),
+        ]);
+        if (!active) return;
+        setKb({ id: kbRaw.id, name: kbRaw.name });
+        setExisting((docsRaw.items ?? []).map((item) => ({ id: item.id, name: item.name })));
+        setBoot('ready');
+      } catch (error) {
+        if (!active) return;
+        if (error instanceof ApiError && (error.status === 404 || error.code === 'KB_NOT_FOUND')) {
+          setBoot('missing');
+          return;
+        }
+        setBootMessage(errInfo(error).message);
+        setBoot('error');
+      }
+    };
+    void load();
+    return () => {
+      active = false;
+      if (finishTimer.current) window.clearTimeout(finishTimer.current);
+    };
+  }, [kbId]);
+
+  const addFiles = useCallback(
+    (list: File[]) => {
+      if (!list.length) return;
+      const accepted: File[] = [];
+      let rejected = '';
+      for (const file of list) {
+        const err = validateImportFile(file);
+        if (err) rejected = `${file.name}: ${err}`;
+        else accepted.push(file);
+      }
+      if (rejected) showToast(rejected, 'error');
+      setSources((prev) => {
+        const room = Math.max(0, 5 - prev.length);
+        const chosen = accepted.slice(0, room);
+        if (accepted.length > room) showToast('单次最多导入 5 个文件', 'error');
+        if (!chosen.length) return prev;
+        const additions: SourceItem[] = chosen.map((file) => ({
+          id: uid(),
+          name: file.name,
+          size: file.size,
+          format: importFileFormat(file.name),
+          kind: 'local',
+          file,
+          text: '',
+          readError: null,
+          uploading: true,
+          progress: 0,
+          status: 'waiting',
+          error: null,
+          overwrite: false,
+        }));
+        for (const item of additions) {
+          const file = item.file;
+          if (!file) continue;
+          void readText(file)
+            .then((text) => {
+              if (!text.trim() && TEXT_EXTS.has(importFileFormat(file.name))) {
+                throw new Error('empty');
+              }
+              setSources((cur) =>
+                cur.map((entry) =>
+                  entry.id === item.id
+                    ? { ...entry, text, uploading: false, progress: 100, readError: null }
+                    : entry,
+                ),
+              );
+            })
+            .catch(() => {
+              setSources((cur) =>
+                cur.map((entry) =>
+                  entry.id === item.id
+                    ? {
+                        ...entry,
+                        uploading: false,
+                        progress: 0,
+                        readError: '文件内容为空或无法读取',
+                      }
+                    : entry,
+                ),
+              );
+            });
+        }
+        return [...prev, ...additions];
+      });
+    },
+    [showToast],
+  );
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setSources((prev) => {
+        let changed = false;
+        const next = prev.map((item) => {
+          if (!item.uploading) return item;
+          const value = Math.min(92, item.progress + 21);
+          if (value === item.progress) return item;
+          changed = true;
+          return { ...item, progress: value };
+        });
+        return changed ? next : prev;
+      });
+    }, 160);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const previewData = useMemo(() => {
+    const item = sources.find((entry) => entry.id === previewId);
+    if (!item || item.kind === 'url' || isImageImportName(item.name))
+      return { total: 0, chunks: [] };
+    return buildPreviewChunks(item.text, params.chunkSize);
+  }, [params.chunkSize, previewId, sources]);
+
+  const patchSource = (id: string, patch: Partial<SourceItem>) =>
+    setSources((cur) => cur.map((item) => (item.id === id ? { ...item, ...patch } : item)));
+
+  const nextFromSource = () => {
+    if (source === 'local') {
+      if (sources.some((item) => item.uploading))
+        return showToast('文件仍在上传中，请稍候', 'error');
+      const ready = sources.filter((item) => !item.readError);
+      if (!ready.length) return showToast('请先上传文件', 'error');
+      setSources(ready);
+      const dups = detectImportDuplicates(
+        ready.map((item) => item.name),
+        existing,
+      );
+      if (dups.length) {
+        setDuplicates(dups);
+        setChoices(dups.map(() => 'skip'));
+        return;
+      }
+      return setStep(1);
+    }
+    if (source === 'url') {
+      const parsed = parseImportUrls(urlInput);
+      if (parsed.invalid.length) return showToast('请输入有效的 http/https 链接', 'error');
+      if (!parsed.urls.length) return showToast('请输入链接', 'error');
+      if (parsed.urls.length > 10) return showToast('每次最多输入 10 个链接', 'error');
+      const next: SourceItem[] = parsed.urls.map((url) => ({
+        id: uid(),
+        name: url,
+        size: 0,
+        format: 'html',
+        kind: 'url',
+        url,
+        text: '',
+        readError: null,
+        uploading: false,
+        progress: 100,
+        status: 'waiting',
+        error: null,
+        overwrite: false,
+      }));
+      setSources(next);
+      setPreviewId(next[0]?.id ?? null);
+      return setStep(1);
+    }
+    const invalid = validateCustomText(customName, customText);
+    if (invalid) {
+      setCustomError(invalid);
+      return showToast(invalid, 'error');
+    }
+    setCustomError('');
+    const item: SourceItem = {
+      id: uid(),
+      name: customName.trim(),
+      size: new Blob([customText]).size,
+      format: 'txt',
+      kind: 'custom',
+      text: customText.trim(),
+      readError: null,
+      uploading: false,
+      progress: 100,
+      status: 'waiting',
+      error: null,
+      overwrite: false,
+    };
+    setSources([item]);
+    setPreviewId(item.id);
+    setStep(1);
+  };
+
+  const applyDuplicates = () => {
+    const skipped = new Set(
+      duplicates.filter((_, i) => choices[i] === 'skip').map((d) => d.sourceName.toLowerCase()),
+    );
+    const overwritten = new Set(
+      duplicates
+        .filter((_, i) => choices[i] === 'overwrite')
+        .map((d) => d.sourceName.toLowerCase()),
+    );
+    const remaining = sources
+      .filter((item) => !skipped.has(item.name.toLowerCase()))
+      .map((item) => ({ ...item, overwrite: overwritten.has(item.name.toLowerCase()) }));
+    setDuplicates([]);
+    if (!remaining.length) return showToast('重复文件已全部跳过，未导入', 'error');
+    setSources(remaining);
+    setStep(1);
+  };
+
+  const startUpload = async () => {
+    if (uploading) return;
+    if (sources.length && sources.every((item) => item.status === 'finish')) {
+      router.push(`/knowledge-bases/${kbId}`);
+      return;
+    }
+    setUploading(true);
+    if (source === 'local') {
+      for (const item of sources) {
+        patchSource(item.id, { status: 'creating', error: null });
+        try {
+          if (!item.file) throw new Error('文件不存在');
+          const form = new FormData();
+          form.append('files', item.file, item.name);
+          form.append('chunk_size', String(params.chunkSize));
+          form.append('chunk_overlap', '64');
+          form.append(
+            'duplicate_policy',
+            item.overwrite
+              ? 'overwrite'
+              : existing.some((d) => d.name.toLowerCase() === item.name.toLowerCase())
+                ? 'keep'
+                : 'reject',
+          );
+          await apiRequest(`/api/v1/knowledge-bases/${kbId}/documents/upload`, {
+            method: 'POST',
+            body: form,
+            headers: { 'Idempotency-Key': `import-${item.id}` },
+          });
+          patchSource(item.id, { status: 'finish' });
+        } catch (error) {
+          patchSource(item.id, { status: 'error', error: errInfo(error).message });
+        }
+      }
+    } else if (source === 'url') {
+      setSources((cur) => cur.map((item) => ({ ...item, status: 'creating' })));
+      try {
+        await apiRequest(`/api/v1/knowledge-bases/${kbId}/documents/import-url`, {
+          method: 'POST',
+          body: { urls: sources.map((item) => item.url ?? item.name) },
+          headers: { 'Idempotency-Key': `import-urls-${Date.now().toString(36)}` },
+        });
+        setSources((cur) => cur.map((item) => ({ ...item, status: 'finish' })));
+      } catch (error) {
+        const message = errInfo(error).message;
+        setSources((cur) => cur.map((item) => ({ ...errorRow(item, message), status: 'error' })));
+      }
+    } else {
+      const item = sources[0];
+      if (item) {
+        patchSource(item.id, { status: 'creating' });
+        try {
+          await apiRequest(`/api/v1/knowledge-bases/${kbId}/documents/custom-text`, {
+            method: 'POST',
+            body: { name: item.name, text: item.text },
+            headers: { 'Idempotency-Key': `import-custom-${item.id}` },
+          });
+          patchSource(item.id, { status: 'finish' });
+        } catch (error) {
+          patchSource(item.id, { status: 'error', error: errInfo(error).message });
+        }
+      }
+    }
+    setUploading(false);
+  };
+
+  const allFinished = sources.length > 0 && sources.every((item) => item.status === 'finish');
+  useEffect(() => {
+    if (!allFinished || uploading) return;
+    showToast(source === 'custom' ? '自定义文本已提交导入' : '导入成功，请等待训练');
+    finishTimer.current = window.setTimeout(() => router.push(`/knowledge-bases/${kbId}`), 480);
+    return () => {
+      if (finishTimer.current) window.clearTimeout(finishTimer.current);
+    };
+  }, [allFinished, kbId, router, showToast, source, uploading]);
+
+  if (boot !== 'ready' || !kb) {
+    return (
+      <div className="kb-import-page fgi-page">
+        <div className="fgi-inner">
+          <div className="fgi-main">
+            <div className="fgi-prev-empty">
+              {boot === 'loading'
+                ? '正在加载知识库…'
+                : boot === 'missing'
+                  ? '知识库不存在或已被删除'
+                  : bootMessage || '加载失败，请稍后重试'}
+            </div>
+            {boot === 'missing' ? (
+              <div className="fgi-foot">
+                <Link className="fgi-btn-default" href="/knowledge-bases">
+                  返回知识库列表
+                </Link>
+              </div>
+            ) : null}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const urlParsed = parseImportUrls(urlInput);
+  const sourceNextEnabled =
+    source === 'local'
+      ? sources.length > 0 && !sources.some((item) => item.uploading)
+      : source === 'url'
+        ? urlParsed.urls.length > 0 && urlParsed.invalid.length === 0
+        : !validateCustomText(customName, customText);
+  const previewSource = sources.find((item) => item.id === previewId) ?? null;
+
+  return (
+    <div className="kb-import-page fgi-page">
+      <div className="fgi-inner">
+        <div className="fgi-top">
+          {step === 0 ? (
+            <button
+              className="fgi-exitwrap fgi-exitbtn"
+              type="button"
+              onClick={() => router.push(`/knowledge-bases/${kbId}`)}
+            >
+              <span className="fgi-roundback">
+                <Icon name="chevron-left" size={14} />
+              </span>
+              <span>退出</span>
+            </button>
+          ) : (
+            <button
+              className="fgi-backbtn"
+              type="button"
+              disabled={uploading}
+              onClick={() => {
+                if (step === 1 && previewId) setPreviewId(null);
+                setStep(step - 1);
+              }}
+            >
+              <Icon name="chevron-left" size={14} />
+              <span>上一步</span>
+            </button>
+          )}
+        </div>
+
+        <div className="fgi-steps">
+          <div className="fgi-steps-inner">
+            {STEP_LABELS.map((label, index) => (
+              <Fragment key={label}>
+                <div
+                  className={`fgi-step ${index === step ? 'active' : ''} ${index < step ? 'done' : ''}`}
+                >
+                  <span className="fgi-step-num">
+                    {index < step ? <Icon name="check" size={12} /> : index + 1}
+                  </span>
+                  <span className="fgi-step-title">{label}</span>
+                </div>
+                {index < STEP_LABELS.length - 1 ? (
+                  <span className={`fgi-stepline ${index < step ? 'done' : ''}`} />
+                ) : null}
+              </Fragment>
+            ))}
+          </div>
+        </div>
+
+        {step === 0 && source === 'local' ? (
+          <div className="fgi-main">
+            <div className="fgi-local">
+              <div
+                className={`fgi-dropzone ${sources.length >= 5 ? 'maxed' : ''}`}
+                role="button"
+                tabIndex={sources.length >= 5 ? -1 : 0}
+                onClick={() => {
+                  if (sources.length < 5) inputRef.current?.click();
+                }}
+                onKeyDown={(event) => {
+                  if ((event.key === 'Enter' || event.key === ' ') && sources.length < 5) {
+                    event.preventDefault();
+                    inputRef.current?.click();
+                  }
+                }}
+                onDragOver={(event) => event.preventDefault()}
+                onDrop={(event) => {
+                  event.preventDefault();
+                  if (sources.length >= 5) showToast('已达到最大文件数量', 'error');
+                  else addFiles(Array.from(event.dataTransfer.files));
+                }}
+              >
+                <span className="fgi-dz-icon">
+                  <Icon name="upload" size={30} />
+                </span>
+                {sources.length >= 5 ? (
+                  <span className="fgi-dz-sub">已达到最大文件数量</span>
+                ) : (
+                  <>
+                    <span className="fgi-dz-title">点击或拖动文件到此处上传</span>
+                    <span className="fgi-dz-sub">
+                      支持 PDF、Word、PPT、Excel、TXT、MD、CSV、JSON、HTML 等类型文件
+                    </span>
+                    <span className="fgi-dz-sub">
+                      支持 PDF / DOCX / PPTX / XLSX / TXT / MD / CSV / JSON / HTML 等；图片支持
+                      JPG、PNG、WebP
+                    </span>
+                    <span className="fgi-dz-sub">
+                      单次最多 5 个文件，文档 ≤ 20 MB，图片 ≤ 10 MB（图片仅存储，不参与检索）
+                    </span>
+                  </>
+                )}
+              </div>
+              <input
+                ref={inputRef}
+                id="wizardFileInput"
+                data-testid="wizard-file-input"
+                type="file"
+                multiple
+                hidden
+                onChange={(event) => {
+                  const files = Array.from(event.target.files ?? []);
+                  event.target.value = '';
+                  addFiles(files);
+                }}
+              />
+              {sources.length && !duplicates.length ? (
+                <table className="fgi-table fgi-upload-table">
+                  <thead>
+                    <tr>
+                      <th>文件名</th>
+                      <th style={{ width: 270 }}>文件上传进度</th>
+                      <th style={{ width: 130 }}>文件大小</th>
+                      <th style={{ width: 90 }}>操作</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {sources.map((item) => (
+                      <tr key={item.id}>
+                        <td>
+                          <div className="fgi-filecell">
+                            <span className="fgi-fileico">
+                              <Icon name="file-text" size={16} />
+                            </span>
+                            <span>{item.name}</span>
+                          </div>
+                        </td>
+                        <td>
+                          {item.readError ? (
+                            <span className="fgi-tag error" title={item.readError}>
+                              错误
+                            </span>
+                          ) : (
+                            <span className="fgi-progwrap">
+                              <span
+                                className={`fgi-progress ${item.progress >= 100 ? 'done' : ''}`}
+                              >
+                                <span
+                                  className="fgi-progress-bar"
+                                  style={{ width: `${item.progress}%` }}
+                                />
+                              </span>
+                              <span className="fgi-progtext">{item.progress}%</span>
+                            </span>
+                          )}
+                        </td>
+                        <td>{formatImportSize(item.size)}</td>
+                        <td>
+                          <button
+                            className="fgi-iconbtn"
+                            type="button"
+                            title={item.uploading ? '取消' : '删除'}
+                            onClick={() =>
+                              setSources((cur) => cur.filter((entry) => entry.id !== item.id))
+                            }
+                          >
+                            <Icon name={item.uploading ? 'x' : 'trash'} size={14} />
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              ) : null}
+              <div className="fgi-foot">
+                <button
+                  className="fgi-btn"
+                  id="fgiLocalNext"
+                  type="button"
+                  disabled={!sourceNextEnabled || duplicates.length > 0}
+                  onClick={nextFromSource}
+                >
+                  {duplicates.length ? '下一步' : stepButtonLabel(sources.length, 0, false)}
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : null}
+
+        {step === 0 && source === 'url' ? (
+          <div className="fgi-main">
+            <div className="fgi-narrow fgi-linkform">
+              <p className="fgi-source-hint">
+                从网页链接导入 · 每次最多 10 个静态页面，提交后由服务端队列抓取正文。
+              </p>
+              <div className="fgi-formrow top">
+                <label className="fgi-label" htmlFor="fgiLinksInput">
+                  网络链接
+                </label>
+                <textarea
+                  id="fgiLinksInput"
+                  className="fgi-textarea fgi-linkarea"
+                  rows={10}
+                  value={urlInput}
+                  placeholder="仅支持静态链接，如果上传后数据为空，可能该链接无法被读取&#10;每行一个，每次最多 10 个链接"
+                  onChange={(event) => setUrlInput(event.target.value)}
+                />
+              </div>
+              <div className="fgi-formrow top">
+                <label className="fgi-label" htmlFor="fgiSelectorInput">
+                  选择器
+                  <div className="fgi-label-sub">
+                    <button
+                      type="button"
+                      className="fgi-link fgi-linkbtn"
+                      onClick={() =>
+                        showToast(
+                          '选择器用于指定网页中需要提取的正文区域，例如 body .content #document',
+                        )
+                      }
+                    >
+                      使用教程
+                    </button>
+                  </div>
+                </label>
+                <input
+                  id="fgiSelectorInput"
+                  className="fgi-input fgi-selector-input"
+                  value={selector}
+                  onChange={(event) => setSelector(event.target.value)}
+                  placeholder="body .content #document"
+                />
+              </div>
+              <p className="fgi-dz-sub fgi-link-note">
+                系统会抓取公开网页正文；若目标站点有跨域限制导致抓取失败，请复制正文后改用「自定义文本」导入。
+              </p>
+              <div className="fgi-linkchips">
+                {urlParsed.urls.map((url) => (
+                  <div className="fgi-linkchip" key={url}>
+                    <Icon name="globe" size={15} />
+                    <span className="fgi-linktext">{url}</span>
+                    <button
+                      className="fgi-chipx"
+                      type="button"
+                      title="移除"
+                      onClick={() =>
+                        setUrlInput(urlParsed.urls.filter((u) => u !== url).join('\n'))
+                      }
+                    >
+                      <Icon name="x" size={14} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+              <div className="fgi-foot">
+                <button
+                  className="fgi-btn"
+                  type="button"
+                  disabled={!sourceNextEnabled}
+                  onClick={nextFromSource}
+                >
+                  下一步
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : null}
+
+        {step === 0 && source === 'custom' ? (
+          <div className="fgi-main">
+            <div className="fgi-narrow fgi-custom">
+              <p className="fgi-source-hint">
+                粘贴或输入文本，服务端将按与文件相同的清洗、分块流水线处理。
+              </p>
+              <div className="fgi-formrow">
+                <label className="fgi-label" htmlFor="fgiCustomName">
+                  资料名称
+                </label>
+                <input
+                  id="fgiCustomName"
+                  className="fgi-input fgi-custom-name"
+                  value={customName}
+                  maxLength={255}
+                  placeholder="资料名称"
+                  onChange={(event) => {
+                    setCustomName(event.target.value);
+                    setCustomError('');
+                  }}
+                />
+              </div>
+              <div className="fgi-formrow top">
+                <label className="fgi-label" htmlFor="fgiCustomText">
+                  资料内容
+                </label>
+                <textarea
+                  id="fgiCustomText"
+                  className="fgi-textarea"
+                  rows={15}
+                  value={customText}
+                  placeholder="资料内容"
+                  onChange={(event) => {
+                    setCustomText(event.target.value);
+                    setCustomError('');
+                  }}
+                />
+              </div>
+              {customError ? <div className="fgi-inline-error">{customError}</div> : null}
+              <div className="fgi-foot">
+                <button
+                  className="fgi-btn"
+                  type="button"
+                  disabled={!sourceNextEnabled}
+                  onClick={nextFromSource}
+                >
+                  下一步
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : null}
+
+        {step === 1 ? (
+          <div className="fgi-main">
+            <div className="fgi-params">
+              <div className="fgi-param-inner">
+                <div className="fgi-acc fgi-acc-second">
+                  <div className="fgi-acc-head" onClick={() => setProcessOpen((open) => !open)}>
+                    <span className="fgi-acc-bar" />
+                    <span className="fgi-acc-title">数据处理方式设置</span>
+                    <span className={`fgi-acc-chev ${processOpen ? '' : 'open'}`}>
+                      <Icon name="chevron-up" size={14} />
+                    </span>
+                  </div>
+                  {processOpen ? (
+                    <div className="fgi-acc-body fgi-process-body">
+                      <div className="fgi-pgroup">
+                        <div className="fgi-plabel">处理方式</div>
+                        <div className="fgi-modegrid">
+                          <button
+                            type="button"
+                            className={`fgi-optcard ${params.trainingType === 'chunk' ? 'on' : ''}`}
+                            onClick={() => setParams((p) => ({ ...p, trainingType: 'chunk' }))}
+                          >
+                            <span
+                              className={`fgi-radio ${params.trainingType === 'chunk' ? 'on' : ''}`}
+                            />
+                            <span className="fgi-opt-title">分块存储</span>
+                            <span
+                              className="fgi-tip"
+                              title="将文本按规则切分为多个分块后分别建立索引"
+                            >
+                              <Icon name="info" size={13} />
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            className={`fgi-optcard ${params.trainingType === 'qa' ? 'on' : ''}`}
+                            onClick={() => setParams((p) => ({ ...p, trainingType: 'qa' }))}
+                          >
+                            <span
+                              className={`fgi-radio ${params.trainingType === 'qa' ? 'on' : ''}`}
+                            />
+                            <span className="fgi-opt-title">问答对提取</span>
+                            <span className="fgi-tip" title="按本地规则每两行提取一组问答对">
+                              <Icon name="info" size={13} />
+                            </span>
+                          </button>
+                        </div>
+                      </div>
+                      {params.trainingType === 'chunk' ? (
+                        <>
+                          <div className="fgi-pgroup">
+                            <div className="fgi-plabel">
+                              分块条件
+                              <span
+                                className="fgi-tip"
+                                title="当原文长度超过设定值时，才会按分块规则切分为多个分块"
+                              >
+                                <Icon name="info" size={13} />
+                              </span>
+                            </div>
+                            <div className="fgi-row gap8">
+                              <div className="fgi-grow">
+                                <div className="fgi-selwrap">
+                                  <select
+                                    className="fgi-select fgi-select-sm"
+                                    value="minSize"
+                                    disabled
+                                    aria-label="分块条件"
+                                  >
+                                    <option value="minSize">原文长度大于</option>
+                                  </select>
+                                  <span className="sel-chev">
+                                    <Icon name="chevron-down" size={13} />
+                                  </span>
+                                </div>
+                              </div>
+                              <div className="fgi-condval">
+                                <input
+                                  className="fgi-input fgi-input-sm"
+                                  type="number"
+                                  min={100}
+                                  max={100000}
+                                  step={100}
+                                  value={params.conditionLength}
+                                  onChange={(event) =>
+                                    setParams((p) => ({
+                                      ...p,
+                                      conditionLength: Number(event.target.value) || 1000,
+                                    }))
+                                  }
+                                />
+                              </div>
+                            </div>
+                          </div>
+                          <div className="fgi-pgroup">
+                            <div className="fgi-plabel">索引增强</div>
+                            <div className="fgi-checkgrid">
+                              <label className="fgi-checkline">
+                                <input
+                                  type="checkbox"
+                                  checked={params.includeTitle}
+                                  onChange={(event) =>
+                                    setParams((p) => ({ ...p, includeTitle: event.target.checked }))
+                                  }
+                                />
+                                <span>
+                                  将标题加入索引
+                                  <span className="fgi-tip" title="自动为所有分块附加资料标题">
+                                    <Icon name="info" size={13} />
+                                  </span>
+                                </span>
+                              </label>
+                              <label className="fgi-checkline">
+                                <input
+                                  type="checkbox"
+                                  checked={params.autoIndexes}
+                                  onChange={(event) =>
+                                    setParams((p) => ({ ...p, autoIndexes: event.target.checked }))
+                                  }
+                                />
+                                <span>
+                                  自动生成补充索引
+                                  <span className="fgi-tip" title="提升语义召回覆盖面">
+                                    <Icon name="info" size={13} />
+                                  </span>
+                                </span>
+                              </label>
+                            </div>
+                          </div>
+                        </>
+                      ) : null}
+                      <div className="fgi-pgroup">
+                        <div className="fgi-plabel">分块处理参数</div>
+                        <div className="fgi-optstack">
+                          <button
+                            type="button"
+                            className={`fgi-optcard fgi-optwide ${params.chunkSettingMode === 'auto' ? 'on' : ''}`}
+                            onClick={() => setParams((p) => ({ ...p, chunkSettingMode: 'auto' }))}
+                          >
+                            <span
+                              className={`fgi-radio ${params.chunkSettingMode === 'auto' ? 'on' : ''}`}
+                            />
+                            <span className="fgi-opt-text">
+                              <b>默认</b>
+                              <small>使用系统默认的参数和规则</small>
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            className={`fgi-optcard fgi-optwide ${params.chunkSettingMode === 'custom' ? 'on' : ''}`}
+                            onClick={() => setParams((p) => ({ ...p, chunkSettingMode: 'custom' }))}
+                          >
+                            <span
+                              className={`fgi-radio ${params.chunkSettingMode === 'custom' ? 'on' : ''}`}
+                            />
+                            <span className="fgi-opt-text">
+                              <b>自定义</b>
+                              <small>自定义设置数据处理规则</small>
+                            </span>
+                          </button>
+                        </div>
+                        {params.chunkSettingMode === 'custom' ? (
+                          <div className="fgi-custom-panel">
+                            <div className="fgi-cfield">
+                              <div className="fgi-clabel">最大分块大小（字符）</div>
+                              <input
+                                className="fgi-input fgi-input-sm"
+                                type="number"
+                                min={64}
+                                max={8000}
+                                step={100}
+                                value={params.chunkSize}
+                                onChange={(event) =>
+                                  setParams((p) => ({
+                                    ...p,
+                                    chunkSize: Math.max(
+                                      64,
+                                      Math.min(8000, Number(event.target.value) || 1000),
+                                    ),
+                                  }))
+                                }
+                              />
+                            </div>
+                          </div>
+                        ) : null}
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
+                <div className="fgi-foot">
+                  <button
+                    className="fgi-btn"
+                    type="button"
+                    onClick={() => {
+                      setPreviewId((id) => id ?? sources[0]?.id ?? null);
+                      setStep(2);
+                    }}
+                  >
+                    下一步
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        ) : null}
+
+        {step === 2 ? (
+          <div className="fgi-main fgi-main-preview">
+            <div className="fgi-preview-wrap">
+              <div className="fgi-preview">
+                <div className="fgi-prev-col fgi-prev-left">
+                  <div className="fgi-prev-head">
+                    <span className="fgi-prev-title">文件列表</span>
+                  </div>
+                  <div className="fgi-prev-list">
+                    {sources.map((item) => (
+                      <button
+                        type="button"
+                        key={item.id}
+                        className={`fgi-prev-src ${previewId === item.id ? 'active' : ''}`}
+                        onClick={() => setPreviewId(item.id)}
+                      >
+                        <span className="fgi-prev-srcico">
+                          <Icon name="file-text" size={18} />
+                        </span>
+                        <span className="fgi-prev-srcname">{item.name}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="fgi-prev-col fgi-prev-right">
+                  <div className="fgi-prev-head">
+                    <span className="fgi-prev-title">分块预览</span>
+                    <span className="fgi-prev-count">
+                      共 {previewData.total} 个分块，最多展示 10 个
+                    </span>
+                  </div>
+                  <div className="fgi-prev-body">
+                    {!previewSource ? (
+                      <div className="fgi-prev-empty">点击左侧文件后进行预览</div>
+                    ) : previewSource.kind === 'url' ? (
+                      <div className="fgi-prev-empty">
+                        网页正文将在提交后由服务端队列抓取，完成后可在资料详情查看分块
+                      </div>
+                    ) : isImageImportName(previewSource.name) ? (
+                      <div className="fgi-prev-empty">图片仅存储，不参与检索</div>
+                    ) : previewData.chunks.length ? (
+                      previewData.chunks.map((chunk, index) => (
+                        <div className="fgi-chunk" key={`${chunk.q.slice(0, 16)}-${index}`}>
+                          <p>
+                            {chunk.q.split('\n').map((line, lineIndex) => (
+                              <span key={lineIndex}>
+                                {lineIndex > 0 ? <br /> : null}
+                                {line}
+                              </span>
+                            ))}
+                          </p>
+                        </div>
+                      ))
+                    ) : previewSource.text ? (
+                      <div className="fgi-prev-empty">文件内容为空</div>
+                    ) : (
+                      <div className="fgi-prev-empty">
+                        文件正文将在服务端解析，提交导入后可查看分块
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+              <div className="fgi-foot">
+                <button className="fgi-btn" type="button" onClick={() => setStep(3)}>
+                  下一步
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : null}
+
+        {step === 3 ? (
+          <div className="fgi-main">
+            <div className="fgi-upload-wrap">
+              <table className="fgi-table fgi-upload-status">
+                <thead>
+                  <tr>
+                    <th>来源名</th>
+                    <th>状态</th>
+                    <th style={{ width: 110 }}>操作</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {sources.map((item) => (
+                    <tr key={item.id}>
+                      <td>
+                        <div className="fgi-filecell">
+                          <span className="fgi-fileico">
+                            <Icon name="file-text" size={16} />
+                          </span>
+                          <span>{item.name}</span>
+                        </div>
+                      </td>
+                      <td>
+                        {item.error ? (
+                          <span className="fgi-tag error" title={item.error}>
+                            错误
+                          </span>
+                        ) : item.status === 'finish' ? (
+                          <span className="fgi-tag finish">完成</span>
+                        ) : item.status === 'creating' ? (
+                          <span className="fgi-tag creating">创建中</span>
+                        ) : (
+                          <span className="fgi-tag waiting">等待中</span>
+                        )}
+                      </td>
+                      <td>
+                        {!uploading && item.status !== 'finish' ? (
+                          <button
+                            className="fgi-iconbtn danger"
+                            type="button"
+                            title="删除"
+                            onClick={() =>
+                              setSources((cur) => cur.filter((entry) => entry.id !== item.id))
+                            }
+                          >
+                            <Icon name="trash" size={14} />
+                          </button>
+                        ) : null}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <div className="fgi-foot">
+                <button
+                  className="fgi-btn"
+                  id="fgiStartUploadBtn"
+                  type="button"
+                  disabled={uploading || sources.length === 0}
+                  onClick={() => void startUpload()}
+                >
+                  {stepButtonLabel(sources.length, 3, allFinished)}
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : null}
+      </div>
+
+      {duplicates.length ? (
+        <div className="modal-backdrop s18-confirm-bg v34-dup-layer">
+          <div className="modal fg-modal" role="alertdialog" aria-modal="true">
+            <div className="modal-head">
+              <h3 className="modal-title">检测到 {duplicates.length} 个重复文件</h3>
+              <button
+                type="button"
+                className="icon-btn modal-x"
+                aria-label="关闭"
+                onClick={() => setDuplicates([])}
+              >
+                <Icon name="x" size={16} />
+              </button>
+            </div>
+            <div className="modal-body">
+              <div className="v34-dup-banner">
+                检测到与知识库中已有资料重复的文件。<b>跳过</b>不导入；<b>覆盖</b>
+                用新文件替换原资料；<b>仍要导入</b>保留两份。
+              </div>
+              <div className="v34-dup-list">
+                {duplicates.map((duplicate, index) => (
+                  <div className="v34-dup-row" key={duplicate.sourceName}>
+                    <span className="v34-dup-name" title={duplicate.sourceName}>
+                      {duplicate.sourceName}
+                    </span>
+                    <span className="v34-dup-tag">同名文件 · 已有：{duplicate.existingName}</span>
+                    <div className="v34-dup-actions">
+                      {(['skip', 'overwrite', 'keep'] as const).map((action) => (
+                        <label className="v34-choice-row" key={action}>
+                          <input
+                            type="radio"
+                            name={`v34dup${index}`}
+                            value={action}
+                            checked={choices[index] === action}
+                            onChange={() =>
+                              setChoices((cur) =>
+                                cur.map((value, i) => (i === index ? action : value)),
+                              )
+                            }
+                          />{' '}
+                          {action === 'skip'
+                            ? '跳过'
+                            : action === 'overwrite'
+                              ? '覆盖'
+                              : '仍要导入'}
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+            <div className="modal-foot">
+              <button type="button" className="fg-btn-default" onClick={() => setDuplicates([])}>
+                返回上传
+              </button>
+              <button type="button" className="btn btn-primary" onClick={applyDuplicates}>
+                按选择继续
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}

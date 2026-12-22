@@ -1059,36 +1059,45 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
                           type="button"
                           role="menuitem"
                           className="fg-coll-menu-item"
-                          disabled
+                          onClick={() => {
+                            setCreateMenuOpen(false);
+                            router.push(`/knowledge-bases/${kbId}/import?source=local`);
+                          }}
                         >
                           <Icon name="upload" size={15} />
                           <span>
                             本地文件
-                            <small>导入向导将在后续版本开放</small>
+                            <small>上传 PDF、Office、TXT/Markdown 等文档</small>
                           </span>
                         </button>
                         <button
                           type="button"
                           role="menuitem"
                           className="fg-coll-menu-item"
-                          disabled
+                          onClick={() => {
+                            setCreateMenuOpen(false);
+                            router.push(`/knowledge-bases/${kbId}/import?source=url`);
+                          }}
                         >
                           <Icon name="globe" size={15} />
                           <span>
                             网页链接
-                            <small>导入向导将在后续版本开放</small>
+                            <small>抓取公开网页正文建立索引</small>
                           </span>
                         </button>
                         <button
                           type="button"
                           role="menuitem"
                           className="fg-coll-menu-item"
-                          disabled
+                          onClick={() => {
+                            setCreateMenuOpen(false);
+                            router.push(`/knowledge-bases/${kbId}/import?source=custom`);
+                          }}
                         >
                           <Icon name="file-text" size={15} />
                           <span>
                             自定义文本
-                            <small>导入向导将在后续版本开放</small>
+                            <small>粘贴或输入文本直接建库</small>
                           </span>
                         </button>
                       </div>

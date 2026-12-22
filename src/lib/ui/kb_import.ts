@@ -1,0 +1,198 @@
+/**
+ * Pure helpers for the knowledge-base import wizard (UI-05). File reading,
+ * uploads and queue polling stay in the page client; deterministic validation,
+ * preview chunking, duplicate choices and request payloads live here.
+ */
+
+export type ImportSource = 'local' | 'url' | 'custom';
+export type DuplicateAction = 'skip' | 'overwrite' | 'keep';
+export type DuplicatePolicy = 'reject' | 'skip' | 'overwrite' | 'keep';
+
+export const IMPORT_STEP_LABELS = ['选择文件', '参数设置', '数据预览', '确认上传'] as const;
+export const IMPORT_MAX_FILES = 5;
+export const IMPORT_MAX_FILE_BYTES = 20 * 1024 * 1024;
+export const IMPORT_MAX_URLS = 10;
+export const IMPORT_FORMATS = [
+  '.pdf',
+  '.docx',
+  '.pptx',
+  '.xlsx',
+  '.txt',
+  '.md',
+  '.markdown',
+  '.csv',
+  '.tsv',
+  '.json',
+  '.html',
+  '.htm',
+  '.xml',
+  '.yaml',
+  '.yml',
+  '.log',
+  '.js',
+  '.ts',
+  '.py',
+  '.css',
+  '.sql',
+  '.ipynb',
+  '.png',
+  '.jpg',
+  '.jpeg',
+  '.webp',
+  '.gif',
+  '.bmp',
+] as const;
+
+export interface ImportPreviewChunk {
+  q: string;
+  a: string;
+}
+
+export interface DuplicateCandidate {
+  id: string;
+  name: string;
+}
+
+export interface DuplicateMatch {
+  sourceName: string;
+  existingId: string;
+  existingName: string;
+  reason: 'name' | 'content';
+}
+
+export interface ParsedPreview {
+  total: number;
+  chunks: ImportPreviewChunk[];
+}
+
+export function importSourceFromQuery(value: string | null | undefined): ImportSource {
+  if (value === 'url' || value === 'link') return 'url';
+  if (value === 'custom' || value === 'text') return 'custom';
+  return 'local';
+}
+
+export function importSourceQuery(source: ImportSource): string {
+  return source === 'local' ? 'local' : source;
+}
+
+export function isSupportedImportName(name: string): boolean {
+  const lower = name.toLowerCase();
+  return IMPORT_FORMATS.some((ext) => lower.endsWith(ext));
+}
+
+export function isImageImportName(name: string): boolean {
+  return /\.(png|jpe?g|webp|gif|bmp)$/i.test(name);
+}
+
+export function importFileFormat(name: string): string {
+  const parts = name.split('.');
+  return parts.length > 1 ? (parts.pop() ?? 'txt').toLowerCase() : 'txt';
+}
+
+export function validateImportFile(file: { name: string; size: number }): string | null {
+  if (!isSupportedImportName(file.name)) return '不支持的文件类型';
+  if (file.size > IMPORT_MAX_FILE_BYTES) return '文件大小超过 20 MB';
+  return null;
+}
+
+export function formatImportSize(bytes: number): string {
+  const safe = Number.isFinite(bytes) && bytes > 0 ? bytes : 0;
+  if (safe >= 1024 * 1024) return `${(safe / (1024 * 1024)).toFixed(1)} MB`;
+  if (safe >= 1024) return `${(safe / 1024).toFixed(1)} KB`;
+  return `${Math.round(safe)} B`;
+}
+
+export function parseImportUrls(input: string): { urls: string[]; invalid: string[] } {
+  const urls: string[] = [];
+  const invalid: string[] = [];
+  for (const raw of input.split('\n')) {
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    if (urls.includes(trimmed) || invalid.includes(trimmed)) continue;
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        invalid.push(trimmed);
+      } else {
+        urls.push(parsed.href);
+      }
+    } catch {
+      invalid.push(trimmed);
+    }
+  }
+  return { urls, invalid };
+}
+
+export function validateCustomText(name: string, text: string): string | null {
+  if (!name.trim()) return '请输入资料名称';
+  if (name.trim().length > 255) return '资料名称最多 255 个字符';
+  if (!text.trim()) return '请输入资料内容';
+  if (text.length > 500000) return '资料内容最多 500000 个字符';
+  return null;
+}
+
+/** Client-side preview that mirrors the backend paragraph/length chunking. */
+export function buildPreviewChunks(text: string, chunkSize = 1000): ParsedPreview {
+  const normalized = text
+    .replace(/\r\n?/g, '\n')
+    .replace(/\u00a0/g, ' ')
+    .trim();
+  if (!normalized) return { total: 0, chunks: [] };
+  const blocks = normalized
+    .split(/\n\s*\n/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+  const all: ImportPreviewChunk[] = [];
+  for (const block of blocks.length ? blocks : [normalized]) {
+    if (block.length <= chunkSize) {
+      all.push({ q: block, a: '' });
+      continue;
+    }
+    const step = Math.max(1, chunkSize - Math.round(chunkSize * 0.2));
+    for (let index = 0; index < block.length; index += step) {
+      const part = block.slice(index, index + chunkSize).trim();
+      if (part) all.push({ q: part, a: '' });
+      if (index + chunkSize >= block.length) break;
+    }
+  }
+  return { total: all.length, chunks: all.slice(0, 10) };
+}
+
+export function detectImportDuplicates(
+  names: string[],
+  existing: DuplicateCandidate[],
+): DuplicateMatch[] {
+  const byName = new Map(existing.map((item) => [item.name.toLowerCase(), item]));
+  const matches: DuplicateMatch[] = [];
+  const seen = new Set<string>();
+  for (const name of names) {
+    const key = name.toLowerCase();
+    const hit = byName.get(key);
+    if (!hit || seen.has(hit.id)) continue;
+    seen.add(hit.id);
+    matches.push({
+      sourceName: name,
+      existingId: hit.id,
+      existingName: hit.name,
+      reason: 'name',
+    });
+  }
+  return matches;
+}
+
+export function duplicatePolicyForAction(
+  actions: DuplicateAction[],
+  fallback: DuplicateAction = 'keep',
+): DuplicatePolicy {
+  if (actions.length === 0) return 'reject';
+  if (actions.includes(fallback)) return fallback;
+  return actions[0] ?? 'reject';
+}
+
+export function stepButtonLabel(count: number, step: number, allFinished: boolean): string {
+  if (step === 3) {
+    if (allFinished) return `共 ${count} 个文件 | 完成上传`;
+    return `共 ${count} 个文件 | 开始上传`;
+  }
+  return count > 0 ? `共 ${count} 个文件 | 下一步` : '下一步';
+}
