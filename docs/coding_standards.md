@@ -113,8 +113,8 @@ Route Handler 顺序固定为：解析请求 → 身份认证 → 归属/角色�
 
 ## 9. 格式化与静态检查
 
-- 统一使用 2 空格缩进、LF 换行、UTF-8、语句末尾分号；由 T01 选定并锁定格式化工具，CI 执行格式检查。
-- ESLint、TypeScript 检查必须作为提交/CI 门禁；禁止关闭规则来掩盖问题，确需豁免必须写原因并在注释中说明范围。
+- 统一使用 2 空格缩进、LF 换行、UTF-8、语句末尾分号；已锁定 Prettier `3.10.3`（配置见 `.prettierrc.json`，命令 `npm run format` / `npm run format:check`），CI 执行格式检查。
+- ESLint 使用 `10.17.0` + `eslint-config-next@16.5.3` flat config（`eslint.config.mjs`，命令 `npm run lint`，零 warning 门禁）与 TypeScript `tsc --noEmit`（`typescript@7.1.2`，命令 `npm run typecheck`）；禁止关闭规则来掩盖问题，确需豁免必须写原因并在注释中说明范围。
 - 导入顺序：Node 内置 → 第三方 → 内部别名/相对路径；内部模块统一使用 `@/` 别名（T01 配置）。
 - 禁止提交注释掉的代码、调试输出、未使用的变量/导入和临时 TODO；TODO 格式遵循 `AGENTS.md`。
 

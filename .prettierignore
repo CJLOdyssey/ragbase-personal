@@ -1,0 +1,11 @@
+package-lock.json
+*.md
+docs/
+output/
+tmp/
+config/.env*
+assets/
+.next/
+node_modules/
+coverage/
+.tmp-tool-results/

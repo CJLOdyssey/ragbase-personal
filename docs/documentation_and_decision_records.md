@@ -271,3 +271,25 @@ ADR 字段：
 - 影响：AGENTS 与安全规范区分基础设施/预设密钥（环境变量）与用户模型 Key（加密数据库）；备份不包含模型服务与 Key，导入后不覆盖；首次登录初始化与模型连接测试纳入验收。
 - 证据：`docs/business_rules_and_states.md`、`docs/ai_rag_and_model_spec.md`、`docs/security_privacy_compliance.md`、`docs/development_task_queue.md`。
 - 复审条件：引入系统级共享配额/计费、KMS 托管密钥或团队模型配置时。
+
+### ADR-0014 工程脚手架与质量门禁工具链
+
+- 状态：accepted
+- 日期：2026-12-22
+- 背景：T01 需要精确锁定依赖、TypeScript strict、ESLint、格式化、Tailwind 4 token、Vitest、Playwright、Zod、Pino 与许可证核对。直接组合锁定的 TypeScript 7.1.2 与 `typescript-eslint@8.77.0` 时，后者在运行时检测到 TS 7 会直接报错退出（其 peer 范围为 `<6.1.0`）；`license-checker-rseidelsohn@5.0.1` 要求 Node.js ≥24/npm ≥11，与锁定的 Node.js 22.24.0/npm 10.9.9 不兼容（`engine-strict` 已拒绝）。
+- 决策：保留 TypeScript 7.1.2 作为类型检查与构建使用的 `tsc`（通过 `@typescript/native` npm 别名安装，`npm run typecheck` 实测 `Version 7.1.2`）；同时按 TypeScript 官方 TypeScript 7.0 公告的 side-by-side 方案，将 `typescript` 说明符别名为 `@typescript/typescript6@6.0.3`，仅供 ESLint/typescript-eslint/Next 读取编译器 API。ESLint 10.17.0 + `eslint-config-next@16.5.3`（flat config）、Prettier 3.10.3、Vitest 5.1.2、Playwright 1.66.1、Tailwind CSS 4.3.5 + `@tailwindcss/postcss@4.3.5`、tsx 4.23.16、`license-checker-rseidelsohn@4.4.2` 全部锁定精确版本并写入 `package.json`/`package-lock.json`。
+- 备选方案：降级为 TypeScript 6.0.3 作为唯一编译器（偏离 README 已锁定基线，不采用）；用 `--legacy-peer-deps` 强行搭配 TS 7 与 typescript-eslint（运行时报不支持，不采用）；使用许可证检查器 5.x（Node 版本不满足，不采用）。
+- 影响：`package.json` 同时记录 `@typescript/native` 与 `typescript` 两个别名；README 与架构文档需注明 TypeScript 7.1.2 为类型检查基线、TS 6.0.3 别名仅作工具 API 兼容；`docs/dependency_license_report.md` 记录最终依赖树。升级 typescript-eslint 到原生支持 TS 7.1 API 后可移除 TS 6 别名，但须先更新文档并按升级 SOP 验证。
+- 证据：官方公告 `https://devblogs.microsoft.com/typescript/announcing-typescript-7-0/`（2026-12-22 读取，side-by-side 章节）；`npm view eslint-config-next@16.5.3 peerDependencies`、`typescript-eslint` 运行时错误、`license-checker-rseidelsohn` 引擎错误；`package-lock.json`；`npm run typecheck`/`lint`/`build` 实际输出。
+- 复审条件：typescript-eslint 发布支持 TypeScript 7.1 API 的版本；Next.js 改变类型检查入口；Node.js 升级到 24+ 后重新评估许可证检查工具版本。替代关系：无。
+
+### ADR-0015 依赖许可证允许清单扩展与弱 copyleft 例外评审
+
+- 状态：accepted（工程门槛结论；公开上线前的法律确认仍由人类在 T38 完成）
+- 日期：2026-12-22
+- 背景：T01 安装锁定依赖后生成 653 个第三方依赖条目。除基础宽松许可证外，存在 BlueOak-1.0.0、PSF-2.0、MIT-0、Zlib、CC0-1.0、CC-BY-3.0/4.0 等宽松/署名类许可证，以及 MPL-2.0（lightningcss 构建链、axe-core 测试链）与 LGPL-3.0-or-later（sharp/libvips 可选原生库）等弱 copyleft 条目；未发现必须按 GPL/AGPL 使用的依赖（`jszip`、`json-schema`、`pause-stream` 等均为双许可，可选择宽松分支）。
+- 决策：将 BlueOak-1.0.0、PSF-2.0、MIT-0、Zlib、CC0-1.0、CC-BY-3.0、CC-BY-4.0 加入默认允许列表；对 `OR` 双许可选择宽松分支（`jszip` 选 MIT、`json-schema` 选 BSD-3-Clause、`pause-stream` 选 MIT）；核对原文后将 `Apache2` 归一为 Apache-2.0、将 `duck` 的 `BSD` 归一为 BSD-2-Clause（LICENSE 无第三条款）；批准 **未修改** 的 MPL-2.0 构建/测试依赖与 **未修改、按需动态使用** 的 LGPL-3.0-or-later sharp/libvips 可选包作为已评审例外，要求保留原许可证/notice/源码链接，不静态链接、不修改库文件，公开部署前由人类确认源码提供与 notice 义务。项目自身私有包不计入第三方检查。许可证检查器为 `license-checker-rseidelsohn@4.4.2`，报告写入 `docs/dependency_license_report.md`，校验脚本 `npm run license:check`。
+- 备选方案：为规避许可证而移除 Tailwind/Vitest/Next/ESLint/Mammoth/AI SDK 等锁定依赖（不可行且破坏版本基线）；忽略非白名单条目直接声称通过（禁止）；将 T01 标 `blocked` 等待人类法律意见（会阻断所有依赖 T01 的任务；改用可复核的工程例外并在上线前保留人类确认）。均未采用。
+- 影响：`docs/dependency_and_license_policy.md` 允许列表与例外规则更新；`docs/dependency_license_report.md` 与 `output/dependency_report/licenses.json` 为审计证据；不改变运行时代码。若后续修改/分发 MPL/LGPL 组件或依赖升级改变许可证集合，必须重新评审；如人类/法律拒绝弱 copyleft 例外，需替换或移除相关依赖并更新基线。
+- 证据：`npm run license:report` 输出（653 第三方条目、0 未批准、7 已评审例外）；`npm run license:check` 通过；`package-lock.json`；`node_modules/duck/LICENSE`、`node_modules/pause-stream/LICENSE`、`node_modules/jszip/LICENSE.markdown`、`node_modules/json-schema/LICENSE` 原文核对记录（2026-12-22）。
+- 复审条件：依赖升级/新增导致许可证集合变化；公开上线前；涉及 MPL/LGPL 组件修改、静态链接或二进制分发时；人类法律意见与本次工程判断不一致时。替代关系：无。

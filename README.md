@@ -4,9 +4,10 @@
 
 ## 当前状态
 
-- 阶段：文档先行，尚未开始业务代码开发。
+- 阶段：工程脚手架与质量门禁已建立；业务功能尚未开始开发。
 - 原型：`docs/prototype/ragbase_personal.html`，仅作为页面、交互和文案基线，不作为生产实现。
 - 开发环境：本机云主机 `vm`，Node.js `22.24.0`，npm `10.9.9`；本地 PostgreSQL `19.0` + pgvector `1.0.0`、Redis `8.12.2`、Playwright `1.66.1` + Chromium 已就绪。
+- 工程脚手架：Next.js `16.5.3`、React `19.3.1`、TypeScript `7.1.2`、Tailwind CSS `4.3.5`、ESLint、Prettier、Vitest、Pino、Zod 已落地并锁定精确依赖；`npm run build` 与 `GET /api/v1/health` 已验证。
 - 正式域名：`odopen.top` 的二级子域名待定，代码禁止写死域名，统一读取 `PUBLIC_BASE_URL`。
 - 公开上线：需要隐私政策、用户协议、ICP 备案信息展示和合规确认。
 
@@ -47,6 +48,8 @@
 | 测试 | Vitest / Playwright | 5.1.2 / 1.66.1 |
 
 说明：PDF、DOCX、PPTX、XLSX、图片等解析在生产环境由服务端异步任务执行；不把 API Key、文件解析和向量检索放在浏览器。`Qwen3-Embedding-8B` 实测支持 `dimensions=2048`；P0 固定 2048 维并使用 `halfvec(2048)` + `halfvec_cosine_ops` HNSW（`vector` 的 HNSW 最多 2000 维、`halfvec` 最多 4000 维；默认 4096 维不能建 HNSW）。
+
+TypeScript 类型检查使用 `typescript@7.1.2`（npm 别名 `@typescript/native`）；因 `typescript-eslint@8.77.0` 尚不支持 TypeScript 7 编译器 API，`typescript` 包说明符按官方 side-by-side 方案别名到 `@typescript/typescript6@6.0.3`，仅供 ESLint/Next 读取 API，不降低 `tsc` 版本；记录见 ADR-0014。
 
 ### 版本基线与与时俱进规则
 
@@ -98,6 +101,8 @@
 | `docs/dependency_and_license_policy.md` | 依赖版本、升级步骤、漏洞处理与许可证策略 |
 | `docs/development_task_queue.md` | 定时开发任务队列、逐项验收、人类操作与进度记录 |
 
+依赖许可证清单与复核证据：`docs/dependency_license_report.md`（生成于 2026-12-22，653 个第三方条目，0 个未批准；属于审计报告而非正式规范，规则见 `docs/dependency_and_license_policy.md` 与 ADR-0015）。
+
 ## 目录结构
 
 ```text
@@ -146,7 +151,9 @@ npm ci
 npm run dev
 ```
 
-常用命令在代码阶段补齐到 `package.json`：`dev`、`build`、`start`、`lint`、`typecheck`、`test`、`test:e2e`、`db:migrate`。
+已建立的 npm 脚本：`dev`、`build`、`start`、`lint`、`typecheck`、`format`、`format:check`、`config:check`、`test:unit`、`license:check`、`license:report`。`db:migrate`、集成测试、E2E 与视觉验收脚本在对应任务中落地。
+
+`config:check` 与本地 `next dev` 读取 `config/.env.local`（仅非生产环境）；生产环境只从进程环境读取，缺少必填配置或跨字段校验失败时在 `next start` 阶段拒绝启动且不打印配置值。
 
 ## 分支策略
 

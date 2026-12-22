@@ -59,6 +59,8 @@ flowchart LR
 
 说明：npm 版本为 2026-12-22 查询到的 `latest`；基础设施版本同日从官方发布页核对：PostgreSQL 19.0（2026-11-19 发布）、pgvector 1.0.0（2026-12-08 发布，支持 PostgreSQL 15+）、Redis 8.12.2（2026-12-08 发布）、Nginx stable 1.30.9（2026-12-09 发布）。来源：<https://www.postgresql.org/>、<https://www.pgxn.org/dist/vector/1.0.0/>、<https://redis.io/>、<https://nginx.org/en/download.html>。初始化项目时写入精确版本并生成 `package-lock.json`；不使用 `^`/`~` 浮动升级。升级依赖需先查官方 release note 与安全公告，在测试环境验证，更新 README/本文档并记录核验日期后再升级；“与时俱进”不等于直接装 `latest`。
 
+工具链兼容说明：TypeScript `7.1.2` 通过 `@typescript/native` 提供 `tsc` 用于类型检查；`typescript` 说明符按官方 side-by-side 方式别名为 `@typescript/typescript6@6.0.3`，仅供 `typescript-eslint@8.77.0`/ESLint 与 Next 读取编译器 API，详见 ADR-0014。许可证核对使用 `license-checker-rseidelsohn@4.4.2`，报告见 `docs/dependency_license_report.md`，例外评审见 ADR-0015。
+
 ### 2.1 版本时效门禁
 
 1. 每个里程碑开始、每月第一周、发布前及收到安全公告时复查官方来源，并记录核验日期与结论。

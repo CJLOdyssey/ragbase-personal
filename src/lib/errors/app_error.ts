@@ -1,0 +1,88 @@
+/** Stable API error codes from `docs/api_design_and_error_catalog.md`. */
+export type ErrorCode =
+  | 'VALIDATION_FAILED'
+  | 'UNAUTHENTICATED'
+  | 'FORBIDDEN'
+  | 'RESOURCE_NOT_FOUND'
+  | 'CONFLICT'
+  | 'PAYLOAD_TOO_LARGE'
+  | 'UNSUPPORTED_MEDIA_TYPE'
+  | 'RATE_LIMITED'
+  | 'IDEMPOTENCY_CONFLICT'
+  | 'QUOTA_EXCEEDED'
+  | 'ENCRYPTION_FAILED'
+  | 'QUEUE_UNAVAILABLE'
+  | 'INTERNAL_ERROR'
+  | 'SERVICE_UNAVAILABLE';
+
+/** Structured API error body matching the public error contract. */
+export interface ErrorResponseBody {
+  error: {
+    code: ErrorCode;
+    message: string;
+    details?: Record<string, unknown>;
+    request_id: string;
+  };
+}
+
+/**
+ * Typed application error carried across module boundaries.
+ *
+ * Business layers throw `AppError`; the HTTP layer maps it to a stable error
+ * body and never exposes `cause` or stack traces to clients.
+ */
+export class AppError extends Error {
+  readonly code: ErrorCode;
+  readonly status: number;
+  readonly details: Record<string, unknown> | undefined;
+  override readonly cause: unknown;
+
+  constructor(options: {
+    code: ErrorCode;
+    message: string;
+    status: number;
+    details?: Record<string, unknown>;
+    cause?: unknown;
+  }) {
+    super(options.message);
+    this.name = 'AppError';
+    this.code = options.code;
+    this.status = options.status;
+    this.details = options.details;
+    this.cause = options.cause;
+  }
+}
+
+/**
+ * Converts a thrown value into the contract error body without leaking internals.
+ *
+ * Unknown exceptions are reported as `INTERNAL_ERROR`; only an `AppError`
+ * controls the public status, code, message and details.
+ */
+export function toErrorResponse(
+  error: unknown,
+  requestId: string,
+): { status: number; body: ErrorResponseBody } {
+  if (error instanceof AppError) {
+    const body: ErrorResponseBody = {
+      error: {
+        code: error.code,
+        message: error.message,
+        request_id: requestId,
+        ...(error.details ? { details: error.details } : {}),
+      },
+    };
+    return { status: error.status, body };
+  }
+
+  return {
+    status: 500,
+    body: {
+      error: {
+        code: 'INTERNAL_ERROR',
+        message: '服务暂时不可用，请稍后重试',
+        request_id: requestId,
+      },
+    },
+  };
+}

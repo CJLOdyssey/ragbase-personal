@@ -6,7 +6,7 @@
 - 适用：npm 依赖、运行时版本、基础设施版本、第三方服务 SDK 与许可证
 - 关联文档：`README.md`（版本基线）、`docs/architecture_and_deployment.md`、`docs/ci_cd_and_release_standard.md`、`docs/security_privacy_compliance.md`
 
-> 诚实声明：当前尚未生成完整依赖许可证清单。除 `officeparser 8.9.1` 已在架构文档标注为 MIT 外，其余依赖许可证必须在 T01 安装生成 lockfile 后统一核对并留档；在核对完成前，不得对外声称“已完成许可证合规审计”。
+> 当前状态：2026-12-22 已安装锁定依赖并通过 `npm run license:report` 生成完整清单 `docs/dependency_license_report.md`（653 个第三方条目，未批准许可证 0 个，已评审例外 7 个，复核记录见 ADR-0015）；机器可读结果在 `output/dependency_report/licenses.json`。本策略是工程门槛，不替代法律意见；公开上线前仍须由人类确认许可证声明、notice 保留与（如适用）LGPL 源码提供义务。
 
 ## 1. 版本策略
 
@@ -50,15 +50,18 @@
 
 | 类型 | 处理 |
 |---|---|
-| MIT、ISC、BSD-2-Clause、BSD-3-Clause、Apache-2.0、0BSD | 默认允许；保留版权与许可证声明，不删除 notice |
-| MPL-2.0、LGPL-2.1/LGPL-3.0 | 需评审：确认是否修改库、静态/动态链接方式与分发义务；未确认前不默认引入 |
-| GPL-2.0/GPL-3.0、AGPL-3.0、SSPL、BUSL 或未知/自定义限制许可证 | 禁止未经人类法律确认引入；涉及网络服务分发时必须特别评估 AGPL |
+| MIT、ISC、BSD-2-Clause、BSD-3-Clause、Apache-2.0、0BSD、BlueOak-1.0.0、PSF-2.0、MIT-0、Zlib、CC0-1.0、CC-BY-3.0、CC-BY-4.0 | 默认允许；保留版权、许可证与 notice 声明，不删除 notice；CC-BY 内容保留署名 |
+| MPL-2.0（仅未修改的构建/测试工具，如 lightningcss、axe-core） | 已评审例外（ADR-0015）：不修改库文件；保留许可证与源码链接；若修改或对外分发修改版本，须先重新评审 |
+| LGPL-3.0-or-later（仅未修改的可选原生库，如 sharp/libvips） | 已评审例外（ADR-0015）：仅动态/按需使用，不静态链接、不修改；保留许可证、版权声明与源码获取方式；公开部署前由人类确认分发义务 |
+| GPL-2.0/GPL-3.0、AGPL-3.0、SSPL、BUSL、未知/自定义限制许可证（且无可选宽松分支） | 禁止未经人类法律确认引入；涉及网络服务分发时必须特别评估 AGPL |
 | 无 LICENSE 文件或来源不明的包 | 禁止引入 |
+
+双许可证/组合表达式处理：`OR` 表达式选择允许列表内的宽松分支（如 `jszip` 选择 MIT、`json-schema` 选择 BSD-3-Clause、`pause-stream` 选择 MIT）；`AND` 表达式必须每个组成部分均允许或属于已评审例外。`Apache2` 仅在核对许可证原文后归一为 Apache-2.0，`BSD` 仅在核对原文确认无第三条款后归一为 BSD-2-Clause。项目自身 `ragbase-personal`（`UNLICENSED`）不计入第三方许可证失败项。
 
 要求：
 
-- T01 必须在安装依赖后生成并核对完整许可证清单，保存到 `output/dependency_report/`（或 CI artifact），至少包含包名、版本、许可证、直接/传递依赖、核对日期；核对方式由 T01 选定并锁定工具版本。
-- 传递依赖同样适用；发现禁止许可证需评估替换或获得人类批准并记录 ADR。
+- T01 必须在安装依赖后生成并核对完整许可证清单，保存到 `output/dependency_report/`（或 CI artifact），至少包含包名、版本、许可证、直接/传递依赖、核对日期；核对方式由 T01 选定并锁定工具版本。当前选定 `license-checker-rseidelsohn@4.4.2`（5.x 要求 Node.js ≥24/npm ≥11，与本项目 Node.js 22.24.0/npm 10.9.9 不兼容），由 `npm run license:report` 生成 `docs/dependency_license_report.md` 与 `output/dependency_report/licenses.json`，`npm run license:check` 作为门禁。
+- 传递依赖同样适用；发现禁止许可证需评估替换或获得人类批准并记录 ADR（当前评审见 ADR-0015）。
 - 资产（字体、图标、Logo、图片）同样需要授权依据；禁止使用未授权素材。
 
 ## 5. 安全漏洞与依赖审计
