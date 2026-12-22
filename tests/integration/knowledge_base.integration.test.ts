@@ -13,7 +13,7 @@ import { POST as restoreKbRoute } from '@/app/api/v1/knowledge-bases/[id]/restor
 import {
   GET as listCollectionsRoute,
   POST as createCollectionRoute,
-} from '@/app/api/v1/knowledge-bases/[kb_id]/collections/route';
+} from '@/app/api/v1/knowledge-bases/[id]/collections/route';
 import {
   DELETE as deleteCollectionRoute,
   PATCH as patchCollectionRoute,
@@ -196,7 +196,7 @@ function restoreKb(cookie: string | undefined, id: string): Promise<Response> {
 function listCollections(cookie: string | undefined, kbId: string): Promise<Response> {
   return listCollectionsRoute(
     makeRequest(`/api/v1/knowledge-bases/${kbId}/collections`, { method: 'GET', cookie }),
-    { params: Promise.resolve({ kb_id: kbId }) },
+    { params: Promise.resolve({ id: kbId }) },
   );
 }
 
@@ -213,7 +213,7 @@ function createCollection(
       body,
       origin: options.origin,
     }),
-    { params: Promise.resolve({ kb_id: kbId }) },
+    { params: Promise.resolve({ id: kbId }) },
   );
 }
 

@@ -8,7 +8,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { POST as sendEmailCodeRoute } from '@/app/api/v1/auth/email-code/route';
 import { POST as verifyEmailCodeRoute } from '@/app/api/v1/auth/verify/route';
 import { POST as createKbRoute } from '@/app/api/v1/knowledge-bases/route';
-import { POST as importUrlRoute } from '@/app/api/v1/knowledge-bases/[kb_id]/documents/import-url/route';
+import { POST as importUrlRoute } from '@/app/api/v1/knowledge-bases/[id]/documents/import-url/route';
 import { GET as getDocumentRoute } from '@/app/api/v1/documents/[id]/route';
 import { GET as getChunksRoute } from '@/app/api/v1/documents/[id]/chunks/route';
 import { GET as getImportJobRoute } from '@/app/api/v1/import-jobs/[id]/route';
@@ -223,7 +223,7 @@ async function importUrls(
       headers,
       ...(options.origin !== undefined ? { origin: options.origin } : {}),
     }),
-    { params: Promise.resolve({ kb_id: kbId }) },
+    { params: Promise.resolve({ id: kbId }) },
   );
   return { status: response.status, body: (await response.json()) as ImportUrlResponse };
 }

@@ -5,7 +5,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { POST as sendEmailCodeRoute } from '@/app/api/v1/auth/email-code/route';
 import { POST as verifyEmailCodeRoute } from '@/app/api/v1/auth/verify/route';
 import { POST as createKbRoute } from '@/app/api/v1/knowledge-bases/route';
-import { POST as searchKnowledgeBaseRoute } from '@/app/api/v1/knowledge-bases/[kb_id]/search/route';
+import { POST as searchKnowledgeBaseRoute } from '@/app/api/v1/knowledge-bases/[id]/search/route';
 import { GET as listRetrievalLogsRoute } from '@/app/api/v1/retrieval-logs/route';
 import { POST as createServiceRoute } from '@/app/api/v1/model-services/route';
 import { POST as createModelRoute } from '@/app/api/v1/models/route';
@@ -327,7 +327,7 @@ async function search(
       body,
       ...(options.origin !== undefined ? { origin: options.origin } : {}),
     }),
-    { params: Promise.resolve({ kb_id: kbId }) },
+    { params: Promise.resolve({ id: kbId }) },
   );
   return { status: response.status, body: (await response.json()) as SearchBody | ErrorBody };
 }

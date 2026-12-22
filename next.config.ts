@@ -22,5 +22,13 @@ export default function createNextConfig(phase: string): NextConfig {
   return {
     reactStrictMode: true,
     poweredByHeader: false,
+    async redirects() {
+      return [
+        { source: '/models', destination: '/ai-services', permanent: false },
+        { source: '/settings/ai', destination: '/ai-services', permanent: false },
+        { source: '/trash', destination: '/settings/data', permanent: false },
+        { source: '/memories', destination: '/settings/memory', permanent: false },
+      ];
+    },
   };
 }

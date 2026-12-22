@@ -11,7 +11,7 @@ import { parseSearchRequest } from '@/lib/retrieval/validation';
 export const dynamic = 'force-dynamic';
 
 interface KnowledgeBaseSearchRouteContext {
-  params: Promise<{ kb_id: string }>;
+  params: Promise<{ id: string }>;
 }
 
 /** Runs non-streaming keyword/vector/hybrid retrieval against one owned active knowledge base. */
@@ -26,7 +26,7 @@ export async function POST(
     async ({ requestId }) => {
       const session = await requireAuthenticatedUser(request);
       assertWriteOrigin(request, { requireExplicit: true });
-      const { kb_id: rawKbId } = await context.params;
+      const { id: rawKbId } = await context.params;
       const kbId = parseResourceId(rawKbId, 'kb_id');
       const rawBody = await parseJsonBody(request, z.unknown());
       const rag = getServerConfig().rag;

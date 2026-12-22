@@ -5,9 +5,9 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { POST as sendEmailCodeRoute } from '@/app/api/v1/auth/email-code/route';
 import { POST as verifyEmailCodeRoute } from '@/app/api/v1/auth/verify/route';
 import { POST as createKbRoute } from '@/app/api/v1/knowledge-bases/route';
-import { POST as createCollectionRoute } from '@/app/api/v1/knowledge-bases/[kb_id]/collections/route';
-import { GET as listKbDocumentsRoute } from '@/app/api/v1/knowledge-bases/[kb_id]/documents/route';
-import { POST as uploadDocumentsRoute } from '@/app/api/v1/knowledge-bases/[kb_id]/documents/upload/route';
+import { POST as createCollectionRoute } from '@/app/api/v1/knowledge-bases/[id]/collections/route';
+import { GET as listKbDocumentsRoute } from '@/app/api/v1/knowledge-bases/[id]/documents/route';
+import { POST as uploadDocumentsRoute } from '@/app/api/v1/knowledge-bases/[id]/documents/upload/route';
 import { GET as listDocumentsRoute } from '@/app/api/v1/documents/route';
 import { POST as batchDocumentsRoute } from '@/app/api/v1/documents/batch/route';
 import {
@@ -201,7 +201,7 @@ async function createCollection(
       cookie,
       body: { name },
     }),
-    { params: Promise.resolve({ kb_id: kbId }) },
+    { params: Promise.resolve({ id: kbId }) },
   );
   expect(response.status).toBe(201);
   return (await response.json()) as CollectionBody;
@@ -245,7 +245,7 @@ function uploadDocuments(
       origin: options.origin,
       idempotencyKey: options.idempotencyKey,
     }),
-    { params: Promise.resolve({ kb_id: kbId }) },
+    { params: Promise.resolve({ id: kbId }) },
   );
 }
 
@@ -261,7 +261,7 @@ function listKbDocuments(cookie: string | undefined, kbId: string, query = ''): 
       method: 'GET',
       cookie,
     }),
-    { params: Promise.resolve({ kb_id: kbId }) },
+    { params: Promise.resolve({ id: kbId }) },
   );
 }
 
@@ -485,7 +485,7 @@ describe('document uploads, lists, batch actions and idempotency', () => {
         cookie: user.cookie,
         body: { files: [] },
       }),
-      { params: Promise.resolve({ kb_id: kb.id }) },
+      { params: Promise.resolve({ id: kb.id }) },
     );
     await expectError(invalidBodyResponse, 400, 'VALIDATION_FAILED');
     await expectError(

@@ -9,7 +9,7 @@ import { getLogger } from '@/lib/logger';
 export const dynamic = 'force-dynamic';
 
 interface CollectionsRouteContext {
-  params: Promise<{ kb_id: string }>;
+  params: Promise<{ id: string }>;
 }
 
 /** Lists active folders of an owned active knowledge base as a flat parent_id tree. */
@@ -20,8 +20,8 @@ export async function GET(request: Request, context: CollectionsRouteContext): P
     request,
     async ({ requestId }) => {
       const session = await requireAuthenticatedUser(request);
-      const { kb_id } = await context.params;
-      const kbId = parseResourceId(kb_id, 'kbId');
+      const { id } = await context.params;
+      const kbId = parseResourceId(id, 'kbId');
       const result = await listCollections(session.user.id, kbId);
       return createJsonResponse({ body: result, requestId, setCookies: session.setCookies });
     },
@@ -37,8 +37,8 @@ export async function POST(request: Request, context: CollectionsRouteContext): 
     async ({ requestId }) => {
       const session = await requireAuthenticatedUser(request);
       assertWriteOrigin(request, { requireExplicit: true });
-      const { kb_id } = await context.params;
-      const kbId = parseResourceId(kb_id, 'kbId');
+      const { id } = await context.params;
+      const kbId = parseResourceId(id, 'kbId');
       const rawBody = await parseJsonBody(request, z.unknown());
       const input = parseCreateCollection(rawBody);
       const created = await createCollection(session.user.id, kbId, input);

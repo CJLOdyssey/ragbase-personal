@@ -13,7 +13,7 @@ export const dynamic = 'force-dynamic';
 const MULTIPART_OVERHEAD_BYTES = 1024 * 1024;
 
 interface UploadRouteContext {
-  params: Promise<{ kb_id: string }>;
+  params: Promise<{ id: string }>;
 }
 
 /** Validates and uploads one to five files, creating queued import jobs. */
@@ -26,7 +26,7 @@ export async function POST(request: Request, context: UploadRouteContext): Promi
       const session = await requireAuthenticatedUser(request);
       assertWriteOrigin(request, { requireExplicit: true });
       const idempotencyKey = parseIdempotencyKey(request.headers.get('idempotency-key'));
-      const { kb_id: rawKbId } = await context.params;
+      const { id: rawKbId } = await context.params;
       const kbId = parseResourceId(rawKbId, 'kb_id');
       const config = getServerConfig();
 

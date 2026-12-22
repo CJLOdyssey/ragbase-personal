@@ -7,7 +7,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { POST as sendEmailCodeRoute } from '@/app/api/v1/auth/email-code/route';
 import { POST as verifyEmailCodeRoute } from '@/app/api/v1/auth/verify/route';
 import { POST as createKbRoute } from '@/app/api/v1/knowledge-bases/route';
-import { POST as uploadDocumentsRoute } from '@/app/api/v1/knowledge-bases/[kb_id]/documents/upload/route';
+import { POST as uploadDocumentsRoute } from '@/app/api/v1/knowledge-bases/[id]/documents/upload/route';
 import { GET as getDocumentRoute } from '@/app/api/v1/documents/[id]/route';
 import { GET as getChunksRoute } from '@/app/api/v1/documents/[id]/chunks/route';
 import { POST as reindexDocumentRoute } from '@/app/api/v1/documents/[id]/reindex/route';
@@ -241,7 +241,7 @@ async function upload(
       cookie,
       form: buildUploadForm(files, fields),
     }),
-    { params: Promise.resolve({ kb_id: kbId }) },
+    { params: Promise.resolve({ id: kbId }) },
   );
   return {
     status: response.status,

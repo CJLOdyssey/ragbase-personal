@@ -12,7 +12,7 @@ import {
 export const dynamic = 'force-dynamic';
 
 interface ImportUrlRouteContext {
-  params: Promise<{ kb_id: string }>;
+  params: Promise<{ id: string }>;
 }
 
 async function parseJsonBody(request: Request): Promise<unknown> {
@@ -38,7 +38,7 @@ export async function POST(request: Request, context: ImportUrlRouteContext): Pr
       const session = await requireAuthenticatedUser(request);
       assertWriteOrigin(request, { requireExplicit: true });
       const idempotencyKey = parseIdempotencyKey(request.headers.get('idempotency-key'));
-      const { kb_id: rawKbId } = await context.params;
+      const { id: rawKbId } = await context.params;
       const kbId = parseResourceId(rawKbId, 'kb_id');
       const rawBody = await parseJsonBody(request);
       const input = parseImportUrlInput(rawBody);

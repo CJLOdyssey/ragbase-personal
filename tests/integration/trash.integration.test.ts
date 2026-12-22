@@ -7,7 +7,7 @@ import { POST as sendEmailCodeRoute } from '@/app/api/v1/auth/email-code/route';
 import { POST as verifyEmailCodeRoute } from '@/app/api/v1/auth/verify/route';
 import { POST as createKbRoute } from '@/app/api/v1/knowledge-bases/route';
 import { DELETE as deleteKbRoute } from '@/app/api/v1/knowledge-bases/[id]/route';
-import { POST as uploadDocumentsRoute } from '@/app/api/v1/knowledge-bases/[kb_id]/documents/upload/route';
+import { POST as uploadDocumentsRoute } from '@/app/api/v1/knowledge-bases/[id]/documents/upload/route';
 import { DELETE as deleteDocumentRoute } from '@/app/api/v1/documents/[id]/route';
 import { GET as listTrashRoute } from '@/app/api/v1/trash/route';
 import { POST as restoreTrashRoute } from '@/app/api/v1/trash/restore/route';
@@ -165,7 +165,7 @@ async function uploadDocument(
       cookie,
       form: buildUploadForm(name, content),
     }),
-    { params: Promise.resolve({ kb_id: kbId }) },
+    { params: Promise.resolve({ id: kbId }) },
   );
   expect(response.status).toBe(202);
   const body = (await response.json()) as UploadBody;

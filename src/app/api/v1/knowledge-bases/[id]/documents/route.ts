@@ -7,7 +7,7 @@ import { parseDocumentListQuery, parseResourceId } from '@/lib/ingestion/validat
 export const dynamic = 'force-dynamic';
 
 interface KnowledgeBaseDocumentsRouteContext {
-  params: Promise<{ kb_id: string }>;
+  params: Promise<{ id: string }>;
 }
 
 /** Lists active documents inside one active knowledge base owned by the current user. */
@@ -21,7 +21,7 @@ export async function GET(
     request,
     async ({ requestId }) => {
       const session = await requireAuthenticatedUser(request);
-      const { kb_id: rawKbId } = await context.params;
+      const { id: rawKbId } = await context.params;
       const kbId = parseResourceId(rawKbId, 'kb_id');
       const query = parseDocumentListQuery(new URL(request.url), { fixedKbId: kbId });
       const result = await listKnowledgeBaseDocuments(session.user.id, kbId, query);
