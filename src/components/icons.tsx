@@ -61,7 +61,14 @@ export type IconName =
   | 'circle-check'
   | 'circle-alert'
   | 'circle-dot'
-  | 'upload';
+  | 'upload'
+  | 'sliders'
+  | 'sliders-horizontal'
+  | 'layers'
+  | 'lock'
+  | 'plug'
+  | 'message-square'
+  | 'bar-chart-2';
 
 const ICON_PATHS: Record<IconName, readonly string[]> = {
   'alert-circle': ['M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20Z', 'M12 8v4', 'M12 16h.01'],
@@ -218,6 +225,37 @@ const ICON_PATHS: Record<IconName, readonly string[]> = {
     'M17 14V2',
     'M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88Z',
   ],
+  sliders: [
+    'M4 21v-7',
+    'M4 10V3',
+    'M12 21v-9',
+    'M12 8V3',
+    'M20 21v-5',
+    'M20 12V3',
+    'M1 14h6',
+    'M9 8h6',
+    'M17 16h6',
+  ],
+  'sliders-horizontal': [
+    'M4 21v-7',
+    'M4 10V3',
+    'M12 21v-9',
+    'M12 8V3',
+    'M20 21v-5',
+    'M20 12V3',
+    'M1 14h6',
+    'M9 8h6',
+    'M17 16h6',
+  ],
+  layers: [
+    'm12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z',
+    'm22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65',
+    'm22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65',
+  ],
+  lock: ['M5 11h14v10H5z', 'M8 11V7a4 4 0 0 1 8 0v4'],
+  plug: ['M12 22v-5', 'M9 8V2', 'M15 8V2', 'M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z'],
+  'message-square': ['M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z'],
+  'bar-chart-2': ['M3 3v18h18', 'M18 17V9', 'M13 17V5', 'M8 17v-3'],
 };
 
 export interface IconProps extends Omit<SVGProps<SVGSVGElement>, 'name'> {
