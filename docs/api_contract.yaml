@@ -1719,6 +1719,11 @@ paths:
     post:
       tags: [import]
       summary: 导入网页 URL
+      description: >-
+        要求登录与显式同源 Origin。严格接收 `{urls}`（1–10 个去重后的 http/https URL，单个最长 2048 字符，拒绝用户名密码、空白/控制字符、本机/内网/云元数据主机与字面量私网或保留 IP）。
+        在单事务内校验知识库归属、资料数量配额、幂等账本（24h，请求哈希覆盖 kb_id 与规范化 URL 列表）并为每个 URL 创建一条 `documents(source=url, doc_type=website, format=html, status=pending)` 与一条 `import_jobs(source_type=url, stage=parse, status=queued)`，提交后入队并返回 202 与 `{jobs}`。
+        URL 抓取在服务端 Worker 执行而非浏览器跨域：每一跳重定向都重新做 DNS 公网 IP 校验并固定连接已校验 IP，限制 3 次重定向、响应体 10MB、总超时 15 秒；仅接受 HTML/XHTML。DNS 解析、重定向或其后的失败记录在任务的 `error_code`/`error_message` 中（`URL_FORBIDDEN`、`URL_FETCH_FAILED`、`URL_TOO_LARGE`、`URL_TIMEOUT`），不同步返回抓取结果。
+        同 Idempotency-Key 同请求体重放首次 202 响应，同 key 异体返回 409 IDEMPOTENCY_CONFLICT。
       parameters:
         - name: kbId
           in: path
@@ -1733,6 +1738,7 @@ paths:
           application/json:
             schema:
               type: object
+              additionalProperties: false
               required: [urls]
               properties:
                 urls:
@@ -1742,9 +1748,10 @@ paths:
                   items:
                     type: string
                     format: uri
+                    maxLength: 2048
       responses:
         '202':
-          description: 已创建抓取任务
+          description: 已创建抓取任务（不代表抓取/索引完成）
           content:
             application/json:
               schema:
@@ -1754,6 +1761,42 @@ paths:
                     type: array
                     items:
                       $ref: '#/components/schemas/ImportJob'
+        '400':
+          description: 请求校验失败（VALIDATION_FAILED）或 URL 被 SSRF 规则拒绝（URL_FORBIDDEN，details.reason 为 protocol_not_allowed/credentials_not_allowed/ip_not_allowed/host_not_allowed）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: 未登录（UNAUTHENTICATED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 未显式提供同源 Origin（FORBIDDEN）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: 知识库不存在或非本人（KB_NOT_FOUND）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: 资料数超限（DOCUMENT_QUOTA_EXCEEDED）或幂等键冲突（IDEMPOTENCY_CONFLICT）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: 队列不可用（QUEUE_UNAVAILABLE）；queued 任务已保留，可由恢复扫描补投
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /knowledge-bases/{kbId}/documents/custom-text:
     post:
       tags: [import]

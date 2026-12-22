@@ -56,7 +56,8 @@ ModelGateway
 ### 3.1 支持格式
 
 P0：PDF、DOCX、TXT、MD、CSV、JSON、HTML、XLSX、PPTX、网页 URL、自定义文本；图片仅存档，不默认参与检索。
-解析器基线：PDF 用 `pdfjs-dist`，DOCX 用 `mammoth`，PPTX/XLSX 用 `officeparser 8.9.1`（已查询 npm 版本与 Node 引擎要求，满足本项目 Node 22.24.0），HTML 用内置受控 tokenizer（不执行脚本/不加载外部资源，不新增 DOM 依赖），Markdown/CSV/JSON/TXT 用内置确定性解析器；每个解析器都要有独立样本测试，失败不伪装成功。当前已落地文本与 Office 解析、清洗、分块库（`src/lib/ingestion/document_parser.ts`、`chunking.ts`、`text_cleaning.ts`、`html_extraction.ts`、`markdown_extraction.ts`），网页 URL 抓取、自定义文本输入与 OCR 尚未实现，后续按任务队列推进。
+解析器基线：PDF 用 `pdfjs-dist`，DOCX 用 `mammoth`，PPTX/XLSX 用 `officeparser 8.9.1`（已查询 npm 版本与 Node 引擎要求，满足本项目 Node 22.24.0），HTML 用内置受控 tokenizer（不执行脚本/不加载外部资源，不新增 DOM 依赖），Markdown/CSV/JSON/TXT 用内置确定性解析器；每个解析器都要有独立样本测试，失败不伪装成功。当前已落地文本与 Office 解析、清洗、分块库（`src/lib/ingestion/document_parser.ts`、`chunking.ts`、`text_cleaning.ts`、`html_extraction.ts`、`markdown_extraction.ts`），以及服务端网页 URL 抓取（`src/lib/ingestion/url_fetcher.ts`、`url_policy.ts`，按响应/meta charset 解码后交给受控 HTML 解析器）；自定义文本输入与 OCR 尚未实现，后续按任务队列推进。
+- 网页 URL 抓取（T11）：仅允许公网 http/https，每跳解析 DNS 并拒绝私网/回环/链路本地/CGNAT/云元数据/保留地址，连接固定到已校验 IP；最多 3 次重定向、响应体（含解压）≤10MB、总超时 15 秒；只接受 HTML/XHTML，拒绝非 HTML、登录墙、反爬挑战页与 HTTP 4xx；失败用 `URL_FORBIDDEN`/`URL_FETCH_FAILED`/`URL_TOO_LARGE`/`URL_TIMEOUT` 记录并给出固定安全中文提示。抓取成功后的 HTML 文本抽取不执行脚本、不加载外部资源。
 限制：单文件 ≤ 20MB，图片 ≤ 10MB，单次最多 5 个文件；服务端双重校验，不能只依赖前端。解析失败统一抛出 `IMPORT_FAILED`（422），`details` 固定含 `format` 与稳定 `reason`（`unsupported_format` / `invalid_encoding` / `empty_content` / `no_extractable_text` / `corrupt_file` / `encrypted_file` / `parse_failed`），不向用户泄漏底层堆栈或原文片段；图片资料仅存档，解析库直接拒绝为 `unsupported_format`。
 
 ### 3.2 处理流水线

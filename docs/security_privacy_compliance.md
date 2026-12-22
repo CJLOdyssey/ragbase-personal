@@ -42,7 +42,7 @@
 - 数据库、Redis 仅内网或本地 socket 访问；数据库账号最小权限；备份加密保存。
 - 用户数据隔离：所有查询必须带 `user_id`；禁止只凭对象 UUID 查询后直接返回；上传 OSS 路径包含 `user_id` 前缀，下载通过短时签名 URL；仅 `site/` 前缀公开存放 Logo/Favicon，严禁写入用户数据。
 - 文件上传：白名单扩展名 + 服务端 MIME 探测 + 魔数校验；限制大小和数量；文件名随机化；防路径穿越；可选 ClamAV 病毒扫描；解析在 Worker 隔离运行并限制 CPU/内存/超时。
-- URL 导入防 SSRF：仅 http/https；解析 DNS 后拒绝内网、环回、链路本地、云元数据地址；限制重定向 3 次、响应体 10MB、超时 15 秒；不跟随 `file://`、`gopher://` 等协议。
+- URL 导入防 SSRF（T11 已落地）：仅允许 http/https，拒绝 URL 凭证、空白/控制字符、`localhost`/`.localhost`/`.local`/`.internal`/`.home.arpa`、单标签内网主机、云元数据主机名以及字面量私网/回环/链路本地/CGNAT/组播/广播/文档/基准测试/保留 IP（IPv4 与 IPv6，含 IPv4-mapped、NAT64、6to4、Teredo、ULA、link-local 与 `2001:db8::/32`）。Worker 在每次连接前解析 DNS，任一解析答案落入禁止范围即拒绝；连接通过一次性 `lookup` 固定到已校验 IP，禁止系统第二次解析（防 DNS rebinding）。每一次重定向都重新校验协议/凭证/主机并重新解析与固定地址，最多跟随 3 次；不跟随 `file://`、`gopher://` 等协议。DNS、重定向、响应头与响应体读取共用 15 秒总预算；响应体（含 gzip/deflate/br 解压后）上限 10MB；`Content-Type` 必须为 `text/html` 或 `application/xhtml+xml`，其余内容、反爬验证页、登录墙与 HTTP 401/403/429 均明确失败且不写分块。URL 抓取完全在服务端 Worker 执行，不依赖浏览器跨域，不向客户端暴露解析器的底层响应体或堆栈。
 - 备份文件：标准备份不含 API Key、模型服务/绑定、SMTP 配置、会话 Cookie、向量和 OSS 原始文件；加密备份使用 PBKDF2-SHA256 ≥ 600,000 次 + AES-256-GCM，密码至少 8 位；默认不包含回收站，用户显式开启时才导出；导出临时文件设置生命周期自动删除。
 - 删除：软删除进入回收站；彻底删除在事务内删除数据库记录（知识库用 `deleting` 状态异步清理），OSS 对象异步删除并重试；注销后按隐私政策期限完成清理。
 

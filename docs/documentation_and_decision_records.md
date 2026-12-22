@@ -445,3 +445,20 @@ ADR 字段：
 - 影响：新增 `src/lib/ingestion/{chunks,reindex}.ts`、3 个 API 路由（`/documents/[id]/chunks`、`/documents/[id]/reindex`、`/chunks/[id]`）、`tests/integration/chunks_reindex.integration.test.ts`；修改 `src/lib/db/schema/knowledge.ts`、迁移 0007 与快照/journal、`src/lib/errors/app_error.ts`（`DOCUMENT_NOT_READY`/`CHUNK_NOT_FOUND`）、`src/lib/ingestion/{validation,import_processor,import_jobs,import_worker}.ts`、`tests/unit/ingestion_validation.test.ts`、`tests/integration/database_migration.integration.test.ts`；同步 OpenAPI、错误目录、业务规则、数据字典、数据库变更、架构、可观测性、测试规范、README 与任务队列。未新增依赖，版本继续锁定 README 2026-12-22 核验值。
 - 证据：`npx vitest run tests/integration/chunks_reindex.integration.test.ts`（7 用例通过，`output/t10_integration_run2.log`；首轮 1 个失败暴露重试丢失目标分块配置，修复快照保存 target_parse_config 后全通过见 `output/t10_integration_run1.log` 与 `output/t10_integration_run2.log`）；`tests/unit/ingestion_validation.test.ts`（5 用例通过，`output/t10_unit_validation.log`）；`tests/integration/database_migration.integration.test.ts`（4 用例通过，`output/t10_migration_run2.log`）；`tests/integration/import_worker.integration.test.ts`（8 用例回归通过，`output/t10_regression_run1.log`）；其余 format/lint/typecheck/config/license/build 证据见任务队列记录。
 - 复审条件：T13 混合检索落地时须直接复用“chunks 与 documents 双侧 indexed + enabled + 未删除”过滤谓词并用集成测试验证 stale/failed/禁用/软删不泄漏；若未来允许分块正文超过 10000 字符、并发批量编辑同一分块或需要分块级失败原因字段（当前失败原因保留在关联 ImportJob），重新评估校验上限与 Chunk DTO；若重建期间需要允许多个文档级任务或跨文档批处理，需扩展冲突与快照模型；若 BullMQ 并发/Worker 多实例改变任务锁与取消行为，需重跑 T10 与 T09 集成测试。替代关系：扩展 ADR-0023 的 cancel/retry 分支与后处理链路，不替代 T09 首次上传语义。
+
+### ADR-0025：URL 导入的 SSRF 边界、异步错误语义与抓取策略
+
+- 状态：accepted；日期：2026-12-22（T11 交付）
+- 背景：网页 URL 导入由服务端主动发起外部 HTTP 请求，必须避免内网探测、云元数据访问、DNS rebinding、重定向绕过、超大响应/慢响应拖垮 Worker，同时保持与既有上传导入一致的资料/任务/幂等/重试/取消契约。
+- 决策：
+  1. 同步创建接口（`POST /knowledge-bases/{kbId}/documents/import-url`）仅做静态协议与目标校验：http/https、禁止凭证与空白/控制字符、禁止 localhost/`.local`/`.internal`/`.home.arpa`/单标签主机/已知元数据主机、禁止字面量私网与保留 IP；DNS 解析与连接地址校验在 Worker 抓取前执行。
+  2. Worker 每跳抓取先做 URL 静态校验，再 `dns.promises.lookup(host,{all:true,verbatim:true})`；任一答案落在禁止网段即拒绝；全部合法时选首地址，并通过一次性 `lookup` 回调把 socket 固定到该 IP，避免第二次系统解析导致 DNS rebinding。每次重定向重新执行整套校验，最多 3 跳。
+  3. DNS、重定向与响应读取共用一个 15 秒总 deadline；支持 gzip/deflate/br 解压后响应体上限 10MB；同时校验 Content-Length 与流式字节；仅接受 `text/html` 与 `application/xhtml+xml`。识别 401/407/403/429、Cloudflare/captcha 挑战页与密码登录墙。调用方取消通过 AbortSignal 中止进行中的请求。
+  4. 创建接口以单个事务为每条 URL 建立 `documents(source='url', format='html')` 与 `import_jobs(source_type='url', stage='parse')`，并写幂等账本（24 小时）；事务提交后入队，返回 202 `{jobs}`。每条 URL 独立任务独立失败，不提供跨 URL 原子批次。`source_ref` 固定为用户提交的规范化 URL，不改为重定向后的最终地址；抓取内容不写 OSS，`oss_key` 为 NULL，清洗正文写 `raw_text`。
+  5. 抓取失败作为异步任务/资料错误持久化：`URL_FORBIDDEN`（SSRF/危险协议，不可重试）、`URL_FETCH_FAILED`（非 HTML、登录墙、反爬、4xx 等协议/内容错误，不可重试；网络/DNS 临时失败、5xx、读取失败可重试）、`URL_TOO_LARGE`（不可重试）、`URL_TIMEOUT`（可重试）。安全 `error_message` 固定中文摘要，内部原因仅进结构化日志 `cause_code`。自动重试沿用既有最多 3 次尝试与 500ms/1500ms 退避；手动重试/取消复用同一任务与资料，取消未索引资料时软删除并在重试时恢复。
+  6. 创建事务校验本人资料数量 `max_documents` 配额，但不在同步阶段校验 `QUOTA_STORAGE_BYTES`：抓取前实际响应大小未知，且超限响应会被直接拒绝不落库；该已知边界留待后续若引入字节配额预估时复审。
+  7. 同请求内规范化后重复 URL 直接校验拒绝（400 `VALIDATION_FAILED`），不静默去重；不新增数据库迁移、环境变量或第三方依赖。
+- 备选方案：同步抓取（请求耗时与 SSRF 防护面暴露在 API 进程，易超时且与异步队列不一致，拒绝）；仅校验首个 DNS 答案（混合公网/私网可绕过，拒绝）；仅在创建时解析 DNS（重定向与 DNS rebinding 可绕过，拒绝）；统一使用 `IMPORT_FAILED`（无法区分 SSRF/非 HTML/超限/超时与重试策略，拒绝）。
+- 影响：新增 `src/lib/ingestion/{url_policy,url_fetcher,url_import}.ts`、导入 API 路由与 4 个错误码；`import_processor` 增加 URL 来源、`publicCode` 分类与资料大小/哈希/MIME 回写；同步 OpenAPI、错误目录、安全合规、业务规则、数据字典、架构、AI/RAG、可观测性、测试规范、README 与任务队列。
+- 证据：`output/t11_fetcher_unit_final.log`（2 文件 13 用例）；`output/t11_integration_final3.log`（7 用例）；`output/t11_regression_validation.log`（5 用例）；`output/t11_regression_migration.log`（4 用例）；`output/t11_regression_import_worker.log`（8 用例）；`output/t11_regression_chunks_reindex.log`（7 用例）。
+- 复审条件：修改允许网段/协议、重定向上限、超时或大小上限、改为同步抓取、增加抓取内容存储/解析格式、或引入存储配额前置校验时，必须同步更新本节、安全合规与测试规范。

@@ -176,6 +176,8 @@
 
 索引：`INDEX(kb_id, status)`、`INDEX(user_id, updated_at DESC)`、`INDEX(kb_id, content_hash)`、`INDEX(kb_id, lower(name))`。
 
+实现语义补充（T11）：URL 导入在创建事务中写入 `source='url'`、`doc_type='website'`、`format='html'`、`source_ref=规范化 URL`、`size_bytes=0`、`oss_key=NULL`、`content_hash=NULL`、`parse_config_json={chunk_size,chunk_overlap}` 与 `status='pending'`；Worker 成功抓取后回写解压后原始 HTML 字节数 `size_bytes`、`mime_type='text/html'|'application/xhtml+xml'`、`content_hash=SHA-256(原始响应体字节)`、`raw_text=清洗后正文`，URL 原文仅存在于 `raw_text`（不写私有对象存储，`oss_key` 保持 NULL）。最终抓取失败写入 `error_code=URL_FORBIDDEN|URL_FETCH_FAILED|URL_TOO_LARGE|URL_TIMEOUT` 与安全 `error_message`；取消未索引 URL 资料时软删除并可在同一任务手动重试时恢复。
+
 ### chunks
 
 | 字段 | 类型 | 约束 | 说明 |
@@ -212,10 +214,10 @@
 | document_id | uuid | FK documents.id NULL | 导入/重建后关联；重建任务必填 |
 | source_type | varchar(20) | NOT NULL | `upload` / `url` / `custom_text` / `reindex` |
 | status | varchar(20) | NOT NULL DEFAULT 'queued' | `queued` / `running` / `succeeded` / `failed` / `cancelled`；批量导入的多个文件各自创建 job，由前端汇总部分成功 |
-| stage | varchar(20) | NOT NULL DEFAULT 'upload' | `upload` / `parse` / `clean` / `chunk` / `embed` / `index`；重建任务从 `parse` 开始 |
+| stage | varchar(20) | NOT NULL DEFAULT 'upload' | `upload` / `parse` / `clean` / `chunk` / `embed` / `index`；URL 导入与重建任务从 `parse` 开始，单块重建从 `embed` 开始 |
 | progress | smallint | NOT NULL DEFAULT 0 | 0–100 |
 | retry_count | smallint | NOT NULL DEFAULT 0 | 自动重试次数，0–2（首次尝试之外最多 2 次） |
-| error_code | varchar(64) | NULL | |
+| error_code | varchar(64) | NULL | 上传/解析/重建失败为 `IMPORT_FAILED`；URL 抓取失败为 `URL_FORBIDDEN` / `URL_FETCH_FAILED` / `URL_TOO_LARGE` / `URL_TIMEOUT` |
 | error_message | text | NULL | |
 | started_at / finished_at | timestamptz | NULL | |
 | reindex_snapshot_json | jsonb | NULL | T10 重建快照：`{mode:'document', previous_document_status, previous_parse_config, target_parse_config, previous_error_code, previous_error_message, chunks:[{id,index_status}]}` 或 `{mode:'chunk', chunk_id, content_hash}`；失败/取消按此恢复原状态 |
@@ -224,9 +226,11 @@
 
 索引：`INDEX(user_id, kb_id, created_at DESC)`、`INDEX(user_id, status)`。
 
-实现语义补充（T09，未改表结构）：`import_jobs` 同时作为 BullMQ 队列载荷与持久状态源，BullMQ 队列名 `ragbase-document-import`、job 名 `process-document`、确定性 BullMQ job id 为数据库 `import_jobs.id`（手动重试/恢复先替换旧 BullMQ 记录再入队）。Worker 领取 `queued/running` 后写 `running`、`stage=parse`、`progress=5` 并更新 `started_at`，后续阶段基线为 `parse/10 → clean/25 → chunk/40 → embed/50..85 → index/90 → index/100`；成功时同一事务再次锁任务/资料/知识库、确认仍 `running` 且资料未删，物理删除旧 chunks 后插入带 2048 维向量的 `chunks`（`index_status=indexed`、`enabled=true`），写 `documents.raw_text`/`chunk_count` 并置任务 `succeeded`。失败统一向用户写 `error_code=IMPORT_FAILED` 与安全 `error_message`；第 1/2 次失败保留 `running` 并递增 `retry_count`（0–2），第 3 次或不可重试错误置任务 `failed` 与资料 `failed`（保留原文件）。`queued/running` 取消时任务置 `cancelled`，首次上传尚未 `indexed` 的资料及未删除 chunks 写 `deleted_at`（保留资料行与原始文件供手动重试恢复）；`failed/cancelled` 手动重试重置同一任务并复用 `document_id`。图片资料仅存档成功（`indexed`、`chunk_count=0`）。
+实现语义补充（T09，未改表结构）：`import_jobs` 同时作为 BullMQ 队列载荷与持久状态源，BullMQ 队列名 `ragbase-document-import`、job 名 `process-document`、确定性 BullMQ job id 为数据库 `import_jobs.id`（手动重试/恢复先替换旧 BullMQ 记录再入队）。Worker 领取 `queued/running` 后写 `running`、`stage=parse`、`progress=5` 并更新 `started_at`，后续阶段基线为 `parse/10 → clean/25 → chunk/40 → embed/50..85 → index/90 → index/100`；成功时同一事务再次锁任务/资料/知识库、确认仍 `running` 且资料未删，物理删除旧 chunks 后插入带 2048 维向量的 `chunks`（`index_status=indexed`、`enabled=true`），写 `documents.raw_text`/`chunk_count` 并置任务 `succeeded`。失败对上传/解析/重建任务向用户写 `error_code=IMPORT_FAILED` 与安全 `error_message`（URL 来源使用下述 T11 抓取错误码）；第 1/2 次失败保留 `running` 并递增 `retry_count`（0–2），第 3 次或不可重试错误置任务 `failed` 与资料 `failed`（保留原文件或 URL 来源）。`queued/running` 取消时任务置 `cancelled`，首次上传尚未 `indexed` 的资料及未删除 chunks 写 `deleted_at`（保留资料行与原始文件供手动重试恢复）；`failed/cancelled` 手动重试重置同一任务并复用 `document_id`。图片资料仅存档成功（`indexed`、`chunk_count=0`）。
 
 实现语义补充（T10）：`import_jobs.reindex_snapshot_json` 为可空 jsonb 列（迁移 `0007`），仅在 `source_type=reindex` 时由服务端写入，不对 API 直接暴露。文档重建快照保存重建前资料状态、原 `parse_config_json`、目标分块参数、错误信息与旧分块 `id/index_status` 数组；创建事务将旧分块置 `stale`、资料置 `processing` 并写目标配置，自动重试期间保持隐藏；最终失败/取消时逐块恢复原状态，并把资料恢复为 `indexed`（原资料已索引）或 `failed`（无原索引），前者恢复原错误字段、后者保留本次失败安全摘要；手动重试同一任务时按快照目标配置重新隐藏旧分块并置 `processing`。分块文本编辑创建 `stage=embed` 的 `reindex` 任务，只重算该分块向量；提交前校验 `content_hash` 仍匹配且状态仍 `stale`，否则将旧任务置 `cancelled` 跳过；最终失败仅把匹配该指纹的 stale 分块置 `failed`，取消保持 `stale`，均不破坏资料其他分块。Worker 兜底失败复用同一恢复逻辑。
+
+实现语义补充（T11，未改表结构）：URL 导入任务 `source_type='url'`、`document_id` 指向创建事务中生成的网站资料，初始 `stage='parse'`、`progress=0`。Worker 在 `parse/5` 状态调用服务端抓取器，抓取及重定向复验完成后推进 `parse/10`，再进入既有清洗/分块/Embedding/索引链路。每条 URL 任务对应独立资料与任务，无跨 URL 原子批次；一个任务失败不影响同批其他任务。`error_code` 按抓取原因写 `URL_FORBIDDEN`（SSRF/危险协议，不可重试）、`URL_FETCH_FAILED`（非 HTML、登录墙、反爬、HTTP 4xx 或网络/DNS/无效重定向等）、`URL_TOO_LARGE`（超过 10MB，不可重试）或 `URL_TIMEOUT`（超过 15 秒总预算）；`error_message` 仅保存固定安全中文摘要，`cause_code` 结构化日志字段记录内部原因枚举，不保存目标响应正文或堆栈。`size_bytes` 与 `content_hash` 仅在抓取并成功提交索引时回写，失败/取消保持 0/NULL；重试沿用同一 `document_id` 与 `source_ref`。
 
 ## 5. 模型服务
 

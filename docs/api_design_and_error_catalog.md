@@ -138,13 +138,13 @@
 | `DOCUMENT_QUOTA_EXCEEDED` | 409 | 单次文件数、未删除资料数或存储字节合计超配额；`details` 为 `{resource:'files_per_import'|'documents'|'storage_bytes', limit, used, requested?}`，整批事务回滚 |
 | `DOCUMENT_NOT_READY` | 409 | 资料尚未成功索引或仍在解析/重建中，分块编辑等操作不可执行 |
 | `CHUNK_NOT_FOUND` | 404 | 分块不存在、已删除或不属于当前用户（跨用户与不存在统一返回） |
-| `IMPORT_FAILED` | 422 | 导入/解析/向量化任务失败（异步任务失败统一记录同码，包含解析/分块参数/Embedding 失败）。解析库失败时 `details` 含 `{format, reason}`，`reason` 为 `unsupported_format` / `invalid_encoding` / `empty_content` / `no_extractable_text` / `corrupt_file` / `encrypted_file` / `parse_failed` 之一；异步任务 `error_message` 仅保存固定安全摘要（含可重试/配置原因，不含底层异常消息、堆栈、原文、Key 或上游响应体） |
+| `IMPORT_FAILED` | 422 | 上传、解析、分块参数或 Embedding 导入/重建任务失败。解析库失败时 `details` 含 `{format, reason}`，`reason` 为 `unsupported_format` / `invalid_encoding` / `empty_content` / `no_extractable_text` / `corrupt_file` / `encrypted_file` / `parse_failed` 之一；异步任务 `error_message` 仅保存固定安全摘要（含可重试/配置原因，不含底层异常消息、堆栈、原文、Key 或上游响应体） |
 | `IMPORT_NOT_RETRYABLE` | 409 | 当前导入任务状态不允许重试 |
 | `IMPORT_NOT_CANCELLABLE` | 409 | 当前导入任务状态不允许取消 |
-| `URL_FORBIDDEN` | 400 | URL 协议、域名或解析出的 IP 被 SSRF 规则拒绝 |
-| `URL_FETCH_FAILED` | 422 | 目标不可达、非 HTML、反爬或抓取内容不可用 |
-| `URL_TOO_LARGE` | 413 | 抓取响应体超过 10MB |
-| `URL_TIMEOUT` | 504 | URL 导入任务抓取超时（15 秒上限）；异步任务中作为 `error_code` 记录，同步校验场景才返回 HTTP 504 |
+| `URL_FORBIDDEN` | 400 / 异步 | URL 协议、凭证、本机/内网/云元数据主机名或字面量私网/保留 IP 在创建接口同步拒绝返回 400；Worker 解析 DNS 后任一答案为私网/环回/链路本地/云元数据/保留地址，或重定向到危险协议/非法地址时，任务与资料以该 `error_code` 异步失败且不发起连接 |
+| `URL_FETCH_FAILED` | 422 / 异步 | 目标不可达、DNS 解析失败、非 HTML/XHTML、反爬/登录墙、HTTP 4xx、无效重定向、重定向超过 3 次、读取/解码失败或非重试型抓取失败；`error_message` 为不含底层响应体/堆栈的固定安全摘要（如“不是 HTML”“需要登录”“反爬或访问限制”） |
+| `URL_TOO_LARGE` | 413 / 异步 | 声明或流式抓取响应体（含解压后）超过 10MB 上限；任务与资料以该 `error_code` 失败且不写分块 |
+| `URL_TIMEOUT` | 504 / 异步 | URL 导入任务抓取超过总预算 15 秒（DNS、重定向与读取共用同一 deadline），可自动重试，最终失败以该 `error_code` 记录；同步校验场景才返回 HTTP 504 |
 
 ### 6.4 模型与问答
 
