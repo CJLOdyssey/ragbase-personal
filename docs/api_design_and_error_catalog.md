@@ -138,7 +138,7 @@
 | `DOCUMENT_QUOTA_EXCEEDED` | 409 | 单次文件数、未删除资料数或存储字节合计超配额；`details` 为 `{resource:'files_per_import'|'documents'|'storage_bytes', limit, used, requested?}`，整批事务回滚 |
 | `DOCUMENT_NOT_READY` | 409 | 资料仍在解析/重建中，当前操作不可执行 |
 | `CHUNK_NOT_FOUND` | 404 | 分块不存在或不属于当前用户 |
-| `IMPORT_FAILED` | 422 | 导入/解析/向量化任务失败（异步记录同码）。解析库失败时 `details` 含 `{format, reason}`，`reason` 为 `unsupported_format` / `invalid_encoding` / `empty_content` / `no_extractable_text` / `corrupt_file` / `encrypted_file` / `parse_failed` 之一；不暴露底层异常消息、原文或堆栈 |
+| `IMPORT_FAILED` | 422 | 导入/解析/向量化任务失败（异步任务失败统一记录同码，包含解析/分块参数/Embedding 失败）。解析库失败时 `details` 含 `{format, reason}`，`reason` 为 `unsupported_format` / `invalid_encoding` / `empty_content` / `no_extractable_text` / `corrupt_file` / `encrypted_file` / `parse_failed` 之一；异步任务 `error_message` 仅保存固定安全摘要（含可重试/配置原因，不含底层异常消息、堆栈、原文、Key 或上游响应体） |
 | `IMPORT_NOT_RETRYABLE` | 409 | 当前导入任务状态不允许重试 |
 | `IMPORT_NOT_CANCELLABLE` | 409 | 当前导入任务状态不允许取消 |
 | `URL_FORBIDDEN` | 400 | URL 协议、域名或解析出的 IP 被 SSRF 规则拒绝 |
@@ -196,6 +196,12 @@
 - 上传幂等：`Idempotency-Key` 1–128 个可打印字符；账本按用户+路由模板+key 保存首次 202 响应的 `jobs`/`skipped`（`response_json`，至少 24h）；同 key 同请求哈希重放原响应并清理本次临时对象，不同请求体返回 `409 IDEMPOTENCY_CONFLICT`；4xx/5xx 失败不写账本。
 - URL 导入只允许 `http/https`，由服务端抓取并执行 SSRF 校验、重定向逐跳复验、超时与大小限制；不得让浏览器代抓或绕过。
 - 自定义文本导入按同一资料/分块流水线处理；空内容、超长内容和编码异常返回 `VALIDATION_FAILED`/`IMPORT_FAILED`。T07 解析分块库对 `txt/md/csv/json/html/pdf/docx/pptx/xlsx` 的损坏、乱码、空文件、扫描版无文本与加密文件统一映射 `IMPORT_FAILED` 并提供稳定 `details.reason`；图片返回 `unsupported_format`，不伪造文本。
+
+### 8.2 导入任务查询、重试与取消接口
+
+- `GET /api/v1/import-jobs/{id}` 要求登录，仅返回当前用户、未删除知识库、未删除任务的 `ImportJob`（`id`、`kb_id`、`document_id`、`status`、`stage`、`progress`、`retry_count`、`error_code`、`error_message`、`started_at`、`finished_at` 等）；不存在/已删除/他人统一 `404 RESOURCE_NOT_FOUND`。
+- `POST /api/v1/import-jobs/{id}/retry` 要求登录与显式同源 Origin/Sec-Fetch-Site。仅 `failed`/`cancelled` 可重试，否则 `409 IMPORT_NOT_RETRYABLE`；同一事务锁定任务/知识库/资料，重置同一任务为 `queued`、`stage=upload`、`progress=0`、`retry_count=0`、清空错误和起止时间；首次上传任务恢复被取消软删的同一资料（`deleted_at=null`、`status=pending`、清空错误/`raw_text`/`chunk_count`、物理清理旧 chunks），保留原始文件。提交后移除旧 BullMQ 任务记录并重新入队；入队失败返回 `503 QUEUE_UNAVAILABLE`，数据库仍保留 `queued` 行供恢复扫描补投，不返回假成功。
+- `POST /api/v1/import-jobs/{id}/cancel` 要求登录与显式同源 Origin/Sec-Fetch-Site。仅 `queued`/`running` 可取消，否则 `409 IMPORT_NOT_CANCELLABLE`。取消在 index 提交前生效：提交前 Worker 的事务提交会检测到任务不再是 `running` 并丢弃全部结果；事务记录 `cancelled`/`finished_at`，首次上传任务对尚未 `indexed` 的资料及未删除 chunks 写入同一 `deleted_at`（保留任务、资料行和原文件以支持手动重试）。提交后等待中的任务从 BullMQ 移除，运行中的任务通过 Redis `ragbase:import:cancel` 频道收到信号并由 Worker `AbortController` 立即中止 Embedding 上游请求。
 
 ### 8.1 模型服务与绑定接口
 

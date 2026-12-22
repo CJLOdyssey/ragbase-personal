@@ -41,14 +41,14 @@ ModelGateway
 
 统一能力：
 
-- 超时：单次对话的模型阶段总预算 120 秒（从发起模型请求到结束，含重试与降级）；每次 HTTP 尝试的连接/首字超时 15 秒；单次 Embedding 调用总预算 60 秒（含重试）。超时取消请求并释放并发。
+- 超时：单次对话的模型阶段总预算 120 秒（从发起模型请求到结束，含重试与降级）；每次 HTTP 尝试的连接/首字超时 15 秒；单次 Embedding HTTP 批量请求总预算 60 秒（覆盖连接、响应头与响应体读取；任务级失败重试由 BullMQ 控制，多批次时逐批顺序请求、每批独立计时）。超时取消请求并释放并发。
 - 重试：仅对网络错误、超时、429、5xx 重试；每个服务商在首次尝试之外最多自动重试 2 次，即最多 3 次尝试，退避 500ms、1500ms；`retry_count` 记录已重试次数（0–2）。4xx 参数错误不重试；用户取消不重试。
 - 降级：主对话模型在重试耗尽后仍失败（超时/5xx/限流）时，若已配置 `fallback_chat` 且绑定模型有效，再切换天翼 AI `Xing4.1-Preview` 并记录 `provider_fallback=true`；备用模型使用同样的单次尝试超时、重试上限和总预算约束，整体仍不超过 120 秒。4xx 参数错误不触发降级。Embedding 失败则任务标记失败并允许重试，不静默改用其他维度模型。
 - 流式：OpenAI 兼容 SSE 解析，统一输出 `delta`、`reasoning_delta`（内部字段）。天翼 AI 的 `reasoning_content` 归入思考过程，不混入最终引用回答。
 - 取消：浏览器断开连接或用户点击停止时通过 AbortSignal 取消上游请求，服务端记录 `cancelled`，不再重试或降级。
 - 用量：每次尝试记录 provider、model、prompt/completion/reasoning tokens、估算成本、延迟、状态、`provider_fallback`；失败也记录，但不重复计费未返回 usage 的失败尝试。
 - 密钥保护：`model_services.api_key_ciphertext` 使用 AES-256-GCM，密文 envelope 为 `v1.<iv base64url>.<tag base64url>.<ciphertext base64url>`，每次加密使用随机 96-bit IV，AAD 固定 `ragbase:model_api_key:v1`；主密钥来自 KMS 或 `APP_ENCRYPTION_KEY`（标准 base64 32 字节）；解密只在服务端调用瞬间进行，禁止返回前端；格式/主密钥/篡改失败统一抛 `ENCRYPTION_FAILED`（500）且不回显密钥、密文或明文。环境变量中的系统预设模型 Key 仅在首次登录初始化默认模型服务时由服务端读取并加密写入该用户的 `model_services`，不覆盖用户已有配置，不返回前端或写入日志。
-- 连接测试（`test_connection`）：仅实现 T08 服务商配置探测，单次 OpenAI 兼容请求、不自动重试、默认总预算 30 秒（实测 AMD 主对话首次探测 15 秒会超时，60 秒复测 16.6 秒成功，因此连接测试预算取 30 秒，以区别于流式对话“首字超时 15 秒”；前端不得把 30 秒与对话流式总预算混用）。对话请求体含 `model`、一条 `ping` 消息、`stream=false` 与 token 上限 16（`teleai` 用 `max_completion_tokens`，其他 provider 用 `max_tokens`）；Embedding 请求体含 `model`、`input=['ping']`、`dimensions=2048`，响应必须为 2048 个有限数值。响应体读取上限 1 MiB，`redirect: manual`，不跟随重定向；3xx/400/401/403/404/422 与 Embedding 维度错误映射 `MODEL_CONFIG_INVALID`，429/5xx/网络/超时/取消/非法 JSON/无效响应/响应过大映射 `MODEL_UNAVAILABLE`，消息为固定中文摘要且不包含响应体、请求头或密钥。
+- 连接测试（`test_connection`）：实现 T08 服务商配置探测并供设置页使用，单次 OpenAI 兼容请求、不自动重试、默认总预算 30 秒（实测 AMD 主对话首次探测 15 秒会超时，60 秒复测 16.6 秒成功，因此连接测试预算取 30 秒，以区别于流式对话“首字超时 15 秒”；前端不得把 30 秒与对话流式总预算混用）。对话请求体含 `model`、一条 `ping` 消息、`stream=false` 与 token 上限 16（`teleai` 用 `max_completion_tokens`，其他 provider 用 `max_tokens`）；Embedding 请求体含 `model`、`input=['ping']`、`dimensions=2048`，响应必须为 2048 个有限数值。响应体读取上限 1 MiB，`redirect: manual`，不跟随重定向；3xx/400/401/403/404/422 与 Embedding 维度错误映射 `MODEL_CONFIG_INVALID`，429/5xx/网络/超时/取消/非法 JSON/无效响应/响应过大映射 `MODEL_UNAVAILABLE`，消息为固定中文摘要且不包含响应体、请求头或密钥。
 - 配置约束：`AI_*_PROVIDER` 必须匹配 `^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$`，初始化时归一为小写；主对话、Embedding 与已启用备用对话中，共享同一 `(provider, 归一 base_url)` 的预设必须使用相同 API Key，否则启动配置校验在后者 KEY 字段报错且不回显值，与 `model_services` 的 `(user_id, provider_key, base_url)` 未删除唯一约束保持一致。
 
 ## 3. 知识库导入与分块
@@ -66,6 +66,8 @@ P0：PDF、DOCX、TXT、MD、CSV、JSON、HTML、XLSX、PPTX、网页 URL、自�
 ```
 
 - Embedding 请求统一显式传 `dimensions=2048`，响应必须为 2048 维；缺维、错维或非有限数值按 `IMPORT_FAILED` 失败，不写入向量。默认 4096 维响应不直接入库。
+- Embedding 网关边界（T09）：Worker 只调用 `ModelGateway.embedTexts(userId, inputs, {signal, batchSize, onBatch})`；每次调用经 `resolveBoundModel(userId, 'embedding')` 即时查库读取绑定，且只在模型服务模块内解密 API Key，Worker 不接触 Key 明文。请求为 OpenAI 兼容 `POST {base_url}/embeddings`，显式含 `model`、`input`、`dimensions=2048`，响应读取上限 16 MiB、`redirect: manual`，按 `data[].index` 恢复输入顺序并校验数量/2048 维/有限数值。批量默认 16（配置 `RAG_EMBEDDING_BATCH_SIZE`，1–64），按配置值分批并顺序请求，进度通过 `onBatch` 回调推进。
+- Embedding 失败映射：HTTP 413 触发单批递归二分重试（单条仍 413 抛不可重试 `MODEL_UNAVAILABLE`）；3xx/400/401/403/404/422 与维度/结构错误为 `MODEL_CONFIG_INVALID`（`details.retryable=false`）；429/5xx/网络/超时/非法 JSON/无效响应/响应过大为 `MODEL_UNAVAILABLE`（`retryable=true`）；调用方 `AbortSignal` 取消为 `MODEL_UNAVAILABLE`（`details.retryable=false,cancelled=true`）。错误消息为固定中文摘要，不包含 Key、请求头或上游响应体。导入任务对上述错误统一向用户记录 `error_code=IMPORT_FAILED`（安全摘要），配置类错误不自动重试，其余按任务级最多 3 次尝试重试；不静默切换其他维度模型。
 
 - 文本清洗：去除控制字符与零宽字符、统一空白、压缩连续空行、去除明显页码/页眉页脚（独立页码行如“第 1 页 / 共 10 页”“Page 2 of 5”“- 12 -”“3 / 8”，以及跨 3 页及以上且覆盖半数页码的首尾重复页眉/页脚行），保留原文在 OSS，清洗文本用于检索与 `documents.raw_text`（如后续需要保存）。HTML 清洗只提取可见文本，忽略 `script/style/noscript/template/iframe/object/embed/svg/canvas/head` 内容与全部标签属性，实体按命名/数字实体解码；Markdown 提取可见标题/段落/列表/表格并去除标记符。
 - 分块参数初始值与原型一致：`chunk_size=1000 字符`（范围 200–4000）、`chunk_overlap=64 字符`（范围 0–400，建议为最大分块的 5%–15%），按段落优先、超长再按字符长度切分；用户可在导入/重建页调整。`token_count` 仅用于上下文预算估算，不把字符参数换算成固定 token 承诺。当前 `chunkDocument` 按来源区块（页/幻灯片/工作表/章节）隔离，不跨元数据边界合并；同一区块内短段落贪心合并且相邻块保留不超过 `chunk_overlap` 的尾部重叠，超长段落按字符窗口切分并保证相邻窗口重叠最多 `chunk_overlap` 字符，切分不拆分 UTF-16 代理对；`chunk_index` 从 0 连续递增，相同输入输出稳定。

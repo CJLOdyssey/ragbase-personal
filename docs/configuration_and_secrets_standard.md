@@ -67,6 +67,7 @@
 | `RAG_CHUNK_SIZE` / `RAG_CHUNK_OVERLAP` | 分块大小 200–4000 字符，重叠 0–400 字符，且重叠小于分块大小 |
 | `RAG_TOP_K` / `RAG_SIMILARITY_THRESHOLD` | `top_k` 1–20，阈值 0–1 |
 | `RAG_HYBRID_KEYWORD_WEIGHT` / `RAG_HYBRID_VECTOR_WEIGHT` | 均在 0–1，且两者之和为 1（允许浮点误差 ≤0.001） |
+| `RAG_EMBEDDING_BATCH_SIZE` | Embedding 每批文本条数，默认 `16`，整数范围 1–64；导入 Worker 按该值分批顺序调用 `ModelGateway.embedTexts`，遇上游 413 自动二分单批重试；`.env.example` 提供示例值 `16`，本地 `.env.local` 未显式设置时使用默认值 |
 | `RAG_RERANK_ENABLED` | 仅 `true`/`false`；当前 AMD 无 Rerank 模型，生产必须为 `false`，启用前需有实现与评测 |
 | `QUOTA_*` | 均须为正整数且符合产品配额；`QUOTA_MAX_FILES_PER_IMPORT` 1–5，`QUOTA_STORAGE_BYTES` 足够容纳单文件上限 |
 | `SITE_LOGO_URL` / `SITE_FAVICON_URL` | 允许站内 `/assets/...`、https URL 或 OSS 公开站点前缀（`site/`）资源；禁止 `javascript:`、`data:`、`file:`；仅作为首次初始化默认值，后续由 `site_config` 管理 |

@@ -93,10 +93,12 @@
 
 `queued` → `running` → `succeeded` / `failed` / `cancelled`。批量导入的每个文件各自创建 `import_jobs` 记录，前端按返回的 job 列表汇总部分成功，不把 `partial_success` 作为单任务状态。
 
-- 每个任务记录 `progress`（0–100）、`stage`（upload/parse/clean/chunk/embed/index）、`error_code`、`retry_count`。
-- 重试口径：每个任务在首次尝试之外最多自动重试 2 次（即最多 3 次尝试；`retry_count` 为 0–2）；重试仍失败进入 `failed`，保留原文件和错误原因。
-- 手动重试：仅 `failed` 或 `cancelled` 任务可重试；重试时将同一任务重置为 `queued`、`progress=0`、`retry_count=0`、清空错误并重新入队，不新建重复资料；其他状态返回 `IMPORT_NOT_RETRYABLE`。
-- 任务取消：仅 `queued` 或 `running` 且在 `index` 阶段提交前生效；`succeeded` / `failed` 不可取消，否则返回 `IMPORT_NOT_CANCELLABLE`。取消后先中止上游请求，再回滚/丢弃未提交的部分数据：首次导入删除未索引的资料记录；重建索引恢复原分块的原状态；任务置 `cancelled`，不得留下可检索的半成品。
+- 每个任务记录 `progress`（0–100）、`stage`（upload/parse/clean/chunk/embed/index）、`error_code`、`retry_count`。当前上传导入进度基线：入队 `upload/0` → Worker 领取 `parse/5` → 解析后 `parse/10` → 清洗 `clean/25` → 分块 `chunk/40` → 向量化 `embed/50`（随批次进度推进到 85）→ 写库 `index/90` → 提交 `index/100`。
+- 重试口径：每个任务在首次尝试之外最多自动重试 2 次（即最多 3 次尝试；`retry_count` 为 0–2，第 1/2 次失败后分别延迟 500ms/1500ms 再试）；第 3 次仍失败进入 `failed`（`retry_count=2`、`finished_at` 写入、资料置 `failed`），保留原文件和固定安全错误摘要。配置类错误（模型配置非法/未配置）不自动重试并直接失败；`IMPORT_FAILED` 解析/向量化错误默认按上述最多 3 次尝试。异步任务失败对用户统一记录 `error_code=IMPORT_FAILED`，底层原因仅作为安全摘要/结构化日志原因码，不暴露原文、堆栈、Key 或上游响应体。
+- 图片资料：仅私有存档，不进入解析/Embedding；Worker 领取后直接成功结束（`stage=index`、`progress=100`、资料 `indexed`、`chunk_count=0`），不伪造 OCR 或文本分块。
+- 手动重试：仅 `failed` 或 `cancelled` 任务可重试，其他状态返回 `IMPORT_NOT_RETRYABLE`；重试时在同一事务内将同一任务重置为 `queued`、`stage=upload`、`progress=0`、`retry_count=0`、清空错误与起止时间，复用原 `document_id` 与原始文件（若首次上传取消时资料已软删，则恢复同一资料为 `pending` 并清理旧 chunks），提交后替换旧 BullMQ 任务记录并重新入队，不新建重复资料。
+- 任务取消：仅 `queued` 或 `running` 且在 `index` 阶段提交前生效；`succeeded` / `failed` 不可取消，否则返回 `IMPORT_NOT_CANCELLABLE`。取消后先中止上游请求，再回滚/丢弃未提交的部分数据：首次导入对尚未 `indexed` 的资料及未删除 chunks 软删除（保留任务、资料行与原始文件供手动重试，检索不可见）；重建索引（T10）恢复原分块的原状态；任务置 `cancelled`，不得留下可检索的半成品。
+- 入队与恢复：上传/重试/恢复在数据库事务提交后入队；队列/Redis 不可用返回 `503 QUEUE_UNAVAILABLE`，但已持久化的 `documents(pending)` 与 `import_jobs(queued)` 保留，随后由恢复扫描（Worker 启动时及每 30s 扫描超过 5s 未更新的 queued 行，必要时替换旧 BullMQ 完成/失败记录）补投。重复投递通过任务状态检查幂等跳过已终态任务；Worker 崩溃兜底失败只更新仍为 queued/running 的任务与资料，不覆盖已取消状态。
 - 重建索引任务也使用 `import_jobs` 记录，`source_type=reindex`、`document_id` 指向被重建资料；资料状态置 `processing`，旧分块置 `stale` 并从检索排除，成功时原子替换分块并置 `indexed`，失败或取消时恢复原分块的原状态（原资料已 `indexed` 则恢复可检索；无原索引则资料保持 `failed`）并保留错误/取消状态。
 
 ### 3.4 分块

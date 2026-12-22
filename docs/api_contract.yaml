@@ -2004,6 +2004,7 @@ paths:
     get:
       tags: [import]
       summary: 查询导入任务状态
+      description: 仅返回当前用户未删除知识库内未删除任务的进度、阶段、重试次数与安全错误摘要；不存在、已删除或属于他人统一 404 RESOURCE_NOT_FOUND，不透露资源归属。
       responses:
         '200':
           description: 任务状态
@@ -2011,32 +2012,88 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ImportJob'
+        '401':
+          description: 未登录
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: 任务不存在或不属于当前用户（RESOURCE_NOT_FOUND）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /import-jobs/{id}/retry:
     post:
       tags: [import]
-      summary: 重试失败任务
+      summary: 手动重试失败或已取消任务
+      description: 要求登录并校验显式同源 Origin/Sec-Fetch-Site。仅 failed/cancelled 可重试；在同一数据库事务内重置同一任务（queued、stage=upload、progress=0、retry_count=0、清空错误与起止时间），复用原 document_id 与原始文件，并恢复被取消首次导入软删的资料（清空 deleted_at、status=pending、物理清理旧 chunks）；提交后替换旧 BullMQ 记录并重新入队，不新建重复任务。入队失败返回 503 QUEUE_UNAVAILABLE，但已提交的 queued 任务会由恢复扫描补投，不返回假成功。
       parameters:
         - $ref: '#/components/parameters/ResourceId'
       responses:
         '202':
-          description: 已重新排队
+          description: 已重新排队并返回重置后的同一任务
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ImportJob'
+        '401':
+          description: 未登录
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: 任务不存在或不属于当前用户（RESOURCE_NOT_FOUND）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: 当前状态不允许重试（IMPORT_NOT_RETRYABLE）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: 队列不可用，任务已保留为 queued 等待恢复（QUEUE_UNAVAILABLE）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /import-jobs/{id}/cancel:
     post:
       tags: [import]
-      summary: 取消任务
+      summary: 取消排队中或运行中的任务
+      description: 要求登录并校验显式同源 Origin/Sec-Fetch-Site。仅 queued/running 可取消；在 index 阶段提交前生效。事务内记录 cancelled 与 finished_at，首次上传任务对尚未 indexed 的资料写入同一 deleted_at 并将未删除 chunks 置 deleted_at，保留任务、资料行与原始文件供手动重试。提交后移除等待中的 BullMQ 任务并广播取消信号，Worker 收到后立即中止上游 ABORT 请求；提交前取消不会产生可检索分块。succeeded/failed 返回 409 IMPORT_NOT_CANCELLABLE。
       parameters:
         - $ref: '#/components/parameters/ResourceId'
       responses:
         '200':
-          description: 已取消或返回不可取消原因
+          description: 已取消的任务
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ImportJob'
+        '401':
+          description: 未登录
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: 任务不存在或不属于当前用户（RESOURCE_NOT_FOUND）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: 当前状态不允许取消（IMPORT_NOT_CANCELLABLE）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /knowledge-bases/{kbId}/search:
     post:
       tags: [knowledge-base]

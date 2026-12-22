@@ -221,6 +221,8 @@
 
 索引：`INDEX(user_id, kb_id, created_at DESC)`、`INDEX(user_id, status)`。
 
+实现语义补充（T09，未改表结构）：`import_jobs` 同时作为 BullMQ 队列载荷与持久状态源，BullMQ 队列名 `ragbase-document-import`、job 名 `process-document`、确定性 BullMQ job id 为数据库 `import_jobs.id`（手动重试/恢复先替换旧 BullMQ 记录再入队）。Worker 领取 `queued/running` 后写 `running`、`stage=parse`、`progress=5` 并更新 `started_at`，后续阶段基线为 `parse/10 → clean/25 → chunk/40 → embed/50..85 → index/90 → index/100`；成功时同一事务再次锁任务/资料/知识库、确认仍 `running` 且资料未删，物理删除旧 chunks 后插入带 2048 维向量的 `chunks`（`index_status=indexed`、`enabled=true`），写 `documents.raw_text`/`chunk_count` 并置任务 `succeeded`。失败统一向用户写 `error_code=IMPORT_FAILED` 与安全 `error_message`；第 1/2 次失败保留 `running` 并递增 `retry_count`（0–2），第 3 次或不可重试错误置任务 `failed` 与资料 `failed`（保留原文件）。`queued/running` 取消时任务置 `cancelled`，首次上传尚未 `indexed` 的资料及未删除 chunks 写 `deleted_at`（保留资料行与原始文件供手动重试恢复）；`failed/cancelled` 手动重试重置同一任务并复用 `document_id`。图片资料仅存档成功（`indexed`、`chunk_count=0`）。
+
 ## 5. 模型服务
 
 > 仅首次登录且用户无模型服务记录（含软删除）时，服务端按环境变量预设写入默认服务商/模型/绑定；Key 加密存储，不覆盖已有记录，用户删除后不再初始化。环境变量与初始化规则见 `docs/ai_rag_and_model_spec.md`。
