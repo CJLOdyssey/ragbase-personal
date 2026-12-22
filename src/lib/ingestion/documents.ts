@@ -7,6 +7,7 @@ import { buildLikeContainsPattern } from '@/lib/knowledge/validation';
 import type { PaginationDto } from '@/lib/knowledge/validation';
 import type {
   BatchDocumentInput,
+  DocumentDetailDto,
   DocumentDto,
   DocumentListQuery,
   DocumentStatus,
@@ -56,6 +57,13 @@ export function toDocumentDto(row: DocumentRow): DocumentDto {
     error_message: row.errorMessage ?? null,
     chunk_count: Number(row.chunkCount ?? 0),
     is_disabled: row.isDisabled,
+    parse_config:
+      row.parseConfigJson &&
+      typeof row.parseConfigJson === 'object' &&
+      !Array.isArray(row.parseConfigJson)
+        ? (row.parseConfigJson as Record<string, unknown>)
+        : {},
+    raw_text_length: row.rawText ? row.rawText.length : 0,
     created_at: row.createdAt.toISOString(),
     updated_at: row.updatedAt.toISOString(),
     deleted_at: row.deletedAt ? row.deletedAt.toISOString() : null,
@@ -322,7 +330,7 @@ export async function listKnowledgeBaseDocuments(
 }
 
 /** Returns one active document owned by the current user under an active knowledge base. */
-export async function getDocument(userId: string, documentId: string): Promise<DocumentDto> {
+export async function getDocument(userId: string, documentId: string): Promise<DocumentDetailDto> {
   const [row] = await getDb()
     .select({ document: documents })
     .from(documents)
@@ -342,7 +350,10 @@ export async function getDocument(userId: string, documentId: string): Promise<D
   if (!row) {
     throw documentNotFound();
   }
-  return toDocumentDto(row.document);
+  return {
+    ...toDocumentDto(row.document),
+    raw_text: row.document.rawText ?? null,
+  };
 }
 
 /** Applies a partial metadata update to one active document owned by the user. */

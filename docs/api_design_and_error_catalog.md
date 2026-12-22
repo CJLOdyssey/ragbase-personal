@@ -257,6 +257,10 @@
 - 备份导入：`POST /api/v1/backups/import` 为 multipart 严格字段 `file`/`password`/`overwrite`，`overwrite` 必须为字符串 `"true"`，文件最大 50MB；路由先同步解析/验密校验（错密码 `400 BACKUP_DECRYPT_FAILED`，损坏/版本不支持 `422 BACKUP_INVALID_FILE`），不创建任务也不触碰数据；通过后以 `Idempotency-Key` 创建异步任务并私有暂存文件。Worker 在单事务内锁用户、为旧未删文档写 `cleanup_jobs`、清空并重建知识库/文件夹/资料/分块/会话/run/记忆/设置，所有实体生成新 UUID 并重映射引用；文档 `oss_key=null`、未完成状态归一 failed/`IMPORT_FAILED`，分块统一 `index_status=stale` 且不写向量，run `model_id=null`；事务失败整体回滚并记录异步 `BACKUP_IMPORT_FAILED`。成功后按活跃 embedding 绑定为有 `raw_text` 的资料排队 `source_type=reindex` 重建任务，并清理临时导入对象。
 - 账号注销：`POST /api/v1/account/delete` 要求登录、显式同源 Origin 与严格 `{code}`（6 位数字），仅接受 `delete_account` 用途验证码；错误码 `400 ACCOUNT_DELETE_CONFIRMATION_INVALID`（先独立事务消耗验证码，若后续删除事务失败需重新获取码）。成功后 204 并清除 `session`/`__Secure-session` Cookie；旧会话后续访问 401；用户行改为 `deleted`、`email=deleted+<id>@deleted.invalid`、清空展示名/头像/邮箱验证字段；会话、认证账号、登录/注销验证码、会话与 run、反馈、检索日志、记忆、设置、用量事件、幂等账本、模型服务/模型/绑定、备份任务及对象均清理；知识库置 `deleting` 并创建 `cleanup_jobs(knowledge_base)` 异步清理；写审计 `account.delete`（仅计数字段，不记对象 key/正文）。
 
+### 8.7 资料详情 DTO 扩展
+
+`DocumentDto` 新增 `parse_config`（对象，资料当前解析/分块参数）与 `raw_text_length`（整数）；`GET /api/v1/documents/{id}` 的详情响应额外包含 `raw_text`（字符串或 null，自定义文本资料保留的原始文本，其他来源无安全原文时为 null；仍不返回私有 `oss_key`）。其他列表/写接口响应不返回 `raw_text`。分块编辑、重建参数校验与幂等语义沿用既有接口，不新增路由/错误码/迁移。
+
 ## 9. 版本兼容与废弃
 
 - `/api/v1` 内新增可选字段属于向后兼容；删除字段、修改字段含义、收紧校验或改变错误码属于破坏性变更，必须升级版本或提供迁移窗口。

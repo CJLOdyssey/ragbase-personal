@@ -223,6 +223,13 @@
 - 响应 `summary` 汇总当前用户全部有效知识库资料（`total`/`indexed`/`processing`/`failed`），`indexed` 同样排除无需索引图片，不随当前筛选或分页变化；界面 KPI 直接使用该值。
 - 全局列表每页 20 条，`totalPages≤1` 不显示分页控件；筛选变更回到第 1 页；批量删除复用 `POST /documents/batch`（逐项软删并释放配额），重试索引复用 `POST /documents/{id}/reindex` 并携带 `Idempotency-Key`，仅返回任务入队状态，不伪报重建完成。
 
+### 9.3 资料详情与分块重建界面
+
+- 资料详情 `GET /documents/{id}` 返回 `parse_config`、`raw_text_length`，并仅在详情返回 `raw_text`（当前自定义文本资料有值；上传/URL 等无安全原文返回 null，仍不返回私有 `oss_key`）。分块列表按 `GET /documents/{id}/chunks` 分页拉取；搜索为当前已加载分块的本地过滤，无结果可清空恢复。
+- 分块编辑复用真实 `PATCH /chunks/{id}`：文本 trim 后 1–10000 字符、标签最多 20 个且每项 1–50 字符去重、可切换启用。文本变更后服务端立即置 `stale` 并排除检索，Worker 异步重新嵌入成功后恢复 `indexed`；界面轮询资料/分块与 import job 状态并最终展示新文本。仅资料 `indexed` 时可编辑；`processing`/`pending` 与 `failed` 点击分块仅提示只读，不弹编辑框。
+- 重建索引页使用真实 `POST /documents/{id}/reindex` + `Idempotency-Key`，每次提交一个任务；参数校验分块大小 200–4000 整数、重叠 0–200 整数且小于大小；默认值为系统默认 1000/64（与后端默认一致），不默认采用文档既有 `parse_config`。问答对提取/分块条件/索引增强控件仅作基线视觉保留并标记暂未开放，点击提示且不提交；请求仅发送 `chunk_size`/`chunk_overlap`。
+- 预览优先使用详情 `raw_text` 复刻后端分块（展示前 3 块、每块截断 220 字并省略）；上传/URL 资料无原文时回退拼接当前分块并明确提示实际重建会重新解析源文件。确认页展示当前分块数 → 新分块数与处理方式；提交后跳转详情 `?job=` 轮询真实任务进度/失败，完成后刷新显示新分块。详情页「插入分块」暂未开放，仅 Toast 提示。
+
 ## 10. 计数与配额口径
 
 | 指标 | 口径 |

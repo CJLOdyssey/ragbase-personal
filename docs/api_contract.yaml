@@ -255,6 +255,15 @@ components:
           type: integer
         is_disabled:
           type: boolean
+        parse_config:
+          type: object
+          additionalProperties: true
+        raw_text_length:
+          type: integer
+        raw_text:
+          type: string
+          nullable: true
+          description: 仅资料详情返回；自定义文本资料保存的原始文本，其他来源或缺失为 null，不返回私有 oss_key。
         created_at:
           type: string
           format: date-time
@@ -2254,7 +2263,7 @@ paths:
     get:
       tags: [document]
       summary: 资料详情
-      description: 仅返回当前用户所属 active 知识库中未删除的资料；不存在、已删除、知识库非 active 或属于他人统一返回 404 DOCUMENT_NOT_FOUND。响应不包含私有 oss_key。
+      description: 仅返回当前用户所属 active 知识库中未删除的资料；不存在、已删除、知识库非 active 或属于他人统一返回 404 DOCUMENT_NOT_FOUND。响应不包含私有 oss_key；额外返回 `raw_text`（仅自定义文本有值）供重建索引预览使用。
       responses:
         '200':
           description: 资料详情

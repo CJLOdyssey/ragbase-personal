@@ -28,9 +28,16 @@ export interface DocumentDto {
   error_message: string | null;
   chunk_count: number;
   is_disabled: boolean;
+  parse_config: Record<string, unknown>;
+  raw_text_length: number;
   created_at: string;
   updated_at: string;
   deleted_at: string | null;
+}
+
+/** Public document detail adds the saved custom text for reindex preview. */
+export interface DocumentDetailDto extends DocumentDto {
+  raw_text: string | null;
 }
 
 /** Public import job representation returned after creating upload jobs. */
