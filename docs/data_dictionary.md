@@ -2,10 +2,12 @@
 
 数据库：PostgreSQL 19.0 + pgvector 1.0.0（版本核验日期 2026-12-22）。ORM：Drizzle。所有表主键默认 `uuid`（`gen_random_uuid()`），时间默认 `timestamptz`。字段名使用 `snake_case`，接口 JSON 也保持 `snake_case`。
 
+实现与迁移基线（2026-12-22）：Drizzle schema 位于 `src/lib/db/schema/`（按 domain 分模块，由 `index.ts` 聚合），迁移文件位于 `src/lib/db/migrations/`，Drizzle 配置为 `drizzle.config.ts`。当前已落地 3 个迁移（`0000_enable_pgvector`、`0001_init_schema`、`0002_add_updated_at_triggers`），在全新 PostgreSQL 19.0 + pgvector 1.0.0 上创建 21 张业务表、39 个显式索引、全部命名 CHECK 约束与 16 个 `updated_at` 触发器。`sessions`、emailOTP 存储与注销验证码存储（如独立建 `account_deletion_codes`）由后续 Better Auth 认证迁移落地；本文件先锁定其逻辑契约，落地后必须回写物理表名、字段与索引。已落地对象的精确索引名、约束名、外键删除行为与触发器清单见第 9 节。
+
 ## 1. 通用约束
 
 - `id`：`uuid PRIMARY KEY DEFAULT gen_random_uuid()`。
-- `created_at` / `updated_at`：`timestamptz NOT NULL DEFAULT now()`；`updated_at` 由数据库触发器或 ORM 更新。
+- `created_at` / `updated_at`：`timestamptz NOT NULL DEFAULT now()`；`updated_at` 由数据库触发器 `set_updated_at()` 在 `BEFORE UPDATE` 时写入 `now()`（或由 ORM 同步更新），共覆盖 `users`、`site_config`、`knowledge_bases`、`collections`、`documents`、`chunks`、`import_jobs`、`model_services`、`models`、`model_bindings`、`chat_sessions`、`chat_runs`、`memories`、`memory_settings`、`user_settings`、`feedbacks` 16 张表；对应触发器命名为 `trg_<table>_updated_at`。
 - `deleted_at`：`timestamptz NULL`；未删除为 `NULL`。
 - 金额/成本使用 `numeric(12,6)`，币种 `currency` 默认 `CNY`。
 - 向量维度以 Embedding 模型实际输出为准。AMD `Qwen3-Embedding-8B` 默认输出 4096 维，实测请求参数 `dimensions=2048` 返回 **2048 维**；P0 固定请求 `dimensions=2048` 并使用 **`halfvec(2048)`**。pgvector 的 `vector` 类型 HNSW 索引最多 2000 维，`halfvec` 最多 4000 维，因此 4096 维不能建 HNSW；P0 使用 `halfvec(2048)` + `halfvec_cosine_ops` HNSW，锁定 pgvector 1.0.0（支持 PostgreSQL 15+，要求 ≥ 0.7 能力基线）。切换其他维度模型必须新建列/表并重建索引，禁止运行时随意改维度。
@@ -27,7 +29,9 @@
 | deleted_at | timestamptz | NULL | 注销软删除时间 |
 | created_at / updated_at | timestamptz | NOT NULL | |
 
-索引：`UNIQUE INDEX users_email_lower_unique ON users (lower(email))`、`INDEX(status)`。
+索引：`UNIQUE INDEX users_email_lower_unique ON users (lower(email))`、`INDEX users_status_idx (status)`。
+
+命名 CHECK：`users_role_check`（`user` / `admin`）、`users_status_check`（`active` / `suspended` / `deleted`）、`users_email_lowercase_check`（`email = lower(email)`）、`users_email_not_blank_check`（`btrim(email)` 非空）。
 
 ### email_verification_codes（逻辑契约；物理表以 Better Auth emailOTP 迁移为准）
 
@@ -78,8 +82,10 @@
 | privacy_policy_url | text | NULL | 隐私政策地址（站内 `#/privacy` 或 HTTPS） |
 | terms_url | text | NULL | 用户协议地址（站内 `#/terms` 或 HTTPS） |
 | announcement | varchar(500) | NULL | 全站公告纯文本 |
-| updated_by | uuid | FK users.id NULL | 修改管理员 |
+| updated_by | uuid | FK users.id ON DELETE SET NULL | 修改管理员 |
 | updated_at | timestamptz | NOT NULL | |
+
+约束：`site_config_single_row_check`（`id = 1`）保证单行配置；无额外显式索引。
 
 ## 4. 知识库与资料
 
@@ -113,7 +119,7 @@
 | created_at / updated_at | timestamptz | NOT NULL | |
 | deleted_at | timestamptz | NULL | |
 
-索引：`UNIQUE(kb_id, parent_id, lower(name)) WHERE parent_id IS NOT NULL AND deleted_at IS NULL`；根目录另建 `UNIQUE(kb_id, lower(name)) WHERE parent_id IS NULL AND deleted_at IS NULL`。
+索引：`UNIQUE INDEX collections_kb_parent_name_unique ON collections (kb_id, lower(name)) WHERE parent_id IS NOT NULL AND deleted_at IS NULL`；根目录另建 `UNIQUE INDEX collections_kb_root_name_unique ON collections (kb_id, lower(name)) WHERE parent_id IS NULL AND deleted_at IS NULL`；`INDEX collections_user_kb_idx (user_id, kb_id)`。命名 CHECK：`collections_name_length_check`（`btrim(name)` 1–120 字符）。
 
 ### documents（资料）
 
@@ -165,7 +171,9 @@
 | created_at / updated_at | timestamptz | NOT NULL | |
 | deleted_at | timestamptz | NULL | |
 
-索引：`UNIQUE(document_id, chunk_index) WHERE deleted_at IS NULL`、`INDEX(kb_id, enabled)`、HNSW 向量索引（`embedding halfvec_cosine_ops`）、GIN 全文/`tsvector` 索引用于关键词检索。
+索引：`UNIQUE INDEX chunks_document_chunk_unique (document_id, chunk_index) WHERE deleted_at IS NULL`、`INDEX chunks_kb_enabled_idx (kb_id, enabled)`、`INDEX chunks_user_kb_idx (user_id, kb_id)`、`INDEX chunks_embedding_hnsw_idx USING hnsw (embedding halfvec_cosine_ops)`、`INDEX chunks_text_fts_idx USING gin (to_tsvector('simple', text))`。
+
+命名 CHECK：`chunks_chunk_index_check`（`chunk_index >= 0`）、`chunks_token_count_check`（`token_count` 为空或 ≥0）、`chunks_index_status_check`（`pending` / `indexed` / `stale` / `failed`）、`chunks_content_hash_not_blank_check`（`char_length(content_hash) = 64`）。`user_id` 与 `kb_id` 为冗余过滤列，不设外键；应用写入时必须与所属文档保持一致。
 
 ### import_jobs
 
@@ -226,7 +234,7 @@
 | created_at / updated_at | timestamptz | NOT NULL | |
 | deleted_at | timestamptz | NULL | |
 
-索引：`UNIQUE(service_id, name, model_type) WHERE deleted_at IS NULL`。
+索引：`UNIQUE INDEX models_service_name_type_unique (service_id, name, model_type) WHERE deleted_at IS NULL`、`INDEX models_user_service_idx (user_id, service_id)`。
 
 ### model_bindings
 
@@ -371,6 +379,8 @@
 | status | varchar(20) | NOT NULL DEFAULT 'pending' | `pending` / `reviewed` / `resolved` / `ignored`；P0 用户仅创建 `pending`，状态由服务端/运维更新 |
 | created_at / updated_at | timestamptz | NOT NULL | |
 
+索引：`INDEX feedbacks_user_created_idx (user_id, created_at DESC)`。命名 CHECK：`feedbacks_rating_check`、`feedbacks_status_check`。
+
 ### backup_jobs
 
 | 字段 | 类型 | 约束 | 说明 |
@@ -387,7 +397,7 @@
 | created_at | timestamptz | NOT NULL | |
 | finished_at | timestamptz | NULL | |
 
-索引：`INDEX(user_id, created_at DESC)`、`INDEX(user_id, status)`。
+索引：`INDEX backup_jobs_user_created_idx (user_id, created_at DESC)`、`INDEX backup_jobs_user_status_idx (user_id, status)`、`UNIQUE INDEX backup_jobs_user_active_unique (user_id) WHERE status IN ('queued', 'running')`。命名 CHECK：`backup_jobs_kind_check`、`backup_jobs_encryption_check`、`backup_jobs_status_check`、`backup_jobs_file_size_bytes_check`。
 
 ### idempotency_keys
 
@@ -431,3 +441,77 @@
 - 枚举新增值要兼容旧数据读取；不使用数据库原生 ENUM 时用 `varchar + CHECK` 或应用层 Zod 枚举。
 - 向量维度变更必须新建列/表并重建索引，不能直接改已有 vector 维度。
 - 原型 localStorage/IndexedDB 中旧数据迁移到服务端只作为可选导入工具，不能直接信任客户端传入的用户 ID 或密钥。
+
+## 9. 已落地迁移对象清单（2026-12-22 基线）
+
+### 9.1 迁移链与执行入口
+
+| 迁移文件 | 作用 |
+|---|---|
+| `src/lib/db/migrations/0000_enable_pgvector.sql` | 启用 `vector` 扩展；要求 pgvector `1.0.0`；需数据库 owner/superuser 预先安装扩展或在有权限时执行 `CREATE EXTENSION IF NOT EXISTS vector` |
+| `src/lib/db/migrations/0001_init_schema.sql` | 创建 21 张 P0 业务表、外键、命名 CHECK 与 39 个显式索引（含 `halfvec(2048)` + HNSW `halfvec_cosine_ops` 与 GIN 全文表达式索引）；认证库表留待 Better Auth 迁移 |
+| `src/lib/db/migrations/0002_add_updated_at_triggers.sql` | 创建 `set_updated_at()` 函数与 16 个 `BEFORE UPDATE` 触发器 |
+
+- 迁移目录：`src/lib/db/migrations/`；Drizzle 配置：`drizzle.config.ts`；schema 入口：`src/lib/db/schema/index.ts`。
+- 执行入口：`npm run db:migrate`（`scripts/db_migrate.ts` → `src/lib/db/migrate.ts`）。运行器先校验 PostgreSQL 主版本为 19，使用会话级 advisory lock `842736251` 串行化并发迁移，调用 Drizzle 迁移器（迁移记录在 `drizzle.__drizzle_migrations`），完成后校验 `vector` 扩展版本为 `1.0.0`。
+- 幂等性：已应用记录由 Drizzle 迁移表保护，重复执行不会重复建表/建索引/建触发器；本地验证输出 `3/3 applied` 且迁移记录数保持 3。
+- 测试库要求：`TEST_DATABASE_URL` 必须指向数据库名包含 `test` 的独立 PostgreSQL 19 库，由管理员预先安装 `vector` 1.0.0 扩展；`npm run test:integration` 会清理该库 public schema 与 drizzle schema 后重新迁移，禁止指向开发库或生产库。
+
+### 9.2 显式索引（39 个）
+
+| 表 | 显式索引 |
+|---|---|
+| `users` | `users_email_lower_unique`、`users_status_idx` |
+| `knowledge_bases` | `knowledge_bases_user_name_unique`（partial expression）、`knowledge_bases_user_updated_at_idx` |
+| `collections` | `collections_kb_parent_name_unique`、`collections_kb_root_name_unique`、`collections_user_kb_idx` |
+| `documents` | `documents_kb_status_idx`、`documents_user_updated_at_idx`、`documents_kb_content_hash_idx`、`documents_kb_lower_name_idx` |
+| `chunks` | `chunks_document_chunk_unique`（partial）、`chunks_kb_enabled_idx`、`chunks_user_kb_idx`、`chunks_embedding_hnsw_idx`（HNSW `halfvec_cosine_ops`）、`chunks_text_fts_idx`（GIN `to_tsvector('simple', text)`） |
+| `import_jobs` | `import_jobs_user_kb_created_idx`、`import_jobs_user_status_idx` |
+| `model_services` | `model_services_user_created_idx`、`model_services_user_provider_url_unique`（partial） |
+| `models` | `models_service_name_type_unique`（partial）、`models_user_service_idx` |
+| `model_bindings` | `model_bindings_user_binding_unique` |
+| `chat_sessions` | `chat_sessions_user_updated_idx`（partial） |
+| `chat_runs` | `chat_runs_session_created_idx`、`chat_runs_user_created_idx` |
+| `retrieval_logs` | `retrieval_logs_user_created_idx`、`retrieval_logs_user_hit_count_idx` |
+| `usage_events` | `usage_events_user_created_idx`、`usage_events_user_model_idx` |
+| `memories` | `memories_user_updated_idx`（partial） |
+| `feedbacks` | `feedbacks_user_created_idx` |
+| `backup_jobs` | `backup_jobs_user_created_idx`、`backup_jobs_user_status_idx`、`backup_jobs_user_active_unique`（partial） |
+| `idempotency_keys` | `idempotency_keys_user_endpoint_key_unique`、`idempotency_keys_expires_at_idx` |
+| `audit_logs` | `audit_logs_actor_created_idx`、`audit_logs_action_created_idx` |
+
+### 9.3 命名 CHECK 约束
+
+| 表 | CHECK 约束名与规则 |
+|---|---|
+| `users` | `users_role_check`、`users_status_check`、`users_email_lowercase_check`、`users_email_not_blank_check` |
+| `site_config` | `site_config_single_row_check`（`id = 1`） |
+| `knowledge_bases` | `knowledge_bases_kb_type_check`（`dataset`/`website`/`api`）、`knowledge_bases_status_check`（`active`/`deleting`/`deleted`）、`knowledge_bases_name_length_check`（`btrim(name)` 1–80） |
+| `collections` | `collections_name_length_check`（`btrim(name)` 1–120） |
+| `documents` | `documents_doc_type_check`、`documents_source_check`、`documents_status_check`、`documents_size_bytes_check`（≥0）、`documents_chunk_count_check`（≥0）、`documents_name_not_blank_check`、`documents_format_not_blank_check` |
+| `chunks` | `chunks_chunk_index_check`（≥0）、`chunks_token_count_check`（NULL 或 ≥0）、`chunks_index_status_check`（`pending`/`indexed`/`stale`/`failed`）、`chunks_content_hash_not_blank_check`（长度 64） |
+| `import_jobs` | `import_jobs_source_type_check`、`import_jobs_status_check`、`import_jobs_stage_check`、`import_jobs_progress_check`（0–100）、`import_jobs_retry_count_check`（0–2） |
+| `model_services` | `model_services_status_check`、`model_services_last_test_status_check`、`model_services_provider_key_not_blank_check`、`model_services_display_name_not_blank_check`、`model_services_base_url_not_blank_check` |
+| `models` | `models_model_type_check`（`chat`/`embedding`）、`models_name_not_blank_check` |
+| `model_bindings` | `model_bindings_binding_key_check`（`chat`/`embedding`/`fallback_chat`） |
+| `chat_sessions` | `chat_sessions_status_check`、`chat_sessions_title_not_blank_check` |
+| `chat_runs` | `chat_runs_answer_type_check`、`chat_runs_status_check`、`chat_runs_attachment_limit_check`（`cardinality(attachment_document_ids) <= 5`）、`chat_runs_latency_ms_check`、`chat_runs_prompt_tokens_check`、`chat_runs_completion_tokens_check`、`chat_runs_reasoning_tokens_check` |
+| `retrieval_logs` | `retrieval_logs_search_mode_check`、`retrieval_logs_top_k_check`（1–20）、`retrieval_logs_threshold_check`（NULL 或 0–1）、`retrieval_logs_hit_count_check`（≥0）、`retrieval_logs_score_range_check`、`retrieval_logs_latency_ms_check`、`retrieval_logs_rerank_disabled_check`（`rerank_enabled = false`） |
+| `usage_events` | `usage_events_operation_check`、`usage_events_status_check`、`usage_events_prompt_tokens_check`、`usage_events_completion_tokens_check`、`usage_events_reasoning_tokens_check`、`usage_events_estimated_cost_check`、`usage_events_latency_ms_check` |
+| `memories` | `memories_content_length_check`（`btrim(content)` 1–500） |
+| `user_settings` | `user_settings_theme_check`、`user_settings_font_size_check`（12–20）、`user_settings_send_mode_check`、`user_settings_accent_check` |
+| `feedbacks` | `feedbacks_rating_check`、`feedbacks_status_check` |
+| `backup_jobs` | `backup_jobs_kind_check`、`backup_jobs_encryption_check`、`backup_jobs_status_check`、`backup_jobs_file_size_bytes_check` |
+| `idempotency_keys` | `idempotency_keys_resource_type_check`、`idempotency_keys_response_status_check`（NULL 或 100–599）、`idempotency_keys_endpoint_not_blank_check`、`idempotency_keys_key_not_blank_check` |
+
+### 9.4 外键与删除行为
+
+- `user_id` 外键：除 `users`、`site_config`、`audit_logs` 外，所有业务表均以 `ON DELETE RESTRICT` 引用 `users(id)`（包括 `memory_settings`、`user_settings` 的 `user_id` 主键）；`site_config.updated_by` 为 `ON DELETE SET NULL`。账号注销走应用层匿名化/软删除与后台清理，不依赖级联物理删除用户行。
+- 资源层级：`collections.kb_id`、`documents.kb_id`、`collections.parent_id`、`chunks.document_id`、`chat_runs.session_id`、`models.service_id` 为 `ON DELETE CASCADE`；`documents.collection_id`、`import_jobs.document_id`、`knowledge_bases.embedding_model_id`、`site_config.updated_by` 为 `ON DELETE SET NULL`；`model_bindings.model_id` 为 `ON DELETE RESTRICT`。
+- 历史/审计快照列不设外键：`chat_runs.model_id`、`retrieval_logs.session_id`、`retrieval_logs.run_id`、`memories.source_run_id`、`feedbacks.run_id`、`audit_logs.actor_user_id`、`audit_logs.target_user_id` 保持可空 UUID 快照，避免源记录物理删除后丢失历史证据。
+
+### 9.5 `updated_at` 触发器
+
+- 函数：`set_updated_at()`（`NEW.updated_at := now(); RETURN NEW;`）。
+- 触发器：`trg_users_updated_at`、`trg_site_config_updated_at`、`trg_knowledge_bases_updated_at`、`trg_collections_updated_at`、`trg_documents_updated_at`、`trg_chunks_updated_at`、`trg_import_jobs_updated_at`、`trg_model_services_updated_at`、`trg_models_updated_at`、`trg_model_bindings_updated_at`、`trg_chat_sessions_updated_at`、`trg_chat_runs_updated_at`、`trg_memories_updated_at`、`trg_memory_settings_updated_at`、`trg_user_settings_updated_at`、`trg_feedbacks_updated_at`。
+- 无 `updated_at` 列的表（`retrieval_logs`、`usage_events`、`backup_jobs`、`idempotency_keys`、`audit_logs`）不建该触发器。

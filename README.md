@@ -4,10 +4,11 @@
 
 ## 当前状态
 
-- 阶段：工程脚手架与质量门禁已建立；业务功能尚未开始开发。
+- 阶段：工程脚手架、质量门禁、P0 数据库 schema 与迁移链已落地；业务接口与页面尚未开始开发。
 - 原型：`docs/prototype/ragbase_personal.html`，仅作为页面、交互和文案基线，不作为生产实现。
 - 开发环境：本机云主机 `vm`，Node.js `22.24.0`，npm `10.9.9`；本地 PostgreSQL `19.0` + pgvector `1.0.0`、Redis `8.12.2`、Playwright `1.66.1` + Chromium 已就绪。
 - 工程脚手架：Next.js `16.5.3`、React `19.3.1`、TypeScript `7.1.2`、Tailwind CSS `4.3.5`、ESLint、Prettier、Vitest、Pino、Zod 已落地并锁定精确依赖；`npm run build` 与 `GET /api/v1/health` 已验证。
+- 数据库基线：Drizzle schema `src/lib/db/schema/` 与迁移链 `src/lib/db/migrations/` 已建立（`0000_enable_pgvector`、`0001_init_schema`、`0002_add_updated_at_triggers`），创建 21 张 P0 业务表、39 个显式索引（含 `halfvec(2048)` + HNSW 与 GIN 全文索引）与 16 个 `updated_at` 触发器；认证库表由后续 Better Auth 迁移落地，详见 `docs/data_dictionary.md` 第 9 节。
 - 正式域名：`odopen.top` 的二级子域名待定，代码禁止写死域名，统一读取 `PUBLIC_BASE_URL`。
 - 公开上线：需要隐私政策、用户协议、ICP 备案信息展示和合规确认。
 
@@ -151,7 +152,22 @@ npm ci
 npm run dev
 ```
 
-已建立的 npm 脚本：`dev`、`build`、`start`、`lint`、`typecheck`、`format`、`format:check`、`config:check`、`test:unit`、`license:check`、`license:report`。`db:migrate`、集成测试、E2E 与视觉验收脚本在对应任务中落地。
+已建立的 npm 脚本：`dev`、`build`、`start`、`lint`、`typecheck`、`format`、`format:check`、`config:check`、`db:migrate`、`test:unit`、`test:integration`、`license:check`、`license:report`。E2E 与视觉验收脚本在对应任务中落地。
+
+数据库迁移（读取 `config/.env.local` 或 `CONFIG_ENV_FILE` 指定的非生产配置，校验 PostgreSQL 19 与 pgvector 1.0.0，可重复执行）：
+
+```bash
+npm run db:migrate
+```
+
+数据库集成测试需要独立测试库，数据库名必须包含 `test` 且管理员已安装 `vector` 扩展；`TEST_DATABASE_URL` 不可指向开发库或生产库：
+
+```bash
+export TEST_DATABASE_URL="$(node -e "process.loadEnvFile('config/.env.local'); const u=new URL(process.env.DATABASE_URL); u.pathname='/ragbase_test'; process.stdout.write(u.toString())")"
+npm run test:integration
+```
+
+迁移回滚/前滚与验证说明见 `docs/database_change_standards.md` 第 9 节；已落地索引、约束与外键行为见 `docs/data_dictionary.md` 第 9 节。
 
 `config:check` 与本地 `next dev` 读取 `config/.env.local`（仅非生产环境）；生产环境只从进程环境读取，缺少必填配置或跨字段校验失败时在 `next start` 阶段拒绝启动且不打印配置值。
 

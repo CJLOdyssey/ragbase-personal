@@ -16,7 +16,7 @@
 
 ## 2. 迁移文件与执行
 
-- 迁移由 Drizzle 生成并保存在 T01/T02 固定的迁移目录；文件名使用 `NNNN_lower_snake_description.sql`，序号连续、单一逻辑变更。
+- 迁移由 Drizzle 生成并保存在 `src/lib/db/migrations/`（Drizzle 配置 `drizzle.config.ts`）；文件名使用 `NNNN_lower_snake_description.sql`，序号连续、单一逻辑变更。
 - **已应用迁移不可修改或删除**；修正只能新增前向迁移，禁止修补历史文件来改变已部署环境。
 - 每个迁移必须包含：目的、影响表/索引/约束、锁表风险、回滚或前滚方案、验证查询、数据字典更新。
 - `npm run db:migrate` 必须可重复执行（幂等检查或迁移表保护），在全新 PostgreSQL 19.0 + pgvector 1.0.0 环境与已有数据副本上分别验证。
@@ -85,3 +85,23 @@
 - [ ] 事务、幂等、唯一约束与队列入队失败恢复路径已验证。
 - [ ] 备份与恢复步骤、回滚方案、验证查询已记录。
 - [ ] 未包含密钥、验证码明文、真实用户隐私或生产连接串。
+
+## 9. 当前数据库基线与运维说明（2026-12-22）
+
+### 9.1 迁移链与运行器
+
+- 配置与代码：`drizzle.config.ts`、`src/lib/db/schema/`（Drizzle schema 模块）、`src/lib/db/migrate.ts`（迁移运行器）、`scripts/db_migrate.ts`（CLI 入口）。
+- 迁移链：
+  1. `0000_enable_pgvector.sql`：启用 `vector` 扩展；若数据库角色无建扩展权限，由数据库 owner 预先执行 `CREATE EXTENSION vector`。
+  2. `0001_init_schema.sql`：21 张 P0 业务表、外键、命名 CHECK、39 个显式索引（含 `chunks_embedding_hnsw_idx` 的 `hnsw (embedding halfvec_cosine_ops)` 与 `chunks_text_fts_idx` 的 GIN 全文表达式索引）。认证库表（`sessions`、emailOTP 存储与注销验证码存储）由后续认证迁移落地，不在此基线内臆造。
+  3. `0002_add_updated_at_triggers.sql`：`set_updated_at()` 与 16 个表级 `BEFORE UPDATE` 触发器。
+- `npm run db:migrate` 读取 `config/.env.local`（非生产环境，或 `CONFIG_ENV_FILE` 指定文件）中的校验后配置；连接后校验 PostgreSQL 主版本必须为 19，获取会话级 advisory lock `842736251` 防止并发迁移竞争，调用 Drizzle 迁移器记录到 `drizzle.__drizzle_migrations`，最后校验 `vector` 扩展版本为 `1.0.0`。重复执行由迁移表保护，不重复建对象。
+- 每个迁移文件头部均写有目的、影响对象、锁风险、回滚/前滚说明、验证查询与数据字典更新说明；已提交或已应用迁移不可修改/删除，只能追加前向迁移（即使是注释变更也会改变迁移哈希，禁止对已发布文件做“只改注释”的修改）。
+
+### 9.2 验证、回滚与前滚
+
+- 全新环境验证：准备 PostgreSQL 19 空库并安装 pgvector 1.0.0，执行 `npm run db:migrate`，应输出 `3/3 applied`；再次执行仍输出 `3/3 applied` 且对象数量不变。
+- 独立集成测试：`TEST_DATABASE_URL` 必须指向数据库名包含 `test` 的专用测试库；`npm run test:integration` 会清理专用库后验证迁移、表/索引/触发器目录、约束/部分唯一索引、`updated_at` 触发器、2048 维 `halfvec` 读写与 HNSW/GIN 查询计划、重复迁移幂等。测试前需由管理员在测试库预先 `CREATE EXTENSION vector`。
+- 前滚（首选）：对已运行环境的修正，使用新序号迁移文件，先备份，再执行 `npm run db:migrate`；结构加列/加索引优先可空/带默认值/非阻塞方式，长回填拆后台任务。
+- 回滚：禁止直接删除已写入业务数据来逆向迁移；优先回滚应用代码并保留兼容结构，或恢复迁移前备份并评估数据丢失范围。仅在一次性开发/测试环境可按 `docs/data_dictionary.md` 第 9 节清理 public 对象与 `drizzle` schema 后重跑完整迁移链。
+- 生产迁移前必须演练：备份恢复验证、含数据副本验证、应用读写冒烟、失败日志与回退步骤记录；`0001_init_schema.sql` 中的 `CREATE INDEX` 为非并发构建，禁止直接对已有大数据量的生产库执行基线迁移。

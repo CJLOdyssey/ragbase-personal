@@ -1,0 +1,112 @@
+import { sql } from 'drizzle-orm';
+import {
+  boolean,
+  check,
+  index,
+  jsonb,
+  pgTable,
+  text,
+  uniqueIndex,
+  uuid,
+  varchar,
+} from 'drizzle-orm/pg-core';
+import { createdAtColumn, nullableTimestampColumn, updatedAtColumn } from './helpers';
+import { users } from './users';
+
+/** User-owned model provider configuration with encrypted API key material. */
+export const modelServices = pgTable(
+  'model_services',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'restrict' }),
+    providerKey: varchar('provider_key', { length: 40 }).notNull(),
+    displayName: varchar('display_name', { length: 80 }).notNull(),
+    baseUrl: text('base_url').notNull(),
+    apiKeyCiphertext: text('api_key_ciphertext').notNull(),
+    apiKeyLast4: varchar('api_key_last4', { length: 4 }).notNull(),
+    status: varchar('status', { length: 20 }).notNull().default('active'),
+    lastTestStatus: varchar('last_test_status', { length: 20 }).notNull().default('untested'),
+    lastTestAt: nullableTimestampColumn('last_test_at'),
+    lastTestError: text('last_test_error'),
+    createdAt: createdAtColumn(),
+    updatedAt: updatedAtColumn(),
+    deletedAt: nullableTimestampColumn('deleted_at'),
+  },
+  (table) => [
+    index('model_services_user_created_idx').on(table.userId, table.createdAt),
+    uniqueIndex('model_services_user_provider_url_unique')
+      .on(table.userId, table.providerKey, table.baseUrl)
+      .where(sql`${table.deletedAt} IS NULL`),
+    check('model_services_status_check', sql`${table.status} IN ('active', 'disabled')`),
+    check(
+      'model_services_last_test_status_check',
+      sql`${table.lastTestStatus} IN ('untested', 'testing', 'ok', 'failed')`,
+    ),
+    check(
+      'model_services_provider_key_not_blank_check',
+      sql`char_length(btrim(${table.providerKey})) > 0`,
+    ),
+    check(
+      'model_services_display_name_not_blank_check',
+      sql`char_length(btrim(${table.displayName})) > 0`,
+    ),
+    check('model_services_base_url_not_blank_check', sql`char_length(btrim(${table.baseUrl})) > 0`),
+  ],
+);
+
+/** User-owned model entry attached to exactly one model service. */
+export const models = pgTable(
+  'models',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'restrict' }),
+    serviceId: uuid('service_id')
+      .notNull()
+      .references(() => modelServices.id, { onDelete: 'cascade' }),
+    name: varchar('name', { length: 160 }).notNull(),
+    modelType: varchar('model_type', { length: 20 }).notNull(),
+    capabilitiesJson: jsonb('capabilities_json')
+      .notNull()
+      .default(sql`'{}'::jsonb`),
+    enabled: boolean('enabled').notNull().default(true),
+    createdAt: createdAtColumn(),
+    updatedAt: updatedAtColumn(),
+    deletedAt: nullableTimestampColumn('deleted_at'),
+  },
+  (table) => [
+    uniqueIndex('models_service_name_type_unique')
+      .on(table.serviceId, table.name, table.modelType)
+      .where(sql`${table.deletedAt} IS NULL`),
+    index('models_user_service_idx').on(table.userId, table.serviceId),
+    check('models_model_type_check', sql`${table.modelType} IN ('chat', 'embedding')`),
+    check('models_name_not_blank_check', sql`char_length(btrim(${table.name})) > 0`),
+  ],
+);
+
+/** User-scoped binding from a fixed role key to one model. */
+export const modelBindings = pgTable(
+  'model_bindings',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'restrict' }),
+    bindingKey: varchar('binding_key', { length: 30 }).notNull(),
+    modelId: uuid('model_id')
+      .notNull()
+      .references(() => models.id, { onDelete: 'restrict' }),
+    createdAt: createdAtColumn(),
+    updatedAt: updatedAtColumn(),
+  },
+  (table) => [
+    uniqueIndex('model_bindings_user_binding_unique').on(table.userId, table.bindingKey),
+    check(
+      'model_bindings_binding_key_check',
+      sql`${table.bindingKey} IN ('chat', 'embedding', 'fallback_chat')`,
+    ),
+  ],
+);

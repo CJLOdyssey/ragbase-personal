@@ -92,6 +92,11 @@ npm run typecheck
 npm run lint
 ```
 
+- 数据库迁移/访问集成测试：设置 `TEST_DATABASE_URL` 指向**独立测试库**（数据库名必须包含 `test`，PostgreSQL 19 且管理员已预装 `vector` 1.0.0 扩展），执行 `npm run test:integration`。当前 `tests/integration/database_migration.integration.test.ts` 覆盖全新库迁移、对象目录、约束与部分唯一索引、`updated_at` 触发器、`halfvec(2048)` 读写、HNSW/GIN 查询计划与重复迁移幂等；测试会清理测试库 public/drizzle schema，禁止指向开发库或生产库。未设置 `TEST_DATABASE_URL` 时必须显式失败，不得跳过并计为通过。
+- 本地启动或复用测试库的参考命令（凭据从本地 `config/.env.local` 读取，不打印值）：
+  - `export TEST_DATABASE_URL="$(node -e "process.loadEnvFile('config/.env.local'); const u=new URL(process.env.DATABASE_URL); u.pathname='/ragbase_test'; process.stdout.write(u.toString())")"`（开发库名替换为专用测试库名，且管理员需先创建该库与 `vector` 扩展）
+  - `npm run test:integration`
+
 - 本地若缺少 PostgreSQL/Redis 等依赖，不得伪造通过；应标明未执行原因，并在具备环境后补跑或依赖远程 CI。
 - 推送到 `develop`、PR 或发布前由 GitHub Actions 运行 CI 全量检查；CI 必须使用 `npm ci`、锁定版本的真实测试服务/容器，并保存测试报告与失败日志。
 - CI 失败时不得将任务标 `done`；修复后重新运行，若失败与本次改动无关需给出证据并单独登记。

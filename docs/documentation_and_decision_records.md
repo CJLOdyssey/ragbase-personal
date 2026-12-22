@@ -293,3 +293,19 @@ ADR 字段：
 - 影响：`docs/dependency_and_license_policy.md` 允许列表与例外规则更新；`docs/dependency_license_report.md` 与 `output/dependency_report/licenses.json` 为审计证据；不改变运行时代码。若后续修改/分发 MPL/LGPL 组件或依赖升级改变许可证集合，必须重新评审；如人类/法律拒绝弱 copyleft 例外，需替换或移除相关依赖并更新基线。
 - 证据：`npm run license:report` 输出（653 第三方条目、0 未批准、7 已评审例外）；`npm run license:check` 通过；`package-lock.json`；`node_modules/duck/LICENSE`、`node_modules/pause-stream/LICENSE`、`node_modules/jszip/LICENSE.markdown`、`node_modules/json-schema/LICENSE` 原文核对记录（2026-12-22）。
 - 复审条件：依赖升级/新增导致许可证集合变化；公开上线前；涉及 MPL/LGPL 组件修改、静态链接或二进制分发时；人类法律意见与本次工程判断不一致时。替代关系：无。
+
+### ADR-0016 数据库迁移基线、触发器与认证表边界
+
+- 状态：accepted
+- 日期：2026-12-22
+- 背景：P0 数据字典包含 21 张业务表与向量/全文索引，但认证库物理表明确以 Better Auth 迁移为准；同时需要可重复执行、失败可诊断、并发安全的 `npm run db:migrate`，并避免 Drizzle schema 与迁移 SQL 漂移。
+- 决策：
+  1. 迁移目录固定为 `src/lib/db/migrations/`，schema 按域拆分为 `src/lib/db/schema/*.ts` 并由 `index.ts` 聚合；基线迁移链为 `0000_enable_pgvector`、`0001_init_schema`、`0002_add_updated_at_triggers`，每个文件头包含目的、影响对象、锁风险、回滚/前滚、验证查询与数据字典更新说明。
+  2. 迁移运行器在迁移前强制校验 PostgreSQL 主版本 19，使用会话级 advisory lock `842736251` 串行化并发迁移，依赖 Drizzle `drizzle.__drizzle_migrations` 保证幂等，并在结束后校验 `vector` 扩展版本为 1.0.0；`0000` 使用 `CREATE EXTENSION IF NOT EXISTS vector`，无建扩展权限的数据库由 owner 预先安装扩展。
+  3. `updated_at` 由数据库触发器 `set_updated_at()` 维护，覆盖全部 16 张含该列的表；无 `updated_at` 的表不建触发器。业务写入仍需在更新时显式刷新相关缓存/状态，不把触发器当作业务状态机。
+  4. T02 只落业务表与 `users`，`sessions`、emailOTP 存储与注销验证码存储（必要时 `account_deletion_codes`）由 T03 Better Auth 迁移落地；认证表落地后必须回写数据字典与迁移说明，不得由 T02 臆造物理表。
+  5. 集成测试使用独立 `TEST_DATABASE_URL`（数据库名必须包含 `test`），测试会清理测试库并重新迁移，禁止指向开发/生产库；测试覆盖对象目录、约束与部分唯一索引、触发器、2048 维 `halfvec` 读写、HNSW/GIN 查询计划与重复迁移幂等。
+- 备选方案：直接在应用层手工维护 DDL 而不使用 Drizzle 迁移（不可复现、易漂移）；迁移前不校验版本/不取锁（并发或版本不匹配时失败风险高）；把 Better Auth 表提前手写在业务迁移（与认证插件实际迁移冲突）；依赖 ORM 自动更新时间（多入口写入容易遗漏）。均不采用。
+- 影响：数据库所有者需要负责在 fresh 环境安装 `vector` 扩展；`0001` 的 `CREATE INDEX` 为非并发构建，仅用于空库基线，已有数据的生产索引需走独立非事务迁移；正式文档（数据字典、数据库变更规范、测试规范、README）同步记录迁移入口、回滚/前滚与测试要求。
+- 证据：`src/lib/db/migrations/*.sql`、`src/lib/db/migrate.ts`、`scripts/db_migrate.ts`、`tests/integration/database_migration.integration.test.ts`、本地 PostgreSQL 19.0 + pgvector 1.0.0 上 `npm run db:migrate` 首次与重复执行输出、`npm run test:integration` 4 个用例通过记录。
+- 复审条件：Better Auth 落地改变用户/会话表结构；引入多节点数据库迁移编排；pgvector 或 PostgreSQL 主版本升级；认证验证码表方案确定时。替代关系：无。

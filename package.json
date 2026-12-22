@@ -16,7 +16,9 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "config:check": "tsx scripts/check_config.ts",
+    "db:migrate": "tsx scripts/db_migrate.ts",
     "test:unit": "vitest run --config vitest.config.ts tests/unit",
+    "test:integration": "vitest run --config vitest.config.ts tests/integration",
     "license:report": "tsx scripts/generate_license_report.ts",
     "license:check": "tsx scripts/check_licenses.ts"
   },
