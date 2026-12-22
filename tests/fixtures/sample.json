@@ -1,0 +1,6 @@
+{
+  "title": "Synthetic JSON",
+  "nested": { "owner": "Parser Test", "active": true },
+  "items": ["alpha", "beta"],
+  "count": 2
+}

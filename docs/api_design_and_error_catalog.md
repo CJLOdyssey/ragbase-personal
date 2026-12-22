@@ -138,7 +138,7 @@
 | `DOCUMENT_QUOTA_EXCEEDED` | 409 | 单次文件数、未删除资料数或存储字节合计超配额；`details` 为 `{resource:'files_per_import'|'documents'|'storage_bytes', limit, used, requested?}`，整批事务回滚 |
 | `DOCUMENT_NOT_READY` | 409 | 资料仍在解析/重建中，当前操作不可执行 |
 | `CHUNK_NOT_FOUND` | 404 | 分块不存在或不属于当前用户 |
-| `IMPORT_FAILED` | 422 | 导入/解析/向量化任务失败（异步记录同码） |
+| `IMPORT_FAILED` | 422 | 导入/解析/向量化任务失败（异步记录同码）。解析库失败时 `details` 含 `{format, reason}`，`reason` 为 `unsupported_format` / `invalid_encoding` / `empty_content` / `no_extractable_text` / `corrupt_file` / `encrypted_file` / `parse_failed` 之一；不暴露底层异常消息、原文或堆栈 |
 | `IMPORT_NOT_RETRYABLE` | 409 | 当前导入任务状态不允许重试 |
 | `IMPORT_NOT_CANCELLABLE` | 409 | 当前导入任务状态不允许取消 |
 | `URL_FORBIDDEN` | 400 | URL 协议、域名或解析出的 IP 被 SSRF 规则拒绝 |
@@ -195,7 +195,7 @@
 - 重复文件默认返回 `409 DOCUMENT_DUPLICATE` 与重复项列表；用户选择 `skip`/`overwrite`/`keep` 后重新提交，不静默覆盖。`skip` 在响应 `skipped` 返回 `{file_index,name,reasons,existing_document_ids,existing_names}`；`overwrite` 复用同名（不存在时最早）已有资料并取消其未完成旧任务、清理其他匹配资料及旧分块，提交后尽力删除被替换对象。
 - 上传幂等：`Idempotency-Key` 1–128 个可打印字符；账本按用户+路由模板+key 保存首次 202 响应的 `jobs`/`skipped`（`response_json`，至少 24h）；同 key 同请求哈希重放原响应并清理本次临时对象，不同请求体返回 `409 IDEMPOTENCY_CONFLICT`；4xx/5xx 失败不写账本。
 - URL 导入只允许 `http/https`，由服务端抓取并执行 SSRF 校验、重定向逐跳复验、超时与大小限制；不得让浏览器代抓或绕过。
-- 自定义文本导入按同一资料/分块流水线处理；空内容、超长内容和编码异常返回 `VALIDATION_FAILED`/`IMPORT_FAILED`。
+- 自定义文本导入按同一资料/分块流水线处理；空内容、超长内容和编码异常返回 `VALIDATION_FAILED`/`IMPORT_FAILED`。T07 解析分块库对 `txt/md/csv/json/html/pdf/docx/pptx/xlsx` 的损坏、乱码、空文件、扫描版无文本与加密文件统一映射 `IMPORT_FAILED` 并提供稳定 `details.reason`；图片返回 `unsupported_format`，不伪造文本。
 
 ## 9. 版本兼容与废弃
 

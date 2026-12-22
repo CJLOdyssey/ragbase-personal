@@ -54,8 +54,8 @@ ModelGateway
 ### 3.1 支持格式
 
 P0：PDF、DOCX、TXT、MD、CSV、JSON、HTML、XLSX、PPTX、网页 URL、自定义文本；图片仅存档，不默认参与检索。
-解析器基线：PDF 用 `pdfjs-dist`，DOCX 用 `mammoth`，PPTX/XLSX 用 `officeparser 8.9.1`（已查询 npm 版本与 Node 引擎要求，满足本项目 Node 22.24.0），HTML/URL 用受控 DOM 提取并在实现时锁定解析库版本；每个解析器都要有独立样本测试，失败不伪装成功。
-限制：单文件 ≤ 20MB，图片 ≤ 10MB，单次最多 5 个文件；服务端双重校验，不能只依赖前端。
+解析器基线：PDF 用 `pdfjs-dist`，DOCX 用 `mammoth`，PPTX/XLSX 用 `officeparser 8.9.1`（已查询 npm 版本与 Node 引擎要求，满足本项目 Node 22.24.0），HTML 用内置受控 tokenizer（不执行脚本/不加载外部资源，不新增 DOM 依赖），Markdown/CSV/JSON/TXT 用内置确定性解析器；每个解析器都要有独立样本测试，失败不伪装成功。当前已落地文本与 Office 解析、清洗、分块库（`src/lib/ingestion/document_parser.ts`、`chunking.ts`、`text_cleaning.ts`、`html_extraction.ts`、`markdown_extraction.ts`），网页 URL 抓取、自定义文本输入与 OCR 尚未实现，后续按任务队列推进。
+限制：单文件 ≤ 20MB，图片 ≤ 10MB，单次最多 5 个文件；服务端双重校验，不能只依赖前端。解析失败统一抛出 `IMPORT_FAILED`（422），`details` 固定含 `format` 与稳定 `reason`（`unsupported_format` / `invalid_encoding` / `empty_content` / `no_extractable_text` / `corrupt_file` / `encrypted_file` / `parse_failed`），不向用户泄漏底层堆栈或原文片段；图片资料仅存档，解析库直接拒绝为 `unsupported_format`。
 
 ### 3.2 处理流水线
 
@@ -65,10 +65,10 @@ P0：PDF、DOCX、TXT、MD、CSV、JSON、HTML、XLSX、PPTX、网页 URL、自�
 
 - Embedding 请求统一显式传 `dimensions=2048`，响应必须为 2048 维；缺维、错维或非有限数值按 `IMPORT_FAILED` 失败，不写入向量。默认 4096 维响应不直接入库。
 
-- 文本清洗：去除控制字符、统一空白、压缩连续空行、去除明显页码/页眉页脚；保留原文在 OSS，清洗文本用于检索。
-- 分块参数初始值与原型一致：`chunk_size=1000 字符`（范围 200–4000）、`chunk_overlap=64 字符`（范围 0–400，建议为最大分块的 5%–15%），按段落优先、超长再按字符长度切分；用户可在导入/重建页调整。`token_count` 仅用于上下文预算估算，不把字符参数换算成固定 token 承诺。
-- 每个分块记录 `chunk_index`、`content_hash`、来源页码/章节等 metadata，便于引用回链。
-- OCR：作为按需能力，使用服务端任务；未配置 OCR 时明确提示，不假装识别图片文字。
+- 文本清洗：去除控制字符与零宽字符、统一空白、压缩连续空行、去除明显页码/页眉页脚（独立页码行如“第 1 页 / 共 10 页”“Page 2 of 5”“- 12 -”“3 / 8”，以及跨 3 页及以上且覆盖半数页码的首尾重复页眉/页脚行），保留原文在 OSS，清洗文本用于检索与 `documents.raw_text`（如后续需要保存）。HTML 清洗只提取可见文本，忽略 `script/style/noscript/template/iframe/object/embed/svg/canvas/head` 内容与全部标签属性，实体按命名/数字实体解码；Markdown 提取可见标题/段落/列表/表格并去除标记符。
+- 分块参数初始值与原型一致：`chunk_size=1000 字符`（范围 200–4000）、`chunk_overlap=64 字符`（范围 0–400，建议为最大分块的 5%–15%），按段落优先、超长再按字符长度切分；用户可在导入/重建页调整。`token_count` 仅用于上下文预算估算，不把字符参数换算成固定 token 承诺。当前 `chunkDocument` 按来源区块（页/幻灯片/工作表/章节）隔离，不跨元数据边界合并；同一区块内短段落贪心合并且相邻块保留不超过 `chunk_overlap` 的尾部重叠，超长段落按字符窗口切分并保证相邻窗口重叠最多 `chunk_overlap` 字符，切分不拆分 UTF-16 代理对；`chunk_index` 从 0 连续递增，相同输入输出稳定。
+- 每个分块记录 `chunk_index`、`content_hash`（清洗后分块文本的 SHA-256）、来源 metadata；metadata 固定 JSON 结构，键为 `page`（PDF 1 起页码）、`slide`（PPTX 1 起幻灯片号）、`sheet`（XLSX 工作表名）、`heading`（最近章节/标题），仅在来源提供时出现，便于引用回链。
+- OCR：作为按需能力，使用服务端任务；未配置 OCR 时明确提示，不假装识别图片文字。当前 PDF 解析无文本层时返回 `no_extractable_text`。
 - 去重：对内容做 SHA-256 指纹；同内容或同名文件提示跳过/覆盖/仍要导入，不静默跳过。
 
 ## 4. 检索策略

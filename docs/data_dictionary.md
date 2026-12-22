@@ -188,9 +188,9 @@
 | text | text | NOT NULL | 分块正文 |
 | token_count | integer | NULL | 估算 token 数 |
 | tags | text[] | NOT NULL DEFAULT '{}' | 标签 |
-| metadata_json | jsonb | NOT NULL DEFAULT '{}' | 页码、章节、来源锚点 |
+| metadata_json | jsonb | NOT NULL DEFAULT '{}' | 来源/锚点元数据；解析分块固定允许 `page`（PDF 页码）、`slide`（PPTX 幻灯片号）、`sheet`（XLSX 工作表名）、`heading`（章节标题）可选键 |
 | enabled | boolean | NOT NULL DEFAULT true | 是否参与检索 |
-| content_hash | varchar(64) | NOT NULL | 分块内容哈希 |
+| content_hash | varchar(64) | NOT NULL | 清洗后分块文本的 SHA-256 内容哈希（解析分块库计算） |
 | embedding | halfvec(2048) | NULL | 请求 `dimensions=2048` 的半精度存储；满足 pgvector HNSW 4000 维上限；4096 维不能建 HNSW |
 | index_status | varchar(20) | NOT NULL DEFAULT 'pending' | `pending` / `indexed` / `stale` / `failed` |
 | created_at / updated_at | timestamptz | NOT NULL | |

@@ -56,6 +56,7 @@
 - 站点配置与管理员能力已落地日志事件：`site_config.update`、`site_config.logo_upload`、`admin.access_denied`；审计写 `audit_logs` 的事件为 `site_config.update`（PATCH 含 `changed_fields`/`before`/`after`，Logo 上传 `source=logo_upload` 含格式、大小、宽高与存储 key）、`admin.access_denied`（权限拒绝，记录操作者与路由）、`account.suspend` 与 `account.restore`（记录原因、前后状态与撤销会话数）；不记录会话 Cookie 或 OSS 密钥。
 - 知识库与文件夹能力已落地日志事件：`knowledge_base.create`、`knowledge_base.update`、`knowledge_base.delete`、`knowledge_base.restore`、`collection.create`、`collection.update`、`collection.delete`；日志记录 `request_id`、`actor_user_id`、`kb_id`/`collection_id`，更新事件仅记录变更字段名 `changed_fields`，不记录知识库名称、描述、settings 内容或文档正文；这些用户自助 CRUD 不写 `audit_logs`，审计表仍保留给认证、安全、管理员与运维事件。
 - 资料上传与管理已落地日志事件：`document.upload_accepted`（kb_id、collection_id、duplicate_policy、job_count、skipped_count、format 列表）、`document.upload_idempotent_replay`（idempotency_key 哈希、首 job id）、`document.update`（document_id、changed_fields）、`document.delete`（document_id）、`document.batch`（action、requested_count、updated_count）、`document.upload_cleanup_failed` 与 `document.storage_cleanup_failed`（失败计数、是否存在冲突与原因码）；不记录文件名、正文、SHA-256、签名 URL 或 OSS 密钥；用户自助资料 CRUD 不写 `audit_logs`。
+- 解析与分块库（T07）不直接写应用日志，而是向调用方抛出 `AppError IMPORT_FAILED`（422，`details.format` 与 `details.reason` 为稳定枚举）；由 T09 Worker 捕获后记录 `import_job` 失败状态与结构化日志（job_id、document_id、format、reason、阶段），不得把文档原文、底层异常消息或堆栈写入用户可见错误或日志正文。
 
 ## 4. 请求与任务关联
 

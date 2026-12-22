@@ -1,0 +1,4 @@
+Synthetic text document.
+This file contains paragraphs for parser testing.
+
+Second paragraph with Unicode: 知识库资料解析。

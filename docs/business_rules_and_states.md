@@ -104,7 +104,8 @@
 - 分块属于资料，删除资料时级联删除。
 - 分块编辑后必须重新计算内容指纹和向量；编辑后立即将 `index_status` 置为 `stale`，**stale 分块在重建完成前不参与向量检索和关键词检索**（避免新旧内容混用）；后台重建成功后原子切换为 `indexed` 并恢复检索；重建失败保留新文本但置为 `failed`（仍不参与检索），展示失败原因并允许重新处理。
 - 分块启用/禁用切换立即生效；禁用分块 `enabled=false` 不参与检索，`index_status` 不因启停改变。
-- 分块顺序按 `chunk_index` 稳定排序；分块长度和重叠以 `ai_rag_and_model_spec.md` 为准。
+- 分块顺序按 `chunk_index` 稳定排序；分块长度和重叠以 `ai_rag_and_model_spec.md` 为准。实现约束：同一来源区块（PDF 页、PPTX 幻灯片、XLSX 工作表或最近标题章节）内先按段落贪心合并，单段超过 `chunk_size` 时按字符窗口切分；相邻块/窗口保留最多 `chunk_overlap` 字符重叠（段落接近上限无法容纳重叠前缀时允许更少），不拆分 UTF-16 代理对；`content_hash` 为清洗后分块文本的 SHA-256；metadata 仅允许 `page`/`slide`/`sheet`/`heading` 四个可选键，写入 `chunks.metadata_json`。
+- 解析与清洗失败语义：T07 解析库对不支持格式、非 UTF-8/含二进制控制字符、空文档、无文本层 PDF、损坏 ZIP/PDF、加密文档与未知解析异常分别映射 `IMPORT_FAILED` 的可识别 `reason`，失败不返回部分文本；清洗保留段落边界、去控制/零宽字符、压缩空行、去除明显独立页码与跨页重复首尾页眉页脚；图片仅存档不进入解析，扫描版 PDF 不伪造 OCR 结果。
 
 ## 4. 模型服务
 
