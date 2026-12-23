@@ -372,7 +372,7 @@
 
 索引：`INDEX(user_id, created_at DESC)`、`INDEX(user_id, model_name)`。
 
-会话问答实现语义补充：创建 run 在会话行锁事务中检查同一会话无其他进行中 run（`pending`/`retrieving`/`generating`），会话存在进行中 run 时禁止删除；会话细节按创建时间升序返回 runs。`Idempotency-Key` 以 `resource_type='chat_run'` 保存首次创建 run 的 `{run_id}`（`response_status=200`，TTL 24 小时），同键同 hash 重放原 run 的 SSE（不重复调用模型），同键异 hash 返回冲突，原 run 仍进行中返回 409。回复生成/取消/失败/部分失败均在同一行更新终态与 usage 累计值；每次主/备用模型 HTTP 尝试单独写 `usage_events`（`operation='chat'`、`status='success'/'failed'`、`estimated_cost` 由集中价格表计算，未核验单价记 0，不伪造费用）。用量摘要 `GET /api/v1/usage/summary` 按当前用户与 `24h`/`7d`/`30d` 滚动窗口聚合 `usage_events`（默认 `7d`）：`requests` 含成功和失败，tokens 与 `estimated_cost` 求和（成本保留 6 位小数），`avg_latency_ms` 仅平均非空值（无记录 0，保留 2 位），`error_rate=failed/requests`（无请求 0，保留 4 位）；不返回明细行。
+会话问答实现语义补充：创建 run 在会话行锁事务中检查同一会话无其他进行中 run（`pending`/`retrieving`/`generating`），会话存在进行中 run 时禁止删除；会话细节按创建时间升序返回 runs。`Idempotency-Key` 以 `resource_type='chat_run'` 保存首次创建 run 的 `{run_id}`（`response_status=200`，TTL 24 小时），同键同 hash 重放原 run 的 SSE（不重复调用模型），同键异 hash 返回冲突，原 run 仍进行中返回 409。回复生成/取消/失败/部分失败均在同一行更新终态与 usage 累计值；每次主/备用模型 HTTP 尝试单独写 `usage_events`（`operation='chat'`、`status='success'/'failed'`、`estimated_cost` 由集中价格表计算，未核验单价记 0，不伪造费用）。用量摘要 `GET /api/v1/usage/summary` 按当前用户与 `24h`/`7d`/`30d` 滚动窗口聚合 `usage_events`（默认 `7d`）：`requests` 含成功和失败，tokens 与 `estimated_cost` 求和（成本保留 6 位小数），`avg_latency_ms` 仅平均非空值（无记录 0，保留 2 位），`error_rate=failed/requests`（无请求 0，保留 4 位）；`breakdown` 按 `operation + model_name` 聚合调用次数、输入/输出 Token 与最近调用时间（仅当前用户、同一窗口，按最近调用时间倒序），不返回逐条事件、请求正文、密钥或他人数据。
 
 ## 7. 记忆、反馈、回收站与备份
 

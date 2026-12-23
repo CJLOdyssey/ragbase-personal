@@ -706,3 +706,17 @@ ADR 字段：
 - 证据：`output/ui_acceptance/current/ai_services/diff_report.json`（桌面 0.6319%–0.8126%、移动 0.1033%–1.4820%，`ok=true`）、`geometry_report.json`（`max_abs_error=0`）、`output/t27_capture_report.json`、`output/t27_functional.log`/`output/t27_functional_report.json`（13/13 PASS）、`tmp/t27_{unit,typecheck,lint,format,build,capture,diff_final}.log`（均 gitignored）。
 - 复审条件：若后续产品确认改为 6 供应商基线或改变“更多”入口形态，需重拍/更新基线与布局并重跑 diff；若后端开放 Rerank 或新绑定角色，需替换 fallback_chat 占位并同步 API/UI/测试；若服务端加密方案或密钥脱敏字段变更，需同步文案与渲染逻辑；若移动端文案/布局继续调整，需重新采集并确认 ≤1.5%（当前余量最小为 models_default 1.4710%）；若原型更新模型服务最终覆盖或品牌图标标记，需重提图标并复跑 1440/390 diff 与几何报告。
 
+## ADR-0042：用量统计扩展现有 summary 聚合明细，保留未开放清除入口并增加紧凑窗口切换（2026-12-23）
+- 背景：T28 需交付 `/usage` 用量统计页，数据来自 `/api/v1/usage/summary`、切换窗口正确、无用量与加载失败可区分、不显示他人数据，并按原型完成 1440/390 截图 diff。原 summary 只有四项合计与误差率，无模型明细；原型最终版无窗口选择器但队列要求切换窗口；原型含「清除用量记录」交互而后端未开放用量清理接口；原型部分文案（按字符数近似估算）与真实服务商返回用量、加密/隔离事实不完全一致。
+- 决策：
+  1. 不新增独立明细接口，扩展现有 `GET /api/v1/usage/summary` 响应增加 `breakdown` 数组：同一当前用户、同一 `24h/7d/30d` 滚动窗口内按 `operation + model_name` 聚合 `calls/prompt_tokens/completion_tokens/last_called_at`，按最近调用时间倒序；SQL 聚合不返回逐条事件、请求正文或密钥。`calls` 含成功与失败调用；保持既有汇总字段与窗口默认 `7d` 不变。
+  2. 页面默认请求 `window=30d`（与基线截图/数据窗口一致），在页头右侧增加紧凑「近 24 小时/近 7 天/近 30 天」选择器（移动端绝对定位不推高页头），每次切换重新请求真实 API，并用请求序号 + AbortController 丢弃过期响应，避免旧窗口覆盖新窗口。
+  3. 页面使用防御式解析，只显示真实 `breakdown` 行；畸形/缺失明细被丢弃而不生成占位数据。加载态用 `aria-busy` 骨架，错误态展示真实 API 错误与重新加载按钮，空态展示原型引导卡片与「发起对话」；三种状态互斥、可区分。
+  4. 「清除用量记录」保留原型入口但不伪造成功：后端当前未开放用量清理能力，点击时明确 Toast「清除用量记录暂未开放，当前保留真实用量数据」，不删除真实数据；后续若开放清理 API 再接入确认流程。
+  5. 文案按真实能力改写并保持原型句式/换行长度：说明由服务商返回用量统计 Token、不展示/不推算费用；空态引导覆盖自动记录、用量估算与隐私优先；侧边栏 `/usage` 归属「模型服务」激活态。视觉校准仅作用域化到用量页，不改视觉基线；共享说明上边距/清除按钮行高与空态间距按基准像素校准。
+  6. 验证分离：视觉采集使用固定时钟与 30d 造数（48 次、3 组数据）匹配基线；真实聚合、跨用户隔离、窗口切换、加载/错误/空态由独立真实浏览器功能脚本使用真实 `next start`、真实 SMTP sink 登录、embedded-postgres 19 native 兼容库与 Redis `/15` 验证。错误态通过一次性故障注入 503 触发，随后重试仍走真实 API，不伪造成功。
+- 备选方案：新增 `/usage/breakdown` 独立接口（增加契约面与两次请求一致性成本，拒绝；扩展现有 summary 同时返回合计与明细）；前端逐条拉取 usage events 自行聚合（无列表接口且暴露逐条事件，拒绝）；把空态或错误态都显示为「还没有记录」（无法区分故障与真实无用量，拒绝）；把清除按钮静态隐藏（丢失原型视觉入口，拒绝；明确暂未开放且不删数据）；为切换窗口直接改原型基准或去掉该能力（违背验收且不能篡改基线，拒绝；增加紧凑选择器并校准）；照抄「按字符数近似估算」文案（与真实服务商返回用量不符，拒绝；改写为按服务商返回统计并保留布局）。
+- 影响：新增 `src/lib/ui/usage_page.ts`、`src/app/(app)/usage/{page.tsx,usage_client.tsx}`、`tests/unit/ui_usage_page.test.ts`；修改 `src/lib/usage/summary.ts`、`src/app/globals.css`、`src/lib/ui/routes.ts`、`tests/unit/ui_routes.test.ts`、`tests/integration/account_data.integration.test.ts`、`docs/api_contract.yaml`、API/业务规则/数据字典/UI/测试规范、README 与本队列；未新增数据库 schema/迁移、依赖或环境变量，版本按 README 2026-12-22 锁定值。下一阶段 T29 通用设置/关于。
+- 证据：`output/ui_acceptance/current/usage/diff_report.json`（桌面 0.4273%/0.5931%、移动 0.8819%/1.3419% 全部达标）、`geometry_report.json`（`max_abs_error=1`）、`output/t28_capture_report.json`、`output/t28_functional.log`/`output/t28_functional_report.json`（15/15 PASS）、`tmp/t28_{unit,typecheck,lint,format,build,capture,diff_final}.log`（均 gitignored）。
+- 复审条件：若后端开放用量清理接口，需接入真实删除确认并更新危险操作提示；若改为返回逐条事件或新增独立明细接口，需同步 API 契约与解析层；若原型更新统计页窗口控件/文案或基线变化，需重拍并复跑 diff 与几何对比；若移动端页头布局再调整，需确认窗口选择器不造成换行/溢出且差异 ≤1.5%；若远程 CI 的官方 PostgreSQL + pgvector 集成测试发现 `max(created_at)` 驱动返回类型或 `breakdown` 排序差异，需同步修正后端序列化与断言。
+

@@ -174,7 +174,7 @@
 - T13 检索服务已实现关键词（Latin 整词 + CJK bigram 词项覆盖率，PostgreSQL `simple` 全文索引不足时以同过滤谓词的 bigram 子串补足）、向量（`pgvector` cosine similarity clamp 到 0–1）与混合加权融合（权重默认 0.35/0.65 并按权重和归一，阈值对最终分数含边界过滤，确定性排序后取 TopK，单次候选池最多 200）。候选过滤必须同时满足当前用户、未删除 active 知识库、未删除且 `status=indexed` 且 `is_disabled=false` 的资料、未删除且 `enabled=true` 且 `index_status='indexed'` 的分块，因此 stale/failed/禁用/软删/跨用户内容不参与关键词与向量检索。
 - 模式与降级：`keyword` 不调用 Embedding；`vector` 调用当前用户绑定的 Embedding，未配置返回 503 `MODEL_NOT_CONFIGURED`，超时/上游失败/非法响应返回 503 `MODEL_UNAVAILABLE` 且不写检索日志；`hybrid` 默认同时执行关键词与向量，仅当 Embedding 未配置/配置无效/不可用且非取消时降级为 keyword，响应 `search_mode='keyword'`、`degraded=true` 并记录告警日志，持久化日志的实际模式也为 keyword。混合/向量检索的 Embedding 调用仅发送当前查询文本，不发送整个知识库；检索服务不调用对话模型，无命中以 `answer_type=no_hit` 返回给 T14 跳过对话模型。
 - 用量按每次模型调用记录 `provider`、`model`、`prompt_tokens`、`completion_tokens`、`reasoning_tokens`、`estimated_cost`、`latency_ms`、`status`；失败调用记录错误但费用按实际返回为准。
-- 用量统计仅统计本人数据，不包含管理员查看。`GET /api/v1/usage/summary` 支持 `24h`/`7d`/`30d` 相对当前时间的滚动窗口（默认 `7d`）；`requests` 含成功与失败调用，Token/成本为合计，`avg_latency_ms` 仅平均非空延迟（无记录 0），`error_rate=failed/requests`（无请求 0），比例保留 4 位小数、延迟 2 位、成本 6 位；检索日志与用量均按 `user_id` 隔离，跨用户不可见。
+- 用量统计仅统计本人数据，不包含管理员查看。`GET /api/v1/usage/summary` 支持 `24h`/`7d`/`30d` 相对当前时间的滚动窗口（默认 `7d`）；`requests` 含成功与失败调用，Token/成本为合计，`avg_latency_ms` 仅平均非空延迟（无记录 0），`error_rate=failed/requests`（无请求 0），比例保留 4 位小数、延迟 2 位、成本 6 位；`breakdown` 按 `operation + model_name` 聚合调用次数、输入/输出 Token 与最近调用时间，用于本人用量页的模型明细，不返回逐条事件或他人数据；检索日志与用量均按 `user_id` 隔离，跨用户不可见。
 
 ## 6. 长期记忆
 

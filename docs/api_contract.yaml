@@ -800,7 +800,7 @@ components:
     UsageSummary:
       type: object
       additionalProperties: false
-      required: [window, requests, prompt_tokens, completion_tokens, reasoning_tokens, estimated_cost, avg_latency_ms, error_rate]
+      required: [window, requests, prompt_tokens, completion_tokens, reasoning_tokens, estimated_cost, avg_latency_ms, error_rate, breakdown]
       properties:
         window:
           type: string
@@ -823,6 +823,29 @@ components:
         error_rate:
           type: number
           description: failed/requests，保留 4 位小数；无请求为 0
+        breakdown:
+          type: array
+          description: 当前用户同一窗口内按 operation + model_name 聚合的明细，按最近调用时间倒序；无调用为空数组
+          items:
+            type: object
+            additionalProperties: false
+            required: [operation, model_name, calls, prompt_tokens, completion_tokens, last_called_at]
+            properties:
+              operation:
+                type: string
+                enum: [chat, embedding, connection_test]
+              model_name:
+                type: string
+              calls:
+                type: integer
+                description: 该场景与模型的调用总数（含成功与失败）
+              prompt_tokens:
+                type: integer
+              completion_tokens:
+                type: integer
+              last_called_at:
+                type: string
+                format: date-time
     BackupJob:
       type: object
       additionalProperties: false
