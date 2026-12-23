@@ -747,3 +747,18 @@ ADR 字段：
 - 影响：新增 `src/lib/ui/memories.ts`、`src/app/(app)/settings/memory/{page.tsx,settings_memory_client.tsx}`、`tests/unit/ui_memories.test.ts`；修改 `src/app/globals.css`、`docs/prd_personal.md`、UI/测试规范、README 与本队列；未改数据库 schema/迁移、API 契约、第三方依赖或环境变量，版本仍按 README 2026-12-22 锁定值。下一阶段 T31 数据与回收站 UI-11。
 - 证据：`output/ui_acceptance/current/settings_memory/{diff_report.json,geometry_report.json}`（桌面 0.2326%/0.2566%/0.2326%，移动均 0.2786%，几何最大误差 0.02px）、`output/t30_capture_report.json`、`output/t30_functional.log`/`output/t30_functional_report.json`（18/18 PASS）、`tmp/t30_{unit,typecheck,lint,format,build,capture,diff,geometry,functional}.log`（均 gitignored）。
 - 复审条件：若后续新增批量清空 API 或回收站恢复入口到长期记忆页，需同步更新清空实现、文案与集成测试；若产品决定单条上限调整为 1000 字，需先改后端校验/数据库约束/契约与 `MEMORY_CONTENT_MAX_LENGTH`；若原型或基线新增关闭态/深色主题截图，需用基线替换 `tmp/t30_proto_off_*` 补充对照并复核 diff；若列表排序规则调整，需同步 `sortMemories` 与替换/置顶逻辑；若远程 CI 字体度量导致移动端相对时间文案宽度差异超阈值，需复核文本行高与 meta 间距。
+
+
+## ADR-0045：数据与回收站页复用真实备份/回收站/注销 API，不伪造重置本地数据（2026-12-23）
+- 背景：T31 需交付 `/settings/data` UI-11：备份标准/加密导出导入（密码确认、覆盖确认并提交 `overwrite=true`）、真实任务状态、错密码/损坏文件可读、导入后提示重建索引、回收站恢复/彻底删除/清空、注销账号二次确认+验证码，并完成 1440×900/390×844 截图 diff。后端已有 `POST/GET /api/v1/backups*`、`/api/v1/trash/{restore,purge,empty}`、`/api/v1/auth/email-code` 与 `/api/v1/account/delete`；原型是单文件本地存储，数据页底部危险卡为「重置本地数据」，无服务端重置 API，且基线含 `settings_data_reset_confirm`。
+- 决策：
+  1. 不新增后端接口、表、迁移或依赖；服务端聚合真实用户统计与回收站，客户端所有导出/导入/恢复/彻底删除/清空/注销调用既有真实 API，异步备份状态只以轮询服务端 Job 为准，不以本地动画或假状态冒充完成。
+  2. 备份导出标准/加密均带幂等键提交并轮询 queued/running/succeeded/failed；加密密码 8–256 位且两次一致，成功后只使用服务端 `download_url`（同源或 https 安全校验）触发下载。导入必须先选择文件（加密再输密码），再展示覆盖确认说明整体替换、清空回收站、失败回滚、成功待重建索引，确认后才 multipart 提交 `overwrite=true`；错密码/损坏文件映射可读中文、保留弹窗与现有数据。
+  3. 回收站按真实四类资源与总计数/{bytes} 展示；恢复为可逆操作直接调用，彻底删除单/批与清空均需二次确认并说明永久删除范围及存储释放，批量逐项调用并如实汇总失败，PURGE 202 受理后以服务端列表刷新校准，不把受理写成同步清理完成。
+  4. 原型「重置本地数据」没有服务端契约且会误导为可清空账号数据；不伪造重置按钮/成功。按 UI-11 注销入口缺口与任务验收改为真实账号注销危险卡：第一步确认说明账号停用、全部会话失效、全部数据/备份永久删除且不可恢复、邮箱释放；发送 `purpose=delete_account` 验证码，第二步输入 6 位码调用 `POST /api/v1/account/delete`，成功后跳登录且旧会话失效；删除测试账号后端会匿名化用户行并释放邮箱，符合既有 ADR-0030。
+  5. 视觉按真实服务端存储/配额/加密/注销能力校准文案，同时通过作用域 CSS、存储盒边框/按钮边框阴影/行高、移动说明最小高度与三行换行使 `core_settings_data`、`settings_data_empty`、`settings_data_empty_trash`、`settings_data_encrypted_export_dialog` 8 张全部达阈值；`settings_data_reset_confirm` 因功能被真实注销替代不适用，不修改基线，PRD 记录原型差异。
+  6. 异步与失败边界：导出/导入手动提交和轮询使用同步 ref 门闩与定时器清理，终态去重；提交失败保留文件/密码弹窗或覆盖弹窗与可读错误、不更新成功状态；轮询终止/组件卸载清理定时器，避免旧请求覆盖新任务。
+- 备选方案：为「重置本地数据」新增后端清空 API 并保留原型按钮（扩大到后端/契约/测试且与账号数据安全边界冲突，非 T31 范围，拒绝；改为真实注销并登记缺口）；照抄原型把数据说成 IndexedDB/本机密钥/10GB 浏览器配额（与真实服务端事实不符，拒绝）；让导入前端直接显示成功而不等 Worker（违反真实任务状态要求，拒绝）；错密码/损坏文件仅弹通用 toast（不可读且丢失重试上下文，拒绝）；批量 purge 并行发送不汇总（部分失败被掩盖，拒绝）；视觉不达标改基线或伪造 12.4KB 空账号存储（篡改基准/伪造数据，拒绝；以真实 DB 造数与文案/样式校准达阈值）。
+- 影响：新增 `src/lib/data/overview.ts`、`src/lib/ui/data_backup.ts`、`src/app/(app)/settings/data/{page.tsx,settings_data_client.tsx}`、`tests/unit/ui_data_backup.test.ts`；修改 `src/components/ui/modal.tsx`、`src/components/icons.tsx`、`src/app/globals.css`、`docs/prd_personal.md`、UI/测试规范、README 与本队列；未改数据库 schema/迁移、API 契约、第三方依赖或环境变量，版本保持 README 2026-12-22 锁定值。下一阶段 T32。
+- 证据：`output/ui_acceptance/current/settings_data/diff_report.json`（桌面 0.871%/0.714%/0.7579%/0.1974%，移动 1.2492%/1.2963%/1.2492%/0.4278%，`ok=true`）、`output/t31_capture_report.json`、`output/t31_functional_report.json`（`ok=true`）、`tmp/t31_{unit,typecheck,lint}.log`（均 gitignored）。
+- 复审条件：若后续产品决定提供服务端一键重置/清空数据能力，需先定义权限/二次验证/审计与 API 契约，再评估是否在危险卡并列注销并提供对应基线/验收；若原型更新为真实注销入口或新增重置基线，需重拍基线并复核 `reset_confirm` 替代方案；若备份支持历史列表/断点续传/多活跃任务，需扩展页面与活跃任务唯一索引约束说明；若回收站支持服务端批量 purge 接口，可替换逐项调用并同步部分失败语义；若注销流程或用户匿名化策略变化，需同步文案、验证码用途与集成测试。

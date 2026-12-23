@@ -24,6 +24,10 @@ export interface ModalProps {
   hideClose?: boolean;
   children: ReactNode;
   footer?: ReactNode;
+  /** Extra classes for page-specific modal width, spacing, or dialog state. */
+  panelClassName?: string;
+  /** Extra classes for the fixed backdrop (for example mobile alignment). */
+  backdropClassName?: string;
 }
 
 /** Accessible portal modal with focus trap, ESC close and focus restoration. */
@@ -37,6 +41,8 @@ export function Modal({
   hideClose = false,
   children,
   footer,
+  panelClassName,
+  backdropClassName,
 }: ModalProps) {
   const titleId = useId();
   const descriptionId = useId();
@@ -113,7 +119,7 @@ export function Modal({
 
   return createPortal(
     <div
-      className="modal-backdrop"
+      className={`modal-backdrop${backdropClassName ? ` ${backdropClassName}` : ''}`}
       onMouseDown={(event) => {
         if (event.target === event.currentTarget && closeOnBackdropRef.current) {
           onCloseRef.current();
@@ -122,7 +128,7 @@ export function Modal({
     >
       <div
         ref={dialogRef}
-        className={`modal${sizeClass}`}
+        className={`modal${sizeClass}${panelClassName ? ` ${panelClassName}` : ''}`}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}

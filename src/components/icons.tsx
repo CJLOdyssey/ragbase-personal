@@ -70,7 +70,9 @@ export type IconName =
   | 'message-square'
   | 'bar-chart-2'
   | 'sun'
-  | 'moon';
+  | 'moon'
+  | 'download'
+  | 'eye-off';
 
 const ICON_PATHS: Record<IconName, readonly string[]> = {
   'alert-circle': ['M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20Z', 'M12 8v4', 'M12 16h.01'],
@@ -258,6 +260,13 @@ const ICON_PATHS: Record<IconName, readonly string[]> = {
   plug: ['M12 22v-5', 'M9 8V2', 'M15 8V2', 'M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z'],
   'message-square': ['M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z'],
   'bar-chart-2': ['M3 3v18h18', 'M18 17V9', 'M13 17V5', 'M8 17v-3'],
+  download: ['M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4', 'm7 10 5 5 5-5', 'M12 15V3'],
+  'eye-off': [
+    'M9.9 4.24A9.12 9.12 0 0 1 12 4c6.4 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68',
+    'M6.61 6.61A13.53 13.53 0 0 0 2 11s3.6 7 10 7a9.74 9.74 0 0 0 5.39-1.61',
+    'M14.12 14.12a3 3 0 1 1-4.24-4.24',
+    'M2 2l20 20',
+  ],
   sun: [
     'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z',
     'M12 2v2',
