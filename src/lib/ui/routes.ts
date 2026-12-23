@@ -149,7 +149,7 @@ export function activeSidebarNav(pathname: string): SidebarNavKey | null {
   ) {
     return 'knowledge-bases';
   }
-  if (path === '/ai-services') {
+  if (path === '/ai-services' || path === '/usage') {
     return 'ai-services';
   }
   return null;

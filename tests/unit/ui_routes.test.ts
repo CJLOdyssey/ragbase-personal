@@ -57,6 +57,7 @@ describe('app route registry', () => {
     expect(activeSidebarNav('/knowledge-bases/kb-1/import')).toBe('knowledge-bases');
     expect(activeSidebarNav('/knowledge-items/item-1/reindex')).toBe('knowledge-bases');
     expect(activeSidebarNav('/models')).toBe('ai-services');
+    expect(activeSidebarNav('/usage')).toBe('ai-services');
     expect(activeSidebarNav('/settings/data')).toBeNull();
   });
 

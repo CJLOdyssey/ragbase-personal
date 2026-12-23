@@ -554,7 +554,11 @@ describe('usage summary and retrieval log isolation', () => {
       makeRequest('/api/v1/usage/summary?window=24h', { cookie: owner.cookie }),
     );
     expect(day.status).toBe(200);
-    expect(await day.json()).toEqual({
+    const dayBody = (await day.json()) as {
+      breakdown: Array<Record<string, unknown>>;
+      [key: string]: unknown;
+    };
+    expect(dayBody).toMatchObject({
       window: '24h',
       requests: 2,
       prompt_tokens: 10,
@@ -564,6 +568,16 @@ describe('usage summary and retrieval log isolation', () => {
       avg_latency_ms: 200,
       error_rate: 0.5,
     });
+    expect(dayBody.breakdown).toEqual([
+      {
+        operation: 'chat',
+        model_name: 'test-model',
+        calls: 2,
+        prompt_tokens: 10,
+        completion_tokens: 20,
+        last_called_at: new Date(now - 60 * 60 * 1000).toISOString(),
+      },
+    ]);
 
     const defaultWindow = await getUsageSummaryRoute(
       makeRequest('/api/v1/usage/summary', { cookie: owner.cookie }),
@@ -577,6 +591,16 @@ describe('usage summary and retrieval log isolation', () => {
       estimated_cost: 0.15,
       avg_latency_ms: 200,
       error_rate: 0.5,
+      breakdown: [
+        {
+          operation: 'chat',
+          model_name: 'test-model',
+          calls: 2,
+          prompt_tokens: 10,
+          completion_tokens: 20,
+          last_called_at: new Date(now - 60 * 60 * 1000).toISOString(),
+        },
+      ],
     });
 
     const month = await getUsageSummaryRoute(
@@ -591,6 +615,16 @@ describe('usage summary and retrieval log isolation', () => {
       estimated_cost: 1.15,
       avg_latency_ms: 150,
       error_rate: 0.3333,
+      breakdown: [
+        {
+          operation: 'chat',
+          model_name: 'test-model',
+          calls: 3,
+          prompt_tokens: 109,
+          completion_tokens: 108,
+          last_called_at: new Date(now - 60 * 60 * 1000).toISOString(),
+        },
+      ],
     });
 
     const otherDay = await getUsageSummaryRoute(
@@ -605,6 +639,16 @@ describe('usage summary and retrieval log isolation', () => {
       estimated_cost: 9,
       avg_latency_ms: 900,
       error_rate: 0,
+      breakdown: [
+        {
+          operation: 'chat',
+          model_name: 'test-model',
+          calls: 1,
+          prompt_tokens: 500,
+          completion_tokens: 500,
+          last_called_at: new Date(now - 60 * 60 * 1000).toISOString(),
+        },
+      ],
     });
   });
 

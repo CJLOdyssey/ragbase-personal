@@ -15646,6 +15646,7 @@ svg {
   font-family: inherit;
   font-size: 12.5px;
   font-weight: 500;
+  line-height: 1;
   box-shadow: none;
 }
 .fg-cs-page .btn.fg-cs-usageclear:hover {
@@ -15733,7 +15734,7 @@ svg {
   white-space: nowrap;
 }
 .fg-cs-usagenote.fg-usage-note {
-  margin-top: 12px !important;
+  margin-top: 11px !important;
 }
 .fg-cs-usageempty.fg-usage-empty {
   padding: 40px 16px 36px !important;
@@ -17635,4 +17636,224 @@ body.org-locked #app.app .fg-ai-table td:last-child {
 #app.app .fg-cs-page .fg-ai-bindadd {
   position: relative;
   top: 1px;
+}
+
+/* Usage dashboard: window switch, loading/error states and empty guidance cards */
+.fg-cs-usagepage .fg-cs-usagehead {
+  position: relative;
+  align-items: center;
+}
+.fg-usage-window {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+.fg-usage-window select {
+  appearance: none;
+  -webkit-appearance: none;
+  height: 28px;
+  padding: 0 25px 0 9px;
+  border: 1px solid #e0e2e6;
+  border-radius: 6px;
+  background: #ffffff;
+  color: #5e6169;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 26px;
+  cursor: pointer;
+  outline: none;
+}
+.fg-usage-window select:hover {
+  border-color: #bfc2c8;
+}
+.fg-usage-window select:focus-visible {
+  border-color: #84adff;
+  box-shadow: 0 0 0 2px rgba(43, 95, 217, 0.12);
+}
+.fg-usage-window > svg {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: #8b8e96;
+  pointer-events: none;
+}
+.fg-cs-usagepage .rag-usage-features {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 12px;
+  margin: 18px 0 6px;
+}
+.fg-cs-usagepage .rag-usage-feat {
+  min-width: 0;
+  padding: 15px 16px;
+  border: 1px solid #e8ebf2;
+  border-radius: 12px;
+  background: #ffffff;
+}
+.fg-cs-usagepage .rag-usage-feat .fi {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  margin-bottom: 9px;
+  border-radius: 9px;
+  background: #eff5ff;
+  color: #3370ff;
+  font-size: 14px;
+  font-weight: 800;
+  line-height: 1;
+}
+.fg-cs-usagepage .rag-usage-feat b {
+  color: #1f2430;
+  font-size: 12.5px;
+  font-weight: 700;
+}
+.fg-cs-usagepage .rag-usage-feat p {
+  margin: 5px 0 0;
+  color: #8b95a5;
+  font-size: 11px;
+  line-height: 1.6;
+}
+.fg-cs-usageloading {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding-top: 16px;
+}
+.fg-usage-skeleton-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  border-top: 1px solid #e4e5e7;
+  border-bottom: 1px solid #e4e5e7;
+}
+.fg-usage-skeleton-stats span {
+  display: block;
+  height: 64px;
+  border-right: 1px solid #ececee;
+  background: linear-gradient(90deg, #f7f7f8 25%, #ededef 50%, #f7f7f8 75%);
+  background-size: 200% 100%;
+  animation: fg-usage-shimmer 1.2s ease-in-out infinite;
+}
+.fg-usage-skeleton-stats span:last-child {
+  border-right: 0;
+}
+.fg-usage-skeleton-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 8px;
+}
+.fg-usage-skeleton-lines span {
+  display: block;
+  height: 34px;
+  border-radius: 5px;
+  background: linear-gradient(90deg, #f7f7f8 25%, #ededef 50%, #f7f7f8 75%);
+  background-size: 200% 100%;
+  animation: fg-usage-shimmer 1.2s ease-in-out infinite;
+}
+@keyframes fg-usage-shimmer {
+  from {
+    background-position: 200% 0;
+  }
+  to {
+    background-position: -200% 0;
+  }
+}
+.fg-cs-usageerror {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 52px 16px;
+  border-bottom: 1px solid #ececee;
+  text-align: center;
+}
+.fg-cs-usageerror .ico {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  margin-bottom: 4px;
+  border-radius: 50%;
+  background: #fdecec;
+  color: #c04a42;
+}
+.fg-cs-usageerror b {
+  color: #4e5158;
+  font-size: 13px;
+  font-weight: 600;
+}
+.fg-cs-usageerror > span:not(.ico) {
+  max-width: 420px;
+  color: #8b8e96;
+  font-size: 12px;
+  line-height: 1.6;
+}
+.fg-cs-usageerror .btn {
+  height: 32px;
+  margin-top: 8px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 6px;
+  background: #2b5fd9;
+  color: #ffffff;
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+}
+@media (max-width: 980px) {
+  .fg-cs-usagepage .rag-usage-features {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+}
+@media (max-width: 760px) {
+  .fg-usage-window {
+    position: absolute;
+    right: 0;
+    top: 2px;
+  }
+  .fg-usage-window select {
+    height: 26px;
+    padding: 0 21px 0 7px;
+    font-size: 11px;
+    line-height: 24px;
+  }
+  .fg-usage-window > svg {
+    right: 6px;
+  }
+  .fg-usage-skeleton-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .fg-usage-skeleton-stats span:nth-child(2n) {
+    border-right: 0;
+  }
+  .fg-usage-skeleton-stats span:nth-child(-n + 2) {
+    border-bottom: 1px solid #ececee;
+  }
+}
+@media (max-width: 600px) {
+  .fg-cs-usagepage .rag-usage-features {
+    gap: 9px;
+    margin: 14px 12px 0;
+  }
+  .fg-cs-usagepage .rag-usage-feat {
+    padding: 13px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fg-usage-skeleton-stats span,
+  .fg-usage-skeleton-lines span {
+    animation: none;
+  }
+}
+
+/* Empty-state guidance cards add one line of spacing before the shared note. */
+.fg-cs-usageempty ~ .fg-cs-usagenote.fg-usage-note {
+  margin-top: 12px !important;
 }
