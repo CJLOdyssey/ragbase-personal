@@ -133,21 +133,21 @@ jobs:
     name: migration
     runs-on: ubuntu-24.04
     env:
-      DATABASE_URL: postgresql://ragbase:ci_migration_password@127.0.0.1:5432/ragbase_ci_migration
-      TEST_DATABASE_URL: postgresql://ragbase:ci_migration_password@127.0.0.1:5432/ragbase_ci_migration
+      DATABASE_URL: postgresql://ragbase:ci_migration_password@127.0.0.1:5432/ragbase_ci_migration_test
+      TEST_DATABASE_URL: postgresql://ragbase:ci_migration_password@127.0.0.1:5432/ragbase_ci_migration_test
       REDIS_URL: redis://127.0.0.1:6379/0
       NODE_ENV: test
     services:
       postgres:
         image: pgvector/pgvector:1.0.0-pg19
         env:
-          POSTGRES_DB: ragbase_ci_migration
+          POSTGRES_DB: ragbase_ci_migration_test
           POSTGRES_USER: ragbase
           POSTGRES_PASSWORD: ci_migration_password
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U ragbase -d ragbase_ci_migration"
+          --health-cmd "pg_isready -U ragbase -d ragbase_ci_migration_test"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 20
@@ -161,12 +161,12 @@ jobs:
       - name: Enable pgvector and write ephemeral test config
         run: |
           docker exec "${{ job.services.postgres.id }}" \
-            psql -U ragbase -d ragbase_ci_migration -c "CREATE EXTENSION IF NOT EXISTS vector;"
+            psql -U ragbase -d ragbase_ci_migration_test -c "CREATE EXTENSION IF NOT EXISTS vector;"
           cat > config/.env.local <<'EOF'
           NODE_ENV=test
           PUBLIC_BASE_URL=http://127.0.0.1:3000
-          DATABASE_URL=postgresql://ragbase:ci_migration_password@127.0.0.1:5432/ragbase_ci_migration
-          TEST_DATABASE_URL=postgresql://ragbase:ci_migration_password@127.0.0.1:5432/ragbase_ci_migration
+          DATABASE_URL=postgresql://ragbase:ci_migration_password@127.0.0.1:5432/ragbase_ci_migration_test
+          TEST_DATABASE_URL=postgresql://ragbase:ci_migration_password@127.0.0.1:5432/ragbase_ci_migration_test
           REDIS_URL=redis://127.0.0.1:6379/0
           SESSION_SECRET=ci-only-session-secret-0123456789abcdef0123456789abcdef
           APP_ENCRYPTION_KEY=BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=
@@ -176,9 +176,9 @@ jobs:
         run: |
           npm run db:migrate
           npm run db:migrate
-          table_count="$(docker exec "${{ job.services.postgres.id }}" psql -U ragbase -d ragbase_ci_migration -tAc \
+          table_count="$(docker exec "${{ job.services.postgres.id }}" psql -U ragbase -d ragbase_ci_migration_test -tAc \
             "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE';")"
-          indexdef="$(docker exec "${{ job.services.postgres.id }}" psql -U ragbase -d ragbase_ci_migration -tAc \
+          indexdef="$(docker exec "${{ job.services.postgres.id }}" psql -U ragbase -d ragbase_ci_migration_test -tAc \
             "SELECT indexdef FROM pg_indexes WHERE schemaname = 'public' AND indexname = 'chunks_embedding_hnsw_idx';")"
           echo "table_count=$table_count"
           echo "indexdef=$indexdef"
