@@ -3,11 +3,15 @@ import type { Metadata } from 'next';
 import { APP_VERSION } from '@/lib/app_metadata';
 import { getPublicSiteConfig } from '@/lib/site_config/service';
 import { aboutHeading, buildAboutRows } from '@/lib/ui/settings_general';
+import { buildPublicPageMetadata, getPublicSiteConfigSafe } from '@/lib/site_config/public_page';
 
-export const metadata: Metadata = {
-  title: '关于',
-  description: '查看应用版本、能力说明与站点合规信息。',
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const config = await getPublicSiteConfigSafe();
+  return {
+    ...buildPublicPageMetadata(config, '关于'),
+    description: '查看应用版本、能力说明与站点合规信息。',
+  };
+}
 
 export const dynamic = 'force-dynamic';
 
@@ -31,9 +35,13 @@ export default async function AboutPage() {
                     {row.links.map((link, index) => (
                       <span key={link.href}>
                         {index > 0 ? ' · ' : null}
-                        <a href={link.href} target="_blank" rel="noopener noreferrer">
-                          {link.label}
-                        </a>
+                        {link.href.startsWith('https://') ? (
+                          <a href={link.href} target="_blank" rel="noopener noreferrer">
+                            {link.label}
+                          </a>
+                        ) : (
+                          <Link href={link.href}>{link.label}</Link>
+                        )}
                       </span>
                     ))}
                   </span>

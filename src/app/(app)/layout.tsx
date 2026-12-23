@@ -7,6 +7,8 @@ import { APP_VERSION } from '@/lib/app_metadata';
 import { getSessionLookup } from '@/lib/auth/session';
 import { listChatSessions } from '@/lib/chat/service';
 import { getPublicSiteConfig } from '@/lib/site_config/service';
+import { isAuthorizedAdmin } from '@/lib/site_config/admin';
+import { getServerConfig } from '@/lib/config/server';
 import { getGeneralSettings } from '@/lib/settings/general';
 
 /** Server-side auth guard and real data loader for the protected app shell. */
@@ -32,7 +34,7 @@ export default async function ProtectedAppLayout({ children }: { children: React
           id: lookup.user.id,
           email: lookup.user.email,
           display_name: lookup.user.displayName ?? lookup.user.email,
-          role: lookup.user.role === 'admin' ? 'admin' : 'user',
+          role: isAuthorizedAdmin(lookup.user, getServerConfig().adminEmails) ? 'admin' : 'user',
         }}
         sessions={sessionPage.items.map((session) => ({
           id: session.id,

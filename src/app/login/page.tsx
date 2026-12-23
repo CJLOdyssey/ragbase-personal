@@ -4,14 +4,16 @@ import { redirect } from 'next/navigation';
 import { getSessionLookup } from '@/lib/auth/session';
 import { resolvePolicyHref } from '@/lib/ui/auth_form';
 import { safeNextPath } from '@/lib/ui/routes';
-import { getPublicSiteConfig } from '@/lib/site_config/service';
+import { PublicFooter } from '@/components/ui/public_footer';
+import { buildPublicPageMetadata, getPublicSiteConfigSafe } from '@/lib/site_config/public_page';
 import { LoginForm } from './login_form';
 
 export const dynamic = 'force-dynamic';
 
-export const metadata: Metadata = {
-  title: '登录 · 个人知识库',
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const config = await getPublicSiteConfigSafe();
+  return buildPublicPageMetadata(config, '登录');
+}
 
 interface LoginPageProps {
   searchParams: Promise<{ next?: string | string[] }>;
@@ -32,21 +34,12 @@ export default async function LoginPage({ searchParams }: LoginPageProps) {
     redirect(nextPath);
   }
 
-  let siteName = '个人知识库';
-  let logoUrl = DEFAULT_LOGO_URL;
-  let announcement: string | null = null;
-  let privacyHref = '/privacy';
-  let termsHref = '/terms';
-  try {
-    const siteConfig = await getPublicSiteConfig();
-    siteName = siteConfig.site_name;
-    logoUrl = siteConfig.logo_url;
-    announcement = siteConfig.announcement;
-    privacyHref = resolvePolicyHref(siteConfig.privacy_policy_url, '/privacy');
-    termsHref = resolvePolicyHref(siteConfig.terms_url, '/terms');
-  } catch {
-    // Login stays reachable with safe defaults if public site config is unavailable.
-  }
+  const siteConfig = await getPublicSiteConfigSafe();
+  const siteName = siteConfig.site_name;
+  const logoUrl = siteConfig.logo_url || DEFAULT_LOGO_URL;
+  const announcement = siteConfig.announcement;
+  const privacyHref = resolvePolicyHref(siteConfig.privacy_policy_url, '/privacy');
+  const termsHref = resolvePolicyHref(siteConfig.terms_url, '/terms');
 
   return (
     <main className="auth-page">
@@ -58,6 +51,7 @@ export default async function LoginPage({ searchParams }: LoginPageProps) {
         termsHref={termsHref}
         nextPath={nextPath}
       />
+      <PublicFooter config={siteConfig} className="auth-public-footer" />
     </main>
   );
 }

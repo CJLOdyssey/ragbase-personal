@@ -1,4 +1,5 @@
 import { ApiError } from './api_client';
+import { isAllowedPolicyUrl } from './site_config';
 
 export const AUTH_RESEND_SECONDS = 60;
 export const AUTH_EMAIL_MAX_LENGTH = 320;
@@ -153,6 +154,9 @@ export function describeVerifyError(error: unknown): AuthFeedback {
 export function resolvePolicyHref(configured: string | null | undefined, fallback: string): string {
   const value = configured?.trim();
   if (!value) {
+    return fallback;
+  }
+  if (!isAllowedPolicyUrl(value)) {
     return fallback;
   }
   if (value.startsWith('#/')) {

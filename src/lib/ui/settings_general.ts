@@ -1,5 +1,7 @@
 /** Pure helpers for the general settings form and persisted preference payloads. */
 
+import { buildPublicPolicyLinks } from './site_config';
+
 export type GeneralTheme = 'light' | 'dark';
 export type GeneralSendMode = 'enter' | 'ctrl_enter';
 export type GeneralAccent = 'indigo' | 'blue' | 'teal' | 'violet' | 'rose';
@@ -117,18 +119,6 @@ export interface AboutSiteConfig {
   terms_url: string | null;
 }
 
-function safeHttpsUrl(value: string | null): string | null {
-  if (!value) return null;
-  const trimmed = value.trim();
-  if (!/^https:\/\//i.test(trimmed)) return null;
-  try {
-    const parsed = new URL(trimmed);
-    return parsed.protocol === 'https:' ? trimmed : null;
-  } catch {
-    return null;
-  }
-}
-
 /** Builds truthful about-page rows using runtime version and public site compliance config. */
 export function buildAboutRows(config: AboutSiteConfig, version: string): AboutRow[] {
   const rows: AboutRow[] = [
@@ -154,14 +144,11 @@ export function buildAboutRows(config: AboutSiteConfig, version: string): AboutR
   if (icp) {
     rows.push({ label: '备案信息', value: icp });
   }
-  const links: AboutComplianceLink[] = [];
-  const privacy = safeHttpsUrl(config.privacy_policy_url);
-  if (privacy) links.push({ label: '隐私政策', href: privacy });
-  const terms = safeHttpsUrl(config.terms_url);
-  if (terms) links.push({ label: '用户协议', href: terms });
-  if (links.length > 0) {
-    rows.push({ label: '协议与政策', value: '', links });
-  }
+  const links: AboutComplianceLink[] = buildPublicPolicyLinks(config).map((link) => ({
+    label: link.label,
+    href: link.href,
+  }));
+  rows.push({ label: '协议与政策', value: '', links });
   return rows;
 }
 

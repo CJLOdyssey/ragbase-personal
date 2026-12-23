@@ -1,14 +1,16 @@
 import type { Metadata } from 'next';
+import { PublicPolicyPage } from '@/components/ui/public_policy_page';
+import { buildPublicPageMetadata, getPublicSiteConfigSafe } from '@/lib/site_config/public_page';
 
-export const metadata: Metadata = { title: '用户协议 · 个人知识库' };
+export const dynamic = 'force-dynamic';
 
-export default function TermsPage() {
-  return (
-    <main className="public-page">
-      <div className="public-card">
-        <h1>用户协议</h1>
-        <p>正式用户协议文本尚未提供，将在上线前由运营方确认并展示。</p>
-      </div>
-    </main>
-  );
+export async function generateMetadata(): Promise<Metadata> {
+  const config = await getPublicSiteConfigSafe();
+  return buildPublicPageMetadata(config, '用户协议');
+}
+
+/** Public terms page with current service-boundary disclosure and footer. */
+export default async function TermsPage() {
+  const config = await getPublicSiteConfigSafe();
+  return <PublicPolicyPage kind="terms" config={config} />;
 }

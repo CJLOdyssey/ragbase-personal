@@ -1,14 +1,16 @@
 import type { Metadata } from 'next';
+import { PublicPolicyPage } from '@/components/ui/public_policy_page';
+import { buildPublicPageMetadata, getPublicSiteConfigSafe } from '@/lib/site_config/public_page';
 
-export const metadata: Metadata = { title: '隐私政策 · 个人知识库' };
+export const dynamic = 'force-dynamic';
 
-export default function PrivacyPage() {
-  return (
-    <main className="public-page">
-      <div className="public-card">
-        <h1>隐私政策</h1>
-        <p>正式隐私政策文本尚未提供，将在上线前由运营方确认并展示。</p>
-      </div>
-    </main>
-  );
+export async function generateMetadata(): Promise<Metadata> {
+  const config = await getPublicSiteConfigSafe();
+  return buildPublicPageMetadata(config, '隐私政策');
+}
+
+/** Public privacy page with current factual data-practice disclosure and footer. */
+export default async function PrivacyPage() {
+  const config = await getPublicSiteConfigSafe();
+  return <PublicPolicyPage kind="privacy" config={config} />;
 }
