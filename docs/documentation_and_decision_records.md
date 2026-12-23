@@ -776,3 +776,16 @@ ADR 字段：
 - 影响：新增 `src/lib/ui/site_config.ts`、`src/app/(app)/admin/site-config/{page.tsx,site_config_client.tsx}`、`src/components/ui/{public_footer,public_policy_page}.tsx`、`src/lib/site_config/public_page.ts`、`tests/unit/ui_site_config_admin.test.ts`；修改 `src/app/privacy/page.tsx`、`src/app/terms/page.tsx`、`src/app/login/page.tsx`、`src/app/(app)/about/page.tsx`、`src/app/(app)/layout.tsx`、`src/lib/ui/{settings_general,auth_form}.ts`、`src/app/globals.css`、`tests/unit/ui_settings_about.test.ts`、`docs/prd_personal.md`、UI/测试规范、README 与本队列；未改数据库 schema/迁移、API 契约、第三方依赖或环境变量，版本保持 README 2026-12-22 锁定值。下一阶段 T33。
 - 证据：`output/t32_functional_capture_report.json`（`ok=true`，含功能结果、1440/390 页面指标与链接安全检查、console 错误记录）、`output/ui_acceptance/current/{admin_site_config,privacy,terms,login}/{desktop_1440x900,mobile_390x844}/` 正式截图、`tmp/t32_{unit,typecheck,lint,build}.log`（均 gitignored）。
 - 复审条件：正式隐私政策/用户协议文本与 ICP 备案信息提供后，需要替换公开页占位披露并经运营方法务确认；若运营方选择外部托管协议页，需验证配置为 HTTPS 且页脚/登录/关于入口一致；若管理员授权模型调整（多管理员表/团队角色），需同步 `isAuthorizedAdmin`、页面、壳层与 API 测试；若统一更新登录/关于视觉基线，需将 UI-17 合规页脚/协议行纳入新基线并重跑 diff。
+
+## ADR-0047：T33 以 5 视口全量几何巡检 + 全页 diff 汇总收口，并补应用内 404；UI-17 合规差异采用批准区域掩码复核（2026-12-23）
+- 背景：T18–T32 已逐页完成 1440/390 diff 与真实链路验证，但 T33 需统一验证 1440/390/1280/760/360、全部主路由/弹窗/菜单/空错加载/长文本/溢出并登记 P2，同时 T32 遗留登录公开页脚、关于协议入口的旧原型基准差异。审计真实浏览器时发现未知路由回落 Next 默认英文 404，与原型「页面不存在」及全局视觉不一致。
+- 决策：
+  1. 新增应用内 `src/app/(app)/not-found.tsx`（复用 `.not-found-*` token 样式，文案与返回首页按钮对齐原型 404），不修改 Next 路由契约与后端 API；在 5 视口真实非存在路由复验通过。
+  2. T33 以 19 条路由 × 5 视口（1440×900/1280×800/760×900/390×844/360×780）真实浏览器渲染做几何巡检，另覆盖 23 个弹窗/菜单/面板/侧栏状态、8 次兼容别名跳转；使用独立临时用户与真实长文本极值数据，结束后清理用户并恢复站点配置。判定规则：页面 `scrollWidth` 不超视口、无越界可见元素、无 CSS 裁切文本、弹窗/菜单水平不越界且弹窗垂直完整在视口、无 console/pageerror（预期 404 资源日志单列）。移动宽度开启 `hasTouch` 以触发 `@media (hover:none)` 触控入口，避免桌面 hover 模拟掩盖移动菜单可达性。
+  3. 逐页 diff 以 T18–T32 既有 1440/390 `diff_report.json` 为基线证据汇总（桌面最高 0.871%、移动最高 1.482%，均达标），UI-15/16 无原型基准沿用 T32 token 自检与 T33 几何验收；T33 追加 1280/760/360 响应式几何与视觉巡检，不伪造这三档像素基准。
+  4. T32 的 UI-17 合规新增（登录公开页脚、关于协议行及按钮下移）采用批准区域掩码复核而不是篡改原型基线：掩码外差异按整视口像素计算，登录桌面 0.2899%/0.3554%、移动 1.0673%/1.3261%，关于桌面 0.5149%/0.6023%、移动 1.3541%/1.3541%，均满足阈值；原始未掩码 diff 与掩码范围写入 `output/t33_compliance_diff_report.json`。旧原型基准保留，后续原型更新时再重拍含 UI-17 的完整基线。
+  5. P2 逐条登记于 `output/t33_ui_closure_report.json` 并同步文档：无原型新页基准、UI-17 基线维护、390 下模型服务编辑面板约 4px 首屏外需纵向滚动（无横向溢出/裁切/不可达）、既有 storage.ts Turbopack 动态访问警告。P0/P1 均 0。
+- 备选方案：把未知路由留在 Next 默认英文 404（全局状态不完整，拒绝）；用 1440/390 结果推断 1280/760/360（无法发现窄断点溢出，拒绝）；仅改基线图使旧 diff 变 0（篡改验收证据，拒绝）；把登录/关于合规新增当作失败或直接放宽阈值/mask 全部页面（前者阻塞已知批准内容，后者规避验收，拒绝）；把 P2 静默删除（要求逐条登记，拒绝）。
+- 影响：新增 `src/app/(app)/not-found.tsx`，修改 `src/app/globals.css`；同步 `docs/ui_fidelity_and_acceptance.md` 6.16、`docs/testing_standards.md` 6.16、`README.md` 与本队列；未改 API、数据库 schema/迁移、依赖或环境变量，版本保持 README 2026-12-22 锁定值。下一阶段 T34。
+- 证据：`output/t33_responsive_audit_report.json`、`output/t33_compliance_diff_report.json`、`output/t33_ui_closure_report.json`、`output/ui_acceptance/current/t33_responsive/` 213 张截图、`output/ui_acceptance/current/t33_compliance/` 8 张截图、`tmp/t33_{typecheck,lint,format,build}.log`（均 gitignored）。
+- 复审条件：若补充 UI-15/16 原型或更新原型 404/登录/关于页面，需重拍相关基准并更新 closure report；若引入 360 以下新断点或新全局浮层，需扩展 T33 审计矩阵；若后续消除 storage.ts 构建警告，移除 P2-04。
