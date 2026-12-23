@@ -58,7 +58,7 @@ test:unit、test:integration、test:e2e、test:visual、db:migrate、config:chec
 
 已落地（2026-12-23）：
 
-- `main` 已增加 required status checks，上下文为：`static`、`unit`、`security`、`integration`、`migration`、`e2e`、`visual`、`build`、`release-gate`；保留 PR、禁直推、禁强推、禁删除、线性历史与对话解决。
+- `main` 已增加 required status checks，上下文为：`static`、`unit`、`security`、`integration`、`migration`、`e2e`、`visual`、`build`、`release-gate`（`strict=true`，要求 PR 分支与 `main` 同步）；保留 PR、禁直推、禁强推、禁删除、线性历史与对话解决。
 - `develop` 推送触发同一工作流的全部 CI 作业；保留直接推送能力与禁强推/禁删除，不将单账号无法自审的批准数设为阻塞。
 - 分支保护不因单一账号自审限制而被关闭；人工发布确认仍需保留。
 
@@ -77,6 +77,8 @@ test:unit、test:integration、test:e2e、test:visual、db:migrate、config:chec
 | `visual` | 用锁定 Playwright 重新采集 284 张原型基准并运行 `npm run test:visual` 校验原型 SHA-256、PNG 尺寸/字节/哈希与收口报告（若存在） |
 | `build` | `npm run build` 并检查 `.next` 不含 `.env*`/私钥文件 |
 | `release-gate` | 仅 PR 目标为 `main` 时运行，依赖以上全部作业 |
+
+真实运行记录（2026-12-23）：最新提交 `0d82adf` 的 push `develop` 运行 [51252854885](https://github.com/CJLOdyssey/ragbase-personal/actions/runs/51252854885) 完成，`static`/`unit`/`security`/`integration`/`migration`/`e2e`/`visual`/`build` 全部 success；`release-gate` 在 push 事件按条件 skipped，仅在 PR→`main` 运行时生效。此前运行 `51251631595`、`51252383332` 分别暴露 test:integration 模块加载前缺 `TEST_DATABASE_URL` 与 migration 测试库名未含 `test`，已由 `8c3ed57`、`0d82adf` 修复；无故障被忽略或绕过。证据见 `output/t37_ci_deployment_report.json` 与 `output/t37_ci_run_51252854885_jobs.json`。
 
 CI 不需要也不配置真实生产 secrets：测试凭据为 workflow 内临时非敏感值，`config/.env.local` 仅在 runner 临时生成并 `chmod 600`，不缓存、不上传、不连接生产。真实模型 Key、阿里云 OSS/SMTP 等生产或联调凭据仍由人类通过受控环境注入，不进入 GitHub Actions 日志。生产手动发布 workflow 与 GitHub `production` Environment 审批由人类创建/确认（AI 不创建或修改生产部署工作流权限），本仓库仅提供可在受控主机执行的部署脚本。
 
