@@ -127,7 +127,7 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 |---|---|---|---|---|---|
 | T34 | 安全与接口回归测试：越权、认证/限流、SSRF、上传、XSS/CSRF、配额、密钥泄漏扫描、备份回滚 | 相关安全用例通过；跨用户读写均拒绝且无副作用；日志/响应/备份无密钥或验证码；定向测试记录真实；不跑全量本地测试 | 无 | T03–T16 | done |
 | T35 | E2E 全流程与截图 diff 报告：登录→建库→导入→问答→模型→回收站→Logo；生成汇总报告 | E2E 在本地/测试环境通过；失败截图与 diff 保留；报告列出每页差异、P0/P1/P2 与结论；不自动修改阈值或 mask 规避失败 | 无用户逐页确认；UI 最终验收由 T33 的 AI 自检记录收口 | T33,T34 | done |
-| T36 | AI 评测与真实模型联调：30–50 条脱敏评测集，直接命中/跨文档/无命中/冲突/噪声/注入；AMD/天翼/Embedding 实测 | 输出 `output/eval_<version>.json` 含模型、参数、样本数、指标、日期；无命中拒答率 100%、Top5 命中率 ≥85%、引用准确率 ≥90%、有用性 ≥80%、流式失败率 <2%、上游首包延迟 P95 ≤5 秒（可读首字延迟单独记录）或记录未达标原因；不伪造分数 | AI 已生成 40 条评测资料并完成真实评测（无命中 100%、Top5 100%、有用性 85.29%、流式失败 0%；引用自动 88.24%、主模型首包 P95 14994ms 未达门槛，18/40 检索降级、16/34 备用）；仍必须：人工抽检引用准确率与有用性并确认是否修订评测集（真实 Key 仅经受控 `config/.env.local` 使用，未入库/入报告） | T14,T09,T08 | awaiting_human |
+| T36 | AI 评测与真实模型联调：30–50 条脱敏评测集，直接命中/跨文档/无命中/冲突/噪声/注入；AMD/天翼/Embedding 实测 | 输出 `output/eval_<version>.json` 含模型、参数、样本数、指标、日期；无命中拒答率 100%、Top5 命中率 ≥85%、引用准确率 ≥90%、有用性 ≥80%、流式失败率 <2%、上游首包延迟 P95 ≤5 秒（可读首字延迟单独记录）或记录未达标原因；不伪造分数 | AI 已生成 40 条评测资料并完成真实评测（无命中 100%、Top5 100%、有用性 85.29%、流式失败 0%；引用自动 88.24%、主模型首包 P95 14994ms 未达门槛，18/40 检索降级、16/34 备用）；人类于 2026-12-23 确认接受评测集 v1、不要求修订；仍必须：人工抽检引用准确率与有用性（真实 Key 仅经受控 `config/.env.local` 使用，未入库/入报告） | T14,T09,T08 | awaiting_human |
 | T37 | 远程 CI 与部署脚本：按 ci_cd_and_release_standard、testing_standards、observability 规范建立 GitHub Actions 全量检查、Compose/systemd/Nginx 配置、迁移/备份/恢复/回滚脚本、环境变量校验 | CI 执行 `npm ci`、config:check、typecheck、lint、format:check、全量单元/集成测试、构建和发布前全量 gate；部署脚本在测试环境 dry-run 通过；Nginx 上传 ≥25MB、SSE 关闭缓冲、HTTPS 跳转配置；回滚和恢复步骤有记录；CI 已推送并在 GitHub Actions 真实运行；同时为 `main` 增加 required status checks（`main` 已开启 PR、禁直推、禁强推、禁删除；`develop` 已开启禁强推、禁删除） | 必须：确认分支保护与 CI secrets；提供服务器/域名/DNS/TLS/OSS/PG/Redis 资源后才能生产部署 | T34,T35 | done |
 | T38 | 上线总验收与生产发布：全部检查清单、生产部署、冒烟、监控与回滚记录 | 全部正式开发规范（见 README 文档索引）与代码一致；P0 成功/失败/边界通过；UI AI 自检逐页记录齐全且阈值达标；模型/Embedding/SMTP 生产实测；密钥轮换未入库；域名/HTTPS/ICP/隐私政策/用户协议/Logo 配置；备份可恢复；监控告警与回滚已确认；无未披露限制 | 必须：人类完成法务文本、ICP/生成式 AI 合规确认、DNS/TLS/生产资源、密钥轮换，并批准生产发布；AI 不自行上线 | T33,T36,T37 | pending |
 
@@ -492,3 +492,12 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 - 证据路径：`output/eval_v1.json`（含模型、参数、40 条完整结果与待填 `human_audit`）、`output/eval_v1_review.md`（人工抽检清单）、`tmp/t36_eval_v1.log`、`tmp/t36_smoke.log`、`tmp/t36_pg.log`、`tmp/t36_redis.log`（均 gitignored）。
 - 阻塞或人类动作：T36 仍需人类人工抽检引用准确率与有用性并确认是否接受/修订评测集；自动失败项与原因已如实记录，不把自动有用性/注入安全替代人工验收：引用门槛未达（`cross_05` 的 JSON 证据与 `noise_02` 的访客留言佐证属自动规则误判候选，`injection_03`/`injection_04` 未答出官方电话/宠物规定），主模型首包 P95 未达因 AMD 429/首字超时；跨文档召回不足与检索降级相关（18/40 关键词降级）。本地使用已预迁移兼容 schema 的 embedded-postgres 19 + Redis 8.12 实例，不视为官方 pgvector/HNSW 新验证；生产 pgvector 行为仍以远程 CI 为准。T38 依赖 T36 未满足，且仍需法务文本、ICP/生成式 AI 合规、生产资源/密钥轮换与发布批准。
 - 下一步：等待人类完成 T36 人工抽检并决定是否修订评测集/重跑；T36 未完成前 T38 不可执行，本轮未产生其他可领取任务。
+
+### 2026-12-23 14:40 T36（人类接受评测集）
+- 结果：awaiting_human（仅关闭评测集是否接受的确认；引用准确率与有用性人工抽检仍待完成，不标 done）
+- 改动文件：更新 `docs/development_task_queue.md`（T36 行与执行记录）、`docs/testing_standards.md`（6.20）、`docs/documentation_and_decision_records.md`（ADR-0051）与 `README.md`；未修改评测集、评测脚本、评测报告、生产代码、API 契约、数据库 schema/迁移、依赖或环境变量。
+- 改动摘要：人类于 2026-12-23 明确确认“接受 AI 生成的评测集”，据此冻结 `tests/fixtures/ai_eval_v1.json` 为 v1、不要求修订，并保留既有 `output/eval_v1.json` 原始结果；该确认不等于人工抽检通过，`human_audit.*` 继续为 `pending`，自动门禁失败项保持如实记录。
+- 实际执行命令与结果：`git fetch origin develop`、工作区/锁检查通过；仅文档更新，本轮无代码变更，不跑测试；版本保持 README 2026-12-22 锁定值。
+- 证据路径：`tests/fixtures/ai_eval_v1.json`、`output/eval_v1.json`、`output/eval_v1_review.md`、本 ADR 与队列记录。
+- 阻塞或人类动作：仍必须由人类按 `output/eval_v1_review.md` 抽检引用准确率与有用性；如人工抽检结束，请反馈逐条结论或明确说明接受范围。T38 依赖 T36 未满足，且仍需法务文本、ICP/生成式 AI 合规、生产资源、密钥轮换与发布批准。
+- 下一步：等待 T36 人工抽检结论；在此之前无其他可执行 pending 任务。
