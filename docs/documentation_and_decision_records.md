@@ -789,3 +789,17 @@ ADR 字段：
 - 影响：新增 `src/app/(app)/not-found.tsx`，修改 `src/app/globals.css`；同步 `docs/ui_fidelity_and_acceptance.md` 6.16、`docs/testing_standards.md` 6.16、`README.md` 与本队列；未改 API、数据库 schema/迁移、依赖或环境变量，版本保持 README 2026-12-22 锁定值。下一阶段 T34。
 - 证据：`output/t33_responsive_audit_report.json`、`output/t33_compliance_diff_report.json`、`output/t33_ui_closure_report.json`、`output/ui_acceptance/current/t33_responsive/` 213 张截图、`output/ui_acceptance/current/t33_compliance/` 8 张截图、`tmp/t33_{typecheck,lint,format,build}.log`（均 gitignored）。
 - 复审条件：若补充 UI-15/16 原型或更新原型 404/登录/关于页面，需重拍相关基准并更新 closure report；若引入 360 以下新断点或新全局浮层，需扩展 T33 审计矩阵；若后续消除 storage.ts 构建警告，移除 P2-04。
+
+## ADR-0048：E2E 全流程采用真实应用/数据库/队列/Worker/邮件链路，模型上游仅在供应商边界使用本地 HTTP 测试替身；截图 diff 汇总复用 T33 基线不修改阈值（2026-12-23）
+- 背景：T35 需验证登录→建库→导入→问答→模型→回收站→Logo 并在本地/测试环境通过，保留失败截图与 diff，汇总每页差异、P0/P1/P2 与结论。现有 `tests/e2e/auth.spec.ts` 仅覆盖登录且因 T32 登录页新增公开页脚出现 strict mode 定位冲突；本机无官方 PostgreSQL 19 + pgvector 1.0.0，也无付费模型供应商 Key 可用于稳定 CI 式测试。
+- 决策：
+  1. 新增 `tests/e2e/full_flow.spec.ts`：启动真实 `next start` 构建产物、真实 PostgreSQL、Redis `/15`、真实 SMTP sink、真实 BullMQ import Worker（`NODE_OPTIONS=--conditions=react-server`），以唯一合成管理员邮箱（同时写入 `ADMIN_EMAILS`）走真实验证码登录；全流程通过真实 UI 完成模型服务创建/连接探测、Embedding 模型与绑定、建库、自定义文本导入、等待 Worker 真实写入 indexed chunks、首页问答与引用弹窗、知识库删除入回收站并从数据页恢复、管理员上传 SVG Logo 并在公开登录页渲染。
+  2. 模型上游只在外部供应商边界使用本地真实 HTTP OpenAI 兼容测试替身，覆盖非流式连接探测、SSE 流式问答与 2048 维 Embedding；测试断言上游确实收到带资料唯一标记的 RAG 提示词与 Authorization 头，不伪造应用内 API 成功状态；真实供应商评测仍归 T36。
+  3. 测试隔离与清理：每个流程使用独立合成账号/唯一数据标记，结束时恢复站点配置、删除上传 Logo、逐表清理合成账号及文档数据、清空 Redis；失败保留截图、trace、URL、API 日志、console/pageerror 与失败请求。`playwright.config.ts` 将输出目录置于 gitignored `output/playwright_artifacts` 并开启失败截图（保持失败 trace 与 0 重试），不放宽断言。
+  4. 修复既有 `auth.spec.ts` 协议链接定位为 `.auth-agreement a[...]`，避免与公开页脚同名链接 strict mode 冲突。
+  5. 新增 `scripts/generate_e2e_summary_report.ts` 汇总 `output/t33_ui_closure_report.json` 与 `output/t35_e2e_flow_result.json`，生成 `output/t35_e2e_diff_report.{json,md}`：逐页逐用例列出差异、阈值、PASS、P0/P1/P2 与结论。T35 不修改阈值、mask、基准或重新定义通过标准。
+  6. 本地环境边界：本机 embedded-postgres 19 兼容库无 pgvector；仅在本地临时库为 text 列添加 `halfvec` 类型与 cosine 距离 `<=>` 兼容运算符以执行真实混合检索 SQL（`tmp/t35_pg_compat_operator.sql` 不提交，不改生产代码/迁移/规范），不将本地兼容库结果等同于官方 pgvector/HNSW 验证，官方环境仍交远程 CI 补跑。
+- 备选方案：用 mock API/假登录跳过真实链路（违反验收要求，拒绝）；为 E2E 直接连接付费真实模型（不稳定、需真实 Key，且不属于 T36 真实评测，拒绝）；为通过而修改阈值/扩大 mask（明确禁止，拒绝）；把失败重跑后的截图覆盖失败证据（要求保留失败截图与 diff，拒绝）；在本地强行把兼容库改回 pgvector（无扩展包可用，且不应修改生产迁移，拒绝）。
+- 影响：新增 `tests/e2e/full_flow.spec.ts`、`scripts/generate_e2e_summary_report.ts`；修改 `tests/e2e/auth.spec.ts`、`playwright.config.ts`、`docs/{testing_standards,test_acceptance_and_runbook,ui_fidelity_and_acceptance}.md`、README 与本队列；未改生产代码、API 契约、数据库 schema/迁移、依赖或环境变量，版本保持 README 2026-12-22 锁定值。下一阶段 T36。
+- 证据：`tmp/t35_e2e_all_final.log`（7 用例通过：auth 6 + full_flow 1）、`tmp/t35_e2e_run3.log`、`tmp/t35_e2e_all.log`（首轮 auth 定位冲突与修复记录）、`output/t35_e2e/*.png`、`output/t35_e2e/failure_*`、`output/t35_e2e_flow_result.json`、`output/t35_e2e_diff_report.{json,md}`、`tmp/t35_{build,typecheck,report_generate}.log`（均 gitignored）。
+- 复审条件：若远程 CI 使用官方 PostgreSQL 19 + pgvector，应重跑 `npm run test:e2e` 验证无兼容运算符依赖与混合检索索引路径；若模型上游/供应商接口变化，更新测试替身协议；若 T36 引入真实评测，需在汇总报告中分开真实供应商与测试替身证据；若后续 E2E 增加破坏性操作（注销/清空），需继续保证测试数据隔离与失败证据留存。

@@ -152,7 +152,7 @@ npm ci
 npm run dev
 ```
 
-已建立的 npm 脚本：`dev`、`build`、`start`、`lint`、`typecheck`、`format`、`format:check`、`config:check`、`db:migrate`、`worker:import`（导入 Worker 独立进程，加载 `config/.env.local` 或 `CONFIG_ENV_FILE`）、`worker:cleanup`（回收站清理 Worker 独立进程）、`trash:cleanup`（30 天到期扫描、重置 failed 清理任务并补投 queued 任务，可由外部 cron/systemd timer 每日执行）、`test:unit`、`test:integration`、`license:check`、`license:report`、`ui:baseline`（原型界面基准采集脚本，Playwright 1.66.1；本地 `PLAYWRIGHT_BROWSERS_PATH` 缺失时脚本自动回退 `~/.cache/ms-playwright`）。正式版 E2E 与截图 diff 验收脚本在对应 UI 任务中落地。
+已建立的 npm 脚本：`dev`、`build`、`start`、`lint`、`typecheck`、`format`、`format:check`、`config:check`、`db:migrate`、`worker:import`（导入 Worker 独立进程，加载 `config/.env.local` 或 `CONFIG_ENV_FILE`）、`worker:cleanup`（回收站清理 Worker 独立进程）、`trash:cleanup`（30 天到期扫描、重置 failed 清理任务并补投 queued 任务，可由外部 cron/systemd timer 每日执行）、`test:unit`、`test:integration`、`license:check`、`license:report`、`ui:baseline`（原型界面基准采集脚本，Playwright 1.66.1；本地 `PLAYWRIGHT_BROWSERS_PATH` 缺失时脚本自动回退 `~/.cache/ms-playwright`）、`test:e2e`（Playwright 真实浏览器 E2E，含认证与全流程）。E2E 失败证据输出到 gitignored `output/playwright_artifacts/`，流程后执行 `npx tsx scripts/generate_e2e_summary_report.ts` 生成逐页截图 diff 汇总报告 `output/t35_e2e_diff_report.{json,md}`。
 
 数据库迁移（读取 `config/.env.local` 或 `CONFIG_ENV_FILE` 指定的非生产配置，校验 PostgreSQL 19 与 pgvector 1.0.0，可重复执行）：
 

@@ -17,6 +17,8 @@
 
 测试环境与生产隔离；测试数据不得使用真实用户隐私资料。测试账号、测试知识库、测试邮件地址集中维护在 `tests/fixtures`（不得含真实密钥）。
 
+E2E 自动化入口：本地先 `npm run build`、启动测试 PostgreSQL/Redis（E2E 使用 Redis `/15`），执行 `PLAYWRIGHT_BROWSERS_PATH=/home/user/.cache/ms-playwright npx playwright test --config playwright.config.ts --reporter=list`（或 `npm run test:e2e`）。当前套件覆盖真实验证码认证 6 个用例 + 登录→模型配置→建库→导入→问答→回收站→Logo 全流程 1 个用例；失败证据（截图、trace、网络/API 日志）保留在 `output/playwright_artifacts/` 与 `output/t35_e2e/`，不得删除或用成功截图覆盖。全流程通过后运行 `npx tsx scripts/generate_e2e_summary_report.ts` 生成 `output/t35_e2e_diff_report.{json,md}`（逐页差异、P0/P1/P2 与结论；沿用 T33 阈值与掩码，不自动修改阈值规避失败）。
+
 ## 2. 环境
 
 | 环境 | 用途 | 地址 |

@@ -218,8 +218,8 @@ test('validates email and requires agreement before requesting a code', async ({
   await expect(page.locator('#authAgreement')).toBeFocused();
   expect(sendRequests).toBe(0);
 
-  await expect(page.locator('a[href="/privacy"]')).toHaveText('《隐私政策》');
-  await expect(page.locator('a[href="/terms"]')).toHaveText('《用户协议》');
+  await expect(page.locator('.auth-agreement a[href="/privacy"]')).toHaveText('《隐私政策》');
+  await expect(page.locator('.auth-agreement a[href="/terms"]')).toHaveText('《用户协议》');
 });
 
 test('logs in a new email with a real SMTP code and redirects to next', async ({ page }) => {
