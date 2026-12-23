@@ -1,0 +1,19 @@
+[Unit]
+Description=RagBase daily PostgreSQL backup
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=ragbase
+Group=ragbase
+WorkingDirectory=/opt/ragbase/current
+EnvironmentFile=/opt/ragbase/shared/config.env
+ExecStart=/opt/ragbase/current/scripts/backup_database.sh --root /opt/ragbase --config /opt/ragbase/shared/config.env
+TimeoutStartSec=1800
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/ragbase/shared
+LimitNOFILE=65536

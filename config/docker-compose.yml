@@ -1,0 +1,158 @@
+# RagBase staging/single-host Docker Compose stack (pinned images).
+# Usage (staging only, never production secrets):
+#   RAGBASE_ENV_FILE=.env.staging POSTGRES_PASSWORD=... REDIS_PASSWORD=... \
+#     docker compose -f config/docker-compose.yml --env-file config/.env.staging up -d
+# Build the host checkout first (`npm ci && npm run build`) and run `npm run db:migrate`
+# with the same environment file. Production uses the systemd layout in /opt/ragbase.
+services:
+  postgres:
+    image: pgvector/pgvector:1.0.0-pg19
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-ragbase}
+      POSTGRES_USER: ${POSTGRES_USER:-ragbase}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+    ports:
+      - '127.0.0.1:${POSTGRES_PORT:-5432}:5432'
+    volumes:
+      - ragbase_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U ${POSTGRES_USER:-ragbase} -d ${POSTGRES_DB:-ragbase}']
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  redis:
+    image: redis:8.12.2
+    restart: unless-stopped
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD}
+    command:
+      [
+        'redis-server',
+        '--appendonly',
+        'yes',
+        '--requirepass',
+        '${REDIS_PASSWORD}',
+        '--databases',
+        '64',
+      ]
+    ports:
+      - '127.0.0.1:${REDIS_PORT:-6379}:6379'
+    volumes:
+      - ragbase_redis_data:/data
+    healthcheck:
+      test: ['CMD-SHELL', 'redis-cli -a "$$REDIS_PASSWORD" ping | grep -q PONG']
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  web:
+    image: node:22.24.0-bookworm-slim
+    restart: unless-stopped
+    working_dir: /app
+    command: ['npm', 'run', 'start']
+    env_file:
+      - ${RAGBASE_ENV_FILE:-.env.example}
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+    volumes:
+      - ..:/app
+    ports:
+      - '127.0.0.1:${WEB_PORT:-3000}:3000'
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:3000/api/v1/health').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  import-worker:
+    image: node:22.24.0-bookworm-slim
+    restart: unless-stopped
+    working_dir: /app
+    command: ['npm', 'run', 'worker:import']
+    env_file:
+      - ${RAGBASE_ENV_FILE:-.env.example}
+    environment:
+      NODE_ENV: production
+      NODE_OPTIONS: --conditions=react-server
+    volumes:
+      - ..:/app
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  cleanup-worker:
+    image: node:22.24.0-bookworm-slim
+    restart: unless-stopped
+    working_dir: /app
+    command: ['npm', 'run', 'worker:cleanup']
+    env_file:
+      - ${RAGBASE_ENV_FILE:-.env.example}
+    environment:
+      NODE_ENV: production
+      NODE_OPTIONS: --conditions=react-server
+    volumes:
+      - ..:/app
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  backup-worker:
+    image: node:22.24.0-bookworm-slim
+    restart: unless-stopped
+    working_dir: /app
+    command: ['npm', 'run', 'worker:backup']
+    env_file:
+      - ${RAGBASE_ENV_FILE:-.env.example}
+    environment:
+      NODE_ENV: production
+      NODE_OPTIONS: --conditions=react-server
+    volumes:
+      - ..:/app
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  trash-cleanup:
+    image: node:22.24.0-bookworm-slim
+    restart: 'no'
+    working_dir: /app
+    command: ['npm', 'run', 'trash:cleanup']
+    env_file:
+      - ${RAGBASE_ENV_FILE:-.env.example}
+    environment:
+      NODE_ENV: production
+      NODE_OPTIONS: --conditions=react-server
+    volumes:
+      - ..:/app
+    profiles: ['jobs']
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+volumes:
+  ragbase_postgres_data:
+  ragbase_redis_data:

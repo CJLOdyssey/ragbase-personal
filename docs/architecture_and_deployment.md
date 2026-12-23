@@ -1,6 +1,6 @@
 # 系统架构与部署规范
 
-- 日期：2026-12-22
+- 日期：2026-12-23
 - 目标：个人版公开网站，本机云主机开发，后续部署到 `odopen.top` 二级子域名（前缀待定）
 - 原则：生产级模块化单体优先，异步任务独立 Worker，外部依赖可替换，禁止把原型浏览器逻辑直接搬到生产
 
@@ -148,8 +148,8 @@ Logo 上传 `POST /api/v1/admin/site-config/logo`（multipart 字段 `file`）�
 └── current -> releases/...
 ```
 
-- 反向代理：Nginx 或 Caddy 终止 TLS；上传大小限制 ≥ 25MB；SSE 关闭响应缓冲（`proxy_buffering off`）。
-- 进程管理：Docker Compose 或 systemd 管理 `web`、`worker`（导入/重建）与 `worker-cleanup`（回收站清理）；进程异常自动重启。回收站到期与失败重试另需外部 cron/systemd timer 每日调用 `npm run trash:cleanup`（当前仓库未提交服务器定时配置）。
+- 反向代理：Nginx stable 1.30.9 终止 TLS；模板位于 `config/nginx.conf`（安装为 `/etc/nginx/conf.d/ragbase.conf`），上传上限 `client_max_body_size 30m`（高于 UI/API 20MB 单文件上限与 ≥25MB 验收线），`/api/` 设置 `proxy_buffering off`、`proxy_cache off`、`gzip off` 与 300s 读写超时，HTTP 301 跳转 HTTPS，证书放 `/etc/nginx/tls/{fullchain,privkey}.pem` 并由人类替换 `server_name`。
+- 进程管理：systemd 单元模板位于 `config/ragbase-{web,import-worker,cleanup-worker,backup-worker,trash-cleanup}.service` 与 `config/ragbase-{trash-cleanup,database-backup}.{service,timer}`，覆盖 `web`、导入/重建 Worker、回收站清理 Worker、备份 Worker、每日 `npm run trash:cleanup` 与每日 PostgreSQL+配置备份；Worker 显式设置 `NODE_OPTIONS=--conditions=react-server`。单机 staging 可用 `config/docker-compose.yml`（固定 `pgvector/pgvector:1.0.0-pg19`、`redis:8.12.2`、`node:22.24.0-bookworm-slim`，DB/Redis 仅绑定 127.0.0.1），生产采用 `/opt/ragbase` + systemd 布局。
 - 域名：绑定 `PUBLIC_BASE_URL=https://<子域名>.odopen.top`；DNS 解析和证书签发由人类提供后配置，不在代码写死。
 - HTTPS：Let's Encrypt 或阿里云证书；HTTP 自动跳转 HTTPS。
 - 邮件：阿里云 SMTP；发信域名配置 SPF、DKIM、DMARC；SMTP 密码仅环境变量。
@@ -174,14 +174,17 @@ Logo 上传 `POST /api/v1/admin/site-config/logo`（multipart 字段 `file`）�
 - 模型流式响应设置首字超时（如 15s）与总超时（如 120s），支持取消请求；模型配置时的连接测试为非流式单次探测，默认总预算 30 秒（实测 AMD 主对话需约 11–17 秒），不自动重试。
 - 静态页面与 Logo 走 CDN/长缓存；API 默认 `no-store` 或短缓存。
 
-## 8. 部署步骤（生产上线时执行）
+## 8. 部署步骤（生产上线时由人类批准执行）
 
-1. 准备服务器、DNS 解析、TLS 证书、PostgreSQL、Redis、OSS Bucket。
-2. 配置 `shared/config.env`；数据库确认 `CREATE EXTENSION IF NOT EXISTS vector`（pgvector 版本为 1.0.0），执行 `npm ci`、`npm run build`、数据库迁移，并验证 `chunks` 的 `halfvec_cosine_ops` HNSW 索引创建成功。
-3. 先启动 `web`、`worker`（导入）与 `worker-cleanup`（回收站清理），检查 `/api/v1/health` 与首页；配置外部定时任务每日执行 `npm run trash:cleanup`。
-4. 管理员配置站点名称、Logo、备案号、隐私政策和用户协议链接。
-5. 用测试账号验证邮箱登录、导入、检索、问答、备份、回收站。
-6. 观察监控指标和日志，确认无异常后再开放访问。
+仓库已提供可审计的部署脚本与配置模板：`scripts/deploy_release.sh`、`scripts/backup_database.sh`、`scripts/restore_database.sh`、`scripts/rollback_release.sh` 与 `config/{nginx.conf,docker-compose.yml,ragbase-*.service,ragbase-*.timer}`。本地/测试环境只运行 `scripts/deployment_dry_run.sh` 或各脚本 `--dry-run`；AI 不执行生产部署或迁移。
+
+1. 人类准备服务器、DNS 解析、TLS 证书、PostgreSQL 19.0 + pgvector 1.0.0、Redis 8.12.2、私有 OSS Bucket、备份存储与 systemd 运行用户 `ragbase`。
+2. 创建 `/opt/ragbase/{releases,shared}`，`/opt/ragbase/shared/config.env` 权限 `chmod 600`；将 `config/ragbase-*.service`/`.timer` 安装到 `/etc/systemd/system/` 并 `systemctl daemon-reload`，`config/nginx.conf` 安装到 `/etc/nginx/conf.d/` 并替换 `server_name`/证书路径。
+3. 数据库确认 `CREATE EXTENSION IF NOT EXISTS vector`。人工批准后执行 `scripts/deploy_release.sh --root /opt/ragbase --config /opt/ragbase/shared/config.env`（脚本先生产配置校验、`pg_dump` 备份、`git archive` 干净提交到新发布目录、`npm ci`/`build`、`db:migrate`、原子切 `current`、重启 web/workers、检查 `/api/v1/health`，失败自动回滚）；迁移后核对 26 张表与 `chunks_embedding_hnsw_idx`（`USING hnsw` + `halfvec_cosine_ops`）。
+4. 启用并启动 `ragbase-web`、`ragbase-import-worker`、`ragbase-cleanup-worker`、`ragbase-backup-worker`、`ragbase-trash-cleanup.timer`、`ragbase-database-backup.timer`，检查 `/api/v1/health` 与首页。
+5. 管理员配置站点名称、Logo、备案号、隐私政策和用户协议链接。
+6. 用测试账号验证邮箱登录、导入、检索、问答、备份、回收站；确认每日备份文件可被 `pg_restore --list` 读取，并按 `docs/test_acceptance_and_runbook.md` 做恢复演练（`restore_database.sh --confirm`）与代码回滚演练（`rollback_release.sh`）。
+7. 观察监控指标和日志，确认无异常后再开放访问；回滚仅切换代码/发布目录，数据库迁移需保持向后兼容一个发布周期。
 
 ## 9. 已知限制与待确认
 

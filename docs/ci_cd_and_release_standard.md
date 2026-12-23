@@ -2,11 +2,11 @@
 
 - 状态：生效
 - 版本：v1.0
-- 更新日期：2026-12-22
+- 更新日期：2026-12-23
 - 适用：GitHub Actions、构建产物、测试环境、生产发布与回滚
 - 关联文档：`docs/git_workflow.md`、`docs/testing_standards.md`、`docs/architecture_and_deployment.md`、`docs/test_acceptance_and_runbook.md`、`docs/configuration_and_secrets_standard.md`
 
-> 当前状态：GitHub Actions 工作流与部署脚本尚未建立，由 T37 落地；在落地前本文档是设计与验收标准，不得声称 CI 或自动部署已存在。
+> 当前状态：`.github/workflows/ci.yml` 已建立并在 GitHub Actions 真实运行（2026-12-23）；Compose/systemd/Nginx 配置与部署、备份、恢复、回滚脚本已落地并完成本地 dry-run。生产部署仍须人类批准与提供资源，AI 不执行生产上线。
 
 ## 1. 原则
 
@@ -21,8 +21,8 @@
 | 触发 | 触发条件 | 必跑阶段 | 产物/结果 |
 |---|---|---|---|
 | PR → `develop` | 功能/修复/文档等分支 PR | 配置校验、typecheck、lint、格式检查、单元测试、集成测试、构建 | PR 状态；失败禁止合并 |
-| Push `develop` | 日常提交或 AI 定时任务推送 | 同 PR → `develop`；按 T37 设置决定是否运行 E2E/迁移副本测试 | CI 报告；失败时任务不得标 `done` |
-| PR → `main` | `develop → main` 发布 PR 或 `hotfix → main` | 全量质量门禁：上述全部 + E2E + 视觉回归 + 迁移测试 + 安全扫描 + 构建发布包 | 发布候选证据；供用户合并 |
+| Push `develop` | 日常提交或 AI 定时任务推送 | 完整 CI：配置校验、静态检查、全量单元/集成测试、迁移副本、E2E、视觉基准完整性、安全扫描与构建 | CI 报告；失败时任务不得标 `done` |
+| PR → `main` | `develop → main` 发布 PR 或 `hotfix → main` | 全量质量门禁：上述全部 + `release-gate` 汇总作业 | 发布候选证据；供用户合并 |
 | `main` 合并后 | 发布 PR 合并 | 生成/校验版本与构建产物；**不自动部署生产** | 可回滚的发布包/制品与版本记录 |
 | 手动发布工作流 | 用户批准且保护环境通过 | 备份 → 迁移 → 部署 → 健康检查 → 冒烟 | 部署记录；失败自动停止并保留现状 |
 
@@ -56,11 +56,44 @@ test:unit、test:integration、test:e2e、test:visual、db:migrate、config:chec
 
 现状：`main` 已开启 PR、禁直推、禁强推、禁删除、线性历史与对话解决；`develop` 允许直接推送但禁强推/删除。
 
-T37 完成后必须：
+已落地（2026-12-23）：
 
-- 为 `main` 添加 required status checks，至少包含发布门禁的静态检查、单元/集成、E2E、迁移与构建作业；具体 job 名称与工作流一致后写入 README。
-- 确认 `develop` 推送触发 CI；若平台支持，为 `develop` 增加必需检查但保留 AI/维护者直接推送能力。
+- `main` 已增加 required status checks，上下文为：`static`、`unit`、`security`、`integration`、`migration`、`e2e`、`visual`、`build`、`release-gate`；保留 PR、禁直推、禁强推、禁删除、线性历史与对话解决。
+- `develop` 推送触发同一工作流的全部 CI 作业；保留直接推送能力与禁强推/禁删除，不将单账号无法自审的批准数设为阻塞。
 - 分支保护不因单一账号自审限制而被关闭；人工发布确认仍需保留。
+
+### 4.1 当前 GitHub Actions 作业
+
+工作流：`.github/workflows/ci.yml`（`push`/`pull_request` 到 `develop`、`main`，支持 `workflow_dispatch`；`permissions: contents: read`；PR 并发取消）。
+
+| Job | 内容 |
+|---|---|
+| `static` | `npm ci`、`config:check`（有效测试配置 + 占位符生产配置应拒绝）、`typecheck`、`lint`、`format:check` |
+| `unit` | 全量 `npm run test:unit` |
+| `security` | `license:check`、`npm audit --omit=dev --audit-level=high`、密钥/注入面扫描单测 |
+| `integration` | 服务容器 `pgvector/pgvector:1.0.0-pg19` + Redis 8.12.2（64 DB），创建 `vector` 扩展、迁移并运行全量 `test:integration` |
+| `migration` | 全新官方 PostgreSQL 19 + pgvector 1.0.0 库连续迁移两次，断言 26 张表与 `chunks_embedding_hnsw_idx`（`USING hnsw` + `halfvec_cosine_ops`），再跑迁移集成测试 |
+| `e2e` | 官方数据库 + Redis + Playwright Chromium，迁移、构建并运行 `playwright test` 全量 E2E，失败上传截图/trace artifact |
+| `visual` | 用锁定 Playwright 重新采集 284 张原型基准并运行 `npm run test:visual` 校验原型 SHA-256、PNG 尺寸/字节/哈希与收口报告（若存在） |
+| `build` | `npm run build` 并检查 `.next` 不含 `.env*`/私钥文件 |
+| `release-gate` | 仅 PR 目标为 `main` 时运行，依赖以上全部作业 |
+
+CI 不需要也不配置真实生产 secrets：测试凭据为 workflow 内临时非敏感值，`config/.env.local` 仅在 runner 临时生成并 `chmod 600`，不缓存、不上传、不连接生产。真实模型 Key、阿里云 OSS/SMTP 等生产或联调凭据仍由人类通过受控环境注入，不进入 GitHub Actions 日志。生产手动发布 workflow 与 GitHub `production` Environment 审批由人类创建/确认（AI 不创建或修改生产部署工作流权限），本仓库仅提供可在受控主机执行的部署脚本。
+
+### 4.2 部署配置文件与脚本
+
+| 路径 | 用途 |
+|---|---|
+| `config/docker-compose.yml` | 单机 staging 栈：`pgvector/pgvector:1.0.0-pg19`、`redis:8.12.2`、`node:22.24.0-bookworm-slim` 运行 web/import-worker/cleanup-worker/backup-worker 与按需 trash-cleanup；镜像固定、数据库/Redis 仅绑定 127.0.0.1 |
+| `config/nginx.conf` | Nginx 1.30.9 `conf.d` 片段：HTTP→HTTPS 301、TLS、`client_max_body_size 30m`、`/api/` 关闭 `proxy_buffering`/缓存并保留 SSE 超时与转发头 |
+| `config/ragbase-*.service` / `.timer` | systemd 单元：web、import/cleanup/backup Worker、每日 `trash:cleanup`、每日 PostgreSQL+配置备份；Worker 设置 `NODE_OPTIONS=--conditions=react-server` |
+| `scripts/deploy_release.sh` | 生产布局发布：配置校验 → 备份 → `git archive` 干净提交到 `releases/<timestamp>` → `npm ci`/`build` → `db:migrate` → 原子切换 `current` → 重启服务 → 健康检查，失败自动回滚（人工批准后执行） |
+| `scripts/backup_database.sh` | `pg_dump --format=custom` + `pg_restore --list` 校验 + 配置副本（600，不打印内容），默认保留 30 天；支持 `--dry-run` |
+| `scripts/restore_database.sh` | 停服 → 先做安全备份 → `pg_restore --clean --if-exists` → 前滚迁移 → 启服 → 健康检查；实际执行必须 `--confirm`，支持 `--dry-run` |
+| `scripts/rollback_release.sh` | 切回上一发布目录/指定目录、重启服务并健康检查；不自动逆转迁移；支持 `--dry-run` |
+| `scripts/deployment_dry_run.sh` | 测试环境 dry-run：Shell 语法、Nginx 语法（1.18 本地临时适配 `http2 on`/端口，目标 1.30.9 静态断言）、systemd verify、配置静态断言、备份/恢复/回滚/发布 dry-run 与秘密脱敏检查 |
+
+部署脚本不得打印配置值；dry-run 不写文件、不连接数据库、不改符号链接/服务。生产执行前仍需人类提供服务器、域名/DNS/TLS、OSS、PostgreSQL、Redis 与备份存储并确认分支保护/Secrets/Environment。
 
 ## 5. 版本与发布包
 

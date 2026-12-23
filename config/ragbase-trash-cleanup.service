@@ -1,0 +1,21 @@
+[Unit]
+Description=RagBase expired trash and failed cleanup requeue one-shot job
+After=network-online.target postgresql.service redis-server.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=ragbase
+Group=ragbase
+WorkingDirectory=/opt/ragbase/current
+Environment=NODE_ENV=production
+Environment=NODE_OPTIONS=--conditions=react-server
+EnvironmentFile=/opt/ragbase/shared/config.env
+ExecStart=/usr/bin/npm run trash:cleanup
+TimeoutStartSec=600
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/ragbase/shared /opt/ragbase/current/tmp
+LimitNOFILE=65536

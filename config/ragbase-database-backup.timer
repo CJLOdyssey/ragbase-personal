@@ -1,0 +1,11 @@
+[Unit]
+Description=Run RagBase daily PostgreSQL backup
+
+[Timer]
+OnCalendar=*-*-* 02:30:00
+Persistent=true
+RandomizedDelaySec=300
+Unit=ragbase-database-backup.service
+
+[Install]
+WantedBy=timers.target

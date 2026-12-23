@@ -137,13 +137,14 @@ E2E 自动化入口：本地先 `npm run build`、启动测试 PostgreSQL/Redis�
 
 ## 6. 部署与发布步骤
 
-1. 合并代码前：类型检查、lint、相关测试、更新文档。
-2. 构建发布包：`npm ci && npm run build && npm run db:migrate`（迁移先在测试环境验证）。
-3. 备份生产 PostgreSQL 与关键配置。
-4. 发布 `web` 与 `worker`，健康检查 `/api/v1/health`。
-5. 冒烟测试：登录、建库、导入小文件、问答、模型测试、回收站、站点配置。
+1. 合并代码前：类型检查、lint、相关测试、更新文档；远程 CI（`.github/workflows/ci.yml`）全部作业与 `release-gate` 通过。
+2. 测试环境 dry-run：`bash scripts/deployment_dry_run.sh`（含备份/恢复/回滚/发布 `--dry-run`、Nginx 语法与 secret 脱敏检查）。
+3. 人工批准生产发布并确认服务器、域名/DNS/TLS、OSS、PostgreSQL 19.0 + pgvector 1.0.0、Redis 8.12.2 与配置权限 600。
+4. 执行 `scripts/deploy_release.sh --root /opt/ragbase --config /opt/ragbase/shared/config.env`（配置校验 → 备份 → 新发布目录构建 → 迁移 → 原子切换 → 重启 → 健康检查 → 失败自动回滚）；迁移与备份脚本实际执行前先检查 `--dry-run` 输出。
+5. 冒烟测试：登录、建库、导入小文件、问答、模型测试、回收站、站点配置；确认 `/api/v1/health` 与 Worker 正常。
 6. 观察 30 分钟错误率、任务队列、模型失败率；正常后继续开放。
-7. 记录发布版本、时间、变更摘要、回滚命令。
+7. 记录发布版本、时间、变更摘要、备份文件、回滚命令（`scripts/rollback_release.sh --root /opt/ragbase --config /opt/ragbase/shared/config.env [--to <release>]`）。
+8. 恢复演练：停止业务后执行 `scripts/restore_database.sh --backup <dump> --confirm`（脚本先做安全备份、恢复后前滚迁移并健康检查）；实际恢复会覆盖数据，仅在确认后执行。
 
 ## 7. 回滚与故障预案
 

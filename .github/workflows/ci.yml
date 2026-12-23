@@ -1,0 +1,294 @@
+name: CI
+
+on:
+  push:
+    branches: [develop, main]
+  pull_request:
+    branches: [develop, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  NEXT_TELEMETRY_DISABLED: '1'
+  NODE_ENV: test
+
+jobs:
+  static:
+    name: static
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.24.0
+          cache: npm
+      - run: npm ci
+      - name: Validate test configuration
+        env:
+          PUBLIC_BASE_URL: http://127.0.0.1:3000
+          DATABASE_URL: postgresql://ragbase:ci_test_password@127.0.0.1:5432/ragbase_ci_test
+          REDIS_URL: redis://:ci_test_redis_password@127.0.0.1:6379/0
+          SESSION_SECRET: ci-only-session-secret-0123456789abcdef0123456789abcdef
+          APP_ENCRYPTION_KEY: BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=
+        run: npm run config:check
+      - name: Reject placeholder production configuration
+        run: |
+          if env -i PATH="$PATH" HOME="$HOME" NODE_ENV=production CONFIG_ENV_FILE=config/.env.example npm run config:check >/tmp/config-check.out 2>/tmp/config-check.err; then
+            echo 'placeholder production config unexpectedly passed'
+            exit 1
+          fi
+          echo 'placeholder production config rejected as expected'
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm run format:check
+
+  unit:
+    name: unit
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.24.0
+          cache: npm
+      - run: npm ci
+      - run: npm run test:unit
+
+  security:
+    name: security
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.24.0
+          cache: npm
+      - run: npm ci
+      - run: npm run license:check
+      - run: npm audit --omit=dev --audit-level=high --registry=https://registry.npmjs.org
+      - run: npx vitest run --config vitest.config.ts tests/unit/security_regression_scan.test.ts
+
+  integration:
+    name: integration
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: pgvector/pgvector:1.0.0-pg19
+        env:
+          POSTGRES_DB: ragbase_ci_test
+          POSTGRES_USER: ragbase
+          POSTGRES_PASSWORD: ci_test_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ragbase -d ragbase_ci_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.24.0
+          cache: npm
+      - run: npm ci
+      - name: Start Redis 8.12.2
+        run: |
+          docker run -d --name ragbase-ci-redis -p 6379:6379 redis:8.12.2 \
+            redis-server --save '' --appendonly no --databases 64
+          for i in $(seq 1 30); do
+            if docker exec ragbase-ci-redis redis-cli ping | grep -q PONG; then exit 0; fi
+            sleep 1
+          done
+          exit 1
+      - name: Enable pgvector and write ephemeral test config
+        run: |
+          docker exec "${{ job.services.postgres.id }}" \
+            psql -U ragbase -d ragbase_ci_test -c "CREATE EXTENSION IF NOT EXISTS vector;"
+          cat > config/.env.local <<'EOF'
+          NODE_ENV=test
+          PUBLIC_BASE_URL=http://127.0.0.1:3000
+          DATABASE_URL=postgresql://ragbase:ci_test_password@127.0.0.1:5432/ragbase_ci_test
+          TEST_DATABASE_URL=postgresql://ragbase:ci_test_password@127.0.0.1:5432/ragbase_ci_test
+          REDIS_URL=redis://127.0.0.1:6379/0
+          SESSION_SECRET=ci-only-session-secret-0123456789abcdef0123456789abcdef
+          APP_ENCRYPTION_KEY=BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=
+          EOF
+          chmod 600 config/.env.local
+      - run: npm run db:migrate
+      - run: npm run test:integration
+
+  migration:
+    name: migration
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: pgvector/pgvector:1.0.0-pg19
+        env:
+          POSTGRES_DB: ragbase_ci_migration
+          POSTGRES_USER: ragbase
+          POSTGRES_PASSWORD: ci_migration_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ragbase -d ragbase_ci_migration"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.24.0
+          cache: npm
+      - run: npm ci
+      - name: Enable pgvector and write ephemeral test config
+        run: |
+          docker exec "${{ job.services.postgres.id }}" \
+            psql -U ragbase -d ragbase_ci_migration -c "CREATE EXTENSION IF NOT EXISTS vector;"
+          cat > config/.env.local <<'EOF'
+          NODE_ENV=test
+          PUBLIC_BASE_URL=http://127.0.0.1:3000
+          DATABASE_URL=postgresql://ragbase:ci_migration_password@127.0.0.1:5432/ragbase_ci_migration
+          TEST_DATABASE_URL=postgresql://ragbase:ci_migration_password@127.0.0.1:5432/ragbase_ci_migration
+          REDIS_URL=redis://127.0.0.1:6379/0
+          SESSION_SECRET=ci-only-session-secret-0123456789abcdef0123456789abcdef
+          APP_ENCRYPTION_KEY=BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=
+          EOF
+          chmod 600 config/.env.local
+      - name: Run migrations twice (fresh + idempotent)
+        run: |
+          npm run db:migrate
+          npm run db:migrate
+          table_count="$(docker exec "${{ job.services.postgres.id }}" psql -U ragbase -d ragbase_ci_migration -tAc \
+            "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE';")"
+          indexdef="$(docker exec "${{ job.services.postgres.id }}" psql -U ragbase -d ragbase_ci_migration -tAc \
+            "SELECT indexdef FROM pg_indexes WHERE schemaname = 'public' AND indexname = 'chunks_embedding_hnsw_idx';")"
+          echo "table_count=$table_count"
+          echo "indexdef=$indexdef"
+          test "$table_count" = "26"
+          case "$indexdef" in
+            *"USING hnsw"*"halfvec_cosine_ops"*) ;;
+            *) echo 'HNSW halfvec index validation failed'; exit 1 ;;
+          esac
+      - run: npx vitest run --config vitest.config.ts tests/integration/database_migration.integration.test.ts
+
+  e2e:
+    name: e2e
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: pgvector/pgvector:1.0.0-pg19
+        env:
+          POSTGRES_DB: ragbase_ci_test
+          POSTGRES_USER: ragbase
+          POSTGRES_PASSWORD: ci_test_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ragbase -d ragbase_ci_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.24.0
+          cache: npm
+      - run: npm ci
+      - name: Start Redis 8.12.2
+        run: |
+          docker run -d --name ragbase-ci-redis -p 6379:6379 redis:8.12.2 \
+            redis-server --save '' --appendonly no --databases 64
+          for i in $(seq 1 30); do
+            if docker exec ragbase-ci-redis redis-cli ping | grep -q PONG; then exit 0; fi
+            sleep 1
+          done
+          exit 1
+      - name: Enable pgvector and write ephemeral test config
+        run: |
+          docker exec "${{ job.services.postgres.id }}" \
+            psql -U ragbase -d ragbase_ci_test -c "CREATE EXTENSION IF NOT EXISTS vector;"
+          cat > config/.env.local <<'EOF'
+          NODE_ENV=test
+          PUBLIC_BASE_URL=http://127.0.0.1:3000
+          DATABASE_URL=postgresql://ragbase:ci_test_password@127.0.0.1:5432/ragbase_ci_test
+          TEST_DATABASE_URL=postgresql://ragbase:ci_test_password@127.0.0.1:5432/ragbase_ci_test
+          REDIS_URL=redis://127.0.0.1:6379/0
+          SESSION_SECRET=ci-only-session-secret-0123456789abcdef0123456789abcdef
+          APP_ENCRYPTION_KEY=BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=
+          EOF
+          chmod 600 config/.env.local
+      - run: npm run db:migrate
+      - run: npx playwright install --with-deps chromium
+      - name: Build application
+        run: |
+          set -a
+          . config/.env.local
+          set +a
+          npm run build
+      - run: npm run test:e2e
+      - name: Upload E2E artifacts
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-artifacts
+          path: |
+            output/playwright_artifacts/
+            output/t35_e2e/
+          retention-days: 7
+
+  visual:
+    name: visual
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.24.0
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run ui:baseline -- --force
+      - run: npm run test:visual
+
+  build:
+    name: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.24.0
+          cache: npm
+      - run: npm ci
+      - name: Build production bundle
+        env:
+          PUBLIC_BASE_URL: https://kb.example.test
+          DATABASE_URL: postgresql://ragbase:ci_build_password@127.0.0.1:5432/ragbase_build
+          REDIS_URL: redis://:ci_build_redis_password@127.0.0.1:6379/0
+          SESSION_SECRET: ci-only-session-secret-0123456789abcdef0123456789abcdef
+          APP_ENCRYPTION_KEY: BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=
+        run: npm run build
+      - name: Check build output has no env or private key files
+        run: |
+          if find .next -type f \( -name '.env*' -o -name '*.pem' -o -name '*.key' \) | grep -q .; then
+            echo 'secret-like files found in .next build output'
+            find .next -type f \( -name '.env*' -o -name '*.pem' -o -name '*.key' \)
+            exit 1
+          fi
+
+  release-gate:
+    name: release-gate
+    if: github.event_name == 'pull_request' && github.base_ref == 'main'
+    needs: [static, unit, security, integration, migration, e2e, visual, build]
+    runs-on: ubuntu-24.04
+    steps:
+      - run: echo 'All release gates passed.'

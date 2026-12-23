@@ -152,7 +152,7 @@ npm ci
 npm run dev
 ```
 
-已建立的 npm 脚本：`dev`、`build`、`start`、`lint`、`typecheck`、`format`、`format:check`、`config:check`、`db:migrate`、`worker:import`（导入 Worker 独立进程，加载 `config/.env.local` 或 `CONFIG_ENV_FILE`）、`worker:cleanup`（回收站清理 Worker 独立进程）、`trash:cleanup`（30 天到期扫描、重置 failed 清理任务并补投 queued 任务，可由外部 cron/systemd timer 每日执行）、`test:unit`、`test:integration`、`license:check`、`license:report`、`ui:baseline`（原型界面基准采集脚本，Playwright 1.66.1；本地 `PLAYWRIGHT_BROWSERS_PATH` 缺失时脚本自动回退 `~/.cache/ms-playwright`）、`test:e2e`（Playwright 真实浏览器 E2E，含认证与全流程）。E2E 失败证据输出到 gitignored `output/playwright_artifacts/`，流程后执行 `npx tsx scripts/generate_e2e_summary_report.ts` 生成逐页截图 diff 汇总报告 `output/t35_e2e_diff_report.{json,md}`。
+已建立的 npm 脚本：`dev`、`build`、`start`、`lint`、`typecheck`、`format`、`format:check`、`config:check`、`db:migrate`、`worker:import`（导入 Worker 独立进程，加载 `config/.env.local` 或 `CONFIG_ENV_FILE`）、`worker:cleanup`（回收站清理 Worker 独立进程）、`worker:backup`（备份导出/导入 Worker 独立进程）、`trash:cleanup`（30 天到期扫描、重置 failed 清理任务并补投 queued 任务，可由外部 cron/systemd timer 每日执行）、`test:unit`、`test:integration`、`license:check`、`license:report`、`ui:baseline`（原型界面基准采集脚本，Playwright 1.66.1；本地 `PLAYWRIGHT_BROWSERS_PATH` 缺失时脚本自动回退 `~/.cache/ms-playwright`）、`test:e2e`（Playwright 真实浏览器 E2E，含认证与全流程）、`test:visual`（T17 基准完整性与收口状态校验）。E2E 失败证据输出到 gitignored `output/playwright_artifacts/`，流程后执行 `npx tsx scripts/generate_e2e_summary_report.ts` 生成逐页截图 diff 汇总报告 `output/t35_e2e_diff_report.{json,md}`。
 
 数据库迁移（读取 `config/.env.local` 或 `CONFIG_ENV_FILE` 指定的非生产配置，校验 PostgreSQL 19 与 pgvector 1.0.0，可重复执行）：
 
@@ -171,13 +171,19 @@ npm run test:integration
 
 `config:check` 与本地 `next dev` 读取 `config/.env.local`（仅非生产环境）；生产环境只从进程环境读取，缺少必填配置或跨字段校验失败时在 `next start` 阶段拒绝启动且不打印配置值。
 
+## CI 与部署
+
+- 远程 CI：`.github/workflows/ci.yml` 在 push/PR 到 `develop`、`main` 时运行 `static`、`unit`、`security`、`integration`、`migration`、`e2e`、`visual`、`build` 作业，PR→`main` 追加 `release-gate`；`main` 已将这些作业设为 required status checks（见 `docs/ci_cd_and_release_standard.md`）。CI 使用临时测试凭据与官方 `pgvector/pgvector:1.0.0-pg19`、`redis:8.12.2`，不使用真实生产密钥。
+- 部署模板：`config/docker-compose.yml`（staging 固定镜像栈）、`config/nginx.conf`（HTTPS 跳转、`client_max_body_size 30m`、SSE 关闭缓冲）、`config/ragbase-*.service`/`.timer`（web、import/cleanup/backup Worker、每日 trash cleanup 与数据库备份）。
+- 部署/运维脚本：`scripts/deploy_release.sh`、`scripts/backup_database.sh`、`scripts/restore_database.sh`、`scripts/rollback_release.sh`（均支持 `--dry-run`；恢复需 `--confirm`）；运行 `bash scripts/deployment_dry_run.sh` 可在不接触数据库/文件/服务的情况下完成 dry-run 验收。生产部署需人类提供服务器、域名/DNS/TLS、OSS、PostgreSQL、Redis 资源并批准后执行，AI 不自行上线。
+
 ## 分支策略
 
 - `main`：可发布分支。已开启分支保护，禁止直接推送、强制推送和删除；必须通过 PR 合并，且要求线性历史与对话解决。
 - `develop`：日常开发与集成分支。AI 定时任务默认在 `develop` 上提交并推送，推送后触发远程 CI；已开启保护，禁止强制推送和删除，允许直接推送。
 - 功能/修复/文档/测试/工程/热修复分支：较大改动从 `develop` 拉出 `feature/*`、`fix/*`、`docs/*`、`test/*`、`chore/*`，通过 PR 回到 `develop`；`hotfix/*` 从 `main` 拉出，合并回 `main` 后再回合 `develop`；详见 `docs/git_workflow.md`。
 - 发布流程：里程碑完成后开 `develop → main` PR，CI 通过后由用户合并；`main` 的保护规则不依赖个别人工批准，因为当前只有单一 GitHub 账号，无法自审自批。
-- 等 GitHub Actions 工作流建立后，再为 `main` 添加 required status checks；当前先启用 PR、禁直推、禁强推、禁删除与线性历史。
+- `main` 已启用 required status checks（`static`、`unit`、`security`、`integration`、`migration`、`e2e`、`visual`、`build`、`release-gate`），并保留 PR、禁直推、禁强推、禁删除与线性历史；`develop` 允许直接推送并禁强推/删除。
 
 ### 提交与外部标识规则
 
