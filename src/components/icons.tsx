@@ -68,7 +68,9 @@ export type IconName =
   | 'lock'
   | 'plug'
   | 'message-square'
-  | 'bar-chart-2';
+  | 'bar-chart-2'
+  | 'sun'
+  | 'moon';
 
 const ICON_PATHS: Record<IconName, readonly string[]> = {
   'alert-circle': ['M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20Z', 'M12 8v4', 'M12 16h.01'],
@@ -256,6 +258,18 @@ const ICON_PATHS: Record<IconName, readonly string[]> = {
   plug: ['M12 22v-5', 'M9 8V2', 'M15 8V2', 'M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z'],
   'message-square': ['M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z'],
   'bar-chart-2': ['M3 3v18h18', 'M18 17V9', 'M13 17V5', 'M8 17v-3'],
+  sun: [
+    'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z',
+    'M12 2v2',
+    'M12 20v2',
+    'm4.93 4.93 1.42 1.42',
+    'm17.66 17.66 1.41 1.41',
+    'M2 12h2',
+    'M20 12h2',
+    'm6.34 17.66-1.41 1.41',
+    'm19.07 4.93-1.41 1.42',
+  ],
+  moon: ['M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79Z'],
 };
 
 export interface IconProps extends Omit<SVGProps<SVGSVGElement>, 'name'> {
