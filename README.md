@@ -175,7 +175,7 @@ npm run test:integration
 
 - 评测集：`tests/fixtures/ai_eval_v1.json`（AI 生成、完全虚构脱敏，10 份资料与 40 条问题，覆盖直接命中、跨文档、长文档、资料冲突、格式噪声、提示词注入与无命中）。
 - 执行：`npm run eval:ai -- --output=output/eval_v1.json`。脚本 `scripts/run_ai_evaluation.ts` 在真实 PostgreSQL、Redis、AMD Embedding、AMD 主对话与天翼备用对话上复用现有检索和 SSE 服务链路，临时评测用户及数据在 `finally` 中清理；只读取受控 `config/.env.local`，不输出密钥。
-- v1 实测记录（2026-12-23）：无命中拒答 100%、Top5 命中 100%、有用性自动代理 85.29%、流式失败率 0%；自动引用代理 88.24% 与主模型首包 P95 14994ms 未达门槛。运行期间 AMD Embedding 限流导致 18/40 次检索降级关键词、主对话 429/超时导致 16/34 条回答切换备用；报告 `output/eval_v1.json` 与人工抽检清单 `output/eval_v1_review.md` 均 gitignored；人类已于 2026-12-23 确认接受评测集 v1、不要求修订，但引用准确率与有用性的人工抽检尚未完成，T36 保持 `awaiting_human`。
+- v1 实测记录（2026-12-23）：无命中拒答 100%、Top5 命中 100%、有用性自动代理 85.29%、流式失败率 0%；自动引用代理 88.24% 与主模型首包 P95 14994ms 未达门槛。运行期间 AMD Embedding 限流导致 18/40 次检索降级关键词、主对话 429/超时导致 16/34 条回答切换备用；报告 `output/eval_v1.json`、人工抽检清单 `output/eval_v1_review.md` 与人工抽检汇总 `output/eval_v1_human_audit_summary.md` 均 gitignored；人类于 2026-12-23 接受评测集 v1、不要求修订并完成 40 条逐条抽检：人工引用准确率 97.50%（39/40）、有用性 87.50%（35/40），无命中 6/6 正确拒答，自动代理分数与首包延迟未达标原因继续保留，T36 已完成。
 
 ## CI 与部署
 
