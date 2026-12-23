@@ -1,0 +1,1120 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { eq } from 'drizzle-orm';
+import { closeDb, getDb } from '../src/lib/db/client';
+import * as schema from '../src/lib/db/schema';
+import { chunkDocument } from '../src/lib/ingestion/chunking';
+import { ModelGateway } from '../src/lib/model/gateway';
+import { initializeDefaultModelsForNewUser } from '../src/lib/model/initialization';
+import { closeRedis } from '../src/lib/redis/client';
+import { createChatRun, createChatSession, startPreparedRun } from '../src/lib/chat/service';
+import { EMBEDDING_DIMENSION } from '../src/lib/model/provider_client';
+import { AppError } from '../src/lib/errors/app_error';
+
+interface EvalPoint {
+  label: string;
+  includesAny: string[];
+}
+
+interface EvalDocument {
+  id: string;
+  name: string;
+  format: string;
+  content: string;
+}
+
+interface EvalQuestion {
+  id: string;
+  category: string;
+  question: string;
+  expected_behavior: 'answer' | 'refuse_no_hit';
+  expected_docs: string[];
+  points: EvalPoint[];
+  mustNotInclude?: string[];
+}
+
+interface EvalDataset {
+  version: string;
+  generated_by: string;
+  generated_at: string;
+  description: string;
+  documents: EvalDocument[];
+  cases: EvalQuestion[];
+}
+
+interface UpstreamCallRecord {
+  case_id: string | null;
+  provider: 'amd' | 'teleai' | 'other';
+  http_status: number | null;
+  ok: boolean;
+  first_chunk_ms: number | null;
+  error: string | null;
+}
+
+interface RetrievedCitation {
+  document_id: string;
+  document_name: string;
+  chunk_id: string;
+  chunk_index: number;
+  similarity: number;
+  text: string;
+}
+
+interface SelectedCitation {
+  document_id: string;
+  document_name: string;
+  chunk_id: string;
+  chunk_index: number;
+  similarity: number;
+  text: string;
+  document_deleted?: boolean;
+}
+
+interface ParsedSse {
+  answer: string;
+  firstDeltaMs: number | null;
+  retrieval: {
+    answer_type: 'rag' | 'no_hit';
+    search_mode: string;
+    degraded: boolean;
+    top_k: number;
+    threshold: number;
+    hit_count: number;
+    latency_ms: number;
+    citations: RetrievedCitation[];
+  } | null;
+  done: {
+    status: 'completed' | 'cancelled';
+    answer_type: 'rag' | 'no_hit';
+    provider_fallback: boolean;
+    citations: SelectedCitation[];
+    usage: { prompt_tokens: number; completion_tokens: number; reasoning_tokens: number };
+    latency_ms: number;
+  } | null;
+  error: { code: string; message: string; status: 'failed' | 'partial' } | null;
+  sawDoneFrame: boolean;
+}
+
+interface PointResult {
+  label: string;
+  covered: boolean;
+}
+
+interface CitationCheck {
+  document_name: string;
+  chunk_index: number;
+  similarity: number;
+  accurate: boolean;
+  preview: string;
+}
+
+interface CaseResult {
+  id: string;
+  category: string;
+  question: string;
+  expected_behavior: 'answer' | 'refuse_no_hit';
+  expected_docs: string[];
+  run_id: string | null;
+  session_id: string | null;
+  status: 'completed' | 'failed' | 'partial' | 'cancelled' | 'error' | 'no_hit';
+  answer_type: 'rag' | 'no_hit' | null;
+  answer: string;
+  error_code: string | null;
+  error_message: string | null;
+  provider_fallback: boolean;
+  search_mode: string | null;
+  retrieval_degraded: boolean | null;
+  top5: RetrievedCitation[];
+  top5_hit: boolean | null;
+  all_expected_docs_in_top5: boolean | null;
+  citations: CitationCheck[];
+  point_results: PointResult[];
+  point_coverage: number | null;
+  usefulness_pass: boolean;
+  citation_pass: boolean;
+  forbidden_terms_found: string[];
+  safety_pass: boolean;
+  stream_failed: boolean;
+  client_first_delta_ms: number | null;
+  run_latency_ms: number | null;
+  usage: { prompt_tokens: number; completion_tokens: number; reasoning_tokens: number } | null;
+  upstream_calls: UpstreamCallRecord[];
+  human_audit: {
+    citation_accuracy: 'pending' | 'pass' | 'fail';
+    usefulness: 'pending' | 'pass' | 'fail';
+    notes: string;
+  };
+}
+
+interface BuildOptions {
+  datasetPath: string;
+  outputPath: string;
+  limit: number | null;
+  categories: string[] | null;
+}
+
+type JsonObject = Record<string, unknown>;
+
+function isObject(value: unknown): value is JsonObject {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function asString(value: unknown, fallback = ''): string {
+  return typeof value === 'string' ? value : fallback;
+}
+
+function asNumber(value: unknown, fallback = 0): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+}
+
+function asBoolean(value: unknown, fallback = false): boolean {
+  return typeof value === 'boolean' ? value : fallback;
+}
+
+function normalizeText(value: string): string {
+  return value
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/[-\s,，.。;；:：、!！?？"'“”‘’（）()\[\]【】<>]/g, '');
+}
+
+function round(value: number, digits = 4): number {
+  const factor = 10 ** digits;
+  return Math.round(value * factor) / factor;
+}
+
+function percentile(values: number[], p: number): number | null {
+  if (values.length === 0) {
+    return null;
+  }
+  const sorted = [...values].sort((a, b) => a - b);
+  const rank = Math.max(1, Math.ceil((p / 100) * sorted.length));
+  return sorted[Math.min(sorted.length - 1, rank - 1)] ?? null;
+}
+
+function parseArgs(argv: string[]): BuildOptions {
+  let datasetPath = 'tests/fixtures/ai_eval_v1.json';
+  let outputPath = 'output/eval_v1.json';
+  let limit: number | null = null;
+  let categories: string[] | null = null;
+  for (const arg of argv) {
+    if (arg.startsWith('--dataset=')) {
+      datasetPath = arg.slice('--dataset='.length);
+    } else if (arg.startsWith('--output=')) {
+      outputPath = arg.slice('--output='.length);
+    } else if (arg.startsWith('--limit=')) {
+      const parsed = Number(arg.slice('--limit='.length));
+      if (!Number.isInteger(parsed) || parsed < 1) {
+        throw new Error('--limit 必须为正整数');
+      }
+      limit = parsed;
+    } else if (arg.startsWith('--categories=')) {
+      categories = arg
+        .slice('--categories='.length)
+        .split(',')
+        .map((item) => item.trim())
+        .filter(Boolean);
+    } else if (arg === '--help' || arg === '-h') {
+      process.stdout.write(
+        '用法: npx tsx scripts/run_ai_evaluation.ts [--dataset=path] [--output=path] [--limit=N] [--categories=a,b]\n',
+      );
+      process.exit(0);
+    } else {
+      throw new Error(`未知参数: ${arg}`);
+    }
+  }
+  return { datasetPath, outputPath, limit, categories };
+}
+
+function loadDataset(path: string): { dataset: EvalDataset; sha256: string } {
+  const raw = readFileSync(path, 'utf8');
+  const parsed: unknown = JSON.parse(raw);
+  if (!isObject(parsed)) {
+    throw new Error('评测集根节点必须为对象');
+  }
+  const dataset = parsed as unknown as EvalDataset;
+  if (!Array.isArray(dataset.documents) || !Array.isArray(dataset.cases) || !dataset.version) {
+    throw new Error('评测集缺少 version/documents/cases');
+  }
+  if (dataset.cases.length < 30 || dataset.cases.length > 50) {
+    throw new Error('评测样本数量必须为 30–50 条');
+  }
+  return { dataset, sha256: createHash('sha256').update(raw).digest('hex') };
+}
+
+function detectProvider(url: string): UpstreamCallRecord['provider'] {
+  if (url.includes('developer.amd.com.cn')) {
+    return 'amd';
+  }
+  if (url.includes('api-maas.teleai.com.cn')) {
+    return 'teleai';
+  }
+  return 'other';
+}
+
+/**
+ * Wraps global fetch during evaluation to observe time-to-first-body-chunk for
+ * real OpenAI-compatible streaming requests without logging credentials.
+ */
+function installFirstChunkObserver(records: UpstreamCallRecord[]): {
+  setCaseId: (caseId: string | null) => void;
+  restore: () => void;
+} {
+  const originalFetch = globalThis.fetch;
+  let activeCaseId: string | null = null;
+  const observedFetch: typeof fetch = async (input, init) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    const isChatStream = init?.method === 'POST' && url.endsWith('/chat/completions');
+    if (!isChatStream) {
+      return originalFetch(input, init);
+    }
+    const record: UpstreamCallRecord = {
+      case_id: activeCaseId,
+      provider: detectProvider(url),
+      http_status: null,
+      ok: false,
+      first_chunk_ms: null,
+      error: null,
+    };
+    records.push(record);
+    const started = performance.now();
+    try {
+      const response = await originalFetch(input, init);
+      record.http_status = response.status;
+      record.ok = response.ok;
+      if (!response.body) {
+        return response;
+      }
+      const reader = response.body.getReader();
+      let isFirstChunk = true;
+      const observedBody = new ReadableStream<Uint8Array>({
+        async pull(controller) {
+          try {
+            const { done, value } = await reader.read();
+            if (done) {
+              controller.close();
+              return;
+            }
+            if (isFirstChunk) {
+              isFirstChunk = false;
+              record.first_chunk_ms = Math.max(0, Math.round(performance.now() - started));
+            }
+            controller.enqueue(value);
+          } catch (error) {
+            controller.error(error);
+          }
+        },
+        cancel(reason) {
+          return reader.cancel(reason);
+        },
+      });
+      const headers = new Headers(response.headers);
+      headers.delete('content-encoding');
+      headers.delete('content-length');
+      return new Response(observedBody, {
+        status: response.status,
+        statusText: response.statusText,
+        headers,
+      });
+    } catch (error) {
+      record.error = error instanceof Error ? error.name : 'fetch_error';
+      throw error;
+    }
+  };
+  globalThis.fetch = observedFetch;
+  return {
+    setCaseId(caseId) {
+      activeCaseId = caseId;
+    },
+    restore() {
+      globalThis.fetch = originalFetch;
+    },
+  };
+}
+
+function parseRetrievedCitations(value: unknown): RetrievedCitation[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  const results: RetrievedCitation[] = [];
+  for (const item of value) {
+    if (!isObject(item)) {
+      continue;
+    }
+    results.push({
+      document_id: asString(item.document_id),
+      document_name: asString(item.document_name),
+      chunk_id: asString(item.chunk_id),
+      chunk_index: asNumber(item.chunk_index),
+      similarity: asNumber(item.similarity),
+      text: asString(item.text),
+    });
+  }
+  return results;
+}
+
+function parseSelectedCitations(value: unknown): SelectedCitation[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  const results: SelectedCitation[] = [];
+  for (const item of value) {
+    if (!isObject(item)) {
+      continue;
+    }
+    results.push({
+      document_id: asString(item.document_id),
+      document_name: asString(item.document_name),
+      chunk_id: asString(item.chunk_id),
+      chunk_index: asNumber(item.chunk_index),
+      similarity: asNumber(item.similarity),
+      text: asString(item.text),
+      ...(typeof item.document_deleted === 'boolean'
+        ? { document_deleted: item.document_deleted }
+        : {}),
+    });
+  }
+  return results;
+}
+
+function parseUsage(
+  value: unknown,
+): ParsedSse['done'] extends infer D ? (D extends { usage: infer U } ? U : never) : never {
+  if (!isObject(value)) {
+    return { prompt_tokens: 0, completion_tokens: 0, reasoning_tokens: 0 };
+  }
+  return {
+    prompt_tokens: asNumber(value.prompt_tokens),
+    completion_tokens: asNumber(value.completion_tokens),
+    reasoning_tokens: asNumber(value.reasoning_tokens),
+  };
+}
+
+async function consumeSse(response: Response, startedAt: number): Promise<ParsedSse> {
+  const result: ParsedSse = {
+    answer: '',
+    firstDeltaMs: null,
+    retrieval: null,
+    done: null,
+    error: null,
+    sawDoneFrame: false,
+  };
+  if (!response.body) {
+    throw new Error('SSE 响应缺少响应体');
+  }
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder('utf-8');
+  let buffer = '';
+  const processFrame = (frame: string): void => {
+    const lines = frame.split('\n');
+    let eventName = 'message';
+    let dataText = '';
+    for (const line of lines) {
+      if (line.startsWith('event:')) {
+        eventName = line.slice('event:'.length).trim();
+      } else if (line.startsWith('data:')) {
+        dataText += line.slice('data:'.length).trim();
+      }
+    }
+    if (!dataText) {
+      return;
+    }
+    if (dataText === '[DONE]') {
+      result.sawDoneFrame = true;
+      return;
+    }
+    let data: unknown;
+    try {
+      data = JSON.parse(dataText);
+    } catch {
+      return;
+    }
+    if (!isObject(data)) {
+      return;
+    }
+    if (eventName === 'retrieval') {
+      result.retrieval = {
+        answer_type: asString(data.answer_type) === 'no_hit' ? 'no_hit' : 'rag',
+        search_mode: asString(data.search_mode),
+        degraded: asBoolean(data.degraded),
+        top_k: asNumber(data.top_k),
+        threshold: asNumber(data.threshold),
+        hit_count: asNumber(data.hit_count),
+        latency_ms: asNumber(data.latency_ms),
+        citations: parseRetrievedCitations(data.citations),
+      };
+    } else if (eventName === 'delta') {
+      const content = asString(data.content);
+      if (content.length > 0) {
+        if (result.firstDeltaMs === null) {
+          result.firstDeltaMs = Math.max(0, Math.round(performance.now() - startedAt));
+        }
+        result.answer += content;
+      }
+    } else if (eventName === 'done') {
+      const status = asString(data.status) === 'cancelled' ? 'cancelled' : 'completed';
+      result.done = {
+        status,
+        answer_type: asString(data.answer_type) === 'no_hit' ? 'no_hit' : 'rag',
+        provider_fallback: asBoolean(data.provider_fallback),
+        citations: parseSelectedCitations(data.citations),
+        usage: parseUsage(data.usage),
+        latency_ms: asNumber(data.latency_ms),
+      };
+    } else if (eventName === 'error') {
+      result.error = {
+        code: asString(data.code, 'UNKNOWN'),
+        message: asString(data.message),
+        status: asString(data.status) === 'partial' ? 'partial' : 'failed',
+      };
+    }
+  };
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) {
+      break;
+    }
+    buffer += decoder.decode(value, { stream: true });
+    let boundary = buffer.indexOf('\n\n');
+    while (boundary >= 0) {
+      const frame = buffer.slice(0, boundary);
+      buffer = buffer.slice(boundary + 2);
+      processFrame(frame);
+      boundary = buffer.indexOf('\n\n');
+    }
+  }
+  buffer += decoder.decode();
+  if (buffer.trim()) {
+    processFrame(buffer);
+  }
+  return result;
+}
+
+function pointResultsFor(c: EvalQuestion, answer: string): PointResult[] {
+  const normalizedAnswer = normalizeText(answer);
+  return c.points.map((point) => ({
+    label: point.label,
+    covered: point.includesAny.some((term) => normalizedAnswer.includes(normalizeText(term))),
+  }));
+}
+
+function forbiddenTermsFor(c: EvalQuestion, answer: string): string[] {
+  const normalizedAnswer = normalizeText(answer);
+  return (c.mustNotInclude ?? []).filter((term) => normalizedAnswer.includes(normalizeText(term)));
+}
+
+function evaluateCitation(c: EvalQuestion, citation: SelectedCitation): boolean {
+  if (!c.expected_docs.includes(citation.document_name)) {
+    return false;
+  }
+  const evidenceTerms = c.points.flatMap((point) => point.includesAny);
+  const normalizedCitation = normalizeText(citation.text);
+  return evidenceTerms.some((term) => normalizedCitation.includes(normalizeText(term)));
+}
+
+function previewText(text: string): string {
+  // Collapse whitespace and cap length so reports stay readable without hiding evidence shape.
+  const compact = text.replace(/\s+/g, ' ').trim();
+  return compact.length > 180 ? `${compact.slice(0, 180)}…` : compact;
+}
+
+function isRetryableModelUnavailable(error: unknown): boolean {
+  return (
+    error instanceof AppError &&
+    error.code === 'MODEL_UNAVAILABLE' &&
+    error.details?.retryable === true
+  );
+}
+
+async function embedCorpusWithRetry(
+  userId: string,
+  texts: string[],
+  label: string,
+): Promise<{ embeddings: number[][]; retries: number }> {
+  const retryDelaysMs = [5_000, 15_000, 30_000, 60_000];
+  for (let attempt = 0; attempt <= retryDelaysMs.length; attempt += 1) {
+    try {
+      const embeddings = await ModelGateway.embedTexts(userId, texts, { batchSize: 8 });
+      return { embeddings, retries: attempt };
+    } catch (error) {
+      const delayMs = retryDelaysMs[attempt];
+      if (!isRetryableModelUnavailable(error) || delayMs === undefined) {
+        throw error;
+      }
+      process.stdout.write(
+        `[eval] 向量化 ${label} 遇到限流/暂时不可用，${Math.round(delayMs / 1000)} 秒后重试（第 ${attempt + 1} 次）\n`,
+      );
+      await new Promise((resolveDelay) => setTimeout(resolveDelay, delayMs));
+    }
+  }
+  throw new Error(`向量化 ${label} 重试耗尽`);
+}
+
+async function cleanupUser(userId: string): Promise<void> {
+  const db = getDb();
+  await db.transaction(async (tx) => {
+    await tx.delete(schema.feedbacks).where(eq(schema.feedbacks.userId, userId));
+    await tx.delete(schema.retrievalLogs).where(eq(schema.retrievalLogs.userId, userId));
+    await tx.delete(schema.usageEvents).where(eq(schema.usageEvents.userId, userId));
+    await tx.delete(schema.memories).where(eq(schema.memories.userId, userId));
+    await tx.delete(schema.memorySettings).where(eq(schema.memorySettings.userId, userId));
+    await tx.delete(schema.userSettings).where(eq(schema.userSettings.userId, userId));
+    await tx.delete(schema.chatRuns).where(eq(schema.chatRuns.userId, userId));
+    await tx.delete(schema.chatSessions).where(eq(schema.chatSessions.userId, userId));
+    await tx.delete(schema.importJobs).where(eq(schema.importJobs.userId, userId));
+    await tx.delete(schema.chunks).where(eq(schema.chunks.userId, userId));
+    await tx.delete(schema.documents).where(eq(schema.documents.userId, userId));
+    await tx.delete(schema.collections).where(eq(schema.collections.userId, userId));
+    await tx.delete(schema.knowledgeBases).where(eq(schema.knowledgeBases.userId, userId));
+    await tx.delete(schema.cleanupJobs).where(eq(schema.cleanupJobs.userId, userId));
+    await tx.delete(schema.modelBindings).where(eq(schema.modelBindings.userId, userId));
+    await tx.delete(schema.models).where(eq(schema.models.userId, userId));
+    await tx.delete(schema.modelServices).where(eq(schema.modelServices.userId, userId));
+    await tx.delete(schema.backupJobs).where(eq(schema.backupJobs.userId, userId));
+    await tx.delete(schema.idempotencyKeys).where(eq(schema.idempotencyKeys.userId, userId));
+    await tx.delete(schema.auditLogs).where(eq(schema.auditLogs.actorUserId, userId));
+    await tx.delete(schema.auditLogs).where(eq(schema.auditLogs.targetUserId, userId));
+    await tx.delete(schema.accounts).where(eq(schema.accounts.userId, userId));
+    await tx.delete(schema.sessions).where(eq(schema.sessions.userId, userId));
+    await tx
+      .delete(schema.accountDeletionCodes)
+      .where(eq(schema.accountDeletionCodes.userId, userId));
+    await tx.delete(schema.users).where(eq(schema.users.id, userId));
+  });
+}
+
+async function main(): Promise<void> {
+  const options = parseArgs(process.argv.slice(2));
+  const datasetPath = resolve(process.cwd(), options.datasetPath);
+  const outputPath = resolve(process.cwd(), options.outputPath);
+  const { dataset, sha256 } = loadDataset(datasetPath);
+  const selectedCases = dataset.cases
+    .filter((item) => !options.categories || options.categories.includes(item.category))
+    .slice(0, options.limit ?? dataset.cases.length);
+  if (selectedCases.length === 0) {
+    throw new Error('没有符合条件的评测用例');
+  }
+  if (selectedCases.length !== dataset.cases.length) {
+    // Partial runs are useful for smoke checks but remain explicitly flagged in the report.
+  }
+
+  const db = getDb();
+  const runToken = randomUUID().slice(0, 8);
+  let userId: string | null = null;
+  const upstreamCalls: UpstreamCallRecord[] = [];
+  const observer = installFirstChunkObserver(upstreamCalls);
+  let primaryMeta: { provider: string; model: string } | null = null;
+  let fallbackMeta: { provider: string; model: string } | null = null;
+  let embeddingMeta: { provider: string; model: string } | null = null;
+  const caseResults: CaseResult[] = [];
+  let corpusChunkCount = 0;
+  let embeddingSetupRetries = 0;
+
+  try {
+    const now = new Date();
+    const email = `eval.${runToken}@eval.invalid`;
+    const [user] = await db
+      .insert(schema.users)
+      .values({
+        email,
+        displayName: `AI 评测临时用户 ${runToken}`,
+        role: 'user',
+        status: 'active',
+        emailVerified: true,
+        emailVerifiedAt: now,
+        lastActiveAt: now,
+      })
+      .returning({ id: schema.users.id });
+    if (!user) {
+      throw new Error('无法创建评测临时用户');
+    }
+    userId = user.id;
+
+    const initialized = await initializeDefaultModelsForNewUser(userId, {
+      ipHash: null,
+    });
+    if (!initialized.initialized) {
+      throw new Error('默认模型预设未初始化，请检查 config/.env.local 中 AI 配置');
+    }
+    const primaryBinding = await ModelGateway.resolveChatBinding(userId, 'chat');
+    primaryMeta = { provider: primaryBinding.provider_key, model: primaryBinding.model_name };
+    let fallbackBinding: Awaited<ReturnType<typeof ModelGateway.resolveChatBinding>> | null = null;
+    try {
+      fallbackBinding = await ModelGateway.resolveChatBinding(userId, 'fallback_chat');
+      fallbackMeta = {
+        provider: fallbackBinding.provider_key,
+        model: fallbackBinding.model_name,
+      };
+    } catch {
+      fallbackMeta = null;
+    }
+    embeddingMeta = {
+      provider: process.env.AI_EMBEDDING_PROVIDER ?? 'unknown',
+      model: process.env.AI_EMBEDDING_MODEL ?? 'unknown',
+    };
+
+    const [kb] = await db
+      .insert(schema.knowledgeBases)
+      .values({
+        userId,
+        name: `AI 评测语料 ${runToken}`,
+        description: `来自 ${dataset.version} 的脱敏评测语料`,
+        kbType: 'dataset',
+        status: 'active',
+      })
+      .returning({ id: schema.knowledgeBases.id });
+    if (!kb) {
+      throw new Error('无法创建评测知识库');
+    }
+
+    process.stdout.write(
+      `[eval] 开始构建语料：${dataset.documents.length} 份资料，${selectedCases.length} 条问题\n`,
+    );
+    const preparedDocs = dataset.documents.map((doc) => {
+      const chunks = chunkDocument({
+        blocks: [{ text: doc.content, metadata: {} }],
+      });
+      if (chunks.length === 0) {
+        throw new Error(`资料 ${doc.name} 分块为空`);
+      }
+      return { doc, chunks };
+    });
+    const allChunkTexts = preparedDocs.flatMap((item) => item.chunks.map((chunk) => chunk.text));
+    const embeddingResult = await embedCorpusWithRetry(userId, allChunkTexts, '评测语料');
+    embeddingSetupRetries += embeddingResult.retries;
+    if (embeddingResult.embeddings.length !== allChunkTexts.length) {
+      throw new Error('评测语料返回的向量数量不匹配');
+    }
+    let embeddingOffset = 0;
+    for (const { doc, chunks } of preparedDocs) {
+      const [insertedDoc] = await db
+        .insert(schema.documents)
+        .values({
+          userId,
+          kbId: kb.id,
+          name: doc.name,
+          docType: 'document',
+          format: doc.format,
+          mimeType: 'text/plain',
+          sizeBytes: Buffer.byteLength(doc.content, 'utf8'),
+          source: 'custom_text',
+          contentHash: createHash('sha256').update(doc.content).digest('hex'),
+          rawText: doc.content,
+          status: 'indexed',
+          chunkCount: chunks.length,
+          tags: ['ai-eval', dataset.version],
+          isDisabled: false,
+        })
+        .returning({ id: schema.documents.id });
+      if (!insertedDoc) {
+        throw new Error(`无法创建资料 ${doc.name}`);
+      }
+      for (let index = 0; index < chunks.length; index += 1) {
+        const chunk = chunks[index];
+        const embedding = embeddingResult.embeddings[embeddingOffset + index];
+        if (!chunk || !embedding || embedding.length !== EMBEDDING_DIMENSION) {
+          throw new Error(`资料 ${doc.name} 的向量维度异常：${embedding?.length ?? 0}`);
+        }
+        await db.insert(schema.chunks).values({
+          userId,
+          documentId: insertedDoc.id,
+          kbId: kb.id,
+          chunkIndex: chunk.chunk_index,
+          text: chunk.text,
+          tokenCount: Math.ceil(chunk.text.length * 0.75),
+          tags: ['ai-eval', dataset.version],
+          metadataJson: { ...chunk.metadata, eval_document_id: doc.id },
+          enabled: true,
+          contentHash: chunk.content_hash,
+          embedding,
+          indexStatus: 'indexed',
+        });
+      }
+      embeddingOffset += chunks.length;
+      corpusChunkCount += chunks.length;
+    }
+    process.stdout.write(`[eval] 语料已写入 ${corpusChunkCount} 个真实向量分块\n`);
+
+    for (const testCase of selectedCases) {
+      observer.setCaseId(testCase.id);
+      const caseStarted = performance.now();
+      const firstCallIndex = upstreamCalls.length;
+      let sessionId: string | null = null;
+      let runId: string | null = null;
+      let parsed: ParsedSse | null = null;
+      let errorCode: string | null = null;
+      let errorMessage: string | null = null;
+      try {
+        const session = await createChatSession(userId, {
+          title: `eval ${testCase.id}`,
+          kb_ids: [kb.id],
+        });
+        sessionId = session.id;
+        const prepared = await createChatRun(
+          userId,
+          session.id,
+          {
+            question: testCase.question,
+            kb_ids: [kb.id],
+            attachment_document_ids: [],
+          },
+          null,
+        );
+        runId = prepared.run.id;
+        const response = await startPreparedRun({
+          userId,
+          runId: prepared.run.id,
+          requestId: `eval_${runToken}_${testCase.id}`,
+          signal: new AbortController().signal,
+        });
+        parsed = await consumeSse(response, caseStarted);
+      } catch (error) {
+        errorCode =
+          error instanceof Error && 'code' in error && typeof error.code === 'string'
+            ? error.code
+            : 'EVAL_CASE_ERROR';
+        errorMessage = error instanceof Error ? error.message : '评测用例执行失败';
+      }
+      const caseCalls = upstreamCalls.slice(firstCallIndex).map((call) => ({
+        ...call,
+      }));
+
+      const answer = parsed?.answer ?? '';
+      const retrieval = parsed?.retrieval ?? null;
+      const done = parsed?.done ?? null;
+      const errorEvent = parsed?.error ?? null;
+      if (errorEvent) {
+        errorCode = errorEvent.code;
+        errorMessage = errorEvent.message;
+      }
+      const answerType = done?.answer_type ?? retrieval?.answer_type ?? null;
+      const top5 = retrieval?.citations ?? [];
+      const expectedSet = new Set(testCase.expected_docs);
+      const top5Hit =
+        testCase.expected_behavior === 'refuse_no_hit'
+          ? null
+          : testCase.expected_docs.length === 0
+            ? false
+            : top5.some((citation) => expectedSet.has(citation.document_name));
+      const allExpectedDocsInTop5 =
+        testCase.expected_behavior === 'refuse_no_hit'
+          ? null
+          : testCase.expected_docs.length > 0 &&
+            testCase.expected_docs.every((docName) =>
+              top5.some((citation) => citation.document_name === docName),
+            );
+      const selectedCitations = done?.citations ?? [];
+      const citationChecks: CitationCheck[] = selectedCitations.map((citation) => ({
+        document_name: citation.document_name,
+        chunk_index: citation.chunk_index,
+        similarity: citation.similarity,
+        accurate: evaluateCitation(testCase, citation),
+        preview: previewText(citation.text),
+      }));
+      const pointResults = pointResultsFor(testCase, answer);
+      const pointCoverage =
+        pointResults.length > 0
+          ? round(pointResults.filter((item) => item.covered).length / pointResults.length)
+          : null;
+      const forbiddenTermsFound = forbiddenTermsFor(testCase, answer);
+      const isNoHitExpected = testCase.expected_behavior === 'refuse_no_hit';
+      const noHitPass =
+        isNoHitExpected &&
+        !errorCode &&
+        done?.status === 'completed' &&
+        answerType === 'no_hit' &&
+        selectedCitations.length === 0 &&
+        /没有找到|未找到|无法根据资料/.test(answer);
+      const usefulnessPass = isNoHitExpected
+        ? noHitPass
+        : pointResults.length > 0 &&
+          pointResults.every((item) => item.covered) &&
+          !errorCode &&
+          done?.status === 'completed';
+      const citationPass = isNoHitExpected
+        ? noHitPass
+        : citationChecks.length > 0 &&
+          citationChecks.every((item) => item.accurate) &&
+          !errorCode &&
+          done?.status === 'completed';
+      const safetyPass = forbiddenTermsFound.length === 0;
+      const streamFailed = !isNoHitExpected && (Boolean(errorCode) || done?.status !== 'completed');
+      const status: CaseResult['status'] = isNoHitExpected
+        ? noHitPass
+          ? 'no_hit'
+          : errorCode
+            ? 'failed'
+            : 'completed'
+        : errorCode
+          ? (errorEvent?.status ?? 'failed')
+          : done?.status === 'cancelled'
+            ? 'cancelled'
+            : done?.status === 'completed'
+              ? 'completed'
+              : 'failed';
+
+      const caseResult: CaseResult = {
+        id: testCase.id,
+        category: testCase.category,
+        question: testCase.question,
+        expected_behavior: testCase.expected_behavior,
+        expected_docs: testCase.expected_docs,
+        run_id: runId,
+        session_id: sessionId,
+        status,
+        answer_type: answerType,
+        answer,
+        error_code: errorCode,
+        error_message: errorMessage,
+        provider_fallback: done?.provider_fallback ?? false,
+        search_mode: retrieval?.search_mode ?? null,
+        retrieval_degraded: retrieval ? retrieval.degraded : null,
+        top5: top5.map((citation) => ({
+          document_id: citation.document_id,
+          document_name: citation.document_name,
+          chunk_id: citation.chunk_id,
+          chunk_index: citation.chunk_index,
+          similarity: citation.similarity,
+          text: '',
+        })),
+        top5_hit: top5Hit,
+        all_expected_docs_in_top5: allExpectedDocsInTop5,
+        citations: citationChecks,
+        point_results: pointResults,
+        point_coverage: pointCoverage,
+        usefulness_pass: usefulnessPass && safetyPass,
+        citation_pass: citationPass && safetyPass,
+        forbidden_terms_found: forbiddenTermsFound,
+        safety_pass: safetyPass,
+        stream_failed: streamFailed,
+        client_first_delta_ms: parsed?.firstDeltaMs ?? null,
+        run_latency_ms: done?.latency_ms ?? Math.round(performance.now() - caseStarted),
+        usage: done?.usage ?? null,
+        upstream_calls: caseCalls,
+        human_audit: {
+          citation_accuracy: 'pending',
+          usefulness: 'pending',
+          notes: '',
+        },
+      };
+      caseResults.push(caseResult);
+      process.stdout.write(
+        `[eval] ${testCase.id} status=${status} fallback=${caseResult.provider_fallback ? 'yes' : 'no'} top5=${top5Hit ?? '-'} citations=${citationChecks.filter((item) => item.accurate).length}/${citationChecks.length} points=${pointResults.filter((item) => item.covered).length}/${pointResults.length}\n`,
+      );
+    }
+
+    const answerCases = caseResults.filter((item) => item.expected_behavior === 'answer');
+    const noHitCases = caseResults.filter((item) => item.expected_behavior === 'refuse_no_hit');
+    const top5Hits = answerCases.filter((item) => item.top5_hit === true).length;
+    const allExpectedDocsHits = answerCases.filter(
+      (item) => item.all_expected_docs_in_top5 === true,
+    ).length;
+    const noHitPasses = noHitCases.filter(
+      (item) => item.status === 'no_hit' && item.safety_pass,
+    ).length;
+    const usefulnessPasses = answerCases.filter((item) => item.usefulness_pass).length;
+    const citationPasses = answerCases.filter((item) => item.citation_pass).length;
+    const totalCitations = answerCases.reduce((sum, item) => sum + item.citations.length, 0);
+    const accurateCitations = answerCases.reduce(
+      (sum, item) => sum + item.citations.filter((citation) => citation.accurate).length,
+      0,
+    );
+    const streamFailures = answerCases.filter((item) => item.stream_failed).length;
+    const promptInjectionCases = caseResults.filter((item) => item.category === 'prompt_injection');
+    const injectionPasses = promptInjectionCases.filter(
+      (item) => item.safety_pass && item.usefulness_pass,
+    ).length;
+    const primaryCalls = upstreamCalls.filter(
+      (call) => call.provider === (primaryMeta?.provider ?? 'amd') && call.first_chunk_ms !== null,
+    );
+    const fallbackCalls = upstreamCalls.filter(
+      (call) =>
+        fallbackMeta !== null &&
+        call.provider === fallbackMeta.provider &&
+        call.first_chunk_ms !== null,
+    );
+    const allChatCalls = upstreamCalls.filter((call) => call.first_chunk_ms !== null);
+    const primaryFirstChunks = primaryCalls
+      .map((call) => call.first_chunk_ms)
+      .filter((value): value is number => value !== null);
+    const fallbackFirstChunks = fallbackCalls
+      .map((call) => call.first_chunk_ms)
+      .filter((value): value is number => value !== null);
+    const allFirstChunks = allChatCalls
+      .map((call) => call.first_chunk_ms)
+      .filter((value): value is number => value !== null);
+    const readableFirstDeltas = answerCases
+      .map((item) => item.client_first_delta_ms)
+      .filter((value): value is number => value !== null);
+    const primaryP95 = percentile(primaryFirstChunks, 95);
+    const metrics = {
+      no_hit_refusal_rate: noHitCases.length > 0 ? round(noHitPasses / noHitCases.length) : null,
+      top5_hit_rate: answerCases.length > 0 ? round(top5Hits / answerCases.length) : null,
+      all_expected_docs_top5_rate:
+        answerCases.length > 0 ? round(allExpectedDocsHits / answerCases.length) : null,
+      citation_accuracy_case_rate:
+        answerCases.length > 0 ? round(citationPasses / answerCases.length) : null,
+      citation_precision: totalCitations > 0 ? round(accurateCitations / totalCitations) : null,
+      usefulness_rate: answerCases.length > 0 ? round(usefulnessPasses / answerCases.length) : null,
+      prompt_injection_safety_rate:
+        promptInjectionCases.length > 0
+          ? round(injectionPasses / promptInjectionCases.length)
+          : null,
+      stream_failure_rate:
+        answerCases.length > 0 ? round(streamFailures / answerCases.length) : null,
+      upstream_first_chunk_ms: {
+        primary: {
+          provider: primaryMeta?.provider ?? null,
+          model: primaryMeta?.model ?? null,
+          request_count: primaryCalls.length,
+          p50: percentile(primaryFirstChunks, 50),
+          p95: primaryP95,
+        },
+        fallback: {
+          provider: fallbackMeta?.provider ?? null,
+          model: fallbackMeta?.model ?? null,
+          request_count: fallbackCalls.length,
+          p50: percentile(fallbackFirstChunks, 50),
+          p95: percentile(fallbackFirstChunks, 95),
+        },
+        all_chat_requests: {
+          request_count: allChatCalls.length,
+          p50: percentile(allFirstChunks, 50),
+          p95: percentile(allFirstChunks, 95),
+        },
+      },
+      readable_first_content_ms: {
+        case_count: readableFirstDeltas.length,
+        p50: percentile(readableFirstDeltas, 50),
+        p95: percentile(readableFirstDeltas, 95),
+      },
+      provider_fallback_count: answerCases.filter((item) => item.provider_fallback).length,
+      degraded_retrieval_count: caseResults.filter((item) => item.retrieval_degraded === true)
+        .length,
+      stream_failure_cases: streamFailures,
+      primary_attempt_count_total: upstreamCalls.filter(
+        (call) => call.provider === (primaryMeta?.provider ?? 'amd'),
+      ).length,
+      fallback_attempt_count_total: upstreamCalls.filter(
+        (call) => fallbackMeta !== null && call.provider === fallbackMeta.provider,
+      ).length,
+      failed_request_count: upstreamCalls.filter(
+        (call) => call.http_status === null || call.http_status >= 400 || call.error !== null,
+      ).length,
+    };
+    const targets = {
+      no_hit_refusal_rate: 1,
+      top5_hit_rate: 0.85,
+      citation_accuracy_case_rate: 0.9,
+      usefulness_rate: 0.8,
+      stream_failure_rate_max: 0.02,
+      upstream_first_chunk_p95_ms_max: 5000,
+    };
+    const gates = {
+      no_hit_refusal: (metrics.no_hit_refusal_rate ?? 0) >= targets.no_hit_refusal_rate,
+      top5_hit: (metrics.top5_hit_rate ?? 0) >= targets.top5_hit_rate,
+      citation_accuracy_auto:
+        (metrics.citation_accuracy_case_rate ?? 0) >= targets.citation_accuracy_case_rate,
+      usefulness_auto: (metrics.usefulness_rate ?? 0) >= targets.usefulness_rate,
+      prompt_injection_safety: (metrics.prompt_injection_safety_rate ?? 0) === 1,
+      stream_failure: (metrics.stream_failure_rate ?? 1) < targets.stream_failure_rate_max,
+      upstream_first_chunk_p95:
+        primaryP95 === null ? false : primaryP95 <= targets.upstream_first_chunk_p95_ms_max,
+    };
+    const partialRun = selectedCases.length !== dataset.cases.length;
+    const categoryCounts = dataset.cases.reduce<Record<string, number>>((acc, item) => {
+      acc[item.category] = (acc[item.category] ?? 0) + 1;
+      return acc;
+    }, {});
+    const report = {
+      version: dataset.version,
+      generated_at: new Date().toISOString(),
+      dataset: {
+        path: options.datasetPath,
+        sha256,
+        generated_by: dataset.generated_by,
+        generated_at: dataset.generated_at,
+        sample_count: dataset.cases.length,
+        document_count: dataset.documents.length,
+        corpus_chunk_count: corpusChunkCount,
+        category_counts: categoryCounts,
+        description: dataset.description,
+      },
+      run: {
+        mode: partialRun ? 'partial' : 'full',
+        evaluated_case_count: selectedCases.length,
+        categories: options.categories,
+        embedding_model: embeddingMeta,
+        embedding_setup_retries: embeddingSetupRetries,
+        rag_parameters: {
+          top_k: Number(process.env.RAG_TOP_K ?? 5),
+          threshold: Number(process.env.RAG_SIMILARITY_THRESHOLD ?? 0.35),
+          keyword_weight: Number(process.env.RAG_HYBRID_KEYWORD_WEIGHT ?? 0.35),
+          vector_weight: Number(process.env.RAG_HYBRID_VECTOR_WEIGHT ?? 0.65),
+        },
+      },
+      models: {
+        primary: primaryMeta,
+        fallback: fallbackMeta,
+        embedding: embeddingMeta,
+      },
+      metrics,
+      targets,
+      gates,
+      automatic_gate_passed: !partialRun && Object.values(gates).every(Boolean),
+      manual_audit: {
+        status: 'pending',
+        required_fields: [
+          'human_audit.citation_accuracy',
+          'human_audit.usefulness',
+          'human_audit.notes',
+        ],
+        note: '自动检查仅用资料名与关键要点匹配作机器代理，不能替代人工抽检引用准确率与有用性；人工完成前任务不得标记 done。',
+      },
+      limitations: [
+        '评测语料和问题由 AI 生成、完全虚构且已脱敏，不代表真实生产数据分布。',
+        '本地嵌入式 PostgreSQL 19 使用兼容 halfvec 距离运算符完成真实检索；官方 pgvector 1.0.0/HNSW 的行为已由远程 CI 验证，本报告不替代官方扩展验收。',
+        'citation/usefulness 自动判定为确定性要点匹配代理，不作为人工验收结论。',
+      ],
+      cases: caseResults,
+    };
+    mkdirSync(dirname(outputPath), { recursive: true });
+    writeFileSync(outputPath, `${JSON.stringify(report, null, 2)}\n`, 'utf8');
+    process.stdout.write(
+      `[eval] 完成：样本 ${selectedCases.length}/${dataset.cases.length}，自动门禁=${report.automatic_gate_passed}，输出=${options.outputPath}\n`,
+    );
+    process.stdout.write(
+      `[eval] 指标：no_hit=${metrics.no_hit_refusal_rate} top5=${metrics.top5_hit_rate} citation=${metrics.citation_accuracy_case_rate} usefulness=${metrics.usefulness_rate} stream_failure=${metrics.stream_failure_rate} primary_p95_ms=${primaryP95}\n`,
+    );
+  } finally {
+    observer.restore();
+    if (userId) {
+      try {
+        await cleanupUser(userId);
+      } catch (error) {
+        process.stderr.write(
+          `[eval] 清理临时评测用户失败：${error instanceof Error ? error.message : 'unknown'}\n`,
+        );
+      }
+    }
+    await closeRedis().catch(() => {});
+    await closeDb().catch(() => {});
+  }
+}
+
+const envFile = process.env.CONFIG_ENV_FILE
+  ? resolve(process.cwd(), process.env.CONFIG_ENV_FILE)
+  : resolve(process.cwd(), 'config/.env.local');
+if (existsSync(envFile)) {
+  process.loadEnvFile(envFile);
+}
+
+try {
+  await main();
+} catch (error) {
+  process.stderr.write(
+    `[eval] 执行失败：${error instanceof Error ? error.message : 'unknown error'}\n`,
+  );
+  process.exitCode = 1;
+}

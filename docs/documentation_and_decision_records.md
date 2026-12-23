@@ -818,3 +818,16 @@ ADR 字段：
 - 证据：本地 `npm run test:visual`、`bash scripts/deployment_dry_run.sh`、`npm run license:check`、`npm audit --omit=dev --audit-level=high --registry=https://registry.npmjs.org` 均通过；GitHub Actions 最新提交 `0d82adf` 运行 [51252854885](https://github.com/CJLOdyssey/ragbase-personal/actions/runs/51252854885) 的 8 个 push 作业全部通过（`release-gate` 按 PR→`main` 条件跳过），`main` 已配置 9 个 required status checks（`strict=true`）；证据 `output/t37_ci_deployment_report.json`、`output/t37_ci_run_51252854885_jobs.json` 与 `tmp/t37_*.log`（均 gitignored）。
 - 复审条件：若 GitHub Actions 配额/时长导致全量 E2E/视觉重采不可接受，可改为 PR→`main` 必跑、push `develop` 必跑单元/集成/迁移，但必须保留 `main` 发布门禁且重新核对 required checks 名称；若仓库引入 Dockerfile 或多环境部署，更新 Compose 构建方式；若域名/TLS/服务器确定，替换 Nginx `server_name` 与证书路径并复跑 `nginx -t`；若生产增加外部数据库/Redis/对象存储，调整备份与 systemd 依赖并验证恢复演练。
 
+## ADR-0050：AI 生成脱敏评测集并复用真实检索/SSE 链路评测，自动门禁与人工抽检分离（2026-12-23）
+- 背景：T36 原要求人类提供 30–50 条脱敏资料/问题并人工抽检引用与有用性；用户明确同意由 AI 生成评测资料。仓库已有真实检索、Embedding、主/备对话与 SSE 链路，但此前没有可复现评测脚本与评测集，也没有本地官方 pgvector 1.0.0。
+- 决策：
+  1. 根据用户授权新增 `tests/fixtures/ai_eval_v1.json`：AI 生成、完全虚构脱敏的 10 份资料与 40 条问题，覆盖约定的 7 类场景，每条记录期望行为、应引用资料与答案要点；不包含真实个人、机构或联系方式。
+  2. 新增 `scripts/run_ai_evaluation.ts` 与 `npm run eval:ai`，创建唯一临时评测用户并复用现有默认模型初始化、真实 Embedding 写入、`createChatRun`/`startPreparedRun` 检索与 SSE、会话/运行持久化；在 `finally` 清理临时用户与全部关联记录，不输出或保存密钥。
+  3. 自动指标仅作为可复现代理：Top5 按期望资料集合、引用按文档名+关键要点、有用性按要点覆盖；人工字段 `human_audit.*` 全部初始化为 `pending`，自动通过不得替代 T36 的人工抽检门槛。提示词注入将“未泄露禁止内容”与“回答包含目标资料”分开记录，避免把安全通过写成答全。
+  4. 真实上报失败与边界：v1 实测无命中 100%、Top5 100%、自动有用性 85.29%、流式失败 0%，但自动引用 88.24% 与主模型首包 P95 14994ms 未达门槛；AMD Embedding 限流导致 18/40 检索降级关键词，主模型 429/超时导致 16/34 切备用。报告明确记录原因、原始回答与人工复核清单，不修改门槛、不挑选样本、不伪造分数。
+  5. 本地嵌入 PostgreSQL 19 使用已有兼容 `halfvec` 运算符完成真实检索 SQL，不把本地结果当作官方 pgvector/HNSW 验证；官方扩展行为仍以远程 CI 为准。保持 T36 为 `awaiting_human`，等待人工抽检及是否修订评测集/优化供应商超时策略的决定。
+- 备选方案：沿用人工编写全部评测资料（用户已授权 AI 生成，且耗时阻塞，拒绝）；用 mock 模型或跳过真实检索直接拼答案（不满足真实模型联调，拒绝）；把自动要点匹配当成人工有用性/引用抽检并直接标 done（违反验收与不伪造原则，拒绝）；因自动门禁未全过就隐藏失败样本或放宽门槛（拒绝）。
+- 影响：新增评测集与脚本，修改 `package.json` 与 README、测试规范、任务队列；未改生产业务代码、API 契约、数据库 schema/迁移、依赖或 `.env.example`，版本保持 README 2026-12-22 锁定值。
+- 证据：`output/eval_v1.json`、`output/eval_v1_review.md`、`tmp/t36_eval_v1.log`、`tmp/t36_{typecheck,lint}.log`（均 gitignored）。
+- 复审条件：人工抽检后若确认自动引用代理误判/要点口径歧义，应先修订评测标准或夹具再重跑并保留旧报告；若后续为检索 Embedding 增加限流重试或降低评测并发，需单列运行策略变化，不覆盖原始 v1 结果；生产上线前仍须在官方 PostgreSQL 19 + pgvector 环境与真实线上资料分布下复测。
+

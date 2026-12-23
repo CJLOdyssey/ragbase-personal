@@ -28,7 +28,8 @@
     "trash:cleanup": "tsx scripts/cleanup_trash.ts",
     "ui:baseline": "tsx scripts/capture_ui_baseline.ts",
     "test:e2e": "playwright test --config playwright.config.ts",
-    "test:visual": "tsx scripts/verify_visual_baseline.ts"
+    "test:visual": "tsx scripts/verify_visual_baseline.ts",
+    "eval:ai": "NODE_OPTIONS=--conditions=react-server tsx scripts/run_ai_evaluation.ts"
   },
   "dependencies": {
     "ai": "7.1.17",
