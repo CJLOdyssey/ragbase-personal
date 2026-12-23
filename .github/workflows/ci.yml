@@ -77,6 +77,11 @@ jobs:
   integration:
     name: integration
     runs-on: ubuntu-24.04
+    env:
+      DATABASE_URL: postgresql://ragbase:ci_test_password@127.0.0.1:5432/ragbase_ci_test
+      TEST_DATABASE_URL: postgresql://ragbase:ci_test_password@127.0.0.1:5432/ragbase_ci_test
+      REDIS_URL: redis://127.0.0.1:6379/0
+      NODE_ENV: test
     services:
       postgres:
         image: pgvector/pgvector:1.0.0-pg19
@@ -127,6 +132,11 @@ jobs:
   migration:
     name: migration
     runs-on: ubuntu-24.04
+    env:
+      DATABASE_URL: postgresql://ragbase:ci_migration_password@127.0.0.1:5432/ragbase_ci_migration
+      TEST_DATABASE_URL: postgresql://ragbase:ci_migration_password@127.0.0.1:5432/ragbase_ci_migration
+      REDIS_URL: redis://127.0.0.1:6379/0
+      NODE_ENV: test
     services:
       postgres:
         image: pgvector/pgvector:1.0.0-pg19
@@ -182,6 +192,11 @@ jobs:
   e2e:
     name: e2e
     runs-on: ubuntu-24.04
+    env:
+      DATABASE_URL: postgresql://ragbase:ci_test_password@127.0.0.1:5432/ragbase_ci_test
+      TEST_DATABASE_URL: postgresql://ragbase:ci_test_password@127.0.0.1:5432/ragbase_ci_test
+      REDIS_URL: redis://127.0.0.1:6379/0
+      NODE_ENV: test
     services:
       postgres:
         image: pgvector/pgvector:1.0.0-pg19
