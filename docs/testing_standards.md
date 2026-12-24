@@ -287,3 +287,11 @@ npm run lint
 ### 6.25 移动端短视口紧凑规则回归与移除验证（2026-12-24）
 - 根因：`max-height: 684px` 规则覆盖了常见手机浏览器可视高度（如 360×648），把原型的顶部留白 91px 压到 48px，导致正常手机版上移；实际只需保证滚动可达，不应改变原型间距。
 - 处理与验证：移除 684px 紧凑规则与 `--auth-*-short` token；`tmp/auth_multidevice_audit.mjs` 增加 360×648（DPR2）共 20 视口 × 5 态 = 100 场景，0 失败；360×648/360×650 等短屏登录页恢复原型留白，注册页通过真实 `mouse.wheel` 滚到底且页脚完整可见；360×685/390×844/1440×900 原型几何 15/15 通过（≤2px），手机桌面模式 980×1720 组仍垂直居中偏差 0、版心 560、控件 66。`npm run typecheck`、Prettier、定向单测 `tests/unit/ui_auth_form.test.ts` 6/6、`npm run build` 通过；远程 CI run 51567579326（提交 `e632677`）全部 success。生产发布 `20261224T104423Z`（BUILD_ID `97Oj8j3h4m_iSyIH7Mg3G`）后线上 360×648 复测：登录页 `brandTop=90.7`、`docHeight=648`、页脚底 610.7；注册页 `docHeight=751`、真实滚轮 `scrollY=max=103` 且页脚完整可见；无横向溢出与错误。
+
+
+## 6.26 认证页移动端像素对齐与协议脱敏验证（2026-12-24）
+
+- 本地验证：dummy env 构建 `next start -p 3121`，Playwright 360×648（DPR2、移动 UA、触屏）与 390×844、手机桌面模式 980×1720、桌面 1440×900 实测登录/注册/忘记密码：无横向溢出、无 pageerror/console error；登录协议区 `getClientRects().length=1`、高 18px、y320–338；注册协议区同为单行 y465–483；360×648 登录与注册 `scrollHeight=648`，页脚仅 ICP、内框 y604–624；注册 `h1` 为 sr-only 不可见；验证码登录态协议位置一致（y320–338）、错误态与注册校验错误态无横向溢出。`/privacy`、`/terms` 200，正文含新企业版内容且无个人姓名/个人 QQ 邮箱。
+- 自动化：`npx vitest run tests/unit/{ui_auth_form,ui_routes,ui_site_config_admin,ui_settings_about,legal_policy_content}.test.ts` 25/25 通过；`npm run typecheck`、定向 ESLint、Prettier、`npm run build` 通过；远程 CI run 51575951212 全部 success。
+- 线上复测：生产 `/opt/ragbase/releases/20261224T113649Z`（`bf3147d`）health 200、四个 systemd 服务 active、无错误日志；Playwright 真实线上 360×648 登录/注册/忘记密码/协议页与本地一致，页脚仅 ICP 且 `footer` 596–648，协议正文无个人身份信息。证据 `tmp/auth_mobile/live/`、`output/ui_acceptance/current/auth/deepseek_vs_ragbase_mobile_fixed.png`。
+- 边界：`support@odopen.top` 为本次企业化文本统一角色邮箱，未验证邮箱收信能力，已登记为人类上线确认项；未做真机 iOS/Android 与软键盘验证。
