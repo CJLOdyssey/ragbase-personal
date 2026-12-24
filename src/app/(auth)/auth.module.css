@@ -642,6 +642,119 @@
     margin-bottom: 24px;
   }
 }
+/* Phone browsers in "desktop site" mode: the browser scales a ~980px virtual
+ * viewport down onto the handset. Enlarge the desktop frame and controls for
+ * coarse-pointer portrait phones so the result stays readable and tappable;
+ * fine-pointer desktops and normal mobile pages do not match this query. */
+@media (hover: none) and (pointer: coarse) and (orientation: portrait) and (min-width: 721px) and (min-height: 1100px) and (max-aspect-ratio: 2/3) {
+  .frame {
+    max-width: var(--auth-frame-max-coarse);
+    padding-top: 14px;
+    padding-bottom: 16px;
+  }
+  .brandTop {
+    gap: 14px;
+    margin-bottom: var(--auth-brand-gap-coarse);
+  }
+  .brandLogo,
+  .customLogo {
+    width: var(--auth-logo-size-coarse);
+    height: var(--auth-logo-size-coarse);
+  }
+  .brandName {
+    font-size: var(--auth-brand-size-coarse);
+  }
+  .cardHead {
+    margin-bottom: var(--auth-heading-gap-coarse);
+  }
+  .cardHead h1 {
+    font-size: var(--auth-heading-size-coarse);
+  }
+  .cardHead p {
+    margin-top: 10px;
+    font-size: var(--auth-desc-size-coarse);
+  }
+  .field {
+    margin-bottom: var(--auth-field-gap-coarse);
+  }
+  .control,
+  .codeRow {
+    height: var(--auth-control-height-coarse);
+  }
+  .input {
+    padding: 0 var(--auth-control-padding-inline-coarse);
+    font-size: var(--auth-input-size-coarse);
+  }
+  .codeInner .input {
+    height: calc(var(--auth-control-height-coarse) - 2px);
+  }
+  .hasAction .input {
+    padding-right: 64px;
+  }
+  .iconBtn {
+    right: 10px;
+    width: var(--auth-touch-target-coarse);
+    height: var(--auth-touch-target-coarse);
+  }
+  .eye,
+  .eyeSlash {
+    width: 24px;
+    height: 24px;
+  }
+  .sendBtn {
+    height: var(--auth-touch-target-coarse);
+    padding: 0 20px 0 16px;
+    font-size: 16px;
+  }
+  .fieldError,
+  .fieldHint,
+  .formAlert,
+  .formNotice,
+  .accountNotFound,
+  .suspended {
+    font-size: 14px;
+  }
+  .legal {
+    margin: var(--auth-legal-gap-coarse) 0;
+    font-size: var(--auth-legal-size-coarse);
+  }
+  .formLinks {
+    margin-bottom: var(--auth-action-gap-coarse);
+  }
+  .formLinks a,
+  .formLinks button {
+    font-size: var(--auth-action-font-coarse);
+  }
+  .primary {
+    height: var(--auth-control-height-coarse);
+    font-size: var(--auth-primary-font-coarse);
+  }
+  .formFoot {
+    margin-top: var(--auth-action-gap-coarse);
+    font-size: var(--auth-action-font-coarse);
+  }
+  .formFoot a,
+  .formFoot button {
+    font-size: var(--auth-action-font-coarse);
+  }
+  .legal a::after,
+  .formLinks a::after,
+  .formLinks button::after,
+  .formFoot a::after,
+  .formFoot button::after {
+    height: var(--auth-touch-target-coarse);
+  }
+  .methodSwitch {
+    margin-top: var(--auth-action-gap-coarse);
+  }
+  .methodTab {
+    height: var(--auth-touch-target-coarse);
+    font-size: var(--auth-action-font-coarse);
+  }
+  .switchEmail {
+    font-size: 15px;
+  }
+}
 @supports (-webkit-touch-callout: none) {
   .input {
     font-size: 16px;

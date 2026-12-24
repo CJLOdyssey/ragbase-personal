@@ -124,6 +124,25 @@
   --auth-logo-size-compact: 44px;
   --auth-radius-pill: 999px;
   --auth-radius-panel: 14px;
+  /* Phone browsers in "desktop site" mode use a ~980px virtual viewport. */
+  --auth-frame-max-coarse: 560px;
+  --auth-brand-gap-coarse: 36px;
+  --auth-logo-size-coarse: 60px;
+  --auth-brand-size-coarse: 46px;
+  --auth-heading-gap-coarse: 24px;
+  --auth-heading-size-coarse: 28px;
+  --auth-desc-size-coarse: 16px;
+  --auth-field-gap-coarse: 20px;
+  --auth-control-height-coarse: 66px;
+  --auth-control-padding-inline-coarse: 24px;
+  --auth-input-size-coarse: 19px;
+  --auth-touch-target-coarse: 60px;
+  --auth-legal-size-coarse: 14px;
+  --auth-legal-gap-coarse: 16px;
+  --auth-primary-font-coarse: 19px;
+  --auth-action-gap-coarse: 18px;
+  --auth-action-font-coarse: 16px;
+  --auth-footer-size-coarse: 15px;
 }
 
 :root[data-theme='dark'] {
@@ -19942,6 +19961,24 @@ body:has(.auth-public-shell) {
   top: 50%;
   height: 40px;
   transform: translateY(-50%);
+}
+
+/* Phone "desktop site" mode reports a tall ~980px virtual viewport with a
+ * coarse pointer. Center the auth group vertically and enlarge controls in
+ * auth.module.css so the scaled page stays balanced and readable; fine-pointer
+ * desktops and normal mobile viewports keep their existing prototype layout. */
+@media (hover: none) and (pointer: coarse) and (orientation: portrait) and (min-width: 721px) and (min-height: 1100px) and (max-aspect-ratio: 2/3) {
+  .auth-public-shell {
+    justify-content: center;
+  }
+  .public-footer.auth-public-footer {
+    padding-top: 12px;
+    padding-bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+    font-size: var(--auth-footer-size-coarse);
+  }
+  .public-footer.auth-public-footer .public-footer-link::after {
+    height: var(--auth-touch-target-coarse);
+  }
 }
 
 .public-doc-page {
