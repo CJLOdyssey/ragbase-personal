@@ -1,6 +1,7 @@
 import { eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { getAuth } from '@/lib/auth/auth';
+import { isLoginEmailAllowed } from '@/lib/auth/login_allowlist';
 import { defaultDisplayName, maskEmail } from '@/lib/auth/crypto';
 import { mapAuthResponseError, toMappedAuthError } from '@/lib/auth/errors';
 import {
@@ -21,6 +22,7 @@ import {
 import { toPublicUser } from '@/lib/auth/session';
 import { getDb } from '@/lib/db/client';
 import { sessions } from '@/lib/db/schema';
+import { getServerConfig } from '@/lib/config/server';
 import { AppError } from '@/lib/errors/app_error';
 import { runApiRoute } from '@/lib/http/api_route';
 import { getLogger } from '@/lib/logger';
@@ -41,6 +43,27 @@ export async function POST(request: Request): Promise<Response> {
     const ip = resolveClientIp(request);
     const ipHash = hashClientIp(ip);
     const maskedEmail = maskEmail(email);
+    if (!isLoginEmailAllowed(email, getServerConfig().authAllowedEmails)) {
+      getLogger().warn({
+        event: 'auth.login',
+        msg: 'login denied for non-allowlisted email',
+        request_id: requestId,
+        status: 'denied',
+        error_code: 'FORBIDDEN',
+        email_masked: maskedEmail,
+      });
+      await writeAuditLog({
+        action: 'auth.login_failed',
+        resourceType: 'user',
+        metadata: { result: 'denied', error_code: 'FORBIDDEN' },
+        ipHash,
+      });
+      throw new AppError({
+        code: 'FORBIDDEN',
+        message: '当前站点仅允许指定邮箱登录',
+        status: 403,
+      });
+    }
     const auth = getAuth();
 
     const existingUser = await findUserByEmail(email);

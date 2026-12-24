@@ -14,8 +14,10 @@ import {
   resolveClientIp,
 } from '@/lib/auth/http';
 import { AuthRateLimiter, buildAuthRateLimitError } from '@/lib/auth/rate_limit';
+import { isLoginEmailAllowed } from '@/lib/auth/login_allowlist';
 import { cleanupLoginOtp, writeAuditLog } from '@/lib/auth/service';
 import { requireAuthenticatedUser } from '@/lib/auth/session';
+import { getServerConfig } from '@/lib/config/server';
 import { AppError } from '@/lib/errors/app_error';
 import { runApiRoute } from '@/lib/http/api_route';
 import { getLogger } from '@/lib/logger';
@@ -65,6 +67,28 @@ export async function POST(request: Request): Promise<Response> {
       sessionSetCookies = session.setCookies;
     } else {
       assertWriteOrigin(request);
+    }
+
+    if (purpose === 'login' && !isLoginEmailAllowed(email, getServerConfig().authAllowedEmails)) {
+      getLogger().warn({
+        event: 'auth.otp_send',
+        msg: 'login verification code denied for non-allowlisted email',
+        request_id: requestId,
+        purpose,
+        status: 'denied',
+        error_code: 'FORBIDDEN',
+        email_masked: maskedEmail,
+      });
+      await writeAuditLog({
+        action: 'auth.otp_send',
+        metadata: { purpose, result: 'denied', error_code: 'FORBIDDEN' },
+        ipHash,
+      });
+      throw new AppError({
+        code: 'FORBIDDEN',
+        message: '当前站点仅允许指定邮箱登录',
+        status: 403,
+      });
     }
 
     const decision = await consumeRateLimit(email, ip);
