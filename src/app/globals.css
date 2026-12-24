@@ -19940,8 +19940,19 @@ body:has(.auth-public-shell) {
   background: #fff;
 }
 .public-footer.auth-public-footer {
-  padding: 8px 20px calc(12px + env(safe-area-inset-bottom, 0px));
+  padding: 8px 12px calc(24px + env(safe-area-inset-bottom, 0px));
   background: transparent;
+  font-size: 13px;
+  line-height: 20px;
+}
+/* Auth pages keep a single, centered ICP line like DeepSeek; agreement links
+ * remain inline next to the form and on the standalone policy pages. */
+.public-footer.auth-public-footer .public-footer-brand,
+.public-footer.auth-public-footer .public-footer-links {
+  display: none;
+}
+.public-footer.auth-public-footer .public-footer-link {
+  color: #7f8a9c;
 }
 .public-footer.auth-public-footer .public-footer-link {
   position: relative;
@@ -19962,11 +19973,11 @@ body:has(.auth-public-shell) {
  * desktops and normal mobile viewports keep their existing prototype layout. */
 @media (hover: none) and (pointer: coarse) and (orientation: portrait) and (min-width: 721px) and (min-height: 1100px) and (max-aspect-ratio: 2/3) {
   .auth-public-shell {
-    justify-content: center;
+    justify-content: flex-start;
   }
   .public-footer.auth-public-footer {
     padding-top: 12px;
-    padding-bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+    padding-bottom: calc(24px + env(safe-area-inset-bottom, 0px));
     font-size: var(--auth-footer-size-coarse);
   }
   .public-footer.auth-public-footer .public-footer-link::after {

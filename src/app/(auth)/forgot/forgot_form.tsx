@@ -377,6 +377,7 @@ export function ForgotForm({
     <AuthShell
       title={title}
       description={description}
+      pageKind="forgot"
       customLogoUrl={customLogoUrl}
       siteName={siteName}
     >

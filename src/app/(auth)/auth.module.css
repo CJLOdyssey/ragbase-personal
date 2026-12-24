@@ -1,6 +1,7 @@
 .stage {
   min-height: 0;
   width: 100%;
+  flex: 1 0 auto;
   display: flex;
   justify-content: center;
   padding: 0 var(--auth-gutter);
@@ -68,6 +69,10 @@
   font-size: 13.5px;
   line-height: 1.65;
   color: var(--auth-ink-3);
+}
+.cardHead .intro {
+  margin: 0;
+  text-align: center;
 }
 .form {
   animation: viewIn 0.22s var(--auth-ease);
@@ -561,55 +566,112 @@
   border: 0;
 }
 @media (max-width: 720px) {
+  /* Mobile authentication geometry aligned to current DeepSeek mobile sign-in/register. */
+  .stage {
+    padding-left: 12px;
+    padding-right: 12px;
+  }
   .frame {
-    padding-top: clamp(56px, 14vh, 116px);
-    padding-bottom: 24px;
+    padding-top: 96px;
+    padding-bottom: 12px;
+  }
+  .stage[data-auth-page='register'] .frame {
+    padding-top: 60px;
   }
   .brandTop {
-    margin-bottom: var(--auth-brand-gap-compact);
+    margin-bottom: 40px;
   }
   .brandLogo,
   .customLogo {
     width: var(--auth-logo-size-compact);
     height: var(--auth-logo-size-compact);
   }
-  .control,
-  .codeRow {
-    height: var(--auth-control-height-compact);
-  }
-  .codeInner .input {
-    height: var(--auth-input-height-compact);
-  }
-  .sendBtn {
-    height: var(--auth-touch-target);
-    padding: 0 16px 0 12px;
-    font-size: 13.5px;
-  }
-  .primary {
-    height: var(--auth-control-height-compact);
-    font-size: 15.5px;
-  }
   .cardHead {
-    margin-bottom: var(--auth-heading-gap-compact);
+    margin-bottom: 24px;
   }
   .cardHead h1 {
     font-size: 20px;
   }
-  .cardHead p {
+  .cardHead p,
+  .cardHead .intro {
+    font-size: 12px;
+    line-height: 17px;
+  }
+  .field {
+    margin-bottom: 22px;
+  }
+  .control,
+  .codeRow {
+    height: 48px;
+  }
+  .input {
+    padding: 0 16px;
+    font-size: 14px;
+  }
+  .hasAction .input {
+    padding-right: 52px;
+  }
+  .iconBtn {
+    right: 4px;
+  }
+  .codeInner .input {
+    height: 46px;
+  }
+  .sendBtn {
+    height: 44px;
+    padding: 0 14px 0 12px;
+    font-size: 14px;
+  }
+  .legal {
+    margin: 22px 0 24px;
+    font-size: 12px;
+    line-height: 18px;
+  }
+  .stage[data-auth-page='register'] .legal {
+    margin-bottom: 20px;
+  }
+  .formLinks {
+    margin-bottom: 12px;
+    font-size: 12px;
+  }
+  .formLinks a,
+  .formLinks button {
+    font-size: 12px;
+    line-height: 18px;
+  }
+  .primary {
+    height: 42px;
+    font-size: 14px;
+  }
+  .methodSwitch {
+    margin-top: 4px;
+  }
+  .methodTab {
+    height: 44px;
+    font-size: 12px;
+  }
+  .formFoot {
+    margin-top: 16px;
     font-size: 13px;
+    line-height: 20px;
+  }
+  .formFoot a,
+  .formFoot button {
+    font-size: 13px;
+    line-height: 20px;
   }
 }
 @media (max-width: 360px) {
   .stage {
-    padding-left: var(--auth-gutter-compact);
-    padding-right: var(--auth-gutter-compact);
+    padding-left: 12px;
+    padding-right: 12px;
   }
   .sendBtn {
-    padding: 0 12px 0 10px;
-    font-size: 13px;
+    padding: 0 14px 0 12px;
+    font-size: 14px;
   }
   .brandTop {
-    margin-bottom: var(--auth-brand-gap-narrow);
+    margin-bottom: 40px;
   }
 }
 @media (orientation: landscape) and (max-height: 560px) {
@@ -626,6 +688,9 @@
  * coarse-pointer portrait phones so the result stays readable and tappable;
  * fine-pointer desktops and normal mobile pages do not match this query. */
 @media (hover: none) and (pointer: coarse) and (orientation: portrait) and (min-width: 721px) and (min-height: 1100px) and (max-aspect-ratio: 2/3) {
+  .stage {
+    align-items: center;
+  }
   .frame {
     max-width: var(--auth-frame-max-coarse);
     padding-top: 14px;

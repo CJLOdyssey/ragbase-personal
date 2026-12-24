@@ -302,6 +302,8 @@ export function RegisterForm({
     <AuthShell
       title="注册账号"
       description="使用邮箱创建你的 RagBase 账号"
+      hideHeading
+      pageKind="register"
       customLogoUrl={customLogoUrl}
       siteName={siteName}
     >
