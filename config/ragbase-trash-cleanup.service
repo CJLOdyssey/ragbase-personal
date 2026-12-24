@@ -10,8 +10,9 @@ Group=ragbase
 WorkingDirectory=/opt/ragbase/current
 Environment=NODE_ENV=production
 Environment=NODE_OPTIONS=--conditions=react-server
+Environment=PATH=/opt/ragbase-node/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 EnvironmentFile=/opt/ragbase/shared/config.env
-ExecStart=/usr/bin/npm run trash:cleanup
+ExecStart=/opt/ragbase-node/bin/npm run trash:cleanup
 TimeoutStartSec=600
 NoNewPrivileges=true
 PrivateTmp=true

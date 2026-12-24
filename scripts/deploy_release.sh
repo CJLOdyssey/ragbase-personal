@@ -62,6 +62,7 @@ else
   require_command npm
   require_command systemctl
   require_command curl
+  id ragbase >/dev/null 2>&1 || die "system user ragbase is required"
   [[ -f "$ROOT/shared/config.env" ]] || die "missing $ROOT/shared/config.env"
   load_env_file "$CONFIG"
   [[ -n "${PUBLIC_BASE_URL:-}" ]] || die "PUBLIC_BASE_URL is required"
@@ -76,6 +77,7 @@ if [[ "$DRY_RUN" == "true" ]]; then
   print_command mkdir -p "$RELEASE_DIR"
   print_command git -C "$SOURCE" archive HEAD
   print_command tar -x -C "$RELEASE_DIR"
+  print_command install -d -m 750 -o ragbase -g ragbase "$RELEASE_DIR/tmp"
   if [[ "$SKIP_BUILD" == "true" ]]; then
     info "step 4/8: build skipped by --skip-build"
   else
@@ -110,6 +112,7 @@ info "step 2/8: backup PostgreSQL and config"
 info "step 3/8: export clean Git tree into $RELEASE_DIR"
 mkdir -p "$RELEASE_DIR"
 git -C "$SOURCE" archive HEAD | tar -x -C "$RELEASE_DIR"
+install -d -m 750 -o ragbase -g ragbase "$RELEASE_DIR/tmp"
 
 if [[ "$SKIP_BUILD" != "true" ]]; then
   info "step 4/8: install locked dependencies and build"
@@ -117,6 +120,10 @@ if [[ "$SKIP_BUILD" != "true" ]]; then
   (cd "$RELEASE_DIR" && CONFIG_ENV_FILE="$CONFIG" NODE_ENV=production npm run build)
 else
   info "step 4/8: build skipped by --skip-build"
+fi
+chown -R ragbase:ragbase "$RELEASE_DIR/tmp"
+if [[ -d "$RELEASE_DIR/.next" ]]; then
+  chown -R ragbase:ragbase "$RELEASE_DIR/.next"
 fi
 
 info "step 5/8: run database migrations"
