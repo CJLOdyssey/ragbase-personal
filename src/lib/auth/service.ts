@@ -163,7 +163,9 @@ export async function finalizeLoginUser(input: {
     if (!existing) {
       throw new Error('Failed to finalize authenticated user');
     }
-    const wasFirstLogin = existing.emailVerifiedAt === null;
+    // Password registration marks the email verified before auto-login, so the
+    // one-time register completion is treated as first login explicitly.
+    const wasFirstLogin = existing.emailVerifiedAt === null || input.method === 'register';
     const [updated] = await tx
       .update(users)
       .set({

@@ -542,6 +542,7 @@ describe('security and API regression boundaries', () => {
 
     sink.clear();
     const rateEmail = 'security-rate-limit@example.test';
+    await ensureRegisteredTestUser(pool, rateEmail);
     const firstSend = await sendEmailCodeRoute(
       makeRequest('/api/v1/auth/email-code', {
         method: 'POST',
@@ -1243,6 +1244,7 @@ describe('security and API regression boundaries', () => {
 
   it('keeps verification codes, session cookies and model keys out of logs, responses and backups', async () => {
     const email = 'security-secrets@example.test';
+    await ensureRegisteredTestUser(pool, email);
     await flushRedis();
     sink.clear();
     const send = await sendEmailCodeRoute(
