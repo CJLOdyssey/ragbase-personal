@@ -9,6 +9,7 @@ import { POST as verifyEmailCodeRoute } from '@/app/api/v1/auth/verify/route';
 import { POST as createKbRoute } from '@/app/api/v1/knowledge-bases/route';
 import { PATCH as patchKbRoute } from '@/app/api/v1/knowledge-bases/[id]/route';
 import { resetAuthForTests } from '@/lib/auth/auth';
+import { finalizeLoginUser } from '@/lib/auth/service';
 import { resetServerConfigCacheForTests } from '@/lib/config/server';
 import { closeDb } from '@/lib/db/client';
 import { runMigrations } from '@/lib/db/migrate';
@@ -185,10 +186,10 @@ async function flushRedis(): Promise<void> {
   await redis.flushdb();
 }
 
-async function login(email: string): Promise<UserSession> {
+async function login(email: string, options: { firstLogin?: boolean } = {}): Promise<UserSession> {
   await flushRedis();
   sink.clear();
-  await ensureRegisteredTestUser(pool, email);
+  await ensureRegisteredTestUser(pool, email, options);
   const sendResponse = await sendEmailCodeRoute(
     makeRequest('/api/v1/auth/email-code', {
       method: 'POST',
@@ -1178,7 +1179,7 @@ describe('model services, models and bindings APIs', () => {
 
   it('initializes presets on first login only and never resurrects deleted configuration', async () => {
     applySharedPresetEnv();
-    const firstUser = await login('preset-first@example.test');
+    const firstUser = await login('preset-first@example.test', { firstLogin: true });
 
     const servicesResponse = await listServices(firstUser.cookie);
     expect(servicesResponse.status).toBe(200);
@@ -1298,7 +1299,7 @@ describe('model services, models and bindings APIs', () => {
 
     clearAiPresetEnv();
     resetServerConfigCacheForTests();
-    const existingUser = await login('preset-existing@example.test');
+    const existingUser = await login('preset-existing@example.test', { firstLogin: true });
     const manual = await createServiceOk(existingUser.cookie, {
       provider_key: 'manual',
       display_name: 'Manual Service',
@@ -1320,7 +1321,7 @@ describe('model services, models and bindings APIs', () => {
 
   it('skips incomplete presets and honors fallback enablement while never blocking login', async () => {
     applySharedPresetEnv({ AI_FALLBACK_ENABLED: 'false' });
-    const noFallbackUser = await login('preset-no-fallback@example.test');
+    const noFallbackUser = await login('preset-no-fallback@example.test', { firstLogin: true });
     const services = (await (await listServices(noFallbackUser.cookie)).json()) as ServiceBody[];
     expect(services.map((item) => item.provider_key)).toEqual(['amd']);
     const bindings = (await (await getBindings(noFallbackUser.cookie)).json()) as BindingsBody;
@@ -1335,7 +1336,7 @@ describe('model services, models and bindings APIs', () => {
     process.env.AI_PRIMARY_BASE_URL = 'https://amd.example.test/v1';
     process.env.AI_PRIMARY_CHAT_MODEL = 'partial-chat';
     resetServerConfigCacheForTests();
-    const partialUser = await login('preset-partial@example.test');
+    const partialUser = await login('preset-partial@example.test', { firstLogin: true });
     expect((await (await listServices(partialUser.cookie)).json()) as ServiceBody[]).toEqual([]);
     expect((await (await getBindings(partialUser.cookie)).json()) as BindingsBody).toEqual({
       chat: null,
@@ -1343,5 +1344,35 @@ describe('model services, models and bindings APIs', () => {
       fallback_chat: null,
     });
     expect((await (await listModels(partialUser.cookie)).json()) as ModelBody[]).toEqual([]);
+  });
+
+  it('initializes presets for already verified users completed through registration auto-login', async () => {
+    applySharedPresetEnv();
+    try {
+      const email = 'preset-register@example.test';
+      const userId = await ensureRegisteredTestUser(pool, email);
+      const verified = await pool.query<{ email_verified_at: Date | null }>(
+        'SELECT email_verified_at FROM users WHERE id = $1',
+        [userId],
+      );
+      expect(verified.rows[0]?.email_verified_at).not.toBeNull();
+
+      await finalizeLoginUser({ userId, email, ipHash: null, method: 'register' });
+
+      const services = await pool.query<{ provider_key: string }>(
+        `SELECT provider_key FROM model_services
+         WHERE user_id = $1 AND deleted_at IS NULL ORDER BY provider_key`,
+        [userId],
+      );
+      expect(services.rows.map((row) => row.provider_key)).toEqual(['amd', 'teleai']);
+      const bindings = await pool.query<{ count: number }>(
+        `SELECT count(*)::int AS count FROM model_bindings WHERE user_id = $1`,
+        [userId],
+      );
+      expect(bindings.rows[0]?.count).toBeGreaterThan(0);
+    } finally {
+      clearAiPresetEnv();
+      resetServerConfigCacheForTests();
+    }
   });
 });
