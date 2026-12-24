@@ -229,6 +229,19 @@ export function SettingsGeneralClient({
                     </div>
                     <div className="rag-settings-row">
                       <div className="rag-settings-rowtext">
+                        <div className="rag-settings-label">登录密码</div>
+                        <div className="rag-settings-desc">
+                          修改当前账号的登录密码，修改成功后需重新登录
+                        </div>
+                      </div>
+                      <div className="rag-settings-rowctrl">
+                        <Link className="btn" href="/forgot?from=settings">
+                          修改登录密码
+                        </Link>
+                      </div>
+                    </div>
+                    <div className="rag-settings-row">
+                      <div className="rag-settings-rowtext">
                         <div className="rag-settings-label">减少动态效果</div>
                         <div className="rag-settings-desc">关闭过渡与动画，降低视觉干扰</div>
                       </div>

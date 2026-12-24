@@ -23,7 +23,9 @@ export type AppRouteId =
   | 'admin_site_config'
   | 'privacy'
   | 'terms'
-  | 'login';
+  | 'login'
+  | 'register'
+  | 'forgot';
 
 export interface AppRouteDefinition {
   id: AppRouteId;
@@ -39,6 +41,8 @@ export interface ResolvedAppLocation {
 
 export const APP_ROUTES: readonly AppRouteDefinition[] = [
   { id: 'login', path: '/login', title: '登录' },
+  { id: 'register', path: '/register', title: '注册账号' },
+  { id: 'forgot', path: '/forgot', title: '找回密码' },
   { id: 'privacy', path: '/privacy', title: '隐私政策' },
   { id: 'terms', path: '/terms', title: '用户协议' },
   { id: 'home', path: '/', title: '首页' },
@@ -65,7 +69,7 @@ export const ROUTE_ALIASES: Readonly<Record<string, string>> = {
   '/memories': '/settings/memory',
 };
 
-const PUBLIC_PATHS = new Set(['/login', '/privacy', '/terms']);
+const PUBLIC_PATHS = new Set(['/login', '/register', '/forgot', '/privacy', '/terms']);
 
 const DYNAMIC_ROUTES: ReadonlyArray<{ pattern: RegExp; id: AppRouteId; title: string }> = [
   { pattern: /^\/chat\/[^/]+$/, id: 'chat', title: '对话' },
@@ -171,7 +175,7 @@ export function safeNextPath(value: string | null | undefined): string {
     return '/';
   }
   const canonical = normalizeAppPath(value);
-  if (canonical === '/login') {
+  if (canonical === '/login' || canonical === '/register' || canonical === '/forgot') {
     return '/';
   }
   return canonical;

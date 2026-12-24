@@ -144,6 +144,7 @@ export async function finalizeLoginUser(input: {
   userId: string;
   email: string;
   ipHash: string | null;
+  method?: 'otp' | 'password' | 'register';
   now?: Date;
 }): Promise<DbUser> {
   const now = input.now ?? new Date();
@@ -184,7 +185,7 @@ export async function finalizeLoginUser(input: {
       action: 'auth.login',
       resourceType: 'user',
       resourceId: input.userId,
-      metadataJson: { result: 'success' },
+      metadataJson: { result: 'success', method: input.method ?? 'otp' },
       ipHash: input.ipHash,
     });
     return { updated, wasFirstLogin };

@@ -19,6 +19,7 @@ import { closeRedis, getRedis } from '@/lib/redis/client';
 import { resetServerConfigCacheForTests } from '@/lib/config/server';
 import { clearAiPresetEnvForTests } from '../support/env_fixture';
 import { SmtpSink } from '../support/smtp_sink';
+import { ensureRegisteredTestUser } from '../support/auth_login';
 
 const execFileAsync = promisify(execFile);
 const ORIGIN = 'http://localhost:3000';
@@ -81,6 +82,7 @@ async function login(
 ): Promise<{ cookie: string; user: { id: string; email: string; role: string } }> {
   await flushRedis();
   sink.clear();
+  await ensureRegisteredTestUser(pool, email);
   const sendResponse = await sendEmailCodeRoute(
     jsonRequest('/api/v1/auth/email-code', {
       method: 'POST',

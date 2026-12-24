@@ -10,6 +10,7 @@ import { getPublicSiteConfig } from '@/lib/site_config/service';
 import { isAuthorizedAdmin } from '@/lib/site_config/admin';
 import { getServerConfig } from '@/lib/config/server';
 import { getGeneralSettings } from '@/lib/settings/general';
+import { safeNextPath } from '@/lib/ui/routes';
 
 /** Server-side auth guard and real data loader for the protected app shell. */
 export default async function ProtectedAppLayout({ children }: { children: ReactNode }) {
@@ -18,7 +19,9 @@ export default async function ProtectedAppLayout({ children }: { children: React
     new Request('http://internal.local/', { headers: requestHeaders }),
   );
   if (!lookup.user) {
-    redirect('/login');
+    const currentPath = requestHeaders.get('x-pathname') ?? '/';
+    const nextPath = safeNextPath(currentPath);
+    redirect(nextPath === '/' ? '/login' : `/login?next=${encodeURIComponent(nextPath)}`);
   }
 
   const [settings, siteConfig, sessionPage] = await Promise.all([

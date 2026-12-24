@@ -1,0 +1,1085 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RagBase 认证模块全栈改造方案</title>
+<style>
+  :root{
+    --ink:#101828;
+    --ink-2:#344054;
+    --muted:#667085;
+    --line:#e4e7ec;
+    --line-soft:#eef1f5;
+    --bg:#f5f7fa;
+    --card:#ffffff;
+    --blue:#1f6feb;
+    --blue-ink:#175cd3;
+    --blue-soft:#eff6ff;
+    --purple:#9a6bff;
+    --cyan:#10c8ff;
+    --green:#067647;
+    --green-soft:#ecfdf3;
+    --amber:#b54708;
+    --amber-soft:#fffaeb;
+    --red:#b42318;
+    --red-soft:#fef3f2;
+    --radius:16px;
+    --shadow:0 1px 2px rgba(16,24,40,.04), 0 8px 24px rgba(16,24,40,.04);
+  }
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth; scroll-padding-top:76px}
+  body{
+    margin:0; background:var(--bg); color:var(--ink);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans SC",sans-serif;
+    font-size:14px; line-height:1.75; -webkit-font-smoothing:antialiased;
+  }
+  a{color:var(--blue-ink); text-decoration:none}
+  a:hover{text-decoration:underline}
+  code{
+    font-family:"SFMono-Regular",Consolas,"Liberation Mono",Menlo,monospace;
+    font-size:.9em; background:#f2f4f7; color:#344054;
+    padding:2px 5px; border-radius:5px; overflow-wrap:anywhere;
+  }
+  .topbar{
+    background:#fff; border-bottom:1px solid var(--line);
+    position:sticky; top:0; z-index:30;
+  }
+  .topbar-inner{
+    max-width:1180px; margin:0 auto; padding:12px 24px;
+    display:flex; align-items:center; justify-content:space-between; gap:16px;
+  }
+  .brand{display:flex; align-items:center; gap:10px; font-weight:700; letter-spacing:-.02em; font-size:17px; color:var(--ink)}
+  .brand svg{width:30px; height:30px; display:block}
+  .brand small{font-weight:500; color:var(--muted); font-size:12px; letter-spacing:.04em; margin-left:4px}
+  .top-meta{display:flex; align-items:center; gap:8px; flex-wrap:wrap; justify-content:flex-end; color:var(--muted); font-size:12px}
+  .docnav{
+    background:rgba(255,255,255,.92); backdrop-filter:blur(10px);
+    border-bottom:1px solid var(--line); position:sticky; top:55px; z-index:25;
+  }
+  .docnav-inner{
+    max-width:1180px; margin:0 auto; padding:8px 24px; display:flex; gap:6px;
+    overflow-x:auto; scrollbar-width:none;
+  }
+  .docnav-inner::-webkit-scrollbar{display:none}
+  .docnav a{
+    flex:0 0 auto; color:var(--ink-2); font-size:13px; padding:6px 12px; border-radius:999px; white-space:nowrap;
+  }
+  .docnav a:hover{background:var(--blue-soft); color:var(--blue-ink); text-decoration:none}
+  .wrap{max-width:1180px; margin:0 auto; padding:0 24px}
+  .hero{
+    background:
+      radial-gradient(900px 360px at 90% -10%, rgba(31,111,235,.12), transparent 60%),
+      radial-gradient(600px 300px at 8% 0%, rgba(16,200,255,.09), transparent 65%),
+      #fff;
+    border-bottom:1px solid var(--line);
+  }
+  .hero .wrap{padding-top:54px; padding-bottom:44px}
+  .eyebrow{display:flex; align-items:center; gap:10px; flex-wrap:wrap; color:var(--blue-ink); font-size:12px; font-weight:700; letter-spacing:.1em; text-transform:uppercase; margin-bottom:14px}
+  .eyebrow .dot{width:7px; height:7px; border-radius:50%; background:var(--blue); box-shadow:0 0 0 4px rgba(31,111,235,.12)}
+  h1{font-size:clamp(30px,4.6vw,46px); line-height:1.22; letter-spacing:-.035em; margin:0 0 16px; max-width:920px; font-weight:750}
+  .lead{font-size:17px; line-height:1.8; color:var(--ink-2); max-width:860px; margin:0 0 26px}
+  .hero-grid{display:grid; grid-template-columns:repeat(4,1fr); gap:12px; margin-top:26px}
+  .hero-card{
+    background:#fff; border:1px solid var(--line); border-radius:14px; padding:16px 18px; box-shadow:var(--shadow);
+  }
+  .hero-card .k{font-size:11px; letter-spacing:.1em; color:var(--muted); font-weight:700; text-transform:uppercase; margin-bottom:6px}
+  .hero-card .v{font-size:22px; font-weight:750; letter-spacing:-.02em; line-height:1.3}
+  .hero-card .d{font-size:12px; color:var(--muted); margin-top:4px}
+  .meta-row{display:flex; flex-wrap:wrap; gap:8px; margin-top:22px}
+  .pill{
+    display:inline-flex; align-items:center; gap:6px; padding:4px 10px; border-radius:999px;
+    font-size:12px; font-weight:650; white-space:nowrap; border:1px solid transparent;
+  }
+  .pill.blue{background:var(--blue-soft); color:var(--blue-ink); border-color:#d0dffd}
+  .pill.green{background:var(--green-soft); color:var(--green); border-color:#abefc6}
+  .pill.amber{background:var(--amber-soft); color:var(--amber); border-color:#fedf89}
+  .pill.red{background:var(--red-soft); color:var(--red); border-color:#fecdca}
+  .pill.gray{background:#f2f4f7; color:var(--ink-2); border-color:var(--line)}
+  section{padding:26px 0 2px}
+  .card{
+    background:var(--card); border:1px solid var(--line); border-radius:var(--radius);
+    box-shadow:var(--shadow); padding:26px 28px; margin-bottom:18px;
+  }
+  .sec-head{display:flex; align-items:flex-start; gap:12px; margin-bottom:18px}
+  .sec-no{
+    flex:0 0 auto; width:30px; height:30px; border-radius:9px; display:grid; place-items:center;
+    background:var(--ink); color:#fff; font-size:12px; font-weight:750; margin-top:2px;
+  }
+  h2{margin:0; font-size:22px; line-height:1.35; letter-spacing:-.02em}
+  .sec-sub{margin:3px 0 0; color:var(--muted); font-size:13px}
+  h3{font-size:16px; margin:24px 0 10px; letter-spacing:-.01em}
+  h3:first-of-type{margin-top:4px}
+  p{margin:8px 0}
+  ul,ol{margin:8px 0; padding-left:20px}
+  li{margin:4px 0}
+  .small{font-size:12.5px; color:var(--muted)}
+  .table-wrap{overflow-x:auto; border:1px solid var(--line); border-radius:12px; margin:10px 0 4px}
+  table{border-collapse:collapse; width:100%; min-width:680px; font-size:13px; line-height:1.65}
+  th{
+    text-align:left; background:#f8fafc; color:var(--ink-2); font-size:12px; letter-spacing:.02em;
+    font-weight:700; padding:10px 12px; border-bottom:1px solid var(--line); vertical-align:top;
+  }
+  td{padding:10px 12px; border-bottom:1px solid var(--line-soft); vertical-align:top; color:var(--ink-2)}
+  tr:last-child td{border-bottom:none}
+  td strong, th strong{color:var(--ink)}
+  .nowrap{white-space:nowrap}
+  .mono{font-family:"SFMono-Regular",Consolas,"Liberation Mono",Menlo,monospace; font-size:12px}
+  .callout{
+    border:1px solid var(--line); border-radius:12px; padding:14px 16px; margin:14px 0;
+    background:#fbfcfe; color:var(--ink-2); font-size:13px;
+  }
+  .callout strong{color:var(--ink)}
+  .callout.info{background:var(--blue-soft); border-color:#d0dffd}
+  .callout.warn{background:var(--amber-soft); border-color:#fedf89}
+  .callout.good{background:var(--green-soft); border-color:#abefc6}
+  .callout .title{font-weight:700; color:var(--ink); margin-bottom:4px; display:flex; align-items:center; gap:8px}
+  .grid-2{display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px}
+  .grid-3{display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:14px}
+  .grid-2>*,.grid-3>*,.hero-grid>*{min-width:0}
+  .table-wrap{max-width:100%}
+  .mini{
+    border:1px solid var(--line); border-radius:12px; padding:15px 16px; background:#fff;
+  }
+  .mini h4{margin:0 0 6px; font-size:14px; line-height:1.45}
+  .mini p{margin:4px 0; font-size:13px; color:var(--ink-2)}
+  .mini .tag{font-size:11px; font-weight:700; letter-spacing:.06em; color:var(--muted); text-transform:uppercase; margin-bottom:6px}
+  .flow-card{border:1px solid var(--line); border-radius:14px; padding:18px; background:#fff}
+  .flow-card .flow-title{display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:10px}
+  .flow-card .flow-title h4{margin:0; font-size:15px}
+  .steps{list-style:none; padding:0; margin:0; counter-reset:step}
+  .steps li{position:relative; padding-left:30px; margin:8px 0; font-size:13px; color:var(--ink-2)}
+  .steps li::before{
+    counter-increment:step; content:counter(step);
+    position:absolute; left:0; top:3px; width:20px; height:20px; border-radius:50%;
+    background:var(--blue-soft); color:var(--blue-ink); font-size:11px; font-weight:750;
+    display:grid; place-items:center; border:1px solid #d0dffd;
+  }
+  .diagram{
+    border:1px solid var(--line); border-radius:14px; background:#fbfcfe; padding:14px; overflow-x:auto;
+  }
+  .diagram svg{display:block; width:100%; min-width:760px; height:auto}
+  .kv{display:grid; grid-template-columns:132px 1fr; gap:6px 14px; font-size:13px; margin:8px 0}
+  .kv dt{color:var(--muted); font-weight:600}
+  .kv dd{margin:0; color:var(--ink-2)}
+  .checklist{list-style:none; padding:0; margin:6px 0}
+  .checklist li{position:relative; padding-left:24px; margin:7px 0; color:var(--ink-2); font-size:13px}
+  .checklist li::before{
+    content:""; position:absolute; left:0; top:5px; width:13px; height:13px; border-radius:4px;
+    border:1.5px solid var(--blue); background:var(--blue-soft);
+  }
+  .phase{border-left:3px solid var(--blue); padding:2px 0 2px 16px; margin:16px 0}
+  .phase .ph-head{display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:2px}
+  .phase .ph-head strong{font-size:14px}
+  .phase p{margin:2px 0; font-size:13px; color:var(--ink-2)}
+  .phase .exit{font-size:12.5px; color:var(--green); margin-top:4px}
+  .footer{padding:30px 0 48px; color:var(--muted); font-size:12px}
+  .footer .wrap{border-top:1px solid var(--line); padding-top:18px; display:flex; justify-content:space-between; gap:16px; flex-wrap:wrap}
+  .anchor{scroll-margin-top:76px}
+  @media (max-width:1100px){
+    .hero-grid{grid-template-columns:repeat(2,1fr)}
+  }
+  @media (max-width:900px){
+    .hero-grid{grid-template-columns:1fr}
+    .grid-3{grid-template-columns:1fr}
+    .grid-2{grid-template-columns:1fr}
+    .card{padding:20px 18px}
+    .wrap{padding:0 16px}
+    .topbar-inner,.docnav-inner{padding-left:16px; padding-right:16px}
+    .docnav{top:55px}
+    .kv{grid-template-columns:1fr; gap:0}
+    .kv dt{margin-top:8px}
+  }
+  @media print{
+    body{background:#fff}
+    .topbar,.docnav{position:static}
+    .docnav{display:none}
+    .card{box-shadow:none; break-inside:avoid}
+    .hero{background:#fff}
+  }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="brand" aria-label="RagBase">
+      <svg viewBox="0 0 64 64" aria-hidden="true">
+        <defs>
+          <linearGradient id="bg-a" x1="8" y1="22" x2="56" y2="26" gradientUnits="userSpaceOnUse">
+            <stop offset="0" stop-color="#10c8ff"/><stop offset=".48" stop-color="#3f8cff"/><stop offset="1" stop-color="#9a6bff"/>
+          </linearGradient>
+          <linearGradient id="bg-b" x1="30" y1="50" x2="54" y2="50" gradientUnits="userSpaceOnUse">
+            <stop offset="0" stop-color="#4b8dff"/><stop offset="1" stop-color="#9a6bff"/>
+          </linearGradient>
+        </defs>
+        <path fill="url(#bg-a)" d="M13 8H35C43 8 49 13 52.5 20.2C53 21.2 52.3 21.8 51.2 21.8H14.5C10.9 21.8 8.3 19.3 8.3 15.8V12.3C8.3 9.9 10.4 8 13 8Z"/>
+        <path fill="url(#bg-a)" d="M22.4 55.9C17.6 51.7 13.8 45.4 13.8 39.4C13.8 32.2 20.2 27 29.8 27H50.4C53 27 55.2 29.2 55.2 31.8V32.2C55.2 34.8 53 36.9 50.4 36.9H30.4C26.2 36.9 24 39.7 24 43.9V54.3C24 56.4 23.3 56.9 22.4 55.9Z"/>
+        <path fill="url(#bg-b)" d="M33.6 43.8H48.2C51.1 43.8 52.9 45.2 52.9 47.4C52.9 53.9 45.8 57.6 33.6 57.6C31.2 57.6 29.8 56.2 29.8 53.8V47.8C29.8 45.5 31.3 43.8 33.6 43.8Z"/>
+      </svg>
+      <span>ragbase</span><small>认证模块 · 全栈改造方案</small>
+    </div>
+    <div class="top-meta">
+      <span class="pill green">口径已确认 · 生产留空已确认</span>
+      <span>v1.4 · 2026-12-24</span>
+    </div>
+  </div>
+</header>
+
+<nav class="docnav" aria-label="文档目录">
+  <div class="docnav-inner">
+    <a href="#summary">结论</a>
+    <a href="#baseline">现状与目标</a>
+    <a href="#scope">范围与决策</a>
+    <a href="#flows">用户流程</a>
+    <a href="#backend">后端与数据</a>
+    <a href="#frontend">前端改造</a>
+    <a href="#release">迁移与发布</a>
+    <a href="#acceptance">验收与测试</a>
+    <a href="#risks">风险与口径</a>
+  </div>
+</nav>
+
+<main>
+  <div class="hero">
+    <div class="wrap">
+      <div class="eyebrow"><span class="dot"></span>RAGBASE · AUTH FULL-STACK REFACTOR</div>
+      <h1>把登录、注册、找回密码<br>做成一套可上线的<span style="white-space:nowrap">邮箱认证体系</span></h1>
+      <p class="lead">视觉以已确认的 DeepSeek 式白底极简稿为基准，后端在现有 Better Auth emailOTP + 服务端会话之上，增量补齐「邮箱密码注册、密码登录、验证码重置密码」，并把登录后的退出登录、注销账号入口与会话失效回登录纳入同一闭环（用户菜单不新增项）。开放注册、行内告知、验证码登录不自动建号三项口径已确认，存量线上用户不被强制迁移。</p>
+      <div class="hero-grid">
+        <div class="hero-card">
+          <div class="k">保留</div>
+          <div class="v">0 迁移成本</div>
+          <div class="d">现有 OTP 登录、30 天会话、注销与 logout-all 接口不变</div>
+        </div>
+        <div class="hero-card">
+          <div class="k">新增</div>
+          <div class="v">3 条认证链路</div>
+          <div class="d">密码注册 / 密码登录 / 邮箱验证码重置密码</div>
+        </div>
+        <div class="hero-card">
+          <div class="k">数据库变更</div>
+          <div class="v">+1 张表</div>
+          <div class="d">只增不改；密码写入既有 accounts.password</div>
+        </div>
+        <div class="hero-card">
+          <div class="k">登录后闭环</div>
+          <div class="v">用户菜单保持现状</div>
+          <div class="d">退出登录补反馈 · 注销仍在数据与备份 · 失效回登录</div>
+        </div>
+      </div>
+      <div class="meta-row">
+        <span class="pill gray">Next.js 16 App Router · React 19</span>
+        <span class="pill gray">Better Auth 1.7.31</span>
+        <span class="pill gray">PostgreSQL 19 · Drizzle ORM</span>
+        <span class="pill gray">Redis 限流 · 阿里云 SMTP</span>
+        <span class="pill green">向后兼容 · 可灰度 · 可回滚</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="wrap">
+
+    <!-- 0. 结论 -->
+    <section id="summary" class="anchor">
+      <div class="card">
+        <div class="sec-head">
+          <div class="sec-no">0</div>
+          <div>
+            <h2>一页结论</h2>
+            <p class="sec-sub">先看推荐方案与核心取舍；详细规则见后续章节。</p>
+          </div>
+        </div>
+        <div class="grid-3">
+          <div class="mini">
+            <div class="tag">01 · 产品形态</div>
+            <h4>三个独立公开页，不设页签</h4>
+            <p><code>/login</code> 默认邮箱密码登录，可切体验证码登录（仅限已注册账号）；<code>/register</code> 开放注册：邮箱 + 密码 + 确认密码 + 验证码；<code>/forgot</code> 两步重置：验证邮箱 → 设置新密码。</p>
+            <p>未注册邮箱走验证码登录时提示去注册并预填邮箱，不再自动建号；三页均保留 <code>?next=</code>。已登录访问 <code>/login</code>、<code>/register</code> 直接回跳；<code>/forgot</code> 允许已登录用户进入，作为「修改/首次设置密码」入口。</p>
+          </div>
+          <div class="mini">
+            <div class="tag">02 · 后端策略</div>
+            <h4>复用会话底座，扩展认证方式</h4>
+            <p>继续使用 Better Auth 的服务端会话与 Cookie；开启其 <code>emailAndPassword</code> 密码哈希能力，把密码写入既有 <code>accounts.password</code>，不自定义哈希算法。</p>
+            <p>新增注册、密码登录、重置密码服务；所有登录入口共用 <code>finalizeLoginUser</code> 与同一会话签发/审计链路。</p>
+          </div>
+          <div class="mini">
+            <div class="tag">03 · 数据与兼容</div>
+            <h4>只加一张验证码用途表</h4>
+            <p>新增迁移 <code>0010_add_auth_email_codes.sql</code>，把注册/重置验证码与登录 OTP 按用途隔离；不改 <code>users</code>、<code>accounts</code>、<code>sessions</code>、<code>verifications</code> 表结构。</p>
+            <p>现有用户继续用验证码登录；忘记密码/重置流程同时充当「首次设置密码」入口，登录态可从「通用设置 → 登录密码」进入同一流程。登录后用户菜单保持现有入口，只补退出登录反馈；注销账号仍在「数据与备份」页，不往主菜单新增危险操作。</p>
+          </div>
+        </div>
+        <div class="callout good" style="margin-top:14px">
+          <div class="title">推荐落地方式</div>
+          按 <strong>数据与领域层 → API 与会话 → 前端三页与退出/改密入口 → 契约/测试/发布</strong> 四个里程碑推进；迁移与发布均为增量、可回滚。三项产品口径已于 2026-12-24 确认（见 8.2 节）；开发前复查发现的 6 个阻断项已并入设计，v1.4 完成二次一致性复核；生产 <code>AUTH_ALLOWED_EMAILS</code> 已确认留空。
+        </div>
+        <div class="callout warn" style="margin-top:12px">
+          <div class="title">开发前复查结论（v1.4）：可以开发，以下 6 处必须按已修订方案实现</div>
+          <ol style="margin:6px 0 0; padding-left:20px; line-height:1.8">
+            <li><strong>Better Auth 必须显式 <code>emailOTP.disableSignUp: true</code></strong>：否则 <code>signInEmailOTP</code> 仍会对未知邮箱自动建号，仅改发码路由拦不住。</li>
+            <li><strong>注册必须是单事务</strong>：<code>users + accounts + 消费注册码</code> 原子提交（用 <code>better-auth/crypto</code> 的 <code>hashPassword</code>），唯一索引冲突整体回滚为 409；不能再按「先建用户再消费码」的非原子顺序实现。</li>
+            <li><strong>已注销邮箱释放要在「注册发码」前执行</strong>：否则 <code>email-code(register)</code> 会把 <code>status=deleted</code> 的行误判为已注册，注销后无法重新注册。</li>
+            <li><strong>重置票据要独立过期与绑定用户</strong>：<code>auth_email_codes</code> 增加 <code>user_id</code> 与 <code>ticket_expires_at</code>；消费票据、更新密码、撤销全部会话必须在同一事务内完成。</li>
+            <li><strong>登录态也要能改密</strong>：<code>/forgot</code> 不再对已登录用户强制回跳；在「通用设置」增加「登录密码」链接复用该流程，不新增页面与菜单项。</li>
+            <li><strong>用户可见协议文案必须同步</strong>：<code>policy_content.ts</code> 仍写「仅指定邮箱开放、首次验证自动创建账号」，与开放注册/不自动建号直接冲突，随 P0 一起更新。</li>
+          </ol>
+          <p class="small" style="margin-top:8px"><strong>2026-12-24 已确认：生产 <code>AUTH_ALLOWED_EMAILS</code> 留空</strong>（所有邮箱可注册）；发布前只读核对配置未被误填，<code>.env.example</code> 注释同步改为「留空即开放注册」。v1.4 二次复核未发现新的阻断项。</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- 1. 现状与目标 -->
+    <section id="baseline" class="anchor">
+      <div class="card">
+        <div class="sec-head">
+          <div class="sec-no">1</div>
+          <div>
+            <h2>现状、目标与依据</h2>
+            <p class="sec-sub">以下「现状」均来自当前仓库代码与文档；「目标」为本方案建议。</p>
+          </div>
+        </div>
+        <div class="grid-2">
+          <div>
+            <h3>现状基线（事实）</h3>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th style="width:120px">层面</th><th>当前实现</th><th style="width:170px">依据</th></tr></thead>
+                <tbody>
+                  <tr><td><strong>页面</strong></td><td>仅 <code>/login</code> 单页；只有邮箱验证码登录。无独立注册、找回密码页面。</td><td class="mono">src/app/login/page.tsx<br>login_form.tsx</td></tr>
+                  <tr><td><strong>登录语义</strong></td><td>验证码校验通过即登录；邮箱不存在时由 Better Auth emailOTP 自动创建账号（无密码）。</td><td class="mono">api/v1/auth/verify/route.ts<br>lib/auth/auth.ts</td></tr>
+                  <tr><td><strong>认证后端</strong></td><td>Better Auth 1.7.31 emailOTP；<code>verifications</code> 存登录验证码 HMAC 与失败次数；服务端会话 30 天、23 天滑动续期。</td><td class="mono">lib/auth/auth.ts<br>lib/auth/service.ts</td></tr>
+                  <tr><td><strong>账号与凭据</strong></td><td><code>users</code> 无密码字段；Better Auth 的 <code>accounts</code> 表已存在且含 <code>password</code> 列，目前未使用。</td><td class="mono">lib/db/schema/auth.ts<br>0003_auth_tables.sql</td></tr>
+                  <tr><td><strong>防护与治理</strong></td><td>Redis 发送限流：同邮箱 1 次/60s、5 次/小时；同 IP 20 次/小时。支持 <code>AUTH_ALLOWED_EMAILS</code> 准入白名单、<code>ACCOUNT_SUSPENDED</code>、审计日志、账号注销验证码。</td><td class="mono">lib/auth/rate_limit.ts<br>login_allowlist.ts</td></tr>
+                  <tr><td><strong>公开路由</strong></td><td>公开路径仅 <code>/login</code>、<code>/privacy</code>、<code>/terms</code>；其余均按受保护路径处理。</td><td class="mono">lib/ui/routes.ts</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+          <div>
+            <h3>目标状态（产品决定）</h3>
+            <ul class="checklist">
+              <li><strong>三条独立认证链路</strong>：密码登录、验证码登录、邮箱密码注册、邮箱验证码重置密码；对应 <code>/login</code>、<code>/register</code>、<code>/forgot</code>。</li>
+              <li><strong>认证方式并行</strong>：密码不是唯一入口；老用户与无密码账号仍可通过验证码登录，重置流程可为老账号设置首个密码。</li>
+              <li><strong>会话体系统一</strong>：所有登录方式签发同一种 HttpOnly 会话 Cookie，共用首次登录初始化、角色同步、审计与限流。</li>
+              <li><strong>安全重置</strong>：验证码一次性、按用途隔离、10 分钟有效、最多 5 次尝试；重置成功后撤销该账号全部会话。</li>
+              <li><strong>可回滚</strong>：新增表与接口均为增量；回退版本后现有 OTP 登录仍可用，不丢失账号与会话。</li>
+              <li><strong>登录后闭环</strong>：现有用户菜单退出登录、数据与备份页注销入口、登录页反馈与 401 回登录串成完整回路。</li>
+              <li><strong>视觉落地</strong>：按最终原型实现白底、胶囊输入框、内嵌发送验证码、品牌渐变图标与 <code>ragbase</code> 小写字标。</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. 范围与决策 -->
+    <section id="scope" class="anchor">
+      <div class="card">
+        <div class="sec-head">
+          <div class="sec-no">2</div>
+          <div>
+            <h2>范围边界与关键决策</h2>
+            <p class="sec-sub">明确本期做什么、不做什么，以及会直接影响研发实现的取舍。</p>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="mini">
+            <span class="pill green">本期 P0</span>
+            <h4 style="margin-top:10px">进入范围</h4>
+            <ul>
+              <li>邮箱密码注册（含邮箱验证码校验与自动登录）</li>
+              <li>邮箱密码登录 + 现有验证码登录切换</li>
+              <li>两步式邮箱验证码重置密码（含首次为老账号设置密码）</li>
+              <li>登录态密码管理：<code>/forgot</code> 向已登录用户开放，通用设置提供「登录密码」入口；不新增页面与菜单项</li>
+              <li>统一发送限流、登录/验证失败限流、用途隔离验证码</li>
+              <li>三个认证页面、共享外壳、响应式与无障碍</li>
+              <li>登录后闭环收敛：用户菜单保持现有项，仅补退出登录后的登录页反馈、会话失效回登录与已登录回跳</li>
+              <li>新品牌图标与字标；保留站点公告、页脚、协议与自定义 Logo 能力</li>
+              <li>同步隐私政策/用户协议正文（开放注册、验证码用途、密码哈希、退出与注销）及旧登录口径文档</li>
+              <li>OpenAPI、错误目录、数据字典、测试与 ADR 同步</li>
+            </ul>
+          </div>
+          <div class="mini">
+            <span class="pill gray">本期不做</span>
+            <h4 style="margin-top:10px">非目标</h4>
+            <ul>
+              <li>手机号、微信/QQ/OAuth 第三方登录与账号绑定</li>
+              <li>MFA、Passkey、登录设备管理页面</li>
+              <li>独立「修改密码」设置页（复用 <code>/forgot</code>，仅通用设置提供链接）</li>
+              <li>多账号合并、组织/团队体系；独立「账号与安全」设置页、登录设备列表、用户菜单「退出全部设备」入口与注销直达（列入 P1；<code>logout-all</code> 既有 API 保留但不暴露）</li>
+              <li>自定义邮件模板编辑器、短信通道</li>
+              <li>修改知识库、对话、模型、备份等非认证模块</li>
+            </ul>
+          </div>
+        </div>
+
+        <h3>关键产品决策</h3>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th style="width:34px">#</th><th style="width:150px">决策</th><th>推荐方案与理由</th><th style="width:110px">类型</th></tr></thead>
+            <tbody>
+              <tr><td>D1</td><td><strong>验证码登录不隐式建号</strong></td><td>保留验证码登录，但仅面向已注册账号（含无密码老账号）。Better Auth <code>emailOTP</code> 显式设置 <code>disableSignUp: true</code>；未注册邮箱请求登录验证码时返回 404 <code>AUTH_ACCOUNT_NOT_FOUND</code>，不发送验证码、不创建账号，前端引导到 <code>/register?email=…&amp;next=…</code> 并预填邮箱。注册页是唯一新建账号入口；老账号仍可通过 <code>/forgot</code> 设置首个密码。<strong>2026-12-24 已确认。</strong></td><td><span class="pill green">已确认</span></td></tr>
+              <tr><td>D2</td><td><strong>密码存储与写入</strong></td><td>启用 Better Auth 的 <code>emailAndPassword</code> 能力，登录用 <code>signInEmail</code> 校验；注册与重置使用 <code>better-auth/crypto</code> 的 <code>hashPassword</code> 计算哈希（注册在事务前预计算，重置在事务内），写入既有 <code>accounts.password</code>（<code>provider_id=credential</code>、<code>account_id=user.id</code>）。不自研哈希，不改 <code>users</code> 表结构；唯一约束冲突映射为 409。</td><td><span class="pill blue">产品决定</span></td></tr>
+              <tr><td>D3</td><td><strong>验证码用途隔离</strong></td><td>登录 OTP 继续留在 Better Auth <code>verifications</code>；注册/重置验证码放入新增 <code>auth_email_codes</code>，以 <code>purpose</code> 字段和前缀双重隔离，登录码不能用于注册或重置，反之亦然。</td><td><span class="pill blue">产品决定</span></td></tr>
+              <tr><td>D4</td><td><strong>重置密码后的会话</strong></td><td>重置成功即撤销该用户全部 <code>sessions</code>，不自动登录；前端跳转 <code>/login?reset=1</code> 并显示成功提示。避免旧会话在密码泄露后继续有效。</td><td><span class="pill blue">产品决定</span></td></tr>
+              <tr><td>D5</td><td><strong>开放注册与白名单</strong></td><td><strong>开放注册（2026-12-24 已确认）</strong>：所有邮箱均可注册。保留 <code>AUTH_ALLOWED_EMAILS</code> 作为运维级准入白名单，对所有发送与登录入口统一生效；<strong>生产环境已确认留空</strong>即开放注册，不新增第二个注册开关。</td><td><span class="pill green">已确认</span></td></tr>
+              <tr><td>D6</td><td><strong>协议同意表达</strong></td><td><strong>行内告知（2026-12-24 已确认）</strong>：登录/注册页采用「注册登录即代表已阅读并同意…」行内文案，不设勾选框；移除现有 <code>agreementAccepted</code> 客户端必选逻辑，保留隐私政策与用户协议链接。<strong>2026-12-24 已确认。</strong></td><td><span class="pill green">已确认</span></td></tr>
+              <tr><td>D7</td><td><strong>品牌锁合</strong></td><td>默认显示新渐变图标 + 小写 <code>ragbase</code>（Outfit 600，36px，SIL OFL 自托管或本地字体）。管理员在站点配置里设置了自定义 <code>logo_url</code> 时继续优先显示自定义 Logo，不破坏现有站点配置能力。</td><td><span class="pill blue">产品决定</span></td></tr>
+              <tr><td>D8</td><td><strong>登录后闭环（收敛版）</strong></td><td>用户菜单保持现有项不变，只保留「退出登录」并补登录页反馈；不新增「退出全部设备」与「注销账号」菜单项，避免主菜单堆危险操作及无设备列表时的误解。注销账号保留既有入口：<code>/settings/data</code> 危险区（双确认 + 邮箱验证码），成功跳 <code>/login?deleted=1</code>。既有 <code>logout-all</code> API 保留但不暴露。<strong>2026-12-24 已确认。</strong></td><td><span class="pill green">已确认</span></td></tr>
+              <tr><td>D9</td><td><strong>登录态修改/设置密码</strong></td><td>复查补充：<code>/login</code>、<code>/register</code> 对已登录用户回跳；<code>/forgot</code> 允许已登录用户进入，作为修改密码与 OTP 老账号首次设密入口。在「通用设置」增加一行「登录密码」链接到 <code>/forgot?from=settings</code>，不新增页面与用户菜单项。重置成功仍撤销全部会话并跳 <code>/login?reset=1</code>。</td><td><span class="pill blue">复查补充</span></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. 用户流程 -->
+    <section id="flows" class="anchor">
+      <div class="card">
+        <div class="sec-head">
+          <div class="sec-no">3</div>
+          <div>
+            <h2>用户流程与异常分支</h2>
+            <p class="sec-sub">三个页面各自只承担一个主任务，不跨页混放页签。</p>
+          </div>
+        </div>
+        <div class="grid-3">
+          <div class="flow-card">
+            <div class="flow-title"><h4>密码登录 <code>/login</code></h4><span class="pill blue">默认模式</span></div>
+            <ol class="steps">
+              <li>输入邮箱 + 密码（可显示/隐藏密码），点击「登录」。</li>
+              <li>服务端校验格式、同源、限流、白名单、账号状态与密码哈希。</li>
+              <li>成功：签发会话 → <code>finalizeLoginUser</code> → 跳转 <code>safeNextPath(next)</code>。</li>
+              <li>错误：统一「邮箱或密码不正确」；连续失败触发 429 并显示剩余秒数。</li>
+              <li>底部文字切换「验证码登录」；链接「忘记密码」「立即注册」。</li>
+            </ol>
+            <p class="small">验证码模式：邮箱 → 内嵌验证码输入 + 发送按钮 → 绿色发送提示 → 登录。仅限已注册账号：未注册邮箱发码返回 404 <code>AUTH_ACCOUNT_NOT_FOUND</code>，内嵌提示「该邮箱尚未注册，请先注册」并提供带入 <code>email</code> 与 <code>next</code> 的注册链接；不自动建号。保留停用账号提示与「使用其他邮箱」。</p>
+          </div>
+          <div class="flow-card">
+            <div class="flow-title"><h4>注册 <code>/register</code></h4><span class="pill blue">显式设密</span></div>
+            <ol class="steps">
+              <li>字段顺序：邮箱 → 密码 → 确认密码 → 邮箱验证码。支持从登录页带入的 <code>?email=</code> 预填并保留 <code>next</code>（仅作初值，不自动发码）。</li>
+              <li>开放注册：先发送注册验证码；提交时一次校验四项（验证码用途 <code>register</code>）。</li>
+              <li>成功：创建用户 + 凭据账号、核销验证码、自动登录，跳转 <code>next</code>（默认 <code>/</code>）。</li>
+              <li>邮箱已注册：409 <code>EMAIL_ALREADY_REGISTERED</code>，行内提示并提供「去登录 / 找回密码」。</li>
+              <li>底部「返回登录」；协议链接指向 <code>/terms</code>、<code>/privacy</code>。</li>
+            </ol>
+            <p class="small">密码规则：12–128 位，允许空格与特殊字符；不强制大小写组合；确认密码仅前端校验。</p>
+          </div>
+          <div class="flow-card">
+            <div class="flow-title"><h4>重置密码 <code>/forgot</code></h4><span class="pill blue">两步式</span></div>
+            <ol class="steps">
+              <li>第一屏「重置登录密码」：邮箱 → 验证码 →「下一步」。</li>
+              <li>服务端核销重置验证码并下发 10 分钟一次性 <code>reset_ticket</code> HttpOnly Cookie。</li>
+              <li>第二屏「设置新密码」：新密码 → 确认密码 →「确认重置」。</li>
+              <li>成功：单事务更新密码哈希（老账号则创建 credential 记录）并撤销该用户全部会话 → 清 ticket 与 session Cookie。</li>
+              <li>跳转 <code>/login?reset=1&amp;next=…</code> 显示「密码已重置，请使用新密码登录」。</li>
+            </ol>
+            <p class="small">支持已登录用户从「通用设置 → 登录密码」进入同一流程（用于改密/首次设密），不重定向。请求验证码对不存在/停用/已注销账号统一返回 204，防止枚举；票据过期或重放返回 <code>RESET_TICKET_INVALID</code> 并回到第一屏。</p>
+          </div>
+        </div>
+
+        <h3 style="margin-top:22px">认证链路总览</h3>
+        <div class="diagram">
+          <svg viewBox="0 0 1000 360" role="img" aria-label="认证链路与后端组件关系图">
+            <defs>
+              <marker id="arr" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M0 0L10 5L0 10z" fill="#98a2b3"/>
+              </marker>
+              <style>
+                .box{fill:#fff;stroke:#e4e7ec;stroke-width:1.5}
+                .box-accent{fill:#eff6ff;stroke:#b2ccff;stroke-width:1.5}
+                .box-dark{fill:#101828;stroke:#101828}
+                .t{font:600 13px -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;fill:#101828}
+                .ts{font:400 11px -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;fill:#667085}
+                .tw{font:600 13px -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;fill:#fff}
+                .line{stroke:#98a2b3;stroke-width:1.5;fill:none;marker-end:url(#arr)}
+                .lane{font:700 10px -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;fill:#98a2b3;letter-spacing:1px}
+              </style>
+            </defs>
+            <text x="20" y="24" class="lane">浏览器</text>
+            <rect x="20" y="38" width="180" height="62" rx="10" class="box"/>
+            <text x="110" y="64" text-anchor="middle" class="t">/login</text>
+            <text x="110" y="82" text-anchor="middle" class="ts">密码登录 / 验证码登录</text>
+            <rect x="20" y="116" width="180" height="62" rx="10" class="box"/>
+            <text x="110" y="142" text-anchor="middle" class="t">/register</text>
+            <text x="110" y="160" text-anchor="middle" class="ts">邮箱 + 密码 + 验证码</text>
+            <rect x="20" y="194" width="180" height="62" rx="10" class="box"/>
+            <text x="110" y="220" text-anchor="middle" class="t">/forgot</text>
+            <text x="110" y="238" text-anchor="middle" class="ts">验证邮箱 → 设置新密码</text>
+            <rect x="20" y="280" width="180" height="50" rx="10" class="box"/>
+            <text x="110" y="301" text-anchor="middle" class="t" style="font-size:12px">其他受保护页面</text>
+            <text x="110" y="318" text-anchor="middle" class="ts">未登录 → /login?next=</text>
+
+            <text x="252" y="24" class="lane">NEXT.JS ROUTE HANDLERS</text>
+            <rect x="252" y="38" width="306" height="232" rx="12" class="box-accent"/>
+            <text x="270" y="62" class="t">/api/v1/auth/*</text>
+            <text x="270" y="84" class="ts">POST /email-code（扩展 purpose）</text>
+            <text x="270" y="104" class="ts">POST /verify（现有 OTP 登录）</text>
+            <text x="270" y="124" class="ts">POST /register（新增）</text>
+            <text x="270" y="144" class="ts">POST /login/password（新增）</text>
+            <text x="270" y="164" class="ts">POST /password-reset/verify（新增）</text>
+            <text x="270" y="184" class="ts">POST /password-reset（新增）</text>
+            <line x1="270" y1="202" x2="548" y2="202" stroke="#d0dffd" stroke-width="1"/>
+            <text x="270" y="224" class="ts">统一入口校验：</text>
+            <text x="270" y="242" class="ts">同源 Origin · 严格 Zod · 限流 · 白名单</text>
+            <text x="270" y="260" class="ts">账号状态 · 审计（脱敏）</text>
+
+            <text x="600" y="44" class="lane">DOMAIN SERVICES</text>
+            <rect x="600" y="58" width="170" height="52" rx="9" class="box"/>
+            <text x="685" y="80" text-anchor="middle" class="t" style="font-size:12px">验证码服务</text>
+            <text x="685" y="97" text-anchor="middle" class="ts">register / reset</text>
+            <rect x="600" y="122" width="170" height="52" rx="9" class="box"/>
+            <text x="685" y="144" text-anchor="middle" class="t" style="font-size:12px">密码策略与校验</text>
+            <text x="685" y="161" text-anchor="middle" class="ts">Better Auth 哈希</text>
+            <rect x="600" y="186" width="170" height="52" rx="9" class="box"/>
+            <text x="685" y="208" text-anchor="middle" class="t" style="font-size:12px">会话与登录收口</text>
+            <text x="685" y="225" text-anchor="middle" class="ts">finalizeLoginUser</text>
+            <rect x="600" y="250" width="170" height="52" rx="9" class="box"/>
+            <text x="685" y="272" text-anchor="middle" class="t" style="font-size:12px">重置票据</text>
+            <text x="685" y="289" text-anchor="middle" class="ts">一次性 Cookie + 全端登出</text>
+
+            <text x="830" y="44" class="lane">DATA / INFRA</text>
+            <rect x="830" y="58" width="150" height="52" rx="9" class="box-dark"/>
+            <text x="905" y="80" text-anchor="middle" class="tw" style="font-size:12px">PostgreSQL</text>
+            <text x="905" y="97" text-anchor="middle" class="ts" style="fill:#cbd5e1">auth_email_codes（新）</text>
+            <rect x="830" y="122" width="150" height="52" rx="9" class="box-dark"/>
+            <text x="905" y="144" text-anchor="middle" class="tw" style="font-size:12px">PostgreSQL</text>
+            <text x="905" y="161" text-anchor="middle" class="ts" style="fill:#cbd5e1">users · accounts</text>
+            <rect x="830" y="186" width="150" height="52" rx="9" class="box-dark"/>
+            <text x="905" y="208" text-anchor="middle" class="tw" style="font-size:12px">PostgreSQL</text>
+            <text x="905" y="225" text-anchor="middle" class="ts" style="fill:#cbd5e1">sessions · audit_logs</text>
+            <rect x="830" y="250" width="150" height="52" rx="9" class="box-dark"/>
+            <text x="905" y="272" text-anchor="middle" class="tw" style="font-size:12px">PostgreSQL</text>
+            <text x="905" y="289" text-anchor="middle" class="ts" style="fill:#cbd5e1">sessions · auth_email_codes</text>
+            <text x="500" y="344" text-anchor="middle" class="ts">共享基础设施：Redis（发送与失败限流） · 阿里云 SMTP（验证码邮件） · audit_logs（脱敏审计）</text>
+
+            <path d="M200 69 C226 69 228 80 252 80" class="line"/>
+            <path d="M200 147 C226 147 228 147 252 147" class="line"/>
+            <path d="M200 225 C226 225 228 200 252 200" class="line"/>
+            <path d="M558 135 C580 135 582 85 600 85" class="line"/>
+            <path d="M558 155 C580 155 582 148 600 148" class="line"/>
+            <path d="M558 215 C580 215 582 212 600 212" class="line"/>
+            <path d="M558 240 C580 240 582 270 600 270" class="line"/>
+            <path d="M770 84 C796 84 802 84 830 84" class="line"/>
+            <path d="M770 148 C796 148 802 148 830 148" class="line"/>
+            <path d="M770 212 C796 212 802 212 830 212" class="line"/>
+            <path d="M770 276 C796 276 802 276 830 276" class="line"/>
+          </svg>
+        </div>
+        <p class="small" style="margin-top:8px">说明：浏览器 → Route Handlers 走同源 fetch；Route Handlers 只调用 auth 领域服务与 Better Auth，不直接把框架内部端点暴露到公网。</p>
+      </div>
+    </section>
+
+    <!-- 4. 后端与数据 -->
+    <section id="backend" class="anchor">
+      <div class="card">
+        <div class="sec-head">
+          <div class="sec-no">4</div>
+          <div>
+            <h2>后端、数据模型与接口设计</h2>
+            <p class="sec-sub">新增能力全部收口在 <code>src/lib/auth/</code> 与 <code>/api/v1/auth/*</code>，不修改业务模块。</p>
+          </div>
+        </div>
+
+        <h3>4.1 数据模型：新增 <code>auth_email_codes</code></h3>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th style="width:150px">表 / 对象</th><th style="width:120px">变更</th><th>字段与约束 / 用途</th></tr></thead>
+            <tbody>
+              <tr><td><code>auth_email_codes</code></td><td><span class="pill green">新增表</span></td><td>
+                <code>id uuid PK</code>、<code>email varchar(320)</code>、<code>user_id uuid null</code>（<code>reset_password</code> 校验通过后绑定目标用户，<code>ON DELETE SET NULL</code>）、<code>purpose varchar(24)</code>（<code>register</code> / <code>reset_password</code>）、<code>code_hash varchar(128)</code>、<code>attempts smallint default 0</code>（CHECK 0–5）、<code>status varchar(20)</code>（<code>pending/verified/used/expired/revoked</code>）、<code>ticket_hash varchar(64) null</code>、<code>verified_at</code>、<code>ticket_expires_at timestamptz null</code>（独立 10 分钟票据过期，不占用验证码 <code>expires_at</code>）、<code>expires_at</code>、<code>consumed_at</code>、<code>ip_hash</code>、<code>created_at</code>。只存验证码 HMAC 与票据 SHA-256，不存明文。
+              </td></tr>
+              <tr><td>索引</td><td><span class="pill green">新增 4 个</span></td><td>
+                <code>(email, purpose, created_at DESC)</code>；部分唯一索引 <code>(email, purpose) WHERE status IN ('pending','verified')</code> 保证同目的只有一个有效码（发新码时同时撤销 pending 与 verified 旧行）；部分唯一索引 <code>(ticket_hash) WHERE ticket_hash IS NOT NULL</code>；<code>(status, expires_at)</code> 供过期清理（签发时顺手惰性清理过期行，不新增定时任务）。
+              </td></tr>
+              <tr><td><code>accounts</code></td><td>复用，不改结构</td><td>Better Auth 凭据行：<code>provider_id='credential'</code>、<code>account_id=user.id</code>、<code>password</code> 存 <code>better-auth/crypto</code> <code>hashPassword</code> 生成的哈希。唯一索引 <code>(provider_id, account_id)</code> 已存在。注册时随用户同事务插入；老账号首次重置时以事务 upsert 创建该行。</td></tr>
+              <tr><td><code>users</code></td><td>复用，不改结构</td><td>继续使用 <code>email/role/status/email_verified/email_verified_at</code>；注册事务写入 <code>display_name=defaultDisplayName(email)</code>、<code>email_verified=true</code>、<code>email_verified_at=now()</code>；登录后由 <code>finalizeLoginUser</code> 幂等同步角色、活跃时间与默认设置。</td></tr>
+              <tr><td><code>sessions</code></td><td>复用，不改结构</td><td>密码登录、注册自动登录、验证码登录全部签发同一种会话；重置密码成功后在事务内 <code>DELETE FROM sessions WHERE user_id = ?</code>。</td></tr>
+              <tr><td><code>verifications</code></td><td>保持不变</td><td>只保留 Better Auth 登录 OTP（<code>sign-in-otp-&lt;email&gt;</code>）与既有 5 次/10 分钟语义，不混入注册/重置码。</td></tr>
+              <tr><td><code>audit_logs</code></td><td>复用，不改结构</td><td>新增动作：<code>auth.register</code>、<code>auth.password_login</code>（或复用 <code>auth.login</code> + metadata.method）、<code>auth.password_reset_request</code>、<code>auth.password_reset</code>、<code>auth.password_reset_invalid_ticket</code>；只写脱敏邮箱、用户 ID、IP hash、结果与错误码，绝不写密码/验证码/票据。</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="small">迁移文件建议：<code>src/lib/db/migrations/0010_add_auth_email_codes.sql</code>，同步 <code>src/lib/db/schema/auth.ts</code> 与 <code>docs/data_dictionary.md</code>。只新建空表，不对既有表加锁或回填数据。验证码 HMAC 密钥从现有 <code>SESSION_SECRET</code> 派生（加用途标签），不新增环境变量。记录保留与隐私政策一致（30 天）：签发时惰性清理同邮箱过期行，并在现有清理 worker/每日维护 SQL 中删除 <code>created_at &lt; now()-30d</code> 的 <code>auth_email_codes</code> 行，不新建队列。</p>
+
+        <h3>4.2 Better Auth 配置调整</h3>
+        <div class="grid-2">
+          <div class="mini">
+            <p><strong>开启 <code>emailAndPassword</code></strong></p>
+            <ul>
+              <li><code>enabled: true</code></li>
+              <li><code>minPasswordLength: 12</code>、<code>maxPasswordLength: 128</code></li>
+              <li><code>autoSignIn: false</code>、<code>requireEmailVerification: false</code>：注册用领域事务写库后再 <code>signInEmail</code> 签发会话；重置直接更新凭据，不走邮件链接</li>
+              <li>不注册 <code>sendResetPassword</code> 邮件链接流程；重置统一走应用层 <code>/password-reset/*</code></li>
+              <li>密码哈希与校验统一用 <code>better-auth/crypto</code> 的 <code>hashPassword</code> / <code>signInEmail</code>，不自写 scrypt 参数</li>
+            </ul>
+          </div>
+          <div class="mini">
+            <p><strong>关键调整（不改会破口径）</strong></p>
+            <ul>
+              <li><code>emailOTP</code> 插件保留 6 位、600 秒、5 次尝试、HMAC 存储，<strong>必须新增 <code>disableSignUp: true</code></strong>：否则 <code>signInEmailOTP</code> 仍会自动建号（仅改发码路由拦不住）</li>
+              <li><code>createVerificationOTP</code> 为 serverOnly 且不校验用户；发登录码路由必须先确认账号存在且非注销再调用；<code>verify</code> 再断言账号存在，未知/已注销返回 404，绝不调用 <code>releaseDeletedEmailIfNeeded</code></li>
+              <li>Better Auth HTTP 端点不直接挂载；公网只暴露 <code>/api/v1/auth/*</code> 应用路由</li>
+              <li>会话 Cookie 配置保持不变：<code>httpOnly</code>、<code>secure</code>、<code>sameSite=lax</code>、<code>path=/</code>、30 天 TTL、23 天续期</li>
+            </ul>
+          </div>
+        </div>
+
+        <h3>4.3 领域服务拆分</h3>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th style="width:210px">模块 / 文件</th><th>职责与关键规则</th></tr></thead>
+            <tbody>
+              <tr><td><code>lib/auth/password_policy.ts</code><br><span class="small">新增</span></td><td>纯函数：12–128 位、非空、非控制字符；拒绝与邮箱全串或 @ 前局部完全相同；可选内置常见弱密码黑名单。返回结构化 reason，映射 <code>PASSWORD_POLICY_VIOLATION</code>。</td></tr>
+              <tr><td><code>lib/auth/email_codes.ts</code><br><span class="small">新增</span></td><td>按 purpose 签发/校验/消费验证码：6 位数字、10 分钟、5 次尝试、HMAC-SHA256、常量时间比较；<strong>签发新码时撤销同 email+purpose 的 pending 与 verified 旧行</strong>（避免旧票据继续有效）；消费使用 <code>SELECT … FOR UPDATE</code> 行锁，防并发双用；校验成功为 <code>reset_password</code> 绑定 <code>user_id</code>、生成 32 字节随机 reset ticket 并只存 SHA-256、写 <code>ticket_expires_at = now()+10min</code>。</td></tr>
+              <tr><td><code>lib/auth/register.ts</code><br><span class="small">新增</span></td><td><strong>单事务注册</strong>：校验邮箱/密码并预计算 <code>hashPassword</code>（避免在事务内做慢哈希）→ 事务内：释放已注销邮箱 → 插入 <code>users</code>（<code>displayName=defaultDisplayName(email)</code>、已验证）→ 插入 credential <code>accounts</code> → 行锁校验并消费 <code>register</code> 注册码（状态 <code>pending</code>、未过期、尝试次数内）→ commit。任何一步失败整体回滚；邮箱唯一索引冲突（PG <code>23505</code>）映射 409 <code>EMAIL_ALREADY_REGISTERED</code>；注册码错误/过期返回 400 且不创建用户。事务提交后调用 <code>signInEmail</code> 签发会话 → <code>finalizeLoginUser</code>；若会话签发失败，用户已可正常密码登录，记录审计并返回 503 而不是 201。</td></tr>
+              <tr><td><code>lib/auth/password_login.ts</code><br><span class="small">新增</span></td><td>白名单 → 账号状态 → 调用 Better Auth <code>signInEmail</code> → 提取 Set-Cookie 与用户 → 统一 <code>finalizeLoginUser</code>。无效凭据统一 401，不区分不存在/未设密码/密码错误。</td></tr>
+              <tr><td><code>lib/auth/password_reset.ts</code><br><span class="small">新增</span></td><td>发送重置码（对不存在/停用/已注销账号静默 204 且不发信，仅 active 发信）→ 校验码时再次确认账号 active，事务内更新行 <code>status=verified</code>、<code>user_id</code>、<code>ticket_hash</code>、<code>ticket_expires_at</code>，下发票据 Cookie（HttpOnly、SameSite=Strict、Path=/api/v1/auth/password-reset、10 分钟）→ 提交新密码：<strong>单事务</strong>按 <code>ticket_hash</code> 行锁读取 <code>status=verified</code> 且 <code>ticket_expires_at &gt; now()</code> 的记录 → 校验绑定用户仍为 active → <code>hashPassword</code> → upsert credential 行（无则创建）→ <code>DELETE sessions WHERE user_id=?</code> → 标记 used → commit → 清 ticket Cookie 与 session Cookie；任何一步失败整体回滚，票据保持可用或过期后失效。</td></tr>
+              <tr><td><code>lib/auth/login_completion.ts</code><br><span class="small">抽取/复用</span></td><td>从现有 <code>verify/route.ts</code> 抽出「解析 authResponse → 提取 cookies / token → <code>finalizeLoginUser</code> → 统一错误映射」逻辑，供 OTP、密码、注册复用；<code>finalizeLoginUser</code> 增加 <code>method</code> 元数据但不改既有字段。</td></tr>
+              <tr><td><code>lib/auth/rate_limit.ts</code><br><span class="small">扩展</span></td><td>保留现有发送限流（跨 purpose 共用配额）；新增密码登录失败限流、OTP 校验失败 IP/邮箱限流，Redis 原子脚本 + <code>Retry-After</code> 响应头。</td></tr>
+              <tr><td><code>lib/auth/errors.ts</code><br><span class="small">扩展</span></td><td>映射 Better Auth 错误：<code>INVALID_EMAIL_OR_PASSWORD</code> → <code>AUTH_INVALID_CREDENTIALS</code>；<code>USER_ALREADY_EXISTS</code> 与 PG <code>23505</code>（<code>users_email_lower_unique</code>）→ <code>EMAIL_ALREADY_REGISTERED</code>；密码长度错误 → <code>PASSWORD_POLICY_VIOLATION</code>；<code>INVALID_OTP</code> → <code>AUTH_CODE_INVALID</code> 等。</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>4.4 API 契约</h3>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th style="width:220px">Method / Path</th><th style="width:180px">请求</th><th style="width:200px">成功响应</th><th>主要错误与说明</th></tr></thead>
+            <tbody>
+              <tr>
+                <td><code>POST /api/v1/auth/email-code</code><br><span class="small">扩展现有路由</span></td>
+                <td><code>{ email, purpose }</code><br><code>purpose: login | register | reset_password | delete_account</code></td>
+                <td>204 无响应体；按现有约定设置 <code>x-request-id</code></td>
+                <td>严格 Zod（<code>.strict()</code>、邮箱 trim+lowercase）；顺序：白名单 → 限流 → 账号判断 → 发信。<code>login</code> 未注册/已注销 → 404 <code>AUTH_ACCOUNT_NOT_FOUND</code>（不发码、不建号；停用账号仍允许发码，验证后再提示停用）；<code>register</code> <strong>先执行已注销邮箱释放</strong>，仍存在 active/suspended 账号 → 409 <code>EMAIL_ALREADY_REGISTERED</code>；<code>reset_password</code> 无论账号是否存在都 204（仅 active 发信，不存在/停用/已注销不发信）；<code>delete_account</code> 语义不变（先鉴权、显式 Origin、邮箱须匹配当前会话，再限流发信）；其余公开 purpose 白名单不符 403 <code>FORBIDDEN</code>；限流 429；SMTP 失败 503 <code>AUTH_SMTP_FAILED</code> 并撤回未送达码。</td>
+              </tr>
+              <tr>
+                <td><code>POST /api/v1/auth/verify</code><br><span class="small">调整语义</span></td>
+                <td><code>{ email, code }</code></td>
+                <td>200 <code>{ user }</code> + 会话 Cookie</td>
+                <td>仅已注册账号可登录，<strong>不再自动创建账号</strong>；依赖 <code>emailOTP.disableSignUp: true</code>，且路由在调用 <code>signInEmailOTP</code> 前再次断言账号存在且非 deleted；不存在/已注销返回 404 <code>AUTH_ACCOUNT_NOT_FOUND</code> 且不写用户表、不调用 <code>releaseDeletedEmailIfNeeded</code>；停用账号保持「验证码正确后 403 <code>ACCOUNT_SUSPENDED</code>」；错误码保持 <code>AUTH_CODE_INVALID / EXPIRED</code>。现有「未知邮箱自动建号」测试需按新口径改写。</td>
+              </tr>
+              <tr>
+                <td><code>POST /api/v1/auth/register</code><br><span class="small">新增</span></td>
+                <td><code>{ email, password, code }</code></td>
+                <td>201 <code>{ user }</code> + 会话 Cookie（自动登录）</td>
+                <td>开放注册（受 <code>AUTH_ALLOWED_EMAILS</code> 可选白名单约束）；密码策略 400 <code>PASSWORD_POLICY_VIOLATION</code>；验证码错误/过期/已用/用途不符 400 <code>AUTH_CODE_INVALID / EXPIRED</code>；已注册 409 <code>EMAIL_ALREADY_REGISTERED</code>；白名单 403；限流 429；需显式同源 Origin。</td>
+              </tr>
+              <tr>
+                <td><code>POST /api/v1/auth/login/password</code><br><span class="small">新增</span></td>
+                <td><code>{ email, password }</code></td>
+                <td>200 <code>{ user }</code> + 会话 Cookie</td>
+                <td>无效凭据统一 401 <code>AUTH_INVALID_CREDENTIALS</code>（不区分账号存在/未设密码）；停用 403 <code>ACCOUNT_SUSPENDED</code>；白名单 403；失败限流 429 <code>AUTH_LOGIN_RATE_LIMITED</code>（带 <code>Retry-After</code>）。</td>
+              </tr>
+              <tr>
+                <td><code>POST /api/v1/auth/password-reset/verify</code><br><span class="small">新增</span></td>
+                <td><code>{ email, code }</code></td>
+                <td>200 <code>{ expires_in: 600 }</code> + <code>reset_ticket</code> HttpOnly Cookie</td>
+                <td>验证前/验证时账号须仍为 active，否则统一返回 400 <code>AUTH_CODE_INVALID</code>（不泄露停用/注销状态）；错误/过期/重放 400 <code>AUTH_CODE_INVALID / EXPIRED</code>；限流 429；票据绑定 <code>user_id + email</code> 并在服务端存 SHA-256；Cookie 设 <code>HttpOnly; Secure; SameSite=Strict; Path=/api/v1/auth/password-reset; Max-Age=600</code>。</td>
+              </tr>
+              <tr>
+                <td><code>POST /api/v1/auth/password-reset</code><br><span class="small">新增</span></td>
+                <td><code>{ password }</code> + <code>reset_ticket</code> Cookie</td>
+                <td>204 无响应体；清除 ticket Cookie；撤销全部会话</td>
+                <td>票据无效/过期/已用/绑定用户非 active 400 <code>RESET_TICKET_INVALID</code>；密码策略 400 <code>PASSWORD_POLICY_VIOLATION</code>；<strong>必须显式 Origin（<code>assertWriteOrigin(request,{requireExplicit:true})</code>）</strong>；票据消费、密码更新、撤销全部会话在单事务完成；限流 429。</td>
+              </tr>
+              <tr>
+                <td><code>GET /api/v1/auth/me</code><br><code>POST /api/v1/auth/logout</code><br><code>POST /api/v1/auth/logout-all</code></td>
+                <td>不变</td>
+                <td>不变</td>
+                <td>会话模型、Cookie 名称与注销语义保持不变。<code>logout</code> 仅撤销当前会话，供用户菜单「退出登录」；<code>logout-all</code> 撤销该用户全部会话，本期保留既有接口与测试、不新增 UI 入口；<code>me</code> 继续供客户端查询当前身份，不强制替换现有由 <code>(app)/layout.tsx</code> 服务端 <code>getSessionLookup</code> 注入用户的方式。</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="small">所有写接口统一要求 <code>assertWriteOrigin</code>（<code>password-reset</code> 提交、<code>delete_account</code> 发码、<code>logout-all</code> 等带 Cookie 的写操作要求显式 Origin）；所有接口继续通过 <code>runApiRoute</code> 输出统一错误结构与 <code>x-request-id</code>。已登录访问规则：<code>/login</code>、<code>/register</code> 回跳 <code>safeNextPath(next)</code>；<code>/forgot</code> 允许已登录进入（修改/首次设置密码），未登录同样可访问。</p>
+
+        <h3>4.5 新增错误码</h3>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th style="width:230px">错误码</th><th style="width:60px">HTTP</th><th>触发条件与文案</th></tr></thead>
+            <tbody>
+              <tr><td><code>AUTH_ACCOUNT_NOT_FOUND</code></td><td>404</td><td>验证码登录请求了未注册或已注销邮箱；文案「该邮箱尚未注册，请先注册」，前端展示带 <code>email</code> 与 <code>next</code> 的注册链接。不发送验证码、不创建账号。</td></tr>
+              <tr><td><code>AUTH_INVALID_CREDENTIALS</code></td><td>401</td><td>邮箱或密码不正确（包含账号不存在、未设置密码、密码错误；统一文案「邮箱或密码不正确」）。</td></tr>
+              <tr><td><code>EMAIL_ALREADY_REGISTERED</code></td><td>409</td><td>注册的邮箱已存在；文案「该邮箱已注册，请直接登录或找回密码」。</td></tr>
+              <tr><td><code>PASSWORD_POLICY_VIOLATION</code></td><td>400</td><td>密码未满足 12–128 位或与邮箱相同；<code>details.reason</code> 为 <code>too_short / too_long / same_as_email / too_common</code>，前端就近提示。</td></tr>
+              <tr><td><code>RESET_TICKET_INVALID</code></td><td>400</td><td>重置票据缺失、过期、已使用或与邮箱不匹配；文案「重置会话已失效，请重新验证邮箱」。</td></tr>
+              <tr><td><code>AUTH_LOGIN_RATE_LIMITED</code></td><td>429</td><td>密码登录或重置提交尝试过于频繁；返回 <code>Retry-After</code> 与 <code>details.retry_after_seconds</code>。</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="small">其余复用现有错误码：<code>VALIDATION_FAILED</code>、<code>FORBIDDEN</code>、<code>ACCOUNT_SUSPENDED</code>、<code>AUTH_CODE_INVALID</code>、<code>AUTH_CODE_EXPIRED</code>、<code>AUTH_EMAIL_RATE_LIMITED</code>、<code>AUTH_IP_RATE_LIMITED</code>、<code>AUTH_SMTP_FAILED</code>、<code>SERVICE_UNAVAILABLE</code>。所有新增错误码需先写入 <code>docs/api_design_and_error_catalog.md</code> 与 <code>docs/api_contract.yaml</code> 再实现。</p>
+
+        <h3>4.6 安全与限流规则</h3>
+        <div class="grid-2">
+          <div class="mini">
+            <p><strong>限流（初始参数，可按观测调整）</strong></p>
+            <div class="table-wrap" style="margin:8px 0 0; border:none">
+              <table style="min-width:0">
+                <thead><tr><th>动作</th><th>维度</th><th>阈值</th></tr></thead>
+                <tbody>
+                  <tr><td>验证码发送</td><td>邮箱</td><td>1 次/60s；5 次/小时（所有 purpose 共用）</td></tr>
+                  <tr><td>验证码发送</td><td>IP</td><td>20 次/小时</td></tr>
+                  <tr><td>验证码校验</td><td>单码</td><td>5 次失败即失效</td></tr>
+                  <tr><td>验证码校验</td><td>邮箱 / IP</td><td>10 次 / 15 分钟；50 次 / 15 分钟</td></tr>
+                  <tr><td>密码登录 / 重置提交</td><td>邮箱+IP</td><td>5 次失败 / 15 分钟</td></tr>
+                  <tr><td>密码登录 / 重置提交</td><td>IP</td><td>20 次失败 / 15 分钟</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <p class="small" style="margin-top:8px">不做账号永久锁定，避免被恶意锁死；达到阈值返回 429 与 <code>Retry-After</code>。</p>
+          </div>
+          <div class="mini">
+            <p><strong>安全红线</strong></p>
+            <ul>
+              <li><strong>密码</strong>：只经 HTTPS 提交；只在服务端哈希；不写日志、审计、URL、错误详情；12–128 位限制防 DoS。</li>
+              <li><strong>验证码/票据</strong>：只存 HMAC / SHA-256；一次性、按用途隔离、行锁消费；不跨接口复用。</li>
+              <li><strong>枚举</strong>：密码登录统一 401；重置发码对未知邮箱统一 204；登录发码未注册返回 404 <code>AUTH_ACCOUNT_NOT_FOUND</code>、注册 409 明确提示（已开放注册，按可行动性优先，配限流）。</li>
+              <li><strong>账号状态</strong>：停用账号不可创建会话；重置发码不发送；已注销邮箱按新用户释放，但验证码登录不会隐式建号——必须重新走 <code>/register</code>。</li>
+              <li><strong>白名单</strong>：<code>AUTH_ALLOWED_EMAILS</code> 在所有发送与登录入口一致校验，避免密码登录绕过站点准入。</li>
+              <li><strong>会话</strong>：重置成功在密码更新事务内撤销全部会话并清 session/reset Cookie；登录不沿用旧会话标识；Cookie 属性维持现状。</li>
+              <li><strong>票据</strong>：<code>reset_ticket</code> 只存 SHA-256、绑定 <code>user_id+email</code>、独立 10 分钟过期、一次性行锁消费；签发新重置码时撤销旧的 pending/verified 行。</li>
+              <li><strong>输入</strong>：邮箱统一 trim + lowercase；所有新接口 Zod <code>.strict()</code>；错误响应不返回账号是否存在以外的内部细节。</li>
+              <li><strong>CSRF</strong>：所有 POST 校验同源；重置接口带 Cookie，强制显式 Origin。</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 5. 前端 -->
+    <section id="frontend" class="anchor">
+      <div class="card">
+        <div class="sec-head">
+          <div class="sec-no">5</div>
+          <div>
+            <h2>前端改造：三页共享一套认证外壳</h2>
+            <p class="sec-sub">把最终原型还原为生产组件，不把原型里的浏览器逻辑直接搬进生产。</p>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div>
+            <h3>5.1 路由与文件结构</h3>
+            <div class="diagram" style="padding:16px">
+              <pre class="mono" style="margin:0; color:#344054; line-height:1.8; white-space:pre-wrap">src/app/
+├─ (auth)/                     # 路由组，不改 URL
+│  ├─ layout.tsx               # AuthShell + 公告 + PublicFooter + 元数据
+│  ├─ auth.module.css          # 三页共享样式（作用域前缀 .auth-*）
+│  ├─ login/page.tsx           # /login  （服务端壳 + 登录表单）
+│  ├─ register/page.tsx        # /register
+│  └─ forgot/page.tsx          # /forgot
+├─ login/                      # 旧目录移除/迁移至 (auth)/login
+src/components/auth/
+├─ auth_shell.tsx              # 居中版心、品牌锁合、标题/描述
+├─ brand_lockup.tsx            # 渐变图标 + ragbase 字标
+├─ email_code_field.tsx        # 验证码输入 + 右侧发送按钮/倒计时
+├─ password_field.tsx          # 密码输入 + 显示/隐藏
+└─ auth_notice.tsx             # 成功/错误/停用提示
+src/lib/ui/auth_form.ts        # 共用校验、错误映射、倒计时、next 处理
+src/lib/ui/routes.ts           # 新增 /register /forgot 到 APP_ROUTES 与 PUBLIC_PATHS
+src/components/shell/app_shell.tsx   # 退出登录：禁用/防重复与状态反馈；菜单项不变
+src/app/(app)/layout.tsx             # 未登录守卫携带 next（经 proxied pathname）
+src/proxy.ts                         # 注入 x-pathname（Next 16 middleware 新名）供守卫生成 next
+src/app/(app)/settings/data/settings_data_client.tsx  # 注销成功后带 deleted=1 回登录页
+src/app/(app)/settings/general/settings_general_client.tsx  # 新增「登录密码」链接到 /forgot?from=settings</pre>
+            </div>
+            <p class="small">路由组 <code>(auth)</code> 不改变公开 URL；<code>safeNextPath</code> 同步拒绝 <code>/login</code>、<code>/register</code>、<code>/forgot</code> 作为回跳目标，防止登录后循环。</p>
+          </div>
+          <div>
+            <h3>5.2 页面结构</h3>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th style="width:110px">页面</th><th>结构（自上而下）</th></tr></thead>
+                <tbody>
+                  <tr><td><code>/login</code></td><td>品牌锁合 → 顶部状态提示（<code>reset/logout/deleted</code>）→ 密码模式（邮箱、密码+显隐、行内协议、忘记密码/立即注册、老账号首次设密提示、全宽登录按钮、验证码登录切换）或验证码模式（邮箱、验证码+发送、绿色提示、协议、登录、密码登录切换；未注册时内嵌「该邮箱尚未注册，请先注册」链接）。</td></tr>
+                  <tr><td><code>/register</code></td><td>品牌锁合 → 邮箱（支持 <code>?email=</code> 预填）→ 密码 → 确认密码 → 验证码+发送 → 行内协议 → 注册按钮 → 返回登录。已注册错误显示在对应字段下并附跳转链接。</td></tr>
+                  <tr><td><code>/forgot</code></td><td>支持未登录找回密码与已登录修改/首次设置密码（<code>?from=settings</code> 时标题显示「修改登录密码」，返回链接改为「取消并返回设置」→ <code>/settings/general</code>，其余返回登录）。第一屏：邮箱（已登录可预填当前邮箱）→ 验证码+发送 → 下一步；第二屏「设置新密码」同步到 URL <code>?step=password</code>：新密码 → 确认密码 → 确认重置；刷新/回退后仍停留在第二屏，票据失效则回第一屏并提示。</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <h3>5.3 交互与状态规则</h3>
+        <div class="grid-3">
+          <div class="mini">
+            <div class="tag">表单状态</div>
+            <p>每个页面独立维护 <code>idle / submitting / success / error</code>；用 ref 防止双击重复提交；请求中禁用输入与按钮；卸载时 abort 请求。</p>
+            <p>切换邮箱时清空验证码、发送态与倒计时；服务端返回 <code>retry_after_seconds</code> 时优先使用服务端秒数。</p>
+          </div>
+          <div class="mini">
+            <div class="tag">错误映射</div>
+            <p>字段级错误就近显示并聚焦：邮箱格式、密码策略、确认密码不一致、6 位验证码；服务端错误在按钮上方统一区域展示。</p>
+            <p>停用账号保留专用面板与「使用其他邮箱」；登录验证码发送返回 <code>AUTH_ACCOUNT_NOT_FOUND</code> 时，在验证码区域下方展示「该邮箱尚未注册，请先注册」按钮，携带原邮箱与 <code>next</code> 跳注册页，不当作普通红色失败文案。网络失败保留输入并提示稍后重试。登录页密码模式下方常驻小字「老账号未设置密码？可通过“忘记密码”设置」，不对具体账号做存在性提示。</p>
+          </div>
+          <div class="mini">
+            <div class="tag">跳转与查询参数</div>
+            <p>三页统一读取 <code>?next=</code> 并经 <code>safeNextPath</code> 归一；登录/注册成功跳转，重置成功跳 <code>/login?reset=1&amp;next=…</code>。<strong>已登录访问 <code>/login</code>、<code>/register</code> 回跳</strong>；<code>/forgot</code> 允许已登录访问，不重定向。</p>
+            <p><code>/login</code> 统一处理状态反馈：<code>reset=1</code>（密码已重置）、<code>logout=1</code>（已退出登录）、<code>deleted=1</code>（账号已注销）；只显示中性提示，不自动登录。未知参数忽略。<code>/forgot</code> 第二屏用 <code>?step=password</code> 保持刷新/back 后状态；票据失效（<code>RESET_TICKET_INVALID</code>）清 query 回第一屏。</p>
+          </div>
+        </div>
+
+        <h3>5.4 视觉、品牌与响应式</h3>
+        <div class="grid-2">
+          <div class="mini">
+            <p><strong>视觉 token（对齐最终稿）</strong></p>
+            <ul>
+              <li>白底、无网格/无装饰；版心最大 400px，垂直居中偏上</li>
+              <li>主色 <code>#1f6feb</code>；输入框底色 <code>#f7f8fa</code>、1px 边框 <code>#e5e7eb</code>、圆角 999px、高 56px</li>
+              <li>主按钮全宽、高 52px、圆角 999px；文字按钮保持蓝色</li>
+              <li>错误 <code>#d92d20</code>；成功提示 <code>#067647</code>；正文 <code>#101828</code>，辅助 <code>#667085</code></li>
+              <li>移动 390×844 与桌面 1440×900 无横向溢出；触控目标 ≥ 44px</li>
+            </ul>
+          </div>
+          <div class="mini">
+            <p><strong>品牌与站点配置</strong></p>
+            <ul>
+              <li>默认品牌锁合：内联 SVG 三段渐变 R 图标（青蓝→紫，无外框、无水印）+ 小写 <code>ragbase</code>（Outfit 600 / 36px；字体自托管，回退系统无衬线）</li>
+              <li>站点配置 <code>logo_url</code> 明确设置时，仍按现有逻辑显示自定义 Logo；未设置时使用新品牌锁合</li>
+              <li>保留现有站点公告条（仅配置了公告时显示）与页脚（ICP、隐私政策、用户协议）</li>
+              <li>图标不使用截图裁切/Base64 图片；保持单文件 SVG 组件与清晰缩放</li>
+            </ul>
+          </div>
+        </div>
+
+        <h3>5.5 无障碍与表单细节</h3>
+        <ul class="checklist">
+          <li>每页唯一 <code>h1</code>；每个输入有显式 <code>label</code>，错误通过 <code>aria-describedby</code> 关联并加 <code>aria-invalid</code>，错误容器 <code>role="alert"</code>。</li>
+          <li>密码显示/隐藏按钮带 <code>aria-label</code> 与 <code>aria-pressed</code>；自动填充提示：登录 <code>current-password</code>，注册/重置 <code>new-password</code>，验证码 <code>one-time-code</code>。</li>
+          <li>发送验证码按钮在输入框内右侧，与输入以 1px 竖线分隔；倒计时文案「重新发送 (59s)」；<code>aria-label</code> 说明剩余时间。</li>
+          <li>错误时焦点移动到首个无效字段；提交成功状态用 <code>role="status"</code> 告知读屏；<code>prefers-reduced-motion</code> 下关闭非必要动效。</li>
+          <li>中文文案精简：沿用最终稿标题与按钮文案，不增加营销段落；协议与隐私链接使用站点配置安全地址（<code>resolvePolicyHref</code>）。</li>
+        </ul>
+
+        <h3>5.6 登录后闭环：退出登录、注销入口与会话失效</h3>
+        <p class="small">现有 <code>src/components/shell/app_shell.tsx</code> 的用户菜单已经可以退出登录，<code>/settings/data</code> 也已有完整的注销账号入口；本期<strong>不给主菜单新增任何菜单项</strong>，只补齐退出反馈、注销成功反馈、会话失效回登录与已登录回跳，让闭环完整且不增加认知负担。</p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th style="width:130px">入口 / 场景</th><th style="width:250px">现状（代码事实）</th><th>本期规划</th></tr></thead>
+            <tbody>
+              <tr><td><strong>退出登录</strong></td><td><code>AppShell</code> 用户菜单最底部已有「退出登录」（危险项 + 分隔）：调用 <code>POST /api/v1/auth/logout</code>，成功后 <code>router.replace('/login?next=…')</code> + <code>router.refresh()</code>；失败 Toast，<code>loggingOut</code> 防重复。</td><td><strong>位置与文案不变</strong>：只撤销当前会话，其他设备不受影响；目标改为 <code>/login?logout=1&amp;next=…</code>，登录页显示「已退出登录」；失败保留当前页与登录态，允许重试；请求中禁用菜单项。</td></tr>
+              <tr><td><strong>注销账号</strong></td><td><strong>已有入口</strong>：<code>/settings/data</code> 页面底部危险区卡片「注销账号」→ 弹窗先确认「继续注销」并发送邮箱验证码（<code>purpose=delete_account</code>）→ 输入 6 位验证码后「注销并删除全部数据」→ <code>POST /api/v1/account/delete</code>；成功后 Toast「账号已注销，所有登录会话已失效」并 <code>router.push('/login')</code>。</td><td><strong>入口位置不变，不进用户菜单</strong>：只把成功后跳转改为 <code>/login?deleted=1</code> 以显示「账号已注销」提示；原双确认、邮箱验证码、备份提醒与数据处理逻辑不改。用户菜单已有「数据与备份」可到达该页。</td></tr>
+              <tr><td><strong>登录态修改/设置密码</strong></td><td>当前只在 <code>/login</code> 登录页进入 <code>/forgot</code>，登录后没有密码入口；<code>/forgot</code> 若也强制已登录回跳，则用户只能先退出再找回，OTP 老账号无法在登录态首次设密。</td><td>「通用设置」页新增一行「登录密码」→「修改登录密码」链接 <code>/forgot?from=settings</code>；<code>/forgot</code> 允许已登录访问，复用同一验证码+票据流程；成功后撤销全部会话并跳 <code>/login?reset=1&amp;next=…</code>，需用新密码重新登录。不新增页面、不新增用户菜单项。</td></tr>
+              <tr><td><strong>退出全部设备</strong></td><td>后端已有 <code>POST /api/v1/auth/logout-all</code>（撤销该用户全部 <code>sessions</code> 并清 Cookie），当前无 UI 入口。</td><td><strong>本期不暴露、不进菜单</strong>：保留既有 API 与测试不变；个人版没有设备列表，放入主菜单容易误解/误触。安全场景由「退出登录」与「重置密码后撤销全部会话」覆盖；未来若需要，放到「账号与安全」设置页作为低频危险操作（P1）。</td></tr>
+              <tr><td><strong>重置密码后的其他设备</strong></td><td>重置成功撤销全部会话；受保护布局 <code>(app)/layout.tsx</code> 检测无会话后 <code>redirect('/login')</code>。</td><td>其他设备下一次导航或接口请求即被判未登录：新增 <code>src/proxy.ts</code> 注入 <code>x-pathname</code>，<code>(app)/layout.tsx</code> 守卫跳 <code>/login?next=&lt;当前路径&gt;</code>；客户端 <code>apiRequest</code> 收到 401 时清理本地状态并同样跳转，避免停留在失效页面。停用/注销会话由 <code>getSessionLookup</code> 拒绝并清 Cookie，与 401 同一收口。</td></tr>
+              <tr><td><strong>会话过期 / 停用</strong></td><td><code>getSessionLookup</code> 对 suspended/deleted 返回 <code>user:null</code> 并下发清 Cookie；守卫当前只跳 <code>/login</code>。</td><td>统一由守卫/401 收口回登录并保留 <code>next</code>；若登录接口返回 403 <code>ACCOUNT_SUSPENDED</code>，登录页展示停用说明，不创建会话；不自动重试。</td></tr>
+              <tr><td><strong>已登录访问认证页</strong></td><td>公开路径含 <code>/login</code>；<code>safeNextPath</code> 目前只排除 <code>/login</code>。</td><td><code>/login</code>、<code>/register</code>、<code>/forgot</code> 均加入公开路径，并加入 <code>safeNextPath</code> 拒绝目标列表防止回跳循环。已登录访问 <code>/login</code>、<code>/register</code> 时服务端直接跳 <code>safeNextPath(next)</code>（默认 <code>/</code>）；<strong><code>/forgot</code> 不重定向，允许已登录进入修改/首次设置密码</strong>，成功后撤销全部会话并跳登录页。</td></tr>
+              <tr><td><strong>菜单结构与无障碍</strong></td><td>菜单已有：通用设置、用量统计、长期记忆、数据与备份、关于（分隔）、管理员站点配置、退出登录（危险项+分隔）；<code>DropdownMenu</code> 支持键盘与菜单角色。</td><td><strong>菜单项与分组保持现状</strong>，不新增危险操作。只为退出登录补 <code>disabled</code>/<code>aria-busy</code> 处理中态与失败后可重试；键盘上下选择、Enter 触发、Esc 关闭并把焦点还给账户按钮；移动端折叠侧栏展开后同样可达。</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="small"><strong>范围边界：</strong>本期不新增「账号与安全」页面、设备会话列表、用户菜单「退出全部设备」入口或「注销账号」菜单直达；注销账号继续由「数据与备份」页承载；修改/设置密码复用 <code>/forgot</code>，仅在「通用设置」放文字链接。设备会话列表、单设备下线、登录提醒、退出全部设备入口等列入 P1。</p>
+      </div>
+    </section>
+
+    <!-- 6. 发布与迁移 -->
+    <section id="release" class="anchor">
+      <div class="card">
+        <div class="sec-head">
+          <div class="sec-no">6</div>
+          <div>
+            <h2>迁移、发布、回滚与里程碑</h2>
+            <p class="sec-sub">增量上线，不要求现有用户改密码，不强制登出。</p>
+          </div>
+        </div>
+
+        <h3>6.1 用户迁移策略</h3>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th style="width:170px">用户群</th><th>上线后的行为</th><th style="width:180px">迁移动作</th></tr></thead>
+            <tbody>
+              <tr><td>现有活跃用户（仅 OTP）</td><td>继续用验证码登录（仍只面向已注册账号），或用 <code>/forgot</code> 验证邮箱后设置首个密码。无需重置账号，无需重新验证。</td><td>无数据迁移；按需使用重置流程创建 credential 记录</td></tr>
+              <tr><td>现有停用/已注销用户</td><td>停用账号不可登录，重置发码静默不发送；已注销邮箱按新用户释放，可重新注册。</td><td>沿用现有状态机与注销匿名化逻辑</td></tr>
+              <tr><td>新用户</td><td>必须通过 <code>/register</code> 显式设置密码并验证邮箱；若直接用未注册邮箱走验证码登录，返回 404 <code>AUTH_ACCOUNT_NOT_FOUND</code> 并引导去注册（预填邮箱），<strong>不自动建号</strong>。</td><td>无历史数据</td></tr>
+              <tr><td>管理员/白名单站点</td><td>已确认开放注册：<code>AUTH_ALLOWED_EMAILS</code> 为空，所有邮箱可注册；仅当运维显式配置白名单时对发送、注册、密码登录、重置统一限制。</td><td><strong>已确认</strong>：生产留空（2026-12-24）；发布前只读核对配置未被误填，不新增第二个开关</td></tr>
+              <tr><td>已有登录会话</td><td>继续有效；仅当用户主动重置密码（或未来调用 <code>logout-all</code>）时，该用户全部会话才被撤销；「退出登录」只撤销当前会话。</td><td>无操作</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>6.2 上线顺序与回滚</h3>
+        <div class="phase">
+          <div class="ph-head"><strong>发布顺序</strong><span class="pill gray">先兼容后暴露</span></div>
+          <p>① 备份数据库 → ② 执行增量迁移 <code>0010</code>（新空表，旧版本可忽略）→ ③ 发布新 Web 版本 → ④ 冒烟验证 OTP 登录与三条新链路 → ⑤ 观察错误率、SMTP 失败率与 429 比例。</p>
+        </div>
+        <div class="phase" style="border-left-color:#667085">
+          <div class="ph-head"><strong>回滚策略</strong><span class="pill gray">无数据破坏</span></div>
+          <p>直接回退上一版 Web release；不删除 <code>auth_email_codes</code>。旧版本继续支持验证码登录与会话；已设置密码的用户在回滚期间可改用验证码登录。注意：旧版对未知邮箱仍会自动建号，属回滚窗口内的临时行为，恢复新版后回到「仅注册建号」；回滚公告需说明此差异。迁移表保留，后续再发布可直接复用。</p>
+        </div>
+
+        <h3>6.3 里程碑与完成条件</h3>
+        <div class="phase">
+          <div class="ph-head"><strong>M0 · 方案确认与契约草案</strong><span class="pill green">已完成</span></div>
+          <p>三项产品口径已确认（2026-12-24）：开放注册、行内告知无勾选框、验证码登录不自动建号；用户菜单保持现有项不变，只补退出登录/注销成功反馈与会话失效回登录。开发前复查补强已并入：<code>emailOTP.disableSignUp: true</code>、注册单事务、注销邮箱注册发码前释放、票据独立过期与用户绑定、登录态 <code>/forgot</code> 改密入口、协议与旧文档同步。v1.4 确认生产 <code>AUTH_ALLOWED_EMAILS</code> 留空，并补充验证码记录 30 天清理、重置验证的非 active 账号错误口径、登录页 <code>AUTH_ACCOUNT_NOT_FOUND</code> 引导及 <code>from=settings</code> 返回路径。评审 OpenAPI/错误码/数据字典变更。</p>
+          <p class="exit">完成条件：三项决策、复查补强项与生产留空确认写入方案并冻结接口字段；<strong>已达成，可进入 M1</strong>。</p>
+        </div>
+        <div class="phase">
+          <div class="ph-head"><strong>M1 · 数据与领域层</strong></div>
+          <p>迁移 <code>0010</code> + Drizzle schema（含 <code>user_id</code>、<code>ticket_expires_at</code>、票据唯一索引）；<code>email_codes</code>、<code>password_policy</code>、注册单事务、重置票据事务、限流扩展、错误映射（含 PG <code>23505</code>）与 <code>AUTH_ACCOUNT_NOT_FOUND</code>；单元与集成测试覆盖用途隔离、过期、尝试次数、票据绑定/过期、限流。</p>
+          <p class="exit">完成条件：<code>disableSignUp: true</code> 配置生效；OTP 既有登录/停用/注销验证码无回归且「未知邮箱不建号」；注册失败整体回滚不残留用户；注销邮箱可重新注册；新领域服务测试全绿；迁移可正反向验证。</p>
+        </div>
+        <div class="phase">
+          <div class="ph-head"><strong>M2 · API 与会话联调</strong></div>
+          <p>扩展 <code>email-code</code>（login 未注册 404；register 发码前释放已注销邮箱；reset 仅 active 发信）；新增 <code>register</code>（单事务）、<code>login/password</code>、<code>password-reset/verify</code>（绑定 user_id + 票据过期）、<code>password-reset</code>（显式 Origin、单事务更新密码+撤销全部会话）；改造 <code>verify</code>（<code>disableSignUp</code> + 预检账号，不再自动建号）；复核 <code>logout / me</code>，保留 <code>logout-all</code> 既有接口与测试但不新增 UI；补齐审计与日志。</p>
+          <p class="exit">完成条件：接口契约测试覆盖成功、关键失败、并发、CSRF、白名单、停用、跨用途、会话撤销、未注册不建号、注册事务回滚、票据重放/过期、注销邮箱重新注册；<code>auth.integration.test.ts</code> 按新口径更新后全绿。</p>
+        </div>
+        <div class="phase">
+          <div class="ph-head"><strong>M3 · 前端三页</strong></div>
+          <p>迁移到 <code>(auth)</code> 路由组；实现共享外壳、字段组件、三页状态机（<code>/forgot?step=password</code> 刷新保持、已登录可进入）；接入品牌图标/字标、公告与页脚；路由表加入公开路径与 <code>safeNextPath</code> 限制；通用设置增加「登录密码」链接到 <code>/forgot?from=settings</code>；改 <code>AppShell</code> 退出登录处理中态与反馈（菜单项不变）、<code>settings_data_client</code> 注销成功带 <code>deleted=1</code>、<code>src/proxy.ts</code> 与守卫 401/next 收口。</p>
+          <p class="exit">完成条件：390×844 / 1440×900 视觉验收通过；Playwright E2E 覆盖登录两种方式、注册（含未注册引导）、未登录找回两步、登录态从通用设置改密、退出登录反馈、数据与备份页注销账号回登录与错误恢复；无 console/pageerror、无横向溢出。</p>
+        </div>
+        <div class="phase">
+          <div class="ph-head"><strong>M4 · 文档收口与发布</strong></div>
+          <p>同步 OpenAPI、错误目录、数据字典、架构文档 3.1、测试标准、README 与 ADR（记录「验证码登录不自动建号」「登录后闭环收敛：菜单不加项」「开发前复查 6 项」）；更新用户可见法务正文 <code>src/lib/legal/policy_content.ts</code>（开放注册、验证码用途含注册/重置、密码哈希、退出/注销），以及 <code>docs/prd_personal.md</code>、<code>docs/business_rules_and_states.md</code>、<code>docs/architecture_and_deployment.md</code>、<code>config/.env.example</code> 注释中的旧口径；在 staging 使用真实 SMTP sink 做全链路冒烟与回滚演练。</p>
+          <p class="exit">完成条件：检查清单全部勾选；全库检索不再出现「仅指定邮箱开放登录 / 首次验证自动创建账号 / 登录发码一律 204」等旧口径；生产 <code>AUTH_ALLOWED_EMAILS</code> 留空已确认（发布前只读核对未被误填）；staging 冒烟通过；迁移备份与回滚步骤演练通过；生产发布由负责人批准执行。</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- 7. 验收与测试 -->
+    <section id="acceptance" class="anchor">
+      <div class="card">
+        <div class="sec-head">
+          <div class="sec-no">7</div>
+          <div>
+            <h2>验收标准与测试矩阵</h2>
+            <p class="sec-sub">验收证明行为，不证明文档写过；失败路径与成功路径同等重要。</p>
+          </div>
+        </div>
+
+        <h3>7.1 关键验收场景（Given / When / Then）</h3>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th style="width:34px">#</th><th style="width:190px">场景</th><th>给定 / 当 / 则</th></tr></thead>
+            <tbody>
+              <tr><td>A1</td><td><strong>密码注册成功</strong></td><td>给定新邮箱与有效注册码；当提交符合策略的密码与验证码；则应返回 201 + 会话 Cookie，用户邮箱已验证、credential 记录存在、默认设置初始化，并跳转 <code>safeNextPath(next)</code>。</td></tr>
+              <tr><td>A2</td><td><strong>注册重复与事务原子性</strong></td><td>给定邮箱已存在；当发送注册码或提交注册；则返回 409 <code>EMAIL_ALREADY_REGISTERED</code>，不覆盖原账号、不创建重复用户；并发提交时唯一索引兜底。给定验证码在写库过程中已过期/被并发消费；则事务整体回滚，<code>users</code>/<code>accounts</code> 均无新行，不返回 201。</td></tr>
+              <tr><td>A3</td><td><strong>验证码用途隔离</strong></td><td>给定一个 <code>login</code> 验证码；当用于注册或重置；则返回 400 <code>AUTH_CODE_INVALID</code>；反之注册码也不能用于登录或重置。有效码只用一次。</td></tr>
+              <tr><td>A4</td><td><strong>密码登录成功/失败</strong></td><td>给定已设密账号；当输入正确密码；则 200 + 同一会话 Cookie 并调用统一登录收口；输入错误密码/不存在账号/未设密账号时统一 401 <code>AUTH_INVALID_CREDENTIALS</code>，文案一致；连续失败触发 429 与 <code>Retry-After</code>。</td></tr>
+              <tr><td>A5</td><td><strong>OTP 登录兼容且不建号</strong></td><td>给定无密码老账号，验证码登录成功；给定未注册/已注销邮箱，请求登录验证码返回 404 <code>AUTH_ACCOUNT_NOT_FOUND</code>，不发信、不创建用户，前端显示去注册并预填邮箱与 <code>next</code>；给定停用账号，保持「验证码正确后提示停用」顺序；注销验证码与会话行为不变。</td></tr>
+              <tr><td>A6</td><td><strong>重置密码两步流程</strong></td><td>给定有效重置码；当完成 verify 与提交新密码；则票据 Cookie 只生效一次、独立 10 分钟后失效且绑定校验时的 <code>user_id+email</code>；并发提交只有一个成功；密码更新与全部旧会话撤销在同一事务完成，旧密码失效、旧会话 401、新密码可登录；重置本身不自动登录；刷新第二屏仍可提交，票据过期回第一屏。</td></tr>
+              <tr><td>A7</td><td><strong>重置申请不泄露账号</strong></td><td>给定不存在或停用邮箱；当请求重置验证码；则返回与正常情况一致的 204，不发送邮件；限流仍按共享配额消耗。</td></tr>
+              <tr><td>A8</td><td><strong>CSRF / 同源</strong></td><td>给定跨源 Origin；当调用任意新增 POST 接口；则返回 403 <code>FORBIDDEN</code>，不产生用户、密码、验证码或会话变更。</td></tr>
+              <tr><td>A9</td><td><strong>白名单一致</strong></td><td>给定 <code>AUTH_ALLOWED_EMAILS</code> 非空；当非白名单邮箱尝试注册、密码登录、发码或重置；则返回 403，不能通过密码通道绕过站点准入。</td></tr>
+              <tr><td>A10</td><td><strong>停用账号</strong></td><td>给定 <code>status=suspended</code> 且密码正确；当密码登录；则返回 403 <code>ACCOUNT_SUSPENDED</code> 且不创建会话；验证码登录保持现有「验证码正确后提示停用」顺序。</td></tr>
+              <tr><td>A11</td><td><strong>前端关键状态</strong></td><td>给定 390×844 与 1440×900；当完成登录切换、发送倒计时、注册错误、找回两步、票据过期回退；则无横向溢出、无 console/pageerror，错误聚焦且读屏可感知。</td></tr>
+              <tr><td>A12</td><td><strong>隐私与日志</strong></td><td>给定任意注册/登录/重置请求；当检查应用日志、审计日志与数据库；则不存在明文密码、验证码、票据或完整 Cookie；验证码/票据仅以哈希存在。</td></tr>
+              <tr><td>A13</td><td><strong>登录后闭环</strong></td><td>给定已登录：用户菜单项与改造前一致，无「退出全部设备」「注销账号」新增项；「退出登录」仅撤销当前会话、跳 <code>/login?logout=1&amp;next=…</code> 且其他设备会话仍有效；在 <code>/settings/data</code> 完成原注销流程后跳 <code>/login?deleted=1</code>；退出/重置后其他设备下一次请求被守卫/401 带回登录页；既有 <code>logout-all</code> 接口回归不变。</td></tr>
+              <tr><td>A14</td><td><strong>注销邮箱重新注册</strong></td><td>给定账号已注销且原邮箱已匿名化；当用该邮箱请求注册验证码并提交注册；则发码前正常返回 204 并发送验证码，注册创建全新用户与 credential 账号，不复用或恢复旧账号数据；登录验证码请求该邮箱（未重新注册前）返回 404 且不建号。</td></tr>
+              <tr><td>A15</td><td><strong>登录态修改/设置密码</strong></td><td>给定已登录（含仅 OTP 老账号）；当从「通用设置 → 登录密码」进入 <code>/forgot</code> 并完成验证码+新密码；则不被重定向回首页，密码更新后全部会话（含当前设备）失效并跳 <code>/login?reset=1</code>，旧密码失败、新密码可登录且保留 <code>next</code>。</td></tr>
+              <tr><td>A16</td><td><strong>旧口径与文案清理</strong></td><td>给定发布版本；当全文检查隐私政策、用户协议、产品/架构文档与 <code>.env.example</code>；则不再出现「仅指定邮箱开放登录」「首次验证自动创建账号」「登录发码一律 204」等旧表述；生产 <code>AUTH_ALLOWED_EMAILS</code> 留空已于 2026-12-24 确认，发布前只读核对。</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>7.2 测试分布</h3>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th style="width:120px">层级</th><th>覆盖内容</th><th style="width:260px">建议文件</th></tr></thead>
+            <tbody>
+              <tr><td>单元</td><td>密码策略纯函数；验证码用途隔离/过期/尝试次数/票据生成与消费；限流滑动窗口；错误映射。</td><td class="mono">tests/unit/auth_password_policy.test.ts<br>tests/unit/auth_email_codes.test.ts<br>tests/unit/auth_rate_limit.test.ts</td></tr>
+              <tr><td>集成</td><td>注册单事务（失败回滚/并发重复）、密码登录、重置票据绑定/过期/并发、注销邮箱重新注册、发码扩展；白名单、停用、CSRF、会话撤销（单会话 vs 全部）、OTP 回归与未注册不建号、<code>disableSignUp</code> 生效；数据库迁移。</td><td class="mono">tests/integration/auth_password.integration.test.ts<br>tests/integration/auth.integration.test.ts（回归）</td></tr>
+              <tr><td>E2E</td><td>真实 <code>next start</code> + SMTP sink：未注册验证码登录→引导注册→自动登录→菜单退出登录→密码登录→未登录找回密码（全端会话失效）→登录态从通用设置改密→数据与备份页注销账号→重新注册；含刷新第二屏、错误分支与倒计时。</td><td class="mono">tests/e2e/auth_password.spec.ts<br>tests/e2e/auth.spec.ts（兼容回归）</td></tr>
+              <tr><td>视觉/可访问性</td><td>三页 × 390×844 / 1440×900；空态、填写态、错误态、成功态、两步重置；键盘与焦点；无横向溢出。</td><td>Playwright 截图 + 现有 UI 验收脚本</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="callout info">
+          <div class="title">测试执行口径</div>
+          按项目约定，本地只运行与改动相关的定向测试（<code>npm run test:unit -- &lt;files&gt;</code>、对应 integration、单条 Playwright spec）；全量 Vitest / Playwright 通过 push 到 <code>origin/develop</code> 触发远程 CI 执行，避免本机 OOM 与长时间占用。
+        </div>
+      </div>
+    </section>
+
+    <!-- 8. 风险 -->
+    <section id="risks" class="anchor">
+      <div class="card">
+        <div class="sec-head">
+          <div class="sec-no">8</div>
+          <div>
+            <h2>风险、已确认口径与依据</h2>
+            <p class="sec-sub">口径已确认；这里保留会改变范围、安全或上线条件的风险与决策记录。</p>
+          </div>
+        </div>
+
+        <h3>8.1 主要风险与缓解</h3>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th style="width:210px">风险</th><th>影响</th><th>缓解措施</th></tr></thead>
+            <tbody>
+              <tr><td><strong>密码认证扩大攻击面</strong></td><td>撞库、暴力尝试、凭据填充</td><td>统一失败限流与 Retry-After；无效凭据统一文案；密码 12–128 位并走 Better Auth 哈希；不记录敏感值；后续可加验证码/风控。</td></tr>
+              <tr><td><strong>老用户没有密码</strong></td><td>注册/密码登录上线后老用户困惑</td><td>保留验证码登录；<code>/forgot</code> 支持为 OTP-only 账号设置首个密码；登录页不强制迁移。</td></tr>
+              <tr><td><strong>验证码登录不再自动建号</strong></td><td>旧行为/旧测试预期变化，未注册用户直接输验证码会被拦下；只改路由漏配 <code>disableSignUp</code> 仍会自动建号</td><td>返回明确 404 <code>AUTH_ACCOUNT_NOT_FOUND</code> 并一键带邮箱跳到注册页；Better Auth 配置 <code>disableSignUp: true</code> 并加集成测试断言未知邮箱验证后 <code>users</code> 无新增；更新现有集成/E2E 断言；发布说明标注行为变更；回滚窗口行为差异提前告知。</td></tr>
+              <tr><td><strong>注册/重置半成功</strong></td><td>用户已创建但验证码未消费，或密码更新但会话未撤销</td><td>注册 <code>users+accounts+消费码</code>、重置 <code>消费票据+更新密码+撤销全部会话</code> 均单事务提交；失败整体回滚；事务提交后才签发会话；集成测试覆盖回滚。</td></tr>
+              <tr><td><strong>用户菜单增加低频危险操作</strong></td><td>误触、菜单过长、无设备列表时语义不清</td><td>已确认收敛：菜单项保持现状，不新增「退出全部设备」「注销账号」；注销账号继续留在数据与备份页危险区；退出登录保留 <code>loggingOut</code> 防重复与失败反馈。</td></tr>
+              <tr><td><strong>SMTP 滥用与送达率</strong></td><td>验证码轰炸、邮件进入垃圾箱</td><td>复用共享发码配额（跨 purpose 共用）与 Redis 限流；保留现有阿里云 SMTP 配置与 SPF/DKIM/DMARC 要求；监控发送失败率与 429 比例。</td></tr>
+              <tr><td><strong>重置流程被重放/CSRF</strong></td><td>账号被恶意改密</td><td>验证码/票据一次性、独立 10 分钟、绑定用途+<code>user_id</code>+邮箱、行锁消费；ticket 用 <code>SameSite=Strict</code> + HttpOnly Cookie；所有写操作校验同源，重置提交要求显式 Origin；密码更新与撤销全部会话同事务。</td></tr>
+              <tr><td><strong>回滚期间密码账号</strong></td><td>回滚到旧版后无密码登录页</td><td>旧版验证码登录仍可用（已验证邮箱账号可直接 OTP 登录）；不删除新增表；回滚说明中明确临时使用验证码登录。</td></tr>
+              <tr><td><strong>视觉与生产壳层冲突</strong></td><td>公告、页脚、自定义 Logo 被改坏</td><td>保留现有站点配置读取与公告/页脚组件；只在默认无自定义 Logo 时渲染新品牌锁合；按 390/1440 双端回归。</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>8.2 已确认口径（2026-12-24）</h3>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th style="width:34px">#</th><th style="width:210px">决策</th><th style="width:100px">结论</th><th>落地方案</th></tr></thead>
+            <tbody>
+              <tr><td>Q1</td><td><strong>生产环境是否开放注册？</strong></td><td><span class="pill green">开放注册</span></td><td>所有邮箱均可注册；<code>AUTH_ALLOWED_EMAILS</code> 仅作运维级白名单保留，<strong>生产已确认留空</strong>（2026-12-24）即开放；若未来内测再填白名单，不新增第二个开关。</td></tr>
+              <tr><td>Q2</td><td><strong>协议同意采用行内告知？</strong></td><td><span class="pill green">行内告知</span></td><td>采用最终原型样式：「注册/登录即代表已阅读并同意《用户协议》《隐私政策》」，不设勾选框；移除 <code>agreementAccepted</code> 必选逻辑，保留协议链接。</td></tr>
+              <tr><td>Q3</td><td><strong>验证码登录是否对未知邮箱自动建号？</strong></td><td><span class="pill green">否，不建号</span></td><td>验证码登录仅面向已注册账号；未注册/已注销邮箱发码返回 404 <code>AUTH_ACCOUNT_NOT_FOUND</code>，提示「该邮箱尚未注册，请先注册」并带 <code>email</code> 与 <code>next</code> 跳转 <code>/register</code> 预填；注册是唯一新建账号入口。</td></tr>
+              <tr><td>Q4</td><td><strong>登录后闭环是否新增菜单按钮？</strong></td><td><span class="pill green">菜单不加项</span></td><td>用户菜单保持现状，只保留「退出登录」并补退出反馈；不做「退出全部设备」按钮（保留既有 API）；注销账号沿用「数据与备份」页危险区入口，成功后回登录页提示。</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>8.3 本方案实际依据</h3>
+        <ul class="small" style="color:var(--ink-2)">
+          <li><strong>代码与配置事实：</strong><code>src/app/login/</code>、<code>src/lib/auth/</code>、<code>src/app/api/v1/auth/</code>、<code>src/components/shell/app_shell.tsx</code>、<code>src/app/(app)/settings/{data/settings_data_client,general/settings_general_client}.tsx</code>、<code>src/lib/db/schema/{auth,users}.ts</code>、<code>src/lib/legal/policy_content.ts</code>、<code>src/lib/ui/routes.ts</code>、<code>package.json</code>、<code>config/.env.example</code>、<code>docs/{architecture_and_deployment,api_design_and_error_catalog,data_dictionary,prd_personal,business_rules_and_states}.md</code>、<code>node_modules/better-auth</code>（已核对 <code>emailOTP.disableSignUp</code> 与 <code>hashPassword</code> 导出）、现有认证单元/集成/E2E 测试。</li>
+          <li><strong>最终视觉基准：</strong>本轮已确认的 DeepSeek 式白底极简三页原型（<code>/login</code>、<code>/register</code>、<code>/forgot</code>，新渐变图标 + 小写 <code>ragbase</code> 字标，移动 390×844 与桌面 1440×900 已验收）。</li>
+          <li><strong>已确认口径：</strong>2026-12-24 用户确认 Q1 开放注册、Q2 行内告知、Q3 验证码登录不自动建号；并确认登录后闭环收敛为「用户菜单不加项」：只保留现有退出登录，退出全部设备不暴露，注销账号沿用数据与备份页入口（见 8.2 与 5.6）。</li>
+          <li><strong>开发前复查补强（v1.3–v1.4）：</strong>核对 <code>better-auth</code> 实际实现后补充：<code>emailOTP.disableSignUp: true</code>；注册单事务与重置票据事务；注销邮箱注册发码前释放；票据 <code>user_id + ticket_expires_at</code>；登录态 <code>/forgot</code> 改密入口；法务与旧文档口径清理。v1.4 依据用户 2026-12-24「留空」确认关闭生产白名单待核对项，并完成二次一致性复核：补充验证码记录 30 天清理、重置验证的非 active 账号错误口径、登录页 <code>AUTH_ACCOUNT_NOT_FOUND</code> 引导、<code>from=settings</code> 返回路径，以及早先误写“已登录访问所有认证页都回跳”的残留（见 0 节复查结论与各章节）。</li>
+          <li><strong>未改动声明：</strong>本方案为评审文档，尚未修改生产源码、数据库 schema、OpenAPI 或路由；后续实现需按项目规范同步文档、迁移与测试。</li>
+        </ul>
+
+        <div class="callout good">
+          <div class="title">建议的下一步</div>
+          三项口径、登录后闭环收敛、v1.3–v1.4 复查补强与生产留空确认均已完成，M0 完成，可按 M1 → M2 → M3 → M4 顺序开发：先落迁移与领域层，再接口/会话，再做前端三页、登录态改密与退出/失效收口，最后文档/法务文案与发布。每完成一个里程碑只做定向测试并提交评审，全量验证交给远程 CI；生产 <code>AUTH_ALLOWED_EMAILS</code> 已确认留空，发布前只做只读核对。
+        </div>
+      </div>
+    </section>
+
+    <div class="footer">
+      <div class="wrap">
+        <span>RagBase · 认证模块全栈改造方案 · v1.4</span>
+        <span>2026-12-24 · 研发级评审稿 · 适用于 Next.js 16 + Better Auth 1.7.31 当前代码库</span>
+      </div>
+    </div>
+  </div>
+</main>
+
+<script>
+  // 轻量目录高亮：无外部依赖，失败时不影响阅读
+  (function(){
+    var links = Array.prototype.slice.call(document.querySelectorAll('.docnav a'));
+    if (!links.length || !('IntersectionObserver' in window)) return;
+    var map = {};
+    links.forEach(function(a){ map[a.getAttribute('href').slice(1)] = a; });
+    var obs = new IntersectionObserver(function(entries){
+      entries.forEach(function(e){
+        if (!e.isIntersecting) return;
+        links.forEach(function(a){ a.style.background=''; a.style.color=''; });
+        var active = map[e.target.id];
+        if (active){ active.style.background='var(--blue-soft)'; active.style.color='var(--blue-ink)'; }
+      });
+    }, { rootMargin: '-20% 0px -70% 0px', threshold: 0 });
+    Object.keys(map).forEach(function(id){
+      var el = document.getElementById(id); if (el) obs.observe(el);
+    });
+  })();
+</script>
+</body>
+</html>

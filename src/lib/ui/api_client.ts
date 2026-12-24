@@ -124,6 +124,16 @@ export async function apiRequest<T>(path: string, options: ApiRequestOptions = {
 
   const payload = await readJsonSafely(response);
   if (!response.ok) {
+    if (
+      response.status === 401 &&
+      typeof window !== 'undefined' &&
+      !path.startsWith('/api/v1/auth/') &&
+      !['/login', '/register', '/forgot'].includes(window.location.pathname)
+    ) {
+      const current = `${window.location.pathname}${window.location.search}`;
+      const target = current === '/' ? '/login' : `/login?next=${encodeURIComponent(current)}`;
+      window.location.replace(target);
+    }
     if (isApiErrorEnvelope(payload)) {
       throw new ApiError({
         code: payload.error.code,

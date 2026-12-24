@@ -5,6 +5,7 @@ import {
   revokeAccountDeletionCode,
 } from '@/lib/auth/account_deletion_codes';
 import { maskEmail } from '@/lib/auth/crypto';
+import { issueAuthEmailCode, revokeAuthEmailCode } from '@/lib/auth/email_codes';
 import { toMappedAuthError } from '@/lib/auth/errors';
 import {
   assertWriteOrigin,
@@ -15,7 +16,12 @@ import {
 } from '@/lib/auth/http';
 import { AuthRateLimiter, buildAuthRateLimitError } from '@/lib/auth/rate_limit';
 import { isLoginEmailAllowed } from '@/lib/auth/login_allowlist';
-import { cleanupLoginOtp, writeAuditLog } from '@/lib/auth/service';
+import {
+  cleanupLoginOtp,
+  findUserByEmail,
+  releaseDeletedEmailIfNeeded,
+  writeAuditLog,
+} from '@/lib/auth/service';
 import { requireAuthenticatedUser } from '@/lib/auth/session';
 import { getServerConfig } from '@/lib/config/server';
 import { AppError } from '@/lib/errors/app_error';
@@ -25,10 +31,12 @@ import { getRedis } from '@/lib/redis/client';
 
 export const dynamic = 'force-dynamic';
 
-const emailCodeSchema = z.object({
-  email: z.string().trim().toLowerCase().max(320).email(),
-  purpose: z.enum(['login', 'delete_account']),
-});
+const emailCodeSchema = z
+  .object({
+    email: z.string().trim().toLowerCase().max(320).email(),
+    purpose: z.enum(['login', 'register', 'reset_password', 'delete_account']),
+  })
+  .strict();
 
 async function consumeRateLimit(email: string, ip: string) {
   try {
@@ -41,6 +49,29 @@ async function consumeRateLimit(email: string, ip: string) {
       status: 503,
     });
   }
+}
+
+async function sendPurposeCode(input: {
+  purpose: 'register' | 'reset_password';
+  email: string;
+  ipHash: string | null;
+}): Promise<string> {
+  const issued = await issueAuthEmailCode({
+    email: input.email,
+    purpose: input.purpose,
+    ipHash: input.ipHash,
+  });
+  try {
+    await getOtpMailer().sendOtp({
+      to: input.email,
+      code: issued.code,
+      purpose: input.purpose,
+    });
+  } catch (error) {
+    await revokeAuthEmailCode(issued.id).catch(() => {});
+    throw error;
+  }
+  return issued.id;
 }
 
 export async function POST(request: Request): Promise<Response> {
@@ -69,10 +100,13 @@ export async function POST(request: Request): Promise<Response> {
       assertWriteOrigin(request);
     }
 
-    if (purpose === 'login' && !isLoginEmailAllowed(email, getServerConfig().authAllowedEmails)) {
+    if (
+      purpose !== 'delete_account' &&
+      !isLoginEmailAllowed(email, getServerConfig().authAllowedEmails)
+    ) {
       getLogger().warn({
         event: 'auth.otp_send',
-        msg: 'login verification code denied for non-allowlisted email',
+        msg: 'verification code denied for non-allowlisted email',
         request_id: requestId,
         purpose,
         status: 'denied',
@@ -86,7 +120,7 @@ export async function POST(request: Request): Promise<Response> {
       });
       throw new AppError({
         code: 'FORBIDDEN',
-        message: '当前站点仅允许指定邮箱登录',
+        message: '当前站点仅允许指定邮箱登录或注册',
         status: 403,
       });
     }
@@ -117,6 +151,27 @@ export async function POST(request: Request): Promise<Response> {
     }
 
     if (purpose === 'login') {
+      const existing = await findUserByEmail(email);
+      if (!existing || existing.status === 'deleted') {
+        getLogger().info({
+          event: 'auth.otp_send',
+          msg: 'login code skipped for unregistered email',
+          request_id: requestId,
+          purpose,
+          status: 'account_not_found',
+          email_masked: maskedEmail,
+        });
+        await writeAuditLog({
+          action: 'auth.otp_send',
+          metadata: { purpose, result: 'account_not_found', error_code: 'AUTH_ACCOUNT_NOT_FOUND' },
+          ipHash,
+        });
+        throw new AppError({
+          code: 'AUTH_ACCOUNT_NOT_FOUND',
+          message: '该邮箱尚未注册，请先注册',
+          status: 404,
+        });
+      }
       try {
         const otp = await getAuth().api.createVerificationOTP({
           body: { email, type: 'sign-in' },
@@ -161,6 +216,114 @@ export async function POST(request: Request): Promise<Response> {
       await writeAuditLog({
         action: 'auth.otp_send',
         metadata: { purpose, result: 'sent' },
+        ipHash,
+      });
+      return createNoContentResponse({ requestId });
+    }
+
+    if (purpose === 'register') {
+      await releaseDeletedEmailIfNeeded(email);
+      const existing = await findUserByEmail(email);
+      if (existing) {
+        await writeAuditLog({
+          action: 'auth.otp_send',
+          metadata: { purpose, result: 'conflict', error_code: 'EMAIL_ALREADY_REGISTERED' },
+          ipHash,
+        });
+        throw new AppError({
+          code: 'EMAIL_ALREADY_REGISTERED',
+          message: '该邮箱已注册，请直接登录或找回密码',
+          status: 409,
+        });
+      }
+      try {
+        await sendPurposeCode({ purpose, email, ipHash });
+      } catch (error) {
+        const mapped = toMappedAuthError(error);
+        const errorCode = mapped instanceof AppError ? mapped.code : 'INTERNAL_ERROR';
+        getLogger().error({
+          event: 'auth.otp_send',
+          msg: 'registration verification code send failed',
+          request_id: requestId,
+          purpose,
+          status: 'failed',
+          error_code: errorCode,
+          email_masked: maskedEmail,
+          latency_ms: Math.round(performance.now() - startedAt),
+        });
+        await writeAuditLog({
+          action: 'auth.otp_send',
+          metadata: { purpose, result: 'failed', error_code: errorCode },
+          ipHash,
+        });
+        throw mapped;
+      }
+      getLogger().info({
+        event: 'auth.otp_send',
+        msg: 'registration verification code sent',
+        request_id: requestId,
+        purpose,
+        status: 'sent',
+        email_masked: maskedEmail,
+        latency_ms: Math.round(performance.now() - startedAt),
+      });
+      await writeAuditLog({
+        action: 'auth.otp_send',
+        metadata: { purpose, result: 'sent' },
+        ipHash,
+      });
+      return createNoContentResponse({ requestId });
+    }
+
+    if (purpose === 'reset_password') {
+      const existing = await findUserByEmail(email);
+      if (!existing || existing.status !== 'active') {
+        getLogger().info({
+          event: 'auth.password_reset_request',
+          msg: 'password reset code skipped for inactive or unknown account',
+          request_id: requestId,
+          status: 'ignored',
+          email_masked: maskedEmail,
+        });
+        await writeAuditLog({
+          action: 'auth.password_reset_request',
+          metadata: { result: 'ignored', email_masked: maskedEmail },
+          ipHash,
+        });
+        return createNoContentResponse({ requestId });
+      }
+      try {
+        await sendPurposeCode({ purpose, email, ipHash });
+      } catch (error) {
+        const mapped = toMappedAuthError(error);
+        const errorCode = mapped instanceof AppError ? mapped.code : 'INTERNAL_ERROR';
+        getLogger().error({
+          event: 'auth.password_reset_request',
+          msg: 'password reset verification code send failed',
+          request_id: requestId,
+          status: 'failed',
+          error_code: errorCode,
+          email_masked: maskedEmail,
+          latency_ms: Math.round(performance.now() - startedAt),
+        });
+        await writeAuditLog({
+          action: 'auth.password_reset_request',
+          metadata: { result: 'failed', error_code: errorCode, email_masked: maskedEmail },
+          ipHash,
+        });
+        throw mapped;
+      }
+      getLogger().info({
+        event: 'auth.password_reset_request',
+        msg: 'password reset verification code sent',
+        request_id: requestId,
+        status: 'sent',
+        email_masked: maskedEmail,
+        latency_ms: Math.round(performance.now() - startedAt),
+      });
+      await writeAuditLog({
+        action: 'auth.password_reset_request',
+        metadata: { result: 'sent', email_masked: maskedEmail },
         ipHash,
       });
       return createNoContentResponse({ requestId });

@@ -119,8 +119,16 @@
 | `AUTH_EMAIL_RATE_LIMITED` | 429 | 同邮箱发送/验证触发频率限制 |
 | `AUTH_IP_RATE_LIMITED` | 429 | 同 IP 触发发送频率限制 |
 | `AUTH_SMTP_FAILED` | 503 | 验证码邮件发送失败，未返回假成功 |
-| `ACCOUNT_SUSPENDED` | 403 | 验证码正确但账号处于 `suspended`，不创建会话 |
+| `AUTH_ACCOUNT_NOT_FOUND` | 404 | 登录验证码发送/校验时邮箱未注册或账号已注销（不自动建号） |
+| `AUTH_INVALID_CREDENTIALS` | 401 | 密码登录邮箱或密码不正确（统一文案，不区分账号是否存在） |
+| `EMAIL_ALREADY_REGISTERED` | 409 | 注册发码或注册提交时邮箱已注册 |
+| `PASSWORD_POLICY_VIOLATION` | 400 | 注册/重置密码不符合策略；`details.reason` 为 `too_short` / `too_long` / `same_as_email` / `too_common` / `invalid_characters` |
+| `RESET_TICKET_INVALID` | 400 | 重置密码票据缺失、无效、过期或已使用 |
+| `AUTH_LOGIN_RATE_LIMITED` | 429 | 验证码校验、密码登录或重置提交失败次数超限；`Retry-After` 与 `details.retry_after_seconds` |
+| `ACCOUNT_SUSPENDED` | 403 | 账号处于 `suspended`，不创建会话（验证码登录在验码通过后返回；密码登录在验密前返回） |
 | `ACCOUNT_DELETE_CONFIRMATION_INVALID` | 400 | 注销账号时确认验证码无效或过期（仅接受 `delete_account` 用途） |
+
+认证路由约定：`POST /api/v1/auth/email-code` 支持 `purpose=login|register|reset_password|delete_account`（跨用途共用发送限流：同邮箱 60 秒/5 次每小时、同 IP 20 次每小时）；`POST /api/v1/auth/verify` 仅登录已注册账号；`POST /api/v1/auth/register`、`POST /api/v1/auth/login/password`、`POST /api/v1/auth/password-reset/verify`、`POST /api/v1/auth/password-reset` 均需严格 Zod 请求体与同源 Origin（重置提交/注册要求显式 Origin）；`reset_ticket` Cookie 为 HttpOnly/Secure/SameSite=Strict/Path=/api/v1/auth/password-reset/Max-Age=600，数据库仅存 SHA-256 并绑定 `user_id` 与独立过期时间；`auth_email_codes` 保留 30 天。前端 `PATCH /settings/general` 新增“修改登录密码”链接复用 `/forgot?from=settings`。
 
 ### 6.3 知识库、资料与导入
 

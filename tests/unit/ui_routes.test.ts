@@ -42,6 +42,8 @@ describe('app route registry', () => {
 
   it('classifies protected and public routes after normalization', () => {
     expect(isProtectedPath('/login')).toBe(false);
+    expect(isProtectedPath('/register')).toBe(false);
+    expect(isProtectedPath('/forgot')).toBe(false);
     expect(isProtectedPath('/privacy')).toBe(false);
     expect(isProtectedPath('/terms/')).toBe(false);
     expect(isProtectedPath('/')).toBe(true);
@@ -77,6 +79,11 @@ describe('app route registry', () => {
     expect(safeNextPath('/models')).toBe('/ai-services');
     expect(safeNextPath('/settings/data?tab=backup')).toBe('/settings/data');
     expect(safeNextPath('/login')).toBe('/');
+    expect(safeNextPath('/register')).toBe('/');
+    expect(safeNextPath('/forgot')).toBe('/');
+    expect(safeNextPath('/forgot?from=settings')).toBe('/');
+    expect(isKnownAppPath('/register')).toBe(true);
+    expect(isKnownAppPath('/forgot')).toBe(true);
     expect(safeNextPath('//evil.example')).toBe('/');
     expect(safeNextPath('https://evil.example')).toBe('/');
     expect(safeNextPath('/\\evil')).toBe('/');

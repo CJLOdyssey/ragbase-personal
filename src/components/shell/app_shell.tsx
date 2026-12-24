@@ -194,10 +194,12 @@ export function AppShell({
     try {
       await apiRequest<void>('/api/v1/auth/logout', { method: 'POST' });
       const next = safeNextPath(canonicalPath);
-      router.replace(`/login${next === '/' ? '' : `?next=${encodeURIComponent(next)}`}`);
+      const query = `logout=1${next === '/' ? '' : `&next=${encodeURIComponent(next)}`}`;
+      router.replace(`/login?${query}`);
       router.refresh();
     } catch (error) {
       showToast(getApiErrorMessage(error, '退出登录失败，请稍后重试'), 'error');
+    } finally {
       setLoggingOut(false);
     }
   }, [canonicalPath, loggingOut, router, showToast]);
@@ -215,16 +217,17 @@ export function AppShell({
     }
     items.push({
       id: 'logout',
-      label: '退出登录',
+      label: loggingOut ? '正在退出…' : '退出登录',
       icon: 'log-out',
       danger: true,
       dividerBefore: true,
+      disabled: loggingOut,
       onSelect: () => {
         void logout();
       },
     });
     return items;
-  }, [isAdmin, logout]);
+  }, [isAdmin, loggingOut, logout]);
 
   const sessionGroups = useMemo(
     () => (recentCollapsed ? [] : groupSessionsByDay(sessions, new Date(todayIso))),

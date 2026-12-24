@@ -11,6 +11,7 @@ export interface MenuEntry {
   href?: string;
   danger?: boolean;
   dividerBefore?: boolean;
+  disabled?: boolean;
   onSelect?: () => void;
 }
 
@@ -106,7 +107,12 @@ export function DropdownMenu({
             type="button"
             role="menuitem"
             className={`menu-item${item.danger ? ' danger' : ''}`}
+            disabled={item.disabled}
+            aria-busy={item.disabled || undefined}
             onClick={() => {
+              if (item.disabled) {
+                return;
+              }
               onClose();
               if (item.href) {
                 onNavigate(item.href);

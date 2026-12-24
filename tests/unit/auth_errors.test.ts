@@ -24,6 +24,33 @@ describe('auth error mapping', () => {
     });
   });
 
+  it('maps password, credential and duplicate-email failures to the expanded catalog', () => {
+    expect(toMappedAuthError({ body: { code: 'INVALID_EMAIL_OR_PASSWORD' } })).toMatchObject({
+      code: 'AUTH_INVALID_CREDENTIALS',
+      status: 401,
+      message: '邮箱或密码不正确',
+    });
+    expect(toMappedAuthError({ code: 'PASSWORD_TOO_SHORT' })).toMatchObject({
+      code: 'PASSWORD_POLICY_VIOLATION',
+      status: 400,
+      details: { reason: 'too_short' },
+    });
+    expect(toMappedAuthError({ error: { code: 'PASSWORD_TOO_LONG' } })).toMatchObject({
+      code: 'PASSWORD_POLICY_VIOLATION',
+      details: { reason: 'too_long' },
+    });
+    expect(
+      toMappedAuthError({ body: { code: 'USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL' } }),
+    ).toMatchObject({
+      code: 'EMAIL_ALREADY_REGISTERED',
+      status: 409,
+    });
+    expect(mapAuthResponseError(400, { code: 'INVALID_EMAIL_OR_PASSWORD' })).toMatchObject({
+      code: 'AUTH_INVALID_CREDENTIALS',
+      status: 401,
+    });
+  });
+
   it('preserves existing AppError and unknown library errors', () => {
     const appError = new AppError({ code: 'FORBIDDEN', message: 'no', status: 403 });
     expect(toMappedAuthError(appError)).toBe(appError);
