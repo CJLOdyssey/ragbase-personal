@@ -20002,6 +20002,16 @@ body.org-locked #app.app .fg-ai-table td:last-child {
   line-height: 1.85;
   color: #46556b;
 }
+.public-doc-section ul {
+  margin: 8px 0 0;
+  padding-left: 20px;
+  color: #46556b;
+  font-size: 13.5px;
+  line-height: 1.85;
+}
+.public-doc-section li + li {
+  margin-top: 5px;
+}
 
 .rag-admin-role-pill {
   margin-left: auto;

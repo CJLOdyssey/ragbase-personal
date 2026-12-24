@@ -77,6 +77,27 @@ const isPlaceholder = (value: string): boolean => PLACEHOLDER_PATTERN.test(value
 
 const isValidEmail = (value: string): boolean => z.string().email().safeParse(value).success;
 
+const emailListSchema = () =>
+  z.preprocess(
+    (value) => emptyToUndefined(value) ?? '',
+    z
+      .string()
+      .transform((value) =>
+        Array.from(
+          new Set(
+            value
+              .split(',')
+              .map((item) => item.trim().toLowerCase())
+              .filter(Boolean),
+          ),
+        ),
+      )
+      .refine(
+        (emails) => emails.every((email) => isValidEmail(email)),
+        'must contain only comma-separated valid email addresses',
+      ),
+  );
+
 const isAllowedSiteAssetUrl = (value: string): boolean => {
   const lower = value.toLowerCase();
   if (
@@ -126,25 +147,8 @@ const baseEnvSchema = z.object({
     (value) => value.length <= 80,
     'must be at most 80 characters',
   ),
-  ADMIN_EMAILS: z.preprocess(
-    (value) => emptyToUndefined(value) ?? '',
-    z
-      .string()
-      .transform((value) =>
-        Array.from(
-          new Set(
-            value
-              .split(',')
-              .map((item) => item.trim().toLowerCase())
-              .filter(Boolean),
-          ),
-        ),
-      )
-      .refine(
-        (emails) => emails.every((email) => isValidEmail(email)),
-        'must contain only comma-separated valid email addresses',
-      ),
-  ),
+  ADMIN_EMAILS: emailListSchema(),
+  AUTH_ALLOWED_EMAILS: emailListSchema(),
   DATABASE_URL: requiredString('must not be empty'),
   REDIS_URL: requiredString('must not be empty'),
   SESSION_SECRET: requiredSecretString().refine(
@@ -476,6 +480,7 @@ export type ServerConfig = {
   publicBaseUrl: string;
   appName: string;
   adminEmails: string[];
+  authAllowedEmails: string[];
   databaseUrl: string;
   redisUrl: string;
   sessionSecret: string;
@@ -597,6 +602,7 @@ export function parseServerEnv(raw: Record<string, string | undefined>): ServerC
     publicBaseUrl: value.PUBLIC_BASE_URL,
     appName: value.APP_NAME,
     adminEmails: value.ADMIN_EMAILS,
+    authAllowedEmails: value.AUTH_ALLOWED_EMAILS,
     databaseUrl: value.DATABASE_URL,
     redisUrl: value.REDIS_URL,
     sessionSecret: value.SESSION_SECRET,

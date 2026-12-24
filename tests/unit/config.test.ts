@@ -24,6 +24,7 @@ describe('server configuration', () => {
     expect(config.nodeEnv).toBe('development');
     expect(config.port).toBe(3000);
     expect(config.adminEmails).toEqual([]);
+    expect(config.authAllowedEmails).toEqual([]);
     expect(config.oss.configured).toBe(false);
     expect(config.smtp.configured).toBe(false);
     expect(config.ai.embedding.dimension).toBe(2048);
@@ -55,9 +56,20 @@ describe('server configuration', () => {
     expect(config.nodeEnv).toBe('production');
     expect(config.publicBaseUrl).toBe('https://kb.example.test');
     expect(config.adminEmails).toEqual(['admin@example.test', 'owner@example.test']);
+    expect(config.authAllowedEmails).toEqual([]);
     expect(config.oss.configured).toBe(true);
     expect(config.smtp.configured).toBe(true);
     expect(config.ai.primary.chatModel).toBe('synthetic-chat-model');
+  });
+
+  it('normalizes the optional login email allowlist and rejects invalid entries', () => {
+    const config = parseServerEnv(
+      makeValidProdEnv({ AUTH_ALLOWED_EMAILS: ' Owner@Example.TEST, owner@example.test ' }),
+    );
+    expect(config.authAllowedEmails).toEqual(['owner@example.test']);
+
+    const error = expectConfigError(makeValidProdEnv({ AUTH_ALLOWED_EMAILS: 'not-an-email' }));
+    expect(error.message).toContain('AUTH_ALLOWED_EMAILS');
   });
 
   it('rejects missing secrets without echoing their values', () => {
