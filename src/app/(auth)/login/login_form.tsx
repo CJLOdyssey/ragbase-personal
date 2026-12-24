@@ -396,7 +396,13 @@ export function LoginForm({
   const passwordInvalid = feedback?.code === 'PASSWORD_REQUIRED';
 
   return (
-    <AuthShell title="登录 RagBase" customLogoUrl={customLogoUrl} siteName={siteName} hideHeading>
+    <AuthShell
+      title="登录 RagBase"
+      customLogoUrl={customLogoUrl}
+      siteName={siteName}
+      hideHeading
+      pageKind="login"
+    >
       {statusMessage ? (
         <div style={{ marginBottom: 14 }}>
           <AuthNotice kind="success">{statusMessage}</AuthNotice>
