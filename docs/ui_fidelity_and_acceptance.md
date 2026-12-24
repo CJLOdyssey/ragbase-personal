@@ -96,7 +96,7 @@
 |---|---|---|
 | UI-15 | 站点配置 / Logo 管理（`#/admin/site-config`） | 仅管理员可见；站点名称、Logo/Favicon、备案号、隐私/协议链接、公告、账号安全；复用原型设置页布局与表单组件 |
 | UI-16 | 隐私政策、用户协议（`#/privacy`、`#/terms`） | 公开可访问；公开站点页脚与关于页增加入口；站点配置可指向站内页或外部 HTTPS |
-| UI-17 | 备案与页脚信息 | 全局公开页脚展示备案号并链接 `https://beian.miit.gov.cn/`、协议入口；仅站点配置有值时展示对应项 |
+| UI-17 | 备案与页脚信息 | 公开协议页/关于页展示备案号并链接 `https://beian.miit.gov.cn/`、协议入口；认证页（登录/注册/忘记密码）表单内保留行内协议链接，页脚按 2026-12-24 移动端对齐要求仅居中展示单行备案号并贴底，不重复展示站点名与协议链接；仅站点配置有值时展示对应项 |
 
 ## 4. 验收环境与基准
 
@@ -351,3 +351,12 @@
 - 问题：6.23 新增的 `@media (max-width: 720px) and (max-height: 684px)` 会在常见手机浏览器可视高度（如 360×648，浏览器工具栏占用后）命中，把 `.frame` 顶部留白从原型约 91px 压到 48px 并收紧字段/协议/操作间距；页面虽能一屏容纳，但正常手机版显得上移、头重脚轻，属于为短屏兜底而牺牲主要移动端观感。原生文档滚动已在 6.23 恢复，不需要再靠压缩间距把内容硬塞一屏。
 - 修复：移除上述 684px 紧凑媒体查询及仅供其使用的 `--auth-*-short` token；保留短屏原生滚动、横屏低高度规则、粗指针手机桌面模式放大规则、44px 触控热区与 token 化。恢复后 360×648/360×650 登录页回到原型留白（顶部约 91px），注册页内容高度超出视口时由真实滚轮/触摸滚动到底部页脚，不再裁切。
 - 验证：本地生产构建新增 360×648（DPR2，与用户手机可视高度一致）审计，共 20 视口 × 5 认证态 = 100 场景 0 失败：无横向溢出、越界、pageerror、console error，可滚动场景真实 `mouse.wheel` 均可到底且页脚完整可见；360×685/390×844/1440×900 原型几何 15/15 通过（≤2px）；粗指针手机桌面模式 980×1720 等组仍居中放大（版心 560、控件 66、垂直中心偏差 0）。证据：`tmp/auth_md_mobile_360x648_*.png`、`output/ui_acceptance/current/auth/{multiviewport_report.json,geometry_report.json}`（gitignored）。**更正**：6.23/6.24 中关于 684px 紧凑规则与“360×650 一屏容纳”的描述自此不再适用，以本节为准。生产发布：备份 `database_20261224T104516Z.dump` 后切换 `/opt/ragbase/current → /opt/ragbase/releases/20261224T104423Z`（提交 `e632677`，BUILD_ID `97Oj8j3h4m_iSyIH7Mg3G`，迁移幂等 11/11，服务 active，错误日志为空）；线上 360×648 实测登录页 `brandTop=90.7`（恢复原型留白）、`docHeight=648`、页脚底 610.7 可见，注册页 `docHeight=751`、真实滚轮 `scrollY=max=103` 且页脚底=648 可达，无溢出/错误；截图 `tmp/live_mobile_360x648_{login,register}.png`。
+
+
+## 6.26 认证页移动端像素级对齐与协议企业化改写（2026-12-24）
+
+- 问题：用户反馈四项手机端缺陷——① 页脚备案号未贴底且多出“个人知识库”和“隐私政策/用户协议”；② 登录页“忘记密码”上方协议告知折成两行；③ 注册页出现额外的“注册账号”大标题；④ 隐私政策与用户协议正文/元信息泄露个人姓名与个人 QQ 邮箱。
+- 修复：`src/components/auth/auth_shell.tsx` 支持仅视觉隐藏标题并在 `hideHeading` 时保留居中说明，新增 `pageKind` 标记；`register_form.tsx` 隐藏“注册账号”标题、保留 DeepSeek 同位置说明；`auth.module.css` 与 `globals.css` 按 DeepSeek 手机端真实几何对齐：12px 边距、336px 版心、登录品牌顶 96/注册 60、输入框 48px、字段间距 22px、协议 12px/18px 单行、操作链接 12px、主按钮 42px/14px、底部切换 44px 触控热区；`.stage` 自适应撑开使认证页脚贴底，认证页脚仅保留居中单行 ICP（13px、页脚内框 604–624，360×648 视口底 648），桌面与手机桌面模式同样隐藏品牌/协议重复入口；`policy_content.ts` 整体重写为企业版《隐私政策》v2.0（12 节）与《用户协议》v2.0（13 节），运营方统一为“RagBase 服务运营方”，联系邮箱统一为 `support@odopen.top`，移除个人姓名与个人 QQ 邮箱。
+- 验证：本地生产构建（dummy env，`next start -p 3121`，注入真实备案号）360×648/390×844 量测：登录输入框 y180–228/250–298、协议 y320–338 单行、操作行 y362–380、按钮 y392–434、切换触控区 y438–482、页脚内框 y604–624；注册说明 y144–161、输入 y185/255/325/395（48px）、协议 y465–483 单行、按钮 y503–545、返回登录 y561–581、页脚同登录；h1 “注册账号”视觉不可见（sr-only）；错误态与验证码态协议仍单行、无横向溢出、无 console/pageerror。手机桌面模式 980×1720：版心 560、控件 66、主内容块视觉中心 y822.5（DeepSeek 828.8，差 6.3px）、页脚仅 ICP 贴底。`/privacy`、`/terms` 200，正文含“RagBase 服务运营方 / support@odopen.top / v2.0”，个人姓名与个人 QQ 邮箱计数 0。定向单测 `ui_auth_form`、`ui_routes`、`ui_site_config_admin`、`ui_settings_about`、`legal_policy_content` 共 25 用例通过；`npm run typecheck`、定向 ESLint、Prettier、`npm run build` 通过；远程 CI run 51575951212 全部 success。提交 `bf3147d`。
+- 生产发布与线上复测：备份 `database_20261224T113648Z.dump` 与配置；发布 `/opt/ragbase/releases/20261224T113649Z`（提交 `bf3147d`，BUILD_ID `4voxURj07bKKJvYniTSjT`，配置校验通过、迁移幂等 11/11、web 与三个 Worker 均 active、错误日志为空、健康接口 200）。线上 360×648 复测与本地几何一致：登录/注册 `scrollHeight=648`、页脚仅显示“湘ICP备2026028528号-1”且内框 604–624、登录与注册协议均单行、注册页“注册账号”标题不可见、`/privacy` 与 `/terms` 无个人身份信息；证据图 `output/ui_acceptance/current/auth/deepseek_vs_ragbase_mobile_fixed.png`，线上原始截图 `tmp/auth_mobile/live/`。回滚版本保留 `20261224T104423Z`（`e632677`）等。
+- 人类事项：协议联系邮箱使用角色地址 `support@odopen.top`，上线后请确认该邮箱已开通并可收信；如需改为既有企业邮箱，仅需替换 `policy_content.ts` 中常量并重新发布。历史提交/文档中的旧记录未改写，当前公开协议页已完全脱敏。
