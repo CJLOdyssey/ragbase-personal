@@ -82,7 +82,7 @@ if [[ "$DRY_RUN" == "true" ]]; then
     info "step 4/8: build skipped by --skip-build"
   else
     info "step 4/8: install locked dependencies and build"
-    print_command npm --prefix "$RELEASE_DIR" ci
+    print_command npm --prefix "$RELEASE_DIR" ci --include=dev
     print_command env CONFIG_ENV_FILE="$CONFIG" NODE_ENV=production npm --prefix "$RELEASE_DIR" run build
   fi
   info "step 5/8: run database migrations"
@@ -116,7 +116,7 @@ install -d -m 750 -o ragbase -g ragbase "$RELEASE_DIR/tmp"
 
 if [[ "$SKIP_BUILD" != "true" ]]; then
   info "step 4/8: install locked dependencies and build"
-  (cd "$RELEASE_DIR" && npm ci)
+  (cd "$RELEASE_DIR" && npm ci --include=dev)
   (cd "$RELEASE_DIR" && CONFIG_ENV_FILE="$CONFIG" NODE_ENV=production npm run build)
 else
   info "step 4/8: build skipped by --skip-build"
