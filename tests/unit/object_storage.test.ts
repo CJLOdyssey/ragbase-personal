@@ -1,4 +1,3 @@
-import { createHmac } from 'node:crypto';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -112,7 +111,7 @@ describe('Aliyun OSS private adapter', () => {
     vi.useRealTimers();
   });
 
-  it('signs PUT/GET/DELETE over HTTPS without public-read ACL and maps failures', async () => {
+  it('signs PUT/GET/DELETE with OSS V4 headers without public-read ACL and maps failures', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-12-22T00:00:00.000Z'));
     const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
@@ -141,11 +140,12 @@ describe('Aliyun OSS private adapter', () => {
     expect(putInit.method).toBe('PUT');
     const putHeaders = putInit.headers as Record<string, string>;
     expect(putHeaders['Content-Type']).toBe('application/pdf');
-    expect(putHeaders.Date).toBe('Tue, 22 Dec 2026 00:00:00 GMT');
-    const expectedPutSignature = createHmac('sha1', 'test-secret')
-      .update(`PUT\n\napplication/pdf\n${putHeaders.Date}\n/ragbase-private-test/${key}`)
-      .digest('base64');
-    expect(putHeaders.Authorization).toBe(`OSS test-access-key:${expectedPutSignature}`);
+    expect(putHeaders['x-oss-date']).toBe('20261222T000000Z');
+    expect(putHeaders['x-oss-content-sha256']).toBe('UNSIGNED-PAYLOAD');
+    expect(putHeaders.Authorization).toBe(
+      'OSS4-HMAC-SHA256 Credential=test-access-key/20261222/cn-guangzhou/oss/aliyun_v4_request,' +
+        'Signature=78336cf9291d5be7b51099decc4e0a2a5995e535c0b3faad76373c2c31048ca7',
+    );
     expect(putHeaders['x-oss-object-acl']).toBeUndefined();
     expect(Object.values(putHeaders).join(' ').toLowerCase()).not.toContain('public-read');
     expect(Buffer.from((putInit.body as Uint8Array) ?? []).toString()).toBe('pdf bytes');
@@ -156,22 +156,16 @@ describe('Aliyun OSS private adapter', () => {
     const [getUrl, getInit] = fetchMock.mock.calls[1] as [string, RequestInit];
     expect(getUrl).toBe(putUrl);
     expect(getInit.method).toBe('GET');
-    const expectedGetSignature = createHmac('sha1', 'test-secret')
-      .update(`GET\n\n\n${putHeaders.Date}\n/ragbase-private-test/${key}`)
-      .digest('base64');
-    expect((getInit.headers as Record<string, string>).Authorization).toBe(
-      `OSS test-access-key:${expectedGetSignature}`,
-    );
+    const getHeaders = getInit.headers as Record<string, string>;
+    expect(getHeaders.Authorization).toMatch(/^OSS4-HMAC-SHA256 Credential=test-access-key\//);
+    expect(getHeaders.Authorization).not.toBe(putHeaders.Authorization);
 
     await storage.deleteObject(key);
     const [, deleteInit] = fetchMock.mock.calls[2] as [string, RequestInit];
     expect(deleteInit.method).toBe('DELETE');
-    const expectedDeleteSignature = createHmac('sha1', 'test-secret')
-      .update(`DELETE\n\n\n${putHeaders.Date}\n/ragbase-private-test/${key}`)
-      .digest('base64');
-    expect((deleteInit.headers as Record<string, string>).Authorization).toBe(
-      `OSS test-access-key:${expectedDeleteSignature}`,
-    );
+    const deleteHeaders = deleteInit.headers as Record<string, string>;
+    expect(deleteHeaders.Authorization).toMatch(/^OSS4-HMAC-SHA256 Credential=test-access-key\//);
+    expect(deleteHeaders.Authorization).not.toBe(getHeaders.Authorization);
 
     fetchMock.mockResolvedValueOnce(new Response('denied', { status: 403 }));
     await expectStorageUnavailable(

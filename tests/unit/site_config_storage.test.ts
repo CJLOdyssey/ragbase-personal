@@ -102,14 +102,19 @@ describe('OSS site asset adapter', () => {
     const putHeaders = new Headers(calls[0]?.init?.headers);
     expect(putHeaders.get('content-type')).toBe('image/png');
     expect(putHeaders.get('x-oss-object-acl')).toBe('public-read');
-    expect(putHeaders.get('date')).toBeTruthy();
-    expect(putHeaders.get('authorization')).toMatch(/^OSS test-access-key-id:[A-Za-z0-9+/]+=*$/);
+    expect(putHeaders.get('x-oss-date')).toMatch(/^\d{8}T\d{6}Z$/);
+    expect(putHeaders.get('x-oss-content-sha256')).toBe('UNSIGNED-PAYLOAD');
+    expect(putHeaders.get('authorization')).toMatch(
+      /^OSS4-HMAC-SHA256 Credential=test-access-key-id\/\d{8}\/cn-guangzhou\/oss\/aliyun_v4_request,Signature=[0-9a-f]{64}$/,
+    );
     expect(putHeaders.get('authorization')).not.toContain('test-access-key-secret');
     expect(Buffer.from(calls[0]?.init?.body as Uint8Array)).toEqual(payload);
 
     await storage.removeSiteAsset('site/logo-test.png');
     expect(calls[1]?.init?.method).toBe('DELETE');
-    expect(new Headers(calls[1]?.init?.headers).get('authorization')).toMatch(/^OSS /);
+    expect(new Headers(calls[1]?.init?.headers).get('authorization')).toMatch(
+      /^OSS4-HMAC-SHA256 Credential=test-access-key-id\//,
+    );
   });
 
   it('maps OSS HTTP failure to SERVICE_UNAVAILABLE and rejects unconfigured adapter', async () => {

@@ -1,8 +1,8 @@
 import 'server-only';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
-import { createHmac } from 'node:crypto';
 import type { ServerConfig } from '@/lib/config/schema';
+import { signOssV4Request } from '@/lib/oss_v4_signer';
 import { AppError } from '@/lib/errors/app_error';
 
 export interface SiteAssetStorage {
@@ -68,27 +68,10 @@ export function createLocalSiteAssetStorage(
   };
 }
 
-function signOssAuthorization(input: {
-  method: 'PUT' | 'DELETE';
-  contentType: string;
-  date: string;
-  ossHeaderLines: string[];
-  resource: string;
-  accessKeyId: string;
-  accessKeySecret: string;
-}): string {
-  const canonicalHeaders = input.ossHeaderLines.length
-    ? `${input.ossHeaderLines.join('\n')}\n`
-    : '';
-  const stringToSign = `${input.method}\n\n${input.contentType}\n${input.date}\n${canonicalHeaders}/${input.resource}`;
-  const signature = createHmac('sha1', input.accessKeySecret).update(stringToSign).digest('base64');
-  return `OSS ${input.accessKeyId}:${signature}`;
-}
-
 /**
  * Creates the Aliyun OSS adapter for the public `site/` prefix.
  *
- * Uses a signed HTTPS request directly (OSS V1 signature) instead of the
+ * Uses a signed HTTPS request directly (OSS V4 signature) instead of the
  * bundled SDK, avoiding optional proxy-agent resolution failures in the
  * Next.js production build. Any upload failure is surfaced as
  * `SERVICE_UNAVAILABLE`; callers must not update configuration on failure.
@@ -105,6 +88,7 @@ export function createOssSiteAssetStorage(oss: ServerConfig['oss']): SiteAssetSt
   const bucket = oss.bucket;
   const accessKeyId = oss.accessKeyId;
   const accessKeySecret = oss.accessKeySecret;
+  const region = oss.region;
 
   function storageFailure(cause: unknown): AppError {
     return new AppError({
@@ -119,15 +103,18 @@ export function createOssSiteAssetStorage(oss: ServerConfig['oss']): SiteAssetSt
     async putSiteAsset({ key, body, contentType }) {
       assertSafeKey(key);
       const url = buildOssPublicUrl(endpoint, bucket, key);
-      const date = new Date().toUTCString();
-      const authorization = signOssAuthorization({
+      const headers = signOssV4Request({
         method: 'PUT',
-        contentType,
-        date,
-        ossHeaderLines: ['x-oss-object-acl:public-read'],
-        resource: `${bucket}/${key}`,
+        region,
+        bucket,
+        key,
         accessKeyId,
         accessKeySecret,
+        headers: {
+          'Content-Type': contentType,
+          'Cache-Control': 'public, max-age=31536000',
+          'x-oss-object-acl': 'public-read',
+        },
       });
       const payload = new Uint8Array(body.length);
       payload.set(body);
@@ -135,13 +122,7 @@ export function createOssSiteAssetStorage(oss: ServerConfig['oss']): SiteAssetSt
       try {
         response = await fetch(url, {
           method: 'PUT',
-          headers: {
-            Date: date,
-            'Content-Type': contentType,
-            'Cache-Control': 'public, max-age=31536000',
-            'x-oss-object-acl': 'public-read',
-            Authorization: authorization,
-          },
+          headers,
           body: payload,
           signal: AbortSignal.timeout(10_000),
         });
@@ -156,20 +137,18 @@ export function createOssSiteAssetStorage(oss: ServerConfig['oss']): SiteAssetSt
     async removeSiteAsset(key) {
       assertSafeKey(key);
       const url = buildOssPublicUrl(endpoint, bucket, key);
-      const date = new Date().toUTCString();
-      const authorization = signOssAuthorization({
+      const headers = signOssV4Request({
         method: 'DELETE',
-        contentType: '',
-        date,
-        ossHeaderLines: [],
-        resource: `${bucket}/${key}`,
+        region,
+        bucket,
+        key,
         accessKeyId,
         accessKeySecret,
       });
       try {
         const response = await fetch(url, {
           method: 'DELETE',
-          headers: { Date: date, Authorization: authorization },
+          headers,
           signal: AbortSignal.timeout(10_000),
         });
         if (!response.ok && response.status !== 404) {

@@ -2,8 +2,8 @@ import 'server-only';
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, resolve, sep } from 'node:path';
-import { createHmac } from 'node:crypto';
 import type { ServerConfig } from '@/lib/config/schema';
+import { signOssV4Request } from '@/lib/oss_v4_signer';
 import { AppError } from '@/lib/errors/app_error';
 
 /** Private object storage used for user-owned source files. */
@@ -122,26 +122,12 @@ function buildOssObjectUrl(endpoint: string, bucket: string, key: string): strin
   return `https://${objectHost}/${encodedKey}`;
 }
 
-function signOssHeader(input: {
-  method: 'PUT' | 'GET' | 'DELETE';
-  contentType: string;
-  date: string;
-  bucket: string;
-  key: string;
-  accessKeyId: string;
-  accessKeySecret: string;
-}): string {
-  const stringToSign = `${input.method}\n\n${input.contentType}\n${input.date}\n/${input.bucket}/${input.key}`;
-  const signature = createHmac('sha1', input.accessKeySecret).update(stringToSign).digest('base64');
-  return `OSS ${input.accessKeyId}:${signature}`;
-}
-
 /**
  * Creates the Aliyun OSS private-bucket adapter.
  *
- * Requests use OSS V1 signatures over direct HTTPS with bounded timeouts. No
- * public-read ACL is applied; callers must fetch objects through the server or
- * a short-lived signed URL.
+ * Requests use OSS V4 header signatures over direct HTTPS with bounded
+ * timeouts. No public-read ACL is applied; callers must fetch objects through
+ * the server or a short-lived signed URL.
  */
 export function createOssPrivateObjectStorage(oss: ServerConfig['oss']): PrivateObjectStorage {
   if (!oss.configured || !oss.endpoint || !oss.bucket || !oss.accessKeyId || !oss.accessKeySecret) {
@@ -151,6 +137,7 @@ export function createOssPrivateObjectStorage(oss: ServerConfig['oss']): Private
   const bucket = oss.bucket;
   const accessKeyId = oss.accessKeyId;
   const accessKeySecret = oss.accessKeySecret;
+  const region = oss.region;
 
   async function sendSigned(
     method: 'PUT' | 'GET' | 'DELETE',
@@ -159,23 +146,16 @@ export function createOssPrivateObjectStorage(oss: ServerConfig['oss']): Private
   ): Promise<Response> {
     assertSafeObjectKey(key);
     const url = buildOssObjectUrl(endpoint, bucket, key);
-    const date = new Date().toUTCString();
     const contentType = options.contentType ?? '';
-    const headers: Record<string, string> = {
-      Date: date,
-      Authorization: signOssHeader({
-        method,
-        contentType,
-        date,
-        bucket,
-        key,
-        accessKeyId,
-        accessKeySecret,
-      }),
-    };
-    if (contentType) {
-      headers['Content-Type'] = contentType;
-    }
+    const headers = signOssV4Request({
+      method,
+      region,
+      bucket,
+      key,
+      accessKeyId,
+      accessKeySecret,
+      headers: contentType ? { 'Content-Type': contentType } : {},
+    });
     let body: Uint8Array<ArrayBuffer> | undefined;
     if (options.body) {
       const copied = new Uint8Array(new ArrayBuffer(options.body.length));
