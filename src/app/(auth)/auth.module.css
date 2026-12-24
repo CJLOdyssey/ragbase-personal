@@ -612,27 +612,6 @@
     margin-bottom: var(--auth-brand-gap-narrow);
   }
 }
-@media (max-width: 720px) and (max-height: 684px) {
-  .frame {
-    padding-top: var(--auth-frame-top-short);
-    padding-bottom: var(--auth-frame-bottom-short);
-  }
-  .brandTop {
-    margin-bottom: var(--auth-brand-gap-short);
-  }
-  .cardHead {
-    margin-bottom: var(--auth-heading-gap-short);
-  }
-  .field {
-    margin-bottom: var(--auth-field-gap-short);
-  }
-  .legal {
-    margin: var(--auth-legal-gap-short) 0;
-  }
-  .formFoot {
-    margin-top: var(--auth-action-gap-short);
-  }
-}
 @media (orientation: landscape) and (max-height: 560px) {
   .frame {
     padding-top: 24px;
