@@ -80,6 +80,50 @@
   --z-menu: 80;
   --z-modal: 100;
   --z-toast: 200;
+
+  /* Public auth prototype tokens (white-only scope; values locked from UI-14 reference) */
+  --auth-ink: #101828;
+  --auth-ink-2: #344054;
+  --auth-ink-3: #667085;
+  --auth-line: #e4e7ec;
+  --auth-line-strong: #cbd5e1;
+  --auth-field: #f7f8fa;
+  --auth-accent: #1f6feb;
+  --auth-accent-deep: #1758c4;
+  --auth-danger: #d92d20;
+  --auth-ok: #067647;
+  --auth-font-body:
+    'Inter', 'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui,
+    sans-serif;
+  --auth-ease: cubic-bezier(0.2, 0.75, 0.25, 1);
+  --auth-frame-max: 400px;
+  --auth-gutter: 20px;
+  --auth-gutter-compact: 16px;
+  --auth-brand-gap: 46px;
+  --auth-brand-gap-compact: 40px;
+  --auth-brand-gap-narrow: 34px;
+  --auth-brand-gap-short: 28px;
+  --auth-heading-gap: 28px;
+  --auth-heading-gap-compact: 24px;
+  --auth-heading-gap-short: 18px;
+  --auth-field-gap: 18px;
+  --auth-field-gap-short: 14px;
+  --auth-legal-gap: 18px;
+  --auth-legal-gap-short: 14px;
+  --auth-action-gap: 20px;
+  --auth-action-gap-short: 12px;
+  --auth-frame-top-short: 48px;
+  --auth-frame-bottom-short: 16px;
+  --auth-control-height: 54px;
+  --auth-control-padding-inline: 20px;
+  --auth-control-height-compact: 52px;
+  --auth-input-height-compact: 50px;
+  --auth-method-offset: 15px;
+  --auth-touch-target: 44px;
+  --auth-logo-size: 46px;
+  --auth-logo-size-compact: 44px;
+  --auth-radius-pill: 999px;
+  --auth-radius-panel: 14px;
 }
 
 :root[data-theme='dark'] {
@@ -19864,7 +19908,20 @@ body.org-locked #app.app .fg-ai-table td:last-child {
   outline: 2px solid var(--color-accent);
   outline-offset: 2px;
 }
+/* The workspace shell locks body scrolling; public auth pages restore native
+ * document scrolling so short viewports, browser chrome and soft keyboards can
+ * always reveal the form bottom and footer. */
+html:has(.auth-public-shell),
+body:has(.auth-public-shell) {
+  height: auto;
+  min-height: 100%;
+}
+body:has(.auth-public-shell) {
+  overflow-x: hidden;
+  overflow-y: auto;
+}
 .auth-public-shell {
+  min-height: 100vh;
   min-height: 100dvh;
   display: flex;
   flex-direction: column;
@@ -19873,6 +19930,18 @@ body.org-locked #app.app .fg-ai-table td:last-child {
 .public-footer.auth-public-footer {
   padding: 8px 20px calc(12px + env(safe-area-inset-bottom, 0px));
   background: transparent;
+}
+.public-footer.auth-public-footer .public-footer-link {
+  position: relative;
+}
+.public-footer.auth-public-footer .public-footer-link::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 40px;
+  transform: translateY(-50%);
 }
 
 .public-doc-page {

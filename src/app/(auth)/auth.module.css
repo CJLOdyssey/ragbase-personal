@@ -1,31 +1,18 @@
 .stage {
-  --ink: #101828;
-  --ink-2: #344054;
-  --ink-3: #667085;
-  --line: #e4e7ec;
-  --line-strong: #cbd5e1;
-  --field: #f7f8fa;
-  --accent: #1f6feb;
-  --accent-deep: #1758c4;
-  --danger: #d92d20;
-  --ok: #067647;
-  --ease: cubic-bezier(0.2, 0.75, 0.25, 1);
   min-height: 0;
   width: 100%;
   display: flex;
   justify-content: center;
-  padding: 0 20px;
+  padding: 0 var(--auth-gutter);
   background: #fff;
-  color: var(--ink);
-  font-family:
-    'Inter', 'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui,
-    sans-serif;
+  color: var(--auth-ink);
+  font-family: var(--auth-font-body);
   font-size: 15px;
   -webkit-font-smoothing: antialiased;
 }
 .frame {
   width: 100%;
-  max-width: 400px;
+  max-width: var(--auth-frame-max);
   min-height: 0;
   padding-top: clamp(56px, 15vh, 150px);
   padding-bottom: 24px;
@@ -37,16 +24,16 @@
   align-items: center;
   justify-content: center;
   gap: 10px;
-  margin-bottom: 46px;
+  margin-bottom: var(--auth-brand-gap);
 }
 .brandLogo {
-  width: 46px;
-  height: 46px;
+  width: var(--auth-logo-size);
+  height: var(--auth-logo-size);
   flex: 0 0 auto;
 }
 .customLogo {
-  width: 46px;
-  height: 46px;
+  width: var(--auth-logo-size);
+  height: var(--auth-logo-size);
   flex: 0 0 auto;
   object-fit: contain;
 }
@@ -56,7 +43,7 @@
   line-height: 1;
   font-weight: 600;
   letter-spacing: -0.01em;
-  color: var(--accent);
+  color: var(--auth-accent);
 }
 .panel {
   width: 100%;
@@ -66,7 +53,7 @@
 }
 .cardHead {
   text-align: center;
-  margin-bottom: 28px;
+  margin-bottom: var(--auth-heading-gap);
 }
 .cardHead h1 {
   margin: 0;
@@ -74,16 +61,16 @@
   line-height: 1.4;
   font-weight: 600;
   letter-spacing: -0.015em;
-  color: var(--ink);
+  color: var(--auth-ink);
 }
 .cardHead p {
   margin: 8px 0 0;
   font-size: 13.5px;
   line-height: 1.65;
-  color: var(--ink-3);
+  color: var(--auth-ink-3);
 }
 .form {
-  animation: viewIn 0.22s var(--ease);
+  animation: viewIn 0.22s var(--auth-ease);
 }
 @keyframes viewIn {
   from {
@@ -96,7 +83,7 @@
   }
 }
 .field {
-  margin-bottom: 18px;
+  margin-bottom: var(--auth-field-gap);
 }
 .field:last-of-type {
   margin-bottom: 0;
@@ -116,20 +103,20 @@
   position: relative;
   display: flex;
   align-items: center;
-  height: 54px;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  background: var(--field);
+  height: var(--auth-control-height);
+  border: 1px solid var(--auth-line);
+  border-radius: var(--auth-radius-pill);
+  background: var(--auth-field);
   transition:
-    border-color 0.18s var(--ease),
-    background 0.18s var(--ease),
-    box-shadow 0.18s var(--ease);
+    border-color 0.18s var(--auth-ease),
+    background 0.18s var(--auth-ease),
+    box-shadow 0.18s var(--auth-ease);
 }
 .control:hover {
-  border-color: var(--line-strong);
+  border-color: var(--auth-line-strong);
 }
 .control:focus-within {
-  border-color: var(--accent);
+  border-color: var(--auth-accent);
   background: #fff;
   box-shadow: 0 0 0 3px rgba(31, 111, 235, 0.09);
 }
@@ -138,18 +125,18 @@
   background: #fffafa;
 }
 .control.invalid:focus-within {
-  border-color: var(--danger);
+  border-color: var(--auth-danger);
   box-shadow: 0 0 0 3px rgba(217, 45, 32, 0.09);
 }
 .input {
   width: 100%;
   height: 100%;
   min-width: 0;
-  padding: 0 20px;
+  padding: 0 var(--auth-control-padding-inline);
   border: 0;
   outline: none;
   background: transparent;
-  color: var(--ink);
+  color: var(--auth-ink);
   font: inherit;
   font-size: 15px;
 }
@@ -157,7 +144,7 @@
   color: #98a2b3;
 }
 .input:-webkit-autofill {
-  -webkit-text-fill-color: var(--ink);
+  -webkit-text-fill-color: var(--auth-ink);
   transition: background-color 9999s ease-out;
 }
 .hasAction .input {
@@ -168,8 +155,8 @@
   right: 8px;
   top: 50%;
   transform: translateY(-50%);
-  width: 44px;
-  height: 44px;
+  width: var(--auth-touch-target);
+  height: var(--auth-touch-target);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -179,11 +166,11 @@
   color: #475467;
   cursor: pointer;
   transition:
-    color 0.18s var(--ease),
-    background 0.18s var(--ease);
+    color 0.18s var(--auth-ease),
+    background 0.18s var(--auth-ease);
 }
 .iconBtn:hover {
-  color: var(--ink);
+  color: var(--auth-ink);
   background: #eef1f6;
 }
 .iconBtn:focus-visible {
@@ -208,20 +195,20 @@
 .codeRow {
   display: flex;
   align-items: center;
-  height: 54px;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  background: var(--field);
+  height: var(--auth-control-height);
+  border: 1px solid var(--auth-line);
+  border-radius: var(--auth-radius-pill);
+  background: var(--auth-field);
   transition:
-    border-color 0.18s var(--ease),
-    background 0.18s var(--ease),
-    box-shadow 0.18s var(--ease);
+    border-color 0.18s var(--auth-ease),
+    background 0.18s var(--auth-ease),
+    box-shadow 0.18s var(--auth-ease);
 }
 .codeRow:hover {
-  border-color: var(--line-strong);
+  border-color: var(--auth-line-strong);
 }
 .codeRow:focus-within {
-  border-color: var(--accent);
+  border-color: var(--auth-accent);
   background: #fff;
   box-shadow: 0 0 0 3px rgba(31, 111, 235, 0.09);
 }
@@ -238,26 +225,26 @@
 }
 .codeInner .input {
   padding-right: 8px;
-  height: 52px;
+  height: calc(var(--auth-control-height) - 2px);
 }
 .sendBtn {
   flex: 0 0 auto;
-  height: 44px;
+  height: var(--auth-touch-target);
   padding: 0 18px 0 14px;
   border: 0;
-  border-left: 1px solid var(--line);
-  border-radius: 0 999px 999px 0;
+  border-left: 1px solid var(--auth-line);
+  border-radius: 0 var(--auth-radius-pill) var(--auth-radius-pill) 0;
   background: transparent;
-  color: var(--accent);
+  color: var(--auth-accent);
   font: inherit;
   font-size: 14px;
   font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
-  transition: color 0.18s var(--ease);
+  transition: color 0.18s var(--auth-ease);
 }
 .sendBtn:hover:not(:disabled) {
-  color: var(--accent-deep);
+  color: var(--auth-accent-deep);
 }
 .sendBtn:disabled {
   color: #98a2b3;
@@ -267,11 +254,11 @@
   margin: 7px 4px 0;
   font-size: 12.5px;
   line-height: 1.55;
-  color: var(--danger);
+  color: var(--auth-danger);
 }
 .fieldError a,
 .fieldError button {
-  color: var(--accent);
+  color: var(--auth-accent);
   font-weight: 500;
   text-decoration: underline;
   text-underline-offset: 2px;
@@ -285,7 +272,7 @@
   margin: 7px 4px 0;
   font-size: 12.5px;
   line-height: 1.55;
-  color: var(--ink-3);
+  color: var(--auth-ink-3);
 }
 .formAlert,
 .formNotice {
@@ -300,13 +287,13 @@
   line-height: 1.55;
 }
 .formAlert {
-  color: var(--danger);
+  color: var(--auth-danger);
 }
 .formNotice {
-  color: var(--ok);
+  color: var(--auth-ok);
 }
 .formInfo {
-  color: var(--ink-2);
+  color: var(--auth-ink-2);
 }
 .formAlert .ic,
 .formNotice .ic {
@@ -320,7 +307,7 @@
   padding-left: 4px;
 }
 .noticeAction {
-  color: var(--accent);
+  color: var(--auth-accent);
   font: inherit;
   font-weight: 500;
   text-decoration: underline;
@@ -331,7 +318,7 @@
   cursor: pointer;
 }
 .noticeLink {
-  color: var(--accent);
+  color: var(--auth-accent);
   font-weight: 500;
   text-decoration: underline;
   text-underline-offset: 3px;
@@ -340,9 +327,9 @@
   margin: 10px 0 0;
   padding: 12px 14px;
   border: 1px solid #cfe0ff;
-  border-radius: 14px;
+  border-radius: var(--auth-radius-panel);
   background: #f4f8ff;
-  color: var(--ink-2);
+  color: var(--auth-ink-2);
   font-size: 13px;
   line-height: 1.6;
 }
@@ -353,10 +340,10 @@
 .accountNotFound button {
   display: inline-flex;
   align-items: center;
-  min-height: 36px;
+  min-height: var(--auth-touch-target);
   padding: 0 14px;
-  border-radius: 999px;
-  background: var(--accent);
+  border-radius: var(--auth-radius-pill);
+  background: var(--auth-accent);
   color: #fff;
   font: inherit;
   font-size: 13px;
@@ -367,35 +354,35 @@
 }
 .accountNotFound a:hover,
 .accountNotFound button:hover {
-  background: var(--accent-deep);
+  background: var(--auth-accent-deep);
 }
 .legal {
-  margin: 18px 0;
+  margin: var(--auth-legal-gap) 0;
   font-size: 13px;
   line-height: 1.7;
-  color: var(--ink-3);
+  color: var(--auth-ink-3);
   text-wrap: balance;
 }
 .legal a {
   white-space: nowrap;
-  color: var(--ink-2);
+  color: var(--auth-ink-2);
   font-weight: 500;
   text-decoration: underline;
   text-underline-offset: 3px;
 }
 .legal a:hover {
-  color: var(--accent);
+  color: var(--auth-accent);
 }
 .formLinks {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 20px;
+  margin-bottom: var(--auth-action-gap);
   font-size: 14px;
 }
 .formLinks a,
 .formLinks button {
-  color: var(--accent);
+  color: var(--auth-accent);
   font-weight: 500;
   line-height: 1.6;
   text-decoration: none;
@@ -408,14 +395,14 @@
 }
 .formLinks a:hover,
 .formLinks button:hover {
-  color: var(--accent-deep);
+  color: var(--auth-accent-deep);
 }
 .primary {
   width: 100%;
-  height: 54px;
+  height: var(--auth-control-height);
   border: 0;
-  border-radius: 999px;
-  background: var(--accent);
+  border-radius: var(--auth-radius-pill);
+  background: var(--auth-accent);
   color: #fff;
   font: inherit;
   font-size: 16px;
@@ -425,10 +412,10 @@
   justify-content: center;
   gap: 8px;
   cursor: pointer;
-  transition: background 0.18s var(--ease);
+  transition: background 0.18s var(--auth-ease);
 }
 .primary:hover:not(:disabled) {
-  background: var(--accent-deep);
+  background: var(--auth-accent-deep);
 }
 .primary:focus-visible {
   outline: 0;
@@ -456,15 +443,15 @@
   }
 }
 .formFoot {
-  margin-top: 20px;
+  margin-top: var(--auth-action-gap);
   text-align: center;
   font-size: 14px;
   line-height: 1.6;
-  color: var(--accent);
+  color: var(--auth-accent);
 }
 .formFoot button,
 .formFoot a {
-  color: var(--accent);
+  color: var(--auth-accent);
   font-weight: 500;
   font-size: 14px;
   text-decoration: none;
@@ -473,20 +460,42 @@
   padding: 0;
   cursor: pointer;
   font-family: inherit;
+  line-height: inherit;
 }
 .formFoot button:hover,
 .formFoot a:hover {
-  color: var(--accent-deep);
+  color: var(--auth-accent-deep);
+}
+/* Expand the touch target around compact text links without moving the baseline layout. */
+.legal a,
+.formLinks a,
+.formLinks button,
+.formFoot a,
+.formFoot button {
+  position: relative;
+}
+.legal a::after,
+.formLinks a::after,
+.formLinks button::after,
+.formFoot a::after,
+.formFoot button::after {
+  content: '';
+  position: absolute;
+  left: -4px;
+  right: -4px;
+  top: 50%;
+  height: var(--auth-touch-target);
+  transform: translateY(-50%);
 }
 .methodSwitch {
   display: flex;
   justify-content: center;
   align-items: center;
-  /* 44px touch target centered on the prototype's 30px tab (22px + 15px). */
-  margin-top: 15px;
+  /* Touch target centered on the prototype's 30px tab (22px + offset). */
+  margin-top: var(--auth-method-offset);
 }
 .methodTab {
-  height: 44px;
+  height: var(--auth-touch-target);
   padding: 0 12px;
   border: 0;
   background: none;
@@ -494,11 +503,11 @@
   font: inherit;
   font-size: 14px;
   font-weight: 500;
-  color: var(--accent);
-  transition: color 0.18s var(--ease);
+  color: var(--auth-accent);
+  transition: color 0.18s var(--auth-ease);
 }
 .methodTab:hover {
-  color: var(--accent-deep);
+  color: var(--auth-accent-deep);
 }
 .methodTab[aria-selected='true'] {
   display: none;
@@ -512,7 +521,7 @@
   margin: 0 0 14px;
   padding: 12px 14px;
   border: 1px solid #fecdca;
-  border-radius: 14px;
+  border-radius: var(--auth-radius-panel);
   background: #fffbfa;
   color: #912018;
   font-size: 13px;
@@ -532,7 +541,7 @@
   padding: 0;
   border: 0;
   background: none;
-  color: var(--accent);
+  color: var(--auth-accent);
   font: inherit;
   font-size: 13px;
   font-weight: 500;
@@ -557,31 +566,31 @@
     padding-bottom: 24px;
   }
   .brandTop {
-    margin-bottom: 40px;
+    margin-bottom: var(--auth-brand-gap-compact);
   }
   .brandLogo,
   .customLogo {
-    width: 44px;
-    height: 44px;
+    width: var(--auth-logo-size-compact);
+    height: var(--auth-logo-size-compact);
   }
   .control,
   .codeRow {
-    height: 52px;
+    height: var(--auth-control-height-compact);
   }
   .codeInner .input {
-    height: 50px;
+    height: var(--auth-input-height-compact);
   }
   .sendBtn {
-    height: 44px;
+    height: var(--auth-touch-target);
     padding: 0 16px 0 12px;
     font-size: 13.5px;
   }
   .primary {
-    height: 52px;
+    height: var(--auth-control-height-compact);
     font-size: 15.5px;
   }
   .cardHead {
-    margin-bottom: 24px;
+    margin-bottom: var(--auth-heading-gap-compact);
   }
   .cardHead h1 {
     font-size: 20px;
@@ -592,15 +601,50 @@
 }
 @media (max-width: 360px) {
   .stage {
-    padding-left: 16px;
-    padding-right: 16px;
+    padding-left: var(--auth-gutter-compact);
+    padding-right: var(--auth-gutter-compact);
   }
   .sendBtn {
     padding: 0 12px 0 10px;
     font-size: 13px;
   }
   .brandTop {
-    margin-bottom: 34px;
+    margin-bottom: var(--auth-brand-gap-narrow);
+  }
+}
+@media (max-width: 720px) and (max-height: 684px) {
+  .frame {
+    padding-top: var(--auth-frame-top-short);
+    padding-bottom: var(--auth-frame-bottom-short);
+  }
+  .brandTop {
+    margin-bottom: var(--auth-brand-gap-short);
+  }
+  .cardHead {
+    margin-bottom: var(--auth-heading-gap-short);
+  }
+  .field {
+    margin-bottom: var(--auth-field-gap-short);
+  }
+  .legal {
+    margin: var(--auth-legal-gap-short) 0;
+  }
+  .formFoot {
+    margin-top: var(--auth-action-gap-short);
+  }
+}
+@media (orientation: landscape) and (max-height: 560px) {
+  .frame {
+    padding-top: 24px;
+    padding-bottom: 16px;
+  }
+  .brandTop {
+    margin-bottom: 24px;
+  }
+}
+@supports (-webkit-touch-callout: none) {
+  .input {
+    font-size: 16px;
   }
 }
 @media (prefers-reduced-motion: reduce) {
