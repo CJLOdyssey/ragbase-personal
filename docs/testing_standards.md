@@ -286,4 +286,4 @@ npm run lint
 
 ### 6.25 移动端短视口紧凑规则回归与移除验证（2026-12-24）
 - 根因：`max-height: 684px` 规则覆盖了常见手机浏览器可视高度（如 360×648），把原型的顶部留白 91px 压到 48px，导致正常手机版上移；实际只需保证滚动可达，不应改变原型间距。
-- 处理与验证：移除 684px 紧凑规则与 `--auth-*-short` token；`tmp/auth_multidevice_audit.mjs` 增加 360×648（DPR2）共 20 视口 × 5 态 = 100 场景，0 失败；360×648/360×650 等短屏登录页恢复原型留白，注册页通过真实 `mouse.wheel` 滚到底且页脚完整可见；360×685/390×844/1440×900 原型几何 15/15 通过（≤2px），手机桌面模式 980×1720 组仍垂直居中偏差 0、版心 560、控件 66。`npm run typecheck`、Prettier、定向单测 `tests/unit/ui_auth_form.test.ts` 6/6、`npm run build` 通过，全量由远程 CI 执行。
+- 处理与验证：移除 684px 紧凑规则与 `--auth-*-short` token；`tmp/auth_multidevice_audit.mjs` 增加 360×648（DPR2）共 20 视口 × 5 态 = 100 场景，0 失败；360×648/360×650 等短屏登录页恢复原型留白，注册页通过真实 `mouse.wheel` 滚到底且页脚完整可见；360×685/390×844/1440×900 原型几何 15/15 通过（≤2px），手机桌面模式 980×1720 组仍垂直居中偏差 0、版心 560、控件 66。`npm run typecheck`、Prettier、定向单测 `tests/unit/ui_auth_form.test.ts` 6/6、`npm run build` 通过；远程 CI run 51567579326（提交 `e632677`）全部 success。生产发布 `20261224T104423Z`（BUILD_ID `97Oj8j3h4m_iSyIH7Mg3G`）后线上 360×648 复测：登录页 `brandTop=90.7`、`docHeight=648`、页脚底 610.7；注册页 `docHeight=751`、真实滚轮 `scrollY=max=103` 且页脚完整可见；无横向溢出与错误。
