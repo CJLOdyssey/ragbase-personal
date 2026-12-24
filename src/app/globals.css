@@ -19864,19 +19864,15 @@ body.org-locked #app.app .fg-ai-table td:last-child {
   outline: 2px solid var(--color-accent);
   outline-offset: 2px;
 }
-.auth-public-footer {
-  position: fixed;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  z-index: 5;
+.auth-public-shell {
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  background: #fff;
+}
+.public-footer.auth-public-footer {
   padding: 8px 20px calc(12px + env(safe-area-inset-bottom, 0px));
   background: transparent;
-  pointer-events: none;
-}
-.auth-public-footer .public-footer-inner,
-.auth-public-footer .public-footer-link {
-  pointer-events: auto;
 }
 
 .public-doc-page {
