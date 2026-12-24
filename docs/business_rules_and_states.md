@@ -13,17 +13,19 @@
 
 ## 2. 账号与会话
 
-### 2.1 邮箱验证码
+### 2.1 注册、登录与验证码
 
 | 字段/规则 | 规则 |
 |---|---|
-| 验证码 | 6 位数字，由 Better Auth emailOTP 校验与哈希存储，不存明文；P0 固定验证码模式，不使用登录链接 |
-| 用途 | `login` 与 `delete_account` 两种，验证码与用途绑定、不可混用；`login` 由公开登录入口请求；`delete_account` 必须已登录且只能发送到当前账号邮箱，`/auth/verify` 只校验 `login` 用途，`/account/delete` 只校验 `delete_account` 用途 |
-| 有效期 | 默认 10 分钟 |
-| 发送频率 | 同一邮箱 60 秒内最多 1 次；同一邮箱 1 小时最多 5 次；同一 IP 1 小时最多 20 次 |
-| 校验次数 | 单验证码最多尝试 5 次，超过作废 |
-| 使用次数 | 一次性，成功后立即置为 `used`；新验证码签发时旧未使用验证码置为 `revoked` |
-| 状态 | `pending` → `used` / `expired` / `revoked` |
+| 注册 | 开放注册（`AUTH_ALLOWED_EMAILS` 留空）；必须提交注册验证码、邮箱与 12–128 位密码；单事务内创建 `users` 与 `credential` 账号并消费注册码，失败整体回滚；成功后自动登录（`method=register`）；已注册邮箱发码或提交注册返回 `409 EMAIL_ALREADY_REGISTERED` |
+| 密码策略 | 12–128 个字符；拒绝控制字符、与邮箱全串或 `@` 前局部相同、常见弱口令；错误返回 `400 PASSWORD_POLICY_VIOLATION`，`details.reason=too_short|too_long|same_as_email|too_common|invalid_characters`；密码使用 Better Auth 加盐哈希，不存明文 |
+| 登录方式 | 密码登录（`POST /auth/login/password`）与验证码登录（`POST /auth/verify`）双模式；验证码登录仅限已注册且未注销邮箱，未知邮箱发码/校验返回 `404 AUTH_ACCOUNT_NOT_FOUND`，不自动建号；停用账号密码登录直接 `403 ACCOUNT_SUSPENDED`，验证码登录先验码再 `403` |
+| 密码登录限流 | 同邮箱+IP 5 次失败/15 分钟、同 IP 20 次失败/15 分钟；超限 `429 AUTH_LOGIN_RATE_LIMITED` + `Retry-After` + `details.retry_after_seconds`；只对 `AUTH_INVALID_CREDENTIALS` 计失败，成功清理 subject 桶 |
+| 验证码用途 | `login`（Better Auth `verifications`）、`register` / `reset_password`（`auth_email_codes`）、`delete_account`（`account_deletion_codes`），用途绑定、不可混用；公开发送请求需显式同源 Origin；`delete_account` 必须已登录且只能发送到当前账号邮箱 |
+| 验证码与票据有效期 | 验证码 10 分钟、6 位数字、只存 HMAC 哈希；单码最多 5 次尝试；一次性使用；新码签发撤销同邮箱同用途旧 pending/verified 记录；`auth_email_codes` 记录 30 天后清理（每日清理任务与发送前按邮箱清理） |
+| 发送频率 | 发送接口跨用途共用限流：同邮箱 60 秒内最多 1 次、1 小时最多 5 次；同 IP 1 小时最多 20 次；超限 429 + `Retry-After`；SMTP 发送失败返回 `503 AUTH_SMTP_FAILED` 并撤销未送达记录，不伪造成功 |
+| 密码重置/修改 | 未登录忘记密码与已登录修改登录密码共用 `/forgot` 两步流程（通用设置提供“修改登录密码”入口 `/forgot?from=settings`）；第一步邮箱验证码校验（未注册/已注销/停用账号不通过且发送仍 204 防枚举，非 active 校验返回 `400 AUTH_CODE_INVALID`），通过后签发 10 分钟、单次有效、绑定 `user_id` 的 `reset_ticket`（HttpOnly/Secure/SameSite=Strict Cookie，库内仅存 SHA-256 与独立 `ticket_expires_at`）；第二步提交新密码，策略错误不消耗票据，成功更新密码哈希、撤销该用户全部会话、清 ticket/session Cookie 并返回 204，不自动登录；票据缺失/无效/过期/已用返回 `400 RESET_TICKET_INVALID`；重置提交失败次数限流同密码登录口径 |
+| 登录后闭环 | 退出登录后回 `/login?logout=1` 显示“已退出登录”；注销成功回 `/login?deleted=1` 显示“账号已注销，所有登录会话已失效”；密码重置成功回 `/login?reset=1` 显示“密码已重置，请使用新密码登录”；受保护页面会话失效或 API 401（`/api/v1/auth/*` 除外）回 `/login?next=<当前路径>` |
 
 ### 2.2 用户状态与会话
 
@@ -31,12 +33,12 @@
 
 - `active → suspended`：管理员/运维通过受控操作执行，必须撤销该用户全部会话、记录原因与 `audit_logs`；停用用户不能建立新会话。
 - `suspended → active`：仅管理员/运维执行并记录审计；恢复后用户可重新登录，原邮箱不变。
-- `active → deleted`：用户本人在设置页二次确认并输入 `delete_account` 验证码后立即注销，不设冷静期。
+- `active → deleted`：用户本人在 `/settings/data` 二次确认并输入 `delete_account` 验证码后立即注销，不设冷静期；用户菜单不新增“退出全部设备”或“注销账号”项。
 - `suspended → deleted`：停用用户不能登录自助注销，需通过隐私政策中的联系渠道提交注销请求，由管理员/运维核实后执行，并记录审计；不得因用户停用而拒绝其删除请求。
-- 登录校验顺序：先校验验证码有效性，再判断账号状态；`suspended` 返回 `403 ACCOUNT_SUSPENDED` 且不创建会话；`deleted` 邮箱已释放，按新用户重新注册。
-- 个人工作区：即当前用户 ID 下的数据命名空间，不单独建立 workspace 表；首次邮箱验证登录成功时创建 `user_settings`、`memory_settings`（默认值），并在无模型服务记录时按第 4.2 节初始化模型配置。
-- 注销：采用**立即注销**，不设冷静期（避免虚假冷静期和额外状态）。服务端立即撤销全部会话、作废该邮箱未使用的验证码、将用户状态置为 `deleted`、软删除/匿名化个人数据并释放邮箱（将 `users.email` 改写为不可投递的 `deleted+<user_id>@deleted.invalid`，清除 `display_name` 等个人信息，保留最小审计标识）；确认弹窗必须明确写明“注销后不可恢复”；注销后由异步清理任务清除 OSS 对象和向量。若未来改为冷静期，必须先更新本文档、数据字典、接口和验收用例。
-- 会话：Cookie 会话 + 服务端 session 记录；默认有效期 30 天，活跃时滑动续期（剩余不足 7 天时续期至 30 天）；退出登录撤销当前会话；“退出全部设备”撤销全部会话；管理员停用或用户注销立即撤销全部会话。
+- 登录校验顺序：验证码登录先校验验证码有效性，再判断账号状态（`deleted`/不存在返回 `404 AUTH_ACCOUNT_NOT_FOUND`；`suspended` 返回 `403 ACCOUNT_SUSPENDED` 且不创建会话）；密码登录先查账号状态（`suspended` 返回 403），再统一校验凭据（错误统一 `401 AUTH_INVALID_CREDENTIALS`）。
+- 个人工作区：即当前用户 ID 下的数据命名空间，不单独建立 workspace 表；注册成功或首次登录成功时创建 `user_settings`、`memory_settings`（默认值），并在无模型服务记录时按第 4.2 节初始化模型配置。
+- 注销：采用**立即注销**，不设冷静期（避免虚假冷静期和额外状态）。服务端立即撤销全部会话、作废该邮箱未使用的验证码、将用户状态置为 `deleted`、软删除/匿名化个人数据并释放邮箱（将 `users.email` 改写为不可投递的 `deleted+<user_id>@deleted.invalid`，清除 `display_name` 等个人信息，保留最小审计标识）；注册发码前若发现遗留的 `deleted` 占用邮箱，先匿名化释放再继续；确认弹窗必须明确写明“注销后不可恢复”；注销后由异步清理任务清除 OSS 对象和向量。若未来改为冷静期，必须先更新本文档、数据字典、接口和验收用例。
+- 会话：Cookie 会话 + 服务端 session 记录；默认有效期 30 天，活跃时滑动续期（剩余不足 7 天时续期至 30 天）；退出登录撤销当前会话；重置密码/注销/管理员停用立即撤销该用户全部会话；`/auth/logout-all` 保留为会话能力接口，但个人版用户菜单不新增“退出全部设备”按钮。
 
 ### 2.3 管理员身份
 
@@ -118,7 +120,7 @@
 
 - 服务商字段：`provider_key`、`display_name`、`base_url`、`api_key_ciphertext`、`api_key_last4`、`status`、`last_test_status`、`last_test_at`、`last_test_error`。`provider_key` 归一为小写并匹配 `^[a-z0-9][a-z0-9_-]*$`；`base_url` 仅允许 `http/https`，拒绝用户名密码/查询串/片段，保存时去除末尾斜杠（最长 500 字符）；`display_name` ≤80 字符；模型名 ≤160 字符；`capabilities_json` 仅保存白名单键名与 primitive 值且序列化 ≤4096 字节。
 - 模型类型：`chat`、`embedding`；不启用 `rerank`。服务商状态：`active` / `disabled`；模型启用状态：`enabled` / `disabled`（数据字段 `models.enabled`）；连接测试状态：`untested` / `testing` / `ok` / `failed`，保存最近测试时间与脱敏错误摘要，不保存密钥明文。
-- 首次登录初始化：仅首次邮箱验证登录成功、且该用户不存在任何模型服务记录（包括软删除记录）时，服务端按环境变量预设创建默认服务商、模型与绑定（见 4.2）；每个预设四项（provider/base_url/model/api_key）齐全才加入，缺项不创建假模型；Key 由服务端读取后加密写入 `model_services.api_key_ciphertext`，不覆盖已有配置，不返回前端；同一预设按 `(provider_key, 归一 base_url)` 复用服务商，共享 endpoint 的预设 Key 不一致时启动配置校验阻塞，初始化层亦跳过冲突项避免错钥匙。登录事务提交后以独立事务执行初始化，初始化失败仅记录 `model.preset_init` 失败日志且不阻断登录，用户页面按未配置处理。用户之后删除全部服务商不会被再次初始化。
+- 首次登录初始化：注册或首次登录成功、且该用户不存在任何模型服务记录（包括软删除记录）时，服务端按环境变量预设创建默认服务商、模型与绑定（见 4.2）；每个预设四项（provider/base_url/model/api_key）齐全才加入，缺项不创建假模型；Key 由服务端读取后加密写入 `model_services.api_key_ciphertext`，不覆盖已有配置，不返回前端；同一预设按 `(provider_key, 归一 base_url)` 复用服务商，共享 endpoint 的预设 Key 不一致时启动配置校验阻塞，初始化层亦跳过冲突项避免错钥匙。登录事务提交后以独立事务执行初始化，初始化失败仅记录 `model.preset_init` 失败日志且不阻断登录，用户页面按未配置处理。用户之后删除全部服务商不会被再次初始化。
 - 删除与停用约束：删除服务商/模型，或将模型禁用、服务商设为 `disabled` 前，必须确认其未被 `chat` / `embedding` / `fallback_chat` 绑定，也未被任何未删除知识库（`deleted_at IS NULL`）的 `embedding_model_id` 引用；存在引用返回 `409 MODEL_IN_USE`，`details` 列出 `binding_keys` 与 `knowledge_base_ids`，要求先切换绑定/更换知识库模型或解除引用。删除未被引用的服务商时在同一事务内软删除其下模型；已删除资源不提供恢复。改名和编辑 capabilities 不受引用限制。
 - 模型 Key 支持单独轮换；任何接口和日志只返回 `api_key_last4`，不返回密文或明文。密钥使用 AES-256-GCM 加密为 `v1.<iv>.<tag>.<ciphertext>`（base64url，12 字节随机 IV、16 字节 tag，AAD 固定 `ragbase:model_api_key:v1`），主密钥来自 `APP_ENCRYPTION_KEY`（base64 32 字节）；格式/主密钥/篡改失败统一 `ENCRYPTION_FAILED`（500）且不泄露密钥信息。创建与轮换写 `audit_logs` 的 `model.api_key_update`（`metadata.operation=create|rotate|preset_init`、`provider_key`，不含密钥/密文）。
 - 连接测试为单次上游探测（不自动重试），默认总预算 30 秒；对话请求发送 `max_tokens=16`（`teleai` 用 `max_completion_tokens=16`），Embedding 发送 `dimensions=2048` 并校验 2048 个有限数值；成功/失败均持久化 `last_test_status`/`last_test_at`/`last_test_error`（≤500 字符固定脱敏摘要）；更新 `base_url` 或 `api_key` 会重置为 `untested` 并清空测试时间/错误。

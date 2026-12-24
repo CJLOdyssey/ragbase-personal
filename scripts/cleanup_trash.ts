@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { purgeOldAuthEmailCodes } from '@/lib/auth/email_codes';
 import { closeDb } from '@/lib/db/client';
 import { getLogger } from '@/lib/logger';
 import { recoverQueuedCleanupJobs, requeueFailedCleanupJobs } from '@/lib/trash/cleanup_jobs';
@@ -18,6 +19,7 @@ const requestId = `trash_sweep_${randomUUID()}`;
 const logger = getLogger();
 
 try {
+  const expiredAuthEmailCodes = await purgeOldAuthEmailCodes().catch(() => -1);
   const expiration = await expireTrashItems({ requestId });
   const failed = await requeueFailedCleanupJobs({ requestId });
   const recovered = await recoverQueuedCleanupJobs({ requestId });
@@ -34,6 +36,7 @@ try {
     requeued_failed_count: failed.requeued,
     requeued_failed_enqueued_count: failed.enqueued,
     recovered_queued_count: recovered,
+    purged_auth_email_codes: expiredAuthEmailCodes,
   });
 } finally {
   await closeCleanupQueue();

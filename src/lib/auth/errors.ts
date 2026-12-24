@@ -48,6 +48,27 @@ function mapCodeToAppError(code: string | undefined): AppError | undefined {
         message: '验证码不正确或已失效，请重新获取',
         status: 400,
       });
+    case 'INVALID_EMAIL_OR_PASSWORD':
+      return new AppError({
+        code: 'AUTH_INVALID_CREDENTIALS',
+        message: '邮箱或密码不正确',
+        status: 401,
+      });
+    case 'PASSWORD_TOO_SHORT':
+    case 'PASSWORD_TOO_LONG':
+      return new AppError({
+        code: 'PASSWORD_POLICY_VIOLATION',
+        message: '密码长度不符合要求',
+        status: 400,
+        details: { reason: code === 'PASSWORD_TOO_SHORT' ? 'too_short' : 'too_long' },
+      });
+    case 'USER_ALREADY_EXISTS':
+    case 'USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL':
+      return new AppError({
+        code: 'EMAIL_ALREADY_REGISTERED',
+        message: '该邮箱已注册，请直接登录或找回密码',
+        status: 409,
+      });
     default:
       return undefined;
   }

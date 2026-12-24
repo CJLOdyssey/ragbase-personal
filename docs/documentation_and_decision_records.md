@@ -853,3 +853,9 @@ ADR 字段：
 - 证据：`output/eval_v1.json`（40 条人工字段与汇总指标）、`output/eval_v1_human_audit_summary.md`、`output/eval_v1_review.md`（均 gitignored）；自动门禁原始字段与 `tmp/t36_eval_v1.log` 保持原始结果。
 - 复审条件：人工抽检中被标不通过的用例若后续修订评测集、自动引用口径或检索限流策略，应另建 v2 并用相同流程重跑，不覆盖 v1；上线前需在官方 PostgreSQL 19 + pgvector 与真实资料分布复测延迟/召回并保留调整依据。
 
+## ADR-0053：认证全栈改造采用开放注册 + 密码/验证码双模式 + 两步重置票据，用户菜单不扩项（2026-12-24）
+
+- 背景：个人版开放注册后需要真实可用的密码登录、忘记密码、登录态修改密码与会话失效回登录体验；旧实现仅支持邮箱验证码自动建号，隐私政策/用户协议与用户菜单也需与新口径一致。
+- 决策：开放注册默认通过 `AUTH_ALLOWED_EMAILS` 留空实现；注册、密码登录、重置验证、重置提交均由应用层封装并写审计/限流；`auth_email_codes` 独立保存注册与重置验证码哈希及重置票据哈希，`reset_ticket` 仅通过 HttpOnly/Secure/SameSite=Strict Cookie 传递且绑定 `user_id` 与独立过期时间；验证码登录调用 Better Auth `signInEmailOTP` 但配置 `disableSignUp:true`，未知/已注销邮箱返回 `AUTH_ACCOUNT_NOT_FOUND` 且不建号；登录态改密复用 `/forgot?from=settings`，不新增页面；用户菜单不新增“退出全部设备”或注销入口，注销继续使用 `/settings/data`；业务 API 401（排除 `/api/v1/auth/*`）与受保护布局统一回 `/login?next=...`。
+- 后果：新增迁移 `0010_add_auth_email_codes` 与 `auth_email_codes` 表（4 个显式索引），旧集成测试登录辅助需先 seed 已注册用户；`AUTH_ALLOWED_EMAILS` 注释更新为留空即开放注册，生产开放注册需移除原仅运营方邮箱白名单。
+- 验证边界：本地完成单元测试、类型检查、Lint、格式与构建；集成、迁移与 E2E 由远程 GitHub CI 官方 PostgreSQL 19 + pgvector 环境执行。

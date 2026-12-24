@@ -24,9 +24,9 @@
 | display_name | varchar(80) | NULL | 显示名，默认邮箱前缀（Better Auth 用户 `name` 字段映射到此列）；注销时清空 |
 | role | varchar(20) | NOT NULL DEFAULT 'user' | `user` / `admin`；登录时按 `ADMIN_EMAILS` 同步，管理员接口同时校验 `ADMIN_EMAILS` |
 | status | varchar(20) | NOT NULL DEFAULT 'active' | `active` / `suspended` / `deleted` |
-| email_verified | boolean | NOT NULL DEFAULT false | Better Auth 核心用户字段，验证码登录成功后置 true |
+| email_verified | boolean | NOT NULL DEFAULT false | Better Auth 核心用户字段，注册完成时置 true |
 | image | text | NULL | Better Auth 核心用户字段，当前未使用 |
-| email_verified_at | timestamptz | NULL | 完成验证码登录的时间 |
+| email_verified_at | timestamptz | NULL | 完成注册或验证码登录的时间 |
 | last_active_at | timestamptz | NULL | 最近活跃时间 |
 | deleted_at | timestamptz | NULL | 注销软删除时间 |
 | created_at / updated_at | timestamptz | NOT NULL | |
@@ -41,11 +41,11 @@
 |---|---|---|---|
 | id | uuid | PK | 账号记录 ID |
 | account_id | text | NOT NULL | 外部认证账号标识（`UNIQUE(provider_id, account_id)`） |
-| provider_id | text | NOT NULL | 认证提供方；当前 emailOTP 不使用该表 |
+| provider_id | text | NOT NULL | 认证提供方；当前为 `credential`（`account_id = user.id`，`password` 保存加盐密码哈希） |
 | user_id | uuid | FK users.id ON DELETE CASCADE NOT NULL | 所属用户 |
 | access_token / refresh_token / id_token | text | NULL | 预留 OAuth 令牌 |
 | access_token_expires_at / refresh_token_expires_at | timestamptz | NULL | 预留令牌过期时间 |
-| scope / password | text | NULL | 预留授权范围与密码哈希 |
+| scope / password | text | NULL | 预留授权范围与密码哈希；`credential` 账号的 `password` 保存加盐哈希，不存明文 |
 | created_at / updated_at | timestamptz | NOT NULL | |
 
 索引：`accounts_provider_account_unique (provider_id, account_id)`、`accounts_user_id_idx (user_id)`；触发器 `trg_accounts_updated_at`。
@@ -92,6 +92,29 @@
 | created_at | timestamptz | NOT NULL | |
 
 索引：`account_deletion_codes_user_status_idx (user_id, status, expires_at)`、`account_deletion_codes_email_created_idx (email, created_at DESC)`、`account_deletion_codes_status_expires_idx (status, expires_at)`。CHECK：`account_deletion_codes_status_check`、`account_deletion_codes_attempts_check`、`account_deletion_codes_email_lowercase_check`、`account_deletion_codes_code_hash_not_blank_check`。签发新码时撤销旧 pending 码；SMTP 发送失败时撤销未送达的码；校验成功消费并置 `used`。
+
+### auth_email_codes（注册与重置密码验证码/票据）
+
+> 迁移 `0010_add_auth_email_codes` 新增。应用侧独立表，保存 `register` 与 `reset_password` 两种用途的验证码哈希及重置票据哈希，与 Better Auth `verifications` 登录码、`account_deletion_codes` 注销码物理隔离；登录码继续使用 `verifications`。
+
+| 字段 | 类型 | 约束 | 说明 |
+|---|---|---|---|
+| id | uuid | PK | 记录 ID |
+| email | varchar(320) | NOT NULL | 邮箱（统一小写，CHECK `email = lower(email)`） |
+| user_id | uuid | FK users.id ON DELETE SET NULL | 重置密码验证通过后绑定的用户 ID（注册码为 NULL） |
+| purpose | varchar(24) | NOT NULL | `register` / `reset_password`（CHECK） |
+| code_hash | varchar(128) | NOT NULL | 验证码 HMAC-SHA256 哈希（SESSION_SECRET 派生 key），不存明文 |
+| attempts | smallint | NOT NULL DEFAULT 0 | 尝试次数，CHECK 0–5 |
+| status | varchar(20) | NOT NULL | `pending` / `verified` / `used` / `expired` / `revoked`（CHECK） |
+| ticket_hash | varchar(64) | NULL | 重置票据 SHA-256 哈希（仅 `reset_password` 验证通过后写入） |
+| verified_at | timestamptz | NULL | 重置验证码通过时间 |
+| ticket_expires_at | timestamptz | NULL | 重置票据独立过期时间（10 分钟，默认取验证通过时） |
+| expires_at | timestamptz | NOT NULL | 验证码过期时间（签发后 10 分钟） |
+| consumed_at | timestamptz | NULL | 注册消费或重置提交时间 |
+| ip_hash | varchar(64) | NULL | 请求 IP 哈希（审计用） |
+| created_at | timestamptz | NOT NULL | 创建时间 |
+
+索引：`auth_email_codes_email_purpose_created_idx (email, purpose, created_at DESC)`、部分唯一 `auth_email_codes_email_purpose_active_unique (email, purpose) WHERE status IN ('pending','verified')`、部分唯一 `auth_email_codes_ticket_hash_unique (ticket_hash) WHERE ticket_hash IS NOT NULL`、`auth_email_codes_status_expires_idx (status, expires_at)`。CHECK：`auth_email_codes_purpose_check`、`auth_email_codes_status_check`、`auth_email_codes_attempts_check`、`auth_email_codes_email_lowercase_check`、`auth_email_codes_code_hash_not_blank_check`、`auth_email_codes_ticket_hash_not_blank_check`。签发新码时撤销同邮箱同用途旧 pending/verified 记录，清理 30 天前记录；SMTP 发送失败撤销未送达记录；重置密码提交后票据置 `used`。
 
 ## 3. 站点配置
 

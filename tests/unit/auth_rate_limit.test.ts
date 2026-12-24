@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  AUTH_FAILURE_LIMITS,
   buildAuthRateLimitError,
+  buildLoginRateLimitError,
+  AuthFailureLimiter,
   AuthRateLimiter,
   type RedisEvalClient,
 } from '@/lib/auth/rate_limit';
@@ -73,5 +76,55 @@ describe('auth rate limiter helpers', () => {
     await expect(limiter.consumeSend('user@example.test', 'ip')).rejects.toThrow(
       'Unexpected rate limiter response',
     );
+  });
+
+  it('builds password-login rate limit errors with retry metadata', () => {
+    expect(buildLoginRateLimitError({ retryAfterSeconds: 120 })).toEqual({
+      code: 'AUTH_LOGIN_RATE_LIMITED',
+      status: 429,
+      message: '尝试过于频繁，请在 120 秒后重试',
+      details: { retry_after_seconds: 120 },
+      headers: { 'Retry-After': '120', 'RateLimit-Remaining': '0' },
+    });
+  });
+
+  it('checks and records failure buckets for password login, reset and code verification', async () => {
+    const evalMock = vi.fn(async () => [1, 'ok', 0]);
+    const delMock = vi.fn(async () => 1);
+    const limiter = new AuthFailureLimiter(
+      { eval: evalMock, del: delMock } as unknown as RedisEvalClient,
+      () => 1_700_000_000_000,
+    );
+
+    await expect(limiter.checkPasswordLogin('user@example.test', '203.0.113.5')).resolves.toEqual({
+      allowed: true,
+    });
+    await limiter.recordPasswordLoginFailure('user@example.test', '203.0.113.5');
+    await limiter.clearPasswordLoginFailure('user@example.test', '203.0.113.5');
+    await limiter.checkPasswordReset('user@example.test', '203.0.113.5');
+    await limiter.checkPasswordReset(null, '203.0.113.5');
+    await limiter.checkCodeVerify('register:user@example.test', '203.0.113.5');
+
+    const firstCall = evalMock.mock.calls[0] as unknown as unknown[];
+    expect(firstCall[1]).toBe(2);
+    expect(firstCall[5]).toBe(AUTH_FAILURE_LIMITS.loginEmailIpMax);
+    expect(firstCall[6]).toBe(AUTH_FAILURE_LIMITS.loginIpMax);
+    expect(firstCall[7]).toBe(AUTH_FAILURE_LIMITS.windowMs);
+    const codeCheckCall = evalMock.mock.calls[4] as unknown as unknown[];
+    expect(codeCheckCall[5]).toBe(AUTH_FAILURE_LIMITS.codeEmailMax);
+    expect(codeCheckCall[6]).toBe(AUTH_FAILURE_LIMITS.codeIpMax);
+    expect(delMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('maps denied failure checks to the blocking scope and clears nothing when del is unavailable', async () => {
+    const limiter = new AuthFailureLimiter({
+      eval: async () => [0, 'ip', 90],
+    });
+    await expect(limiter.checkPasswordLogin('user@example.test', 'ip')).resolves.toEqual({
+      allowed: false,
+      scope: 'ip',
+      retryAfterSeconds: 90,
+    });
+    await expect(limiter.clearPasswordLoginFailure('user@example.test', 'ip')).resolves.toBe(0);
   });
 });

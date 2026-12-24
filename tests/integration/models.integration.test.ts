@@ -35,6 +35,7 @@ import {
   PUT as putBindingsRoute,
 } from '@/app/api/v1/model-bindings/route';
 import { SmtpSink } from '../support/smtp_sink';
+import { ensureRegisteredTestUser } from '../support/auth_login';
 
 const ORIGIN = 'http://localhost:3000';
 const TEST_IP = '203.0.113.80';
@@ -187,6 +188,7 @@ async function flushRedis(): Promise<void> {
 async function login(email: string): Promise<UserSession> {
   await flushRedis();
   sink.clear();
+  await ensureRegisteredTestUser(pool, email);
   const sendResponse = await sendEmailCodeRoute(
     makeRequest('/api/v1/auth/email-code', {
       method: 'POST',

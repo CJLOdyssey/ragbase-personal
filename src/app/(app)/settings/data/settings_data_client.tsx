@@ -930,7 +930,7 @@ export function SettingsDataClient({
       });
       if (!aliveRef.current) return;
       showToast('账号已注销，所有登录会话已失效', 'success');
-      router.push('/login');
+      router.push('/login?deleted=1');
       router.refresh();
     } catch (caught) {
       const message = getApiErrorMessage(caught, '注销账号失败，请检查验证码后重试');

@@ -76,8 +76,17 @@ export function createAuth(config: ServerConfig) {
         },
       },
     },
+    emailAndPassword: {
+      enabled: true,
+      autoSignIn: false,
+      minPasswordLength: 12,
+      maxPasswordLength: 128,
+      requireEmailVerification: false,
+      revokeSessionsOnPasswordReset: true,
+    },
     plugins: [
       emailOTP({
+        disableSignUp: true,
         otpLength: 6,
         expiresIn: 600,
         allowedAttempts: 5,

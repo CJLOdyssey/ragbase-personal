@@ -324,6 +324,7 @@ async function cleanupCreatedAccounts(): Promise<void> {
       await pool.query('DELETE FROM users WHERE id = $1', [user.id]);
     }
     await pool.query('DELETE FROM verifications WHERE identifier LIKE $1', [`%${email}`]);
+    await pool.query('DELETE FROM auth_email_codes WHERE email = $1', [email]);
     await pool.query('DELETE FROM audit_logs WHERE metadata_json::text LIKE $1', [`%${email}%`]);
     createdEmails.delete(email);
   }
@@ -343,16 +344,30 @@ async function restoreSiteConfig(): Promise<void> {
   uploadedLogoRestored = true;
 }
 
-async function loginThroughUi(page: Page): Promise<void> {
-  await page.goto(`${ORIGIN}/login?next=/knowledge-bases`, { waitUntil: 'networkidle' });
-  await page.waitForSelector('#authEmail');
-  await page.fill('#authEmail', EMAIL);
-  await page.check('#authAgreement');
-  await page.getByRole('button', { name: '发送验证码' }).click();
-  await expect(page.locator('.auth-notice')).toContainText(`验证码已发送至 ${EMAIL}`);
+async function registerThroughApi(): Promise<void> {
+  const password = 'e2e-full-flow-password-2026';
+  sink.clear();
+  const send = await fetch(`${ORIGIN}/api/v1/auth/email-code`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', origin: ORIGIN, 'x-real-ip': '203.0.113.50' },
+    body: JSON.stringify({ email: EMAIL, purpose: 'register' }),
+  });
+  expect(send.status).toBe(204);
   await expect.poll(() => sink.messages.length, { timeout: 10_000 }).toBeGreaterThan(0);
-  const code = sink.lastCode();
-  await page.fill('#authCode', code);
+  const register = await fetch(`${ORIGIN}/api/v1/auth/register`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', origin: ORIGIN, 'x-real-ip': '203.0.113.50' },
+    body: JSON.stringify({ email: EMAIL, password, code: sink.lastCode() }),
+  });
+  expect(register.status).toBe(201);
+}
+
+async function loginThroughUi(page: Page): Promise<void> {
+  await registerThroughApi();
+  await page.goto(`${ORIGIN}/login?next=/knowledge-bases`, { waitUntil: 'networkidle' });
+  await page.waitForSelector('#loginEmail');
+  await page.fill('#loginEmail', EMAIL);
+  await page.fill('#loginPassword', 'e2e-full-flow-password-2026');
   await page.getByRole('button', { name: '登录', exact: true }).click();
   await page.waitForURL(`${ORIGIN}/knowledge-bases`, { timeout: 15_000 });
   await page.locator('aside.sidebar').waitFor();
@@ -757,7 +772,7 @@ test('runs the full product flow through the real UI and backing services', asyn
     try {
       const publicPage = await publicContext.newPage();
       await publicPage.goto(`${ORIGIN}/login`, { waitUntil: 'networkidle' });
-      const logo = publicPage.locator('.auth-logo img').first();
+      const logo = publicPage.locator('img[class*="customLogo"]').first();
       await logo.waitFor({ timeout: 10_000 });
       const src = await logo.getAttribute('src');
       expect(src ?? '').toContain(uploadedLogoUrl ?? '');

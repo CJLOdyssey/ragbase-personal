@@ -50,7 +50,7 @@ flowchart LR
 | 数据库 | PostgreSQL + pgvector | 19.0 / 1.0.0 | 业务数据、全文 + 向量检索（`halfvec(2048)`，请求 `dimensions=2048`）；`halfvec` HNSW 上限 4000 维，默认 4096 维不可建 HNSW |
 | 缓存与队列 | Redis + BullMQ + ioredis | Redis 8.12.2 / BullMQ 6.9.0 / ioredis 6.2.0 | 队列、限流、短期缓存 |
 | 反向代理 | Nginx stable | 1.30.9 | TLS、反向代理、静态缓存、上传大小限制 |
-| 认证 | Better Auth（emailOTP 插件 + 会话管理） | 1.7.31 | 邮箱验证码登录、会话管理；限流与注销验证码由应用路由层封装 |
+| 认证 | Better Auth（emailOtp + emailAndPassword + 会话管理） | 1.7.31 | 开放注册、密码/验证码登录、会话管理；`autoSignIn:false`、`disableSignUp:true`（验证码不为未知邮箱建号）、重置密码撤销全部会话；`auth_email_codes` 管理注册/重置票据，限流、失败计数与注销验证码由应用路由层封装 |
 | AI SDK | Vercel AI SDK | 7.1.17 | 流式调用与 provider 适配 |
 | 校验 | Zod | 4.6.7 | API、环境变量、表单校验 |
 | 对象存储 | ali-oss | 6.23.0 | 阿里云 OSS |

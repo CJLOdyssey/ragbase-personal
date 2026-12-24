@@ -49,6 +49,33 @@ describe('SMTP OTP mailer', () => {
     expect(deletion.subject).toContain('注销账号确认验证码');
     expect(deletion.text).toContain('654321');
     expect(deletion.text).not.toBe(login.text);
+
+    const register = buildOtpMailMessage({
+      to: 'new@example.test',
+      code: '112233',
+      purpose: 'register',
+      appName: 'RagBase',
+      from: 'no-reply@example.test',
+    });
+    expect(register.subject).toContain('注册验证码');
+    expect(register.text).toContain('112233');
+    expect(register.text).toContain('10 分钟');
+    expect(register.text).not.toBe(login.text);
+
+    const reset = buildOtpMailMessage({
+      to: 'user@example.test',
+      code: '445566',
+      purpose: 'reset_password',
+      appName: 'RagBase',
+      from: 'no-reply@example.test',
+    });
+    expect(reset.subject).toContain('重置登录密码验证码');
+    expect(reset.text).toContain('445566');
+    expect(reset.text).not.toBe(login.text);
+    expect(reset.text).not.toBe(register.text);
+    expect(new Set([login.subject, deletion.subject, register.subject, reset.subject]).size).toBe(
+      4,
+    );
   });
 
   it('fails explicitly when SMTP is not configured instead of faking delivery', async () => {

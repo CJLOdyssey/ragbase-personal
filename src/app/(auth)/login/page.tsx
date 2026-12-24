@@ -4,7 +4,6 @@ import { redirect } from 'next/navigation';
 import { getSessionLookup } from '@/lib/auth/session';
 import { resolvePolicyHref } from '@/lib/ui/auth_form';
 import { safeNextPath } from '@/lib/ui/routes';
-import { PublicFooter } from '@/components/ui/public_footer';
 import { buildPublicPageMetadata, getPublicSiteConfigSafe } from '@/lib/site_config/public_page';
 import { LoginForm } from './login_form';
 
@@ -15,17 +14,19 @@ export async function generateMetadata(): Promise<Metadata> {
   return buildPublicPageMetadata(config, '登录');
 }
 
+const DEFAULT_LOGO_URL = '/assets/logo/default_logo.svg';
+
 interface LoginPageProps {
-  searchParams: Promise<{ next?: string | string[] }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 }
 
-const DEFAULT_LOGO_URL = '/assets/logo/default_logo.svg';
+function first(value: string | string[] | undefined): string | undefined {
+  return Array.isArray(value) ? value[0] : value;
+}
 
 export default async function LoginPage({ searchParams }: LoginPageProps) {
   const query = await searchParams;
-  const rawNext = Array.isArray(query.next) ? query.next[0] : query.next;
-  const nextPath = safeNextPath(rawNext ?? null);
-
+  const nextPath = safeNextPath(first(query.next) ?? null);
   const requestHeaders = new Headers(await headers());
   const lookup = await getSessionLookup(
     new Request('http://internal.local/', { headers: requestHeaders }),
@@ -35,23 +36,25 @@ export default async function LoginPage({ searchParams }: LoginPageProps) {
   }
 
   const siteConfig = await getPublicSiteConfigSafe();
-  const siteName = siteConfig.site_name;
   const logoUrl = siteConfig.logo_url || DEFAULT_LOGO_URL;
-  const announcement = siteConfig.announcement;
-  const privacyHref = resolvePolicyHref(siteConfig.privacy_policy_url, '/privacy');
-  const termsHref = resolvePolicyHref(siteConfig.terms_url, '/terms');
+  const statusMessage =
+    first(query.reset) === '1'
+      ? '密码已重置，请使用新密码登录'
+      : first(query.logout) === '1'
+        ? '已退出登录'
+        : first(query.deleted) === '1'
+          ? '账号已注销，所有登录会话已失效'
+          : null;
 
   return (
-    <main className="auth-page">
-      <LoginForm
-        siteName={siteName}
-        logoUrl={logoUrl}
-        announcement={announcement}
-        privacyHref={privacyHref}
-        termsHref={termsHref}
-        nextPath={nextPath}
-      />
-      <PublicFooter config={siteConfig} className="auth-public-footer" />
-    </main>
+    <LoginForm
+      siteName={siteConfig.site_name}
+      customLogoUrl={logoUrl === DEFAULT_LOGO_URL ? null : logoUrl}
+      privacyHref={resolvePolicyHref(siteConfig.privacy_policy_url, '/privacy')}
+      termsHref={resolvePolicyHref(siteConfig.terms_url, '/terms')}
+      nextPath={nextPath}
+      initialEmail={first(query.email)?.trim().toLowerCase().slice(0, 320) ?? ''}
+      statusMessage={statusMessage}
+    />
   );
 }

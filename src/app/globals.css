@@ -20433,3 +20433,12 @@ body.org-locked #app.app .fg-ai-table td:last-child {
     font-size: 12px;
   }
 }
+
+/* RagBase auth wordmark font (self-hosted, 600 weight) */
+@font-face {
+  font-family: 'RagBase Logo';
+  src: url('/assets/fonts/outfit_600.woff2') format('woff2');
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}

@@ -140,3 +140,63 @@ export const accountDeletionCodes = pgTable(
     ),
   ],
 );
+
+/**
+ * Purpose-isolated email verification codes for registration and password reset.
+ *
+ * Stores only keyed code hashes and SHA-256 reset ticket hashes. A reset code
+ * becomes a `verified` row bound to `user_id` with its own ticket expiry; the
+ * partial unique indexes guarantee one active code and one live ticket per
+ * scope/purpose.
+ */
+export const authEmailCodes = pgTable(
+  'auth_email_codes',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    email: varchar('email', { length: 320 }).notNull(),
+    userId: uuid('user_id').references(() => users.id, { onDelete: 'set null' }),
+    purpose: varchar('purpose', { length: 24 }).notNull(),
+    codeHash: varchar('code_hash', { length: 128 }).notNull(),
+    attempts: smallint('attempts').notNull().default(0),
+    status: varchar('status', { length: 20 }).notNull().default('pending'),
+    ticketHash: varchar('ticket_hash', { length: 64 }),
+    verifiedAt: timestamp('verified_at', { withTimezone: true, mode: 'date' }),
+    ticketExpiresAt: timestamp('ticket_expires_at', { withTimezone: true, mode: 'date' }),
+    expiresAt: timestamp('expires_at', { withTimezone: true, mode: 'date' }).notNull(),
+    consumedAt: timestamp('consumed_at', { withTimezone: true, mode: 'date' }),
+    ipHash: varchar('ip_hash', { length: 64 }),
+    createdAt: createdAtColumn(),
+  },
+  (table) => [
+    index('auth_email_codes_email_purpose_created_idx').on(
+      table.email,
+      table.purpose,
+      table.createdAt.desc(),
+    ),
+    uniqueIndex('auth_email_codes_email_purpose_active_unique')
+      .on(table.email, table.purpose)
+      .where(sql`${table.status} IN ('pending', 'verified')`),
+    uniqueIndex('auth_email_codes_ticket_hash_unique')
+      .on(table.ticketHash)
+      .where(sql`${table.ticketHash} IS NOT NULL`),
+    index('auth_email_codes_status_expires_idx').on(table.status, table.expiresAt),
+    check(
+      'auth_email_codes_purpose_check',
+      sql`${table.purpose} IN ('register', 'reset_password')`,
+    ),
+    check(
+      'auth_email_codes_status_check',
+      sql`${table.status} IN ('pending', 'verified', 'used', 'expired', 'revoked')`,
+    ),
+    check('auth_email_codes_attempts_check', sql`${table.attempts} BETWEEN 0 AND 5`),
+    check('auth_email_codes_email_lowercase_check', sql`${table.email} = lower(${table.email})`),
+    check(
+      'auth_email_codes_code_hash_not_blank_check',
+      sql`char_length(btrim(${table.codeHash})) > 0`,
+    ),
+    check(
+      'auth_email_codes_ticket_hash_not_blank_check',
+      sql`${table.ticketHash} IS NULL OR char_length(btrim(${table.ticketHash})) > 0`,
+    ),
+  ],
+);

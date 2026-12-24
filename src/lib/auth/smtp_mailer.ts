@@ -3,7 +3,7 @@ import nodemailer from 'nodemailer';
 import type { ServerConfig } from '@/lib/config/schema';
 import { AppError } from '@/lib/errors/app_error';
 
-export type OtpPurpose = 'login' | 'delete_account';
+export type OtpPurpose = 'login' | 'register' | 'reset_password' | 'delete_account';
 
 export interface OtpMailInput {
   to: string;
@@ -47,13 +47,20 @@ export function buildOtpMailMessage(input: {
   appName: string;
   from: string;
 }) {
-  const isDelete = input.purpose === 'delete_account';
-  const subject = isDelete
-    ? `【${input.appName}】注销账号确认验证码`
-    : `【${input.appName}】登录验证码`;
-  const text = isDelete
-    ? `你正在注销 ${input.appName} 账号，确认验证码是：${input.code}，10 分钟内有效。如非本人操作，请忽略本邮件。`
-    : `你正在登录 ${input.appName}，登录验证码是：${input.code}，10 分钟内有效。请勿将验证码告诉他人。`;
+  const subjects: Record<OtpPurpose, string> = {
+    login: `【${input.appName}】登录验证码`,
+    register: `【${input.appName}】注册验证码`,
+    reset_password: `【${input.appName}】重置登录密码验证码`,
+    delete_account: `【${input.appName}】注销账号确认验证码`,
+  };
+  const texts: Record<OtpPurpose, string> = {
+    login: `你正在登录 ${input.appName}，登录验证码是：${input.code}，10 分钟内有效。请勿将验证码告诉他人。`,
+    register: `你正在注册 ${input.appName} 账号，注册验证码是：${input.code}，10 分钟内有效。请勿将验证码告诉他人。`,
+    reset_password: `你正在重置 ${input.appName} 登录密码，验证码是：${input.code}，10 分钟内有效。如非本人操作，请忽略本邮件。`,
+    delete_account: `你正在注销 ${input.appName} 账号，确认验证码是：${input.code}，10 分钟内有效。如非本人操作，请忽略本邮件。`,
+  };
+  const subject = subjects[input.purpose];
+  const text = texts[input.purpose];
   return {
     from: input.from,
     to: input.to,

@@ -250,7 +250,7 @@
 - 页面/路由：公开登录/注册统一入口 `/login`（`src/app/login/page.tsx` + `login_form.tsx`），保留原型 `.app > .auth-gate > .modal.auth-modal` 布局骨架与 token：桌面卡片 x=0 y=256.38 420×387.25、移动 259×383.25，标题 18px/650、输入 38px 高圆角 8px、主按钮 38px 高、错误/成功/停用状态沿用相邻文案层级；交互改造为真实邮箱验证码（不提供假登录、独立密码/忘记密码或静态成功）。
 - 截图与 diff：基准取 `output/ui_acceptance/baseline/login/{desktop_1440x900,mobile_390x844}/login_{default,error}__light__*.png`，正式版存 `output/ui_acceptance/current/login/` 同名目录，并补采 `login_code_sent`、`login_suspended`、`login_smtp_failed` 状态图；Pillow/numpy 按 RGB 任一通道绝对差 >8 计差异像素：桌面默认 0.290%、错误 0.355%（阈值 ≤1.0%），移动默认 1.067%、错误 1.315%（阈值 ≤1.5%），1440/390 均无横向溢出；关键容器/标题/描述/表单字段/主按钮坐标与原型 computed 误差 0px（阈值 ≤2px），见 `diff_report.json`、`geometry_report.json` 与 `compare_*.png`（gitignored）。原型 `login_register` 假注册模式由统一邮箱验证码登录替代，不单独计为新增 P0 页面或截图缺口。
 - 状态与交互：默认、客户端邮箱/协议校验错误、验证码已发送（成功提示+60s 重发锁+聚焦验证码）、429 限流锁、SMTP 失败提示与重试锁、账号停用专用提示与「使用其他邮箱」恢复、协议勾选前置、站点公告（会话内可关闭且不写用户配置）均已实现并通过真实浏览器验证；发送/登录异步重叠由 ref 同步准入与 AbortController 卸载取消防护；错误通过 `role="alert"` 文本传达，不依赖颜色。
-- E2E：`tests/e2e/auth.spec.ts`（`npm run test:e2e`，本地需已构建并配置本地 PostgreSQL/Redis 测试库）6 用例通过：邮箱/协议前置校验零请求、真实 SMTP 验证码登录并跳转 `next`、倒计时 60→59s 与解锁重发新码、停用账号 403 无 Cookie 并恢复、SMTP 失败重试锁、站点公告会话关闭；证据 `output/t19_e2e.log`、`output/t19_login_report.json`（gitignored）。
+- E2E：`tests/e2e/auth.spec.ts`（`npm run test:e2e`，本地需已构建并配置本地 PostgreSQL/Redis 测试库）覆盖新认证三页与登录后闭环：密码模式校验、开放注册与退出反馈、已注册邮箱验证码登录与未知邮箱引导注册、停用面板恢复、忘记密码两步重置与不自动登录、SMTP 失败重发锁、公告会话关闭；已在本地通过 SSH 隧道连接生产同构 PostgreSQL 19 + pgvector 1.0.0 + Redis 测试库实跑通过 7/7，并完成全流程 E2E 1/1 回归；部署后由线上冒烟补充。
 
 ### 6.3 首页/新对话 UI-01 验收记录（2026-12-22）
 - 页面/路由：根路由 `/`（`src/app/(app)/page.tsx` + `home_client.tsx`），原受保护可选 catch-all 调整为 `[...slug]` 仅为其他占位页保留；首页保留原型 `.home-wrap > .home-logo-tile + .home-title + .home-sub + .chat-input-card` 结构，知识库/模型/附件浮层复用 `.context-menu`/`.chat-pop` 原型 token，欢迎区文案与图标与原型一致。
@@ -326,3 +326,10 @@
 ### 6.17 T35 E2E 全流程与截图 diff 汇总（2026-12-23）
 - 基线/阈值：沿用 T33 最终基线、批准掩码与阈值（桌面 ≤1.0%、移动 ≤1.5%、关键尺寸/位置 ≤2px、P0/P1 清零），T35 未修改阈值/mask/基准；逐页差异来源为 `output/t33_ui_closure_report.json` 的 19 个页面/状态组（16 个有原型页面取 diff 报告，3 个无原型新页按 token 自检 + 5 视口几何验收），旧原型基准与 diff 图保留。
 - 真实链路与证据：`tests/e2e/full_flow.spec.ts` 真实浏览器完成登录→模型配置→建库→导入→问答→回收站→Logo 并留阶段截图；`tests/e2e/auth.spec.ts` 6 个认证用例回归通过。汇总报告 `output/t35_e2e_diff_report.{json,md}` 列出每页每用例差异、P0/P1/P2 与结论：`allPagesPass=true`、P0=0、P1=0、P2=4（沿用 T33 登记），未修改阈值或 mask 规避失败。失败截图与 trace 保留（含本轮已修复的 worker 启动与本地兼容库 pgvector 运算符问题证据），不作为最终验收图覆盖。
+
+## 6.18 认证全栈改造（2026-12-24）
+
+- 范围：`/login`（密码/验证码双模式）、`/register`（开放注册）、`/forgot`（未登录重置与 `?from=settings` 登录态修改密码，两步且 `?step=password` 可刷新保持）；共享白底极简三页与 `src/components/auth/*` 组件；用户菜单不新增任何菜单项（仅退出登录增加处理中禁用与 `/login?logout=1` 反馈，不提供“退出全部设备”）；注销仍位于 `/settings/data` 并回 `/login?deleted=1`；通用设置仅增加“登录密码 → 修改登录密码”链接；受保护布局会话失效与业务 API 401 统一回 `/login?next=<当前路径>`。
+- 视觉约定：版心最大 400px，主色 `#1f6feb`、错误 `#d92d20`、成功 `#067647`、正文 `#101828`、辅助 `#667085`；390×844 与 1440×900 无横向溢出，交互控件触控高度不小于 44px，保留站点公告条与公开页脚；协议改为表单行内告知，不设勾选框；保留站点品牌锁合与自托管 Outfit 600 字标字体。
+- 验证：`npm run typecheck`、定向 ESLint（`--max-warnings=0`）、Prettier、单元测试（`auth_errors`、`auth_rate_limit`、`password_policy`、`smtp_mailer`、`ui_routes`、`ui_auth_form`）与 `npm run build` 本地通过；认证集成测试（`tests/integration/auth.integration.test.ts` 重写为开放注册/双模式登录/密码策略/限流/重置票据/注销码隔离/会话滑动等 14 个场景）14/14、迁移集成测试 4/4（11/11 迁移、27 表、83 索引）、认证 E2E 7/7 与全流程 E2E 1/1 已通过本地 SSH 隧道连接生产同构 PostgreSQL 19 + pgvector 1.0.0 + Redis 测试库实跑通过；全量 Vitest 由远程 CI 执行。
+- 视觉自检：最终构建在 1440×900 与 390×844 检查登录密码/验证码、注册、忘记密码发送/设密五态，`scrollWidth === innerWidth`、无越界元素、无 pageerror；主按钮高 54/52px、输入框高 52/50px，验证码发送按钮 44px、密码显隐按钮 44×44px、登录方式切换按钮 44px；登录提示行与主按钮不重叠，仅保留全站公开页脚，无卡片重复页脚。

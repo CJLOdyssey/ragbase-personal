@@ -1,0 +1,646 @@
+.stage {
+  --ink: #101828;
+  --ink-2: #344054;
+  --ink-3: #667085;
+  --line: #e4e7ec;
+  --line-strong: #cbd5e1;
+  --field: #f7f8fa;
+  --accent: #1f6feb;
+  --accent-deep: #1758c4;
+  --danger: #d92d20;
+  --ok: #067647;
+  --ease: cubic-bezier(0.2, 0.75, 0.25, 1);
+  min-height: 100dvh;
+  width: 100%;
+  display: flex;
+  justify-content: center;
+  padding: 0 20px;
+  background: #fff;
+  color: var(--ink);
+  font-family:
+    'Inter', 'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui,
+    sans-serif;
+  font-size: 15px;
+  -webkit-font-smoothing: antialiased;
+}
+.frame {
+  width: 100%;
+  max-width: 400px;
+  min-height: 100dvh;
+  padding-top: clamp(56px, 15vh, 150px);
+  padding-bottom: 96px;
+  display: flex;
+  flex-direction: column;
+}
+.brandTop {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin-bottom: 46px;
+}
+.brandLogo {
+  width: 46px;
+  height: 46px;
+  flex: 0 0 auto;
+}
+.customLogo {
+  width: 46px;
+  height: 46px;
+  flex: 0 0 auto;
+  object-fit: contain;
+}
+.brandName {
+  font-family: 'RagBase Logo', 'Outfit', 'HarmonyOS Sans SC', 'Avenir Next', 'Segoe UI', sans-serif;
+  font-size: 36px;
+  line-height: 1;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--accent);
+}
+.panel {
+  width: 100%;
+}
+.card {
+  width: 100%;
+}
+.cardHead {
+  text-align: center;
+  margin-bottom: 28px;
+}
+.cardHead h1 {
+  margin: 0;
+  font-size: 22px;
+  line-height: 1.4;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  color: var(--ink);
+}
+.cardHead p {
+  margin: 8px 0 0;
+  font-size: 13.5px;
+  line-height: 1.65;
+  color: var(--ink-3);
+}
+.form {
+  animation: viewIn 0.22s var(--ease);
+}
+@keyframes viewIn {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.field {
+  margin-bottom: 18px;
+}
+.field:last-of-type {
+  margin-bottom: 0;
+}
+.fieldLabel {
+  display: block;
+  margin: 0 0 7px 18px;
+  font-size: 12.5px;
+  line-height: 1.4;
+  font-weight: 500;
+  color: var(--ink-2);
+}
+.control {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 54px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--field);
+  transition:
+    border-color 0.18s var(--ease),
+    background 0.18s var(--ease),
+    box-shadow 0.18s var(--ease);
+}
+.control:hover {
+  border-color: var(--line-strong);
+}
+.control:focus-within {
+  border-color: var(--accent);
+  background: #fff;
+  box-shadow: 0 0 0 3px rgba(31, 111, 235, 0.09);
+}
+.control.invalid {
+  border-color: #e39b95;
+  background: #fffafa;
+}
+.control.invalid:focus-within {
+  border-color: var(--danger);
+  box-shadow: 0 0 0 3px rgba(217, 45, 32, 0.09);
+}
+.input {
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  padding: 0 20px;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 15px;
+}
+.input::placeholder {
+  color: #98a2b3;
+}
+.input:-webkit-autofill {
+  -webkit-text-fill-color: var(--ink);
+  transition: background-color 9999s ease-out;
+}
+.hasAction .input {
+  padding-right: 54px;
+}
+.iconBtn {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 44px;
+  height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: #475467;
+  cursor: pointer;
+  transition:
+    color 0.18s var(--ease),
+    background 0.18s var(--ease);
+}
+.iconBtn:hover {
+  color: var(--ink);
+  background: #eef1f6;
+}
+.iconBtn:focus-visible {
+  outline: 2px solid rgba(31, 111, 235, 0.35);
+  outline-offset: 2px;
+}
+.eye {
+  width: 20px;
+  height: 20px;
+}
+.eyeSlash {
+  display: none;
+  width: 20px;
+  height: 20px;
+}
+.on .eye {
+  display: none;
+}
+.on .eyeSlash {
+  display: block;
+}
+.codeRow {
+  display: flex;
+  align-items: center;
+  height: 54px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--field);
+  transition:
+    border-color 0.18s var(--ease),
+    background 0.18s var(--ease),
+    box-shadow 0.18s var(--ease);
+}
+.codeRow:hover {
+  border-color: var(--line-strong);
+}
+.codeRow:focus-within {
+  border-color: var(--accent);
+  background: #fff;
+  box-shadow: 0 0 0 3px rgba(31, 111, 235, 0.09);
+}
+.codeRow.invalid {
+  border-color: #e39b95;
+  background: #fffafa;
+}
+.codeInner {
+  flex: 1 1 auto;
+  min-width: 0;
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.codeInner .input {
+  padding-right: 8px;
+  height: 52px;
+}
+.sendBtn {
+  flex: 0 0 auto;
+  height: 44px;
+  padding: 0 18px 0 14px;
+  border: 0;
+  border-left: 1px solid var(--line);
+  border-radius: 0 999px 999px 0;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 0.18s var(--ease);
+}
+.sendBtn:hover:not(:disabled) {
+  color: var(--accent-deep);
+}
+.sendBtn:disabled {
+  color: #98a2b3;
+  cursor: not-allowed;
+}
+.fieldError {
+  margin: 7px 4px 0 18px;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--danger);
+}
+.fieldError a,
+.fieldError button {
+  color: var(--accent);
+  font-weight: 500;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  font: inherit;
+}
+.fieldHint {
+  margin: 7px 4px 0 18px;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--ink-3);
+}
+.formAlert,
+.formNotice {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 0 0 12px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-size: 13px;
+  line-height: 1.55;
+}
+.formAlert {
+  color: var(--danger);
+}
+.formNotice {
+  color: var(--ok);
+}
+.formInfo {
+  color: var(--ink-2);
+}
+.formAlert .ic,
+.formNotice .ic {
+  width: 15px;
+  height: 15px;
+  margin-top: 2px;
+  flex: 0 0 auto;
+}
+.field .formNotice {
+  margin: 8px 0 0;
+  padding-left: 4px;
+}
+.noticeAction {
+  color: var(--accent);
+  font: inherit;
+  font-weight: 500;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+.noticeLink {
+  color: var(--accent);
+  font-weight: 500;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.accountNotFound {
+  margin: 10px 0 0;
+  padding: 12px 14px;
+  border: 1px solid #cfe0ff;
+  border-radius: 14px;
+  background: #f4f8ff;
+  color: var(--ink-2);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.accountNotFound p {
+  margin: 0 0 8px;
+}
+.accountNotFound a,
+.accountNotFound button {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  padding: 0 14px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  text-decoration: none;
+  border: 0;
+  cursor: pointer;
+}
+.accountNotFound a:hover,
+.accountNotFound button:hover {
+  background: var(--accent-deep);
+}
+.legal {
+  margin: 18px 0;
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--ink-3);
+}
+.legal a {
+  color: var(--ink-2);
+  font-weight: 500;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.legal a:hover {
+  color: var(--accent);
+}
+.formLinks {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 20px;
+  font-size: 14px;
+}
+.formLinks a,
+.formLinks button {
+  color: var(--accent);
+  font-weight: 500;
+  line-height: 1.6;
+  text-decoration: none;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 14px;
+}
+.formLinks a:hover,
+.formLinks button:hover {
+  color: var(--accent-deep);
+}
+.hintLine {
+  margin: 12px 0 0;
+  text-align: center;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--ink-3);
+}
+.hintLine a {
+  color: var(--accent);
+}
+.primary {
+  width: 100%;
+  height: 54px;
+  margin-top: 4px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  font: inherit;
+  font-size: 16px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  cursor: pointer;
+  transition: background 0.18s var(--ease);
+}
+.primary:hover:not(:disabled) {
+  background: var(--accent-deep);
+}
+.primary:focus-visible {
+  outline: 0;
+  box-shadow: 0 0 0 3px rgba(31, 111, 235, 0.22);
+}
+.primary:disabled {
+  opacity: 0.7;
+  cursor: wait;
+}
+.spinner {
+  width: 17px;
+  height: 17px;
+  border: 2px solid rgba(255, 255, 255, 0.4);
+  border-top-color: #fff;
+  border-radius: 50%;
+  animation: spin 0.7s linear infinite;
+  display: none;
+}
+.loading .spinner {
+  display: block;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.formFoot {
+  margin-top: 20px;
+  text-align: center;
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--accent);
+}
+.formFoot button,
+.formFoot a {
+  color: var(--accent);
+  font-weight: 500;
+  font-size: 14px;
+  text-decoration: none;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  font-family: inherit;
+}
+.formFoot button:hover,
+.formFoot a:hover {
+  color: var(--accent-deep);
+}
+.methodSwitch {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  margin-top: 12px;
+}
+.methodTab {
+  height: 44px;
+  padding: 0 12px;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--accent);
+  transition: color 0.18s var(--ease);
+}
+.methodTab:hover {
+  color: var(--accent-deep);
+}
+.methodTab[aria-selected='true'] {
+  display: none;
+}
+.methodTab:focus-visible {
+  outline: 2px solid rgba(31, 111, 235, 0.35);
+  outline-offset: 3px;
+  border-radius: 4px;
+}
+.cardFoot {
+  margin-top: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #98a2b3;
+}
+.cardFoot a {
+  color: #98a2b3;
+  text-decoration: none;
+}
+.cardFoot a:hover {
+  color: var(--accent);
+}
+.footLinks {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+  color: #cbd5e1;
+}
+.suspended {
+  margin: 0 0 14px;
+  padding: 12px 14px;
+  border: 1px solid #fecdca;
+  border-radius: 14px;
+  background: #fffbfa;
+  color: #912018;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.suspendedTitle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+.suspended p {
+  margin: 0 0 8px;
+}
+.switchEmail {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+@media (max-width: 720px) {
+  .frame {
+    padding-top: clamp(56px, 14vh, 116px);
+    padding-bottom: 48px;
+  }
+  .brandTop {
+    margin-bottom: 40px;
+  }
+  .brandLogo,
+  .customLogo {
+    width: 44px;
+    height: 44px;
+  }
+  .control,
+  .codeRow {
+    height: 52px;
+  }
+  .codeInner .input {
+    height: 50px;
+  }
+  .sendBtn {
+    height: 44px;
+    padding: 0 16px 0 12px;
+    font-size: 13.5px;
+  }
+  .primary {
+    height: 52px;
+    font-size: 15.5px;
+  }
+  .cardHead {
+    margin-bottom: 24px;
+  }
+  .cardHead h1 {
+    font-size: 20px;
+  }
+  .cardHead p {
+    font-size: 13px;
+  }
+  .cardFoot {
+    margin-top: 34px;
+    gap: 10px;
+  }
+}
+@media (max-width: 360px) {
+  .stage {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+  .sendBtn {
+    padding: 0 12px 0 10px;
+    font-size: 13px;
+  }
+  .brandTop {
+    margin-bottom: 34px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .stage *,
+  .stage *::before,
+  .stage *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
