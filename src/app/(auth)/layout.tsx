@@ -11,8 +11,10 @@ export default async function AuthLayout({ children }: { children: ReactNode }) 
   return (
     <>
       {siteConfig.announcement ? <AuthAnnouncement announcement={siteConfig.announcement} /> : null}
-      {children}
-      <PublicFooter config={siteConfig} className="auth-public-footer" />
+      <div className="auth-public-shell">
+        {children}
+        <PublicFooter config={siteConfig} className="auth-public-footer" />
+      </div>
     </>
   );
 }

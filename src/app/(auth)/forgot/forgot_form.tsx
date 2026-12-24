@@ -474,7 +474,7 @@ export function ForgotForm({
               {general.message}
             </AuthNotice>
           ) : null}
-          <div className={styles.fieldHint} style={{ margin: '0 0 14px 4px' }}>
+          <div className={styles.srOnly} aria-live="polite">
             步骤 2 / 2 · 设置新密码
           </div>
 

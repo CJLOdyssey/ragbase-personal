@@ -482,10 +482,6 @@ export function LoginForm({
             <span>{submitting ? '登录中…' : '登录'}</span>
           </button>
 
-          <p className={styles.hintLine}>
-            老账号未设置密码？可通过<Link href={forgotHref}>“忘记密码”</Link>设置
-          </p>
-
           <div className={styles.methodSwitch} role="tablist" aria-label="切换登录方式">
             <button
               className={styles.methodTab}
