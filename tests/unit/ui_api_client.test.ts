@@ -65,6 +65,33 @@ describe('browser api transport', () => {
     await expect(failure).rejects.toBeInstanceOf(ApiError);
   });
 
+  it('keeps the request id on the error while excluding it from user-facing messages', async () => {
+    const fetchImpl = vi.fn(async () =>
+      jsonResponse(
+        {
+          error: {
+            code: 'INTERNAL_ERROR',
+            message: '服务暂时不可用，请稍后重试',
+            request_id: 'req_body',
+          },
+          request_id: 'req_top',
+        },
+        503,
+        { 'x-request-id': 'req_header' },
+      ),
+    );
+    const failure = apiRequest('/api/v1/items', {
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+    });
+    await expect(failure).rejects.toMatchObject({ requestId: 'req_body' });
+    try {
+      await failure;
+    } catch (error) {
+      expect(getApiErrorMessage(error, '兜底')).toBe('服务暂时不可用，请稍后重试');
+      expect((error as { requestId?: string }).requestId).toBe('req_body');
+    }
+  });
+
   it('uses a safe fallback when an error response is not a JSON envelope', async () => {
     const serverFailure = apiRequest('/api/v1/items', {
       fetchImpl: vi.fn(

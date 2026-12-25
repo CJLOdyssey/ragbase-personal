@@ -9,7 +9,7 @@ import { EmailCodeField } from '@/components/auth/email_code_field';
 import { PasswordField } from '@/components/auth/password_field';
 import styles from '@/app/(auth)/auth.module.css';
 import { validatePasswordPolicy } from '@/lib/auth/password_policy';
-import { ApiError, apiRequest } from '@/lib/ui/api_client';
+import { ApiError, apiRequest, getApiErrorMessage } from '@/lib/ui/api_client';
 import {
   AUTH_EMAIL_MAX_LENGTH,
   AUTH_RESEND_SECONDS,
@@ -62,7 +62,6 @@ export function ForgotForm({
   const [passwordError, setPasswordError] = useState<string | null>(null);
   const [confirmError, setConfirmError] = useState<string | null>(null);
   const [general, setGeneral] = useState<AuthFeedback | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
   const [codeSent, setCodeSent] = useState(false);
   const [sentEmail, setSentEmail] = useState('');
   const [sending, setSending] = useState(false);
@@ -146,7 +145,6 @@ export function ForgotForm({
     ) {
       setCodeSent(false);
       setSentEmail('');
-      setNotice(null);
       setCode('');
       setCodeError(null);
       clearResendLock();
@@ -165,7 +163,6 @@ export function ForgotForm({
     sendingRef.current = true;
     setSending(true);
     setGeneral(null);
-    setNotice(null);
     setEmailError(null);
     const controller = new AbortController();
     controllerRef.current = controller;
@@ -179,7 +176,6 @@ export function ForgotForm({
       setCodeSent(true);
       setSentEmail(normalized);
       applyResendLock(AUTH_RESEND_SECONDS);
-      setNotice('若该邮箱已注册，验证码已发送，有效期 10 分钟');
       window.requestAnimationFrame(() => codeRef.current?.focus());
     } catch (error) {
       if (controller.signal.aborted) return;
@@ -229,7 +225,7 @@ export function ForgotForm({
       if (controller.signal.aborted) return;
       if (error instanceof ApiError) {
         if (error.code === 'AUTH_CODE_INVALID' || error.code === 'AUTH_CODE_EXPIRED') {
-          setCodeError(error.message || '验证码不正确或已失效，请重新获取');
+          setCodeError(getApiErrorMessage(error, '验证码不正确或已失效，请重新获取'));
           setCode('');
           window.requestAnimationFrame(() => codeRef.current?.focus());
         } else if (error.code === 'NETWORK_ERROR') {
@@ -242,7 +238,7 @@ export function ForgotForm({
         } else {
           setGeneral({
             code: error.code,
-            message: error.message || '验证失败，请稍后重试',
+            message: getApiErrorMessage(error, '验证失败，请稍后重试'),
             kind: error.code === 'AUTH_LOGIN_RATE_LIMITED' ? 'rate_limit' : 'error',
             retryAfterSeconds: null,
           });
@@ -317,7 +313,6 @@ export function ForgotForm({
           setCode('');
           setCodeSent(false);
           setSentEmail('');
-          setNotice(null);
           clearResendLock();
           setGeneral({
             code: error.code,
@@ -327,7 +322,7 @@ export function ForgotForm({
           });
           window.requestAnimationFrame(() => emailRef.current?.focus());
         } else if (error.code === 'PASSWORD_POLICY_VIOLATION') {
-          setPasswordError(error.message || '密码不符合要求');
+          setPasswordError(getApiErrorMessage(error, '密码不符合要求'));
           window.requestAnimationFrame(() => passwordRef.current?.focus());
         } else if (error.code === 'NETWORK_ERROR') {
           setGeneral({
@@ -339,7 +334,7 @@ export function ForgotForm({
         } else {
           setGeneral({
             code: error.code,
-            message: error.message || '重置失败，请稍后重试',
+            message: getApiErrorMessage(error, '重置失败，请稍后重试'),
             kind: error.code === 'AUTH_LOGIN_RATE_LIMITED' ? 'rate_limit' : 'error',
             retryAfterSeconds: null,
           });
@@ -384,17 +379,17 @@ export function ForgotForm({
       {step === 'email' ? (
         <form
           className={styles.form}
+          method="post"
           noValidate
           aria-busy={submitting}
           onSubmit={handleVerify}
           key="step-email"
         >
           {general ? (
-            <AuthNotice kind={general.kind === 'rate_limit' ? 'info' : 'error'}>
+            <AuthNotice variant="block" kind={general.kind === 'rate_limit' ? 'warning' : 'error'}>
               {general.message}
             </AuthNotice>
           ) : null}
-          {notice ? <AuthNotice kind="success">{notice}</AuthNotice> : null}
 
           <div className={styles.field}>
             <label className={styles.fieldLabel} htmlFor="forgotEmail">
@@ -436,6 +431,7 @@ export function ForgotForm({
             onSend={() => void handleSendCode()}
             sending={sending}
             codeSent={codeSent}
+            sentHint={codeSent ? '若该邮箱已注册，验证码已发送，有效期 10 分钟' : undefined}
             countdown={countdown}
             disabled={submitting}
             invalid={Boolean(codeError)}
@@ -465,13 +461,14 @@ export function ForgotForm({
       ) : (
         <form
           className={styles.form}
+          method="post"
           noValidate
           aria-busy={submitting}
           onSubmit={handleReset}
           key="step-password"
         >
           {general ? (
-            <AuthNotice kind={general.kind === 'rate_limit' ? 'info' : 'error'}>
+            <AuthNotice variant="block" kind={general.kind === 'rate_limit' ? 'warning' : 'error'}>
               {general.message}
             </AuthNotice>
           ) : null}

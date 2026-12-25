@@ -1,84 +1,53 @@
 import type { ReactNode } from 'react';
+import { Icon } from '@/components/icons';
 import styles from '@/app/(auth)/auth.module.css';
 
-export type AuthNoticeKind = 'error' | 'success' | 'info' | 'suspended';
+export type AuthNoticeKind = 'error' | 'warning' | 'success' | 'info' | 'suspended';
 
 export interface AuthNoticeProps {
   kind?: AuthNoticeKind;
   children: ReactNode;
   id?: string;
+  action?: ReactNode;
+  /** inline：无边框文字行（字段级）；block：带底色与边框的表单级提示块。 */
+  variant?: 'inline' | 'block';
 }
 
 function NoticeIcon({ kind }: { kind: AuthNoticeKind }) {
-  if (kind === 'success') {
-    return (
-      <svg
-        className={styles.ic}
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        aria-hidden="true"
-      >
-        <circle cx="12" cy="12" r="9" />
-        <path d="m8.5 12.5 2.2 2.2 4.8-5" />
-      </svg>
-    );
-  }
-  if (kind === 'info') {
-    return (
-      <svg
-        className={styles.ic}
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        aria-hidden="true"
-      >
-        <circle cx="12" cy="12" r="9" />
-        <path d="M12 11v5" />
-        <path d="M12 8h.01" />
-      </svg>
-    );
-  }
-  return (
-    <svg
-      className={styles.ic}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d="M10.3 3.6 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.6a2 2 0 0 0-3.4 0Z" />
-      <path d="M12 9v4" />
-      <path d="M12 17h.01" />
-    </svg>
-  );
+  const name = kind === 'success' ? 'circle-check' : kind === 'info' ? 'info' : 'alert-triangle';
+  return <Icon name={name} size={16} className={styles.ic} />;
 }
 
-/** Inline feedback line (no card/border) shared by all auth forms. */
-export function AuthNotice({ kind = 'error', children, id }: AuthNoticeProps) {
-  const className =
+/** Inline feedback line shared by all auth forms; `variant="block"` wraps it as a bounded alert. */
+export function AuthNotice({
+  kind = 'error',
+  children,
+  id,
+  action,
+  variant = 'inline',
+}: AuthNoticeProps) {
+  const tone =
     kind === 'success'
       ? `${styles.formNotice}`
       : kind === 'info'
         ? `${styles.formNotice} ${styles.formInfo}`
-        : styles.formAlert;
+        : kind === 'warning'
+          ? `${styles.formAlert} ${styles.formWarning}`
+          : styles.formAlert;
+  const block =
+    variant === 'block'
+      ? ` ${styles.formAlertBlock}${kind === 'warning' ? ` ${styles.formAlertBlockWarning}` : ''}`
+      : '';
+  const className = `${tone}${block}`;
   return (
     <div
       id={id}
       className={className}
-      role={kind === 'error' || kind === 'suspended' ? 'alert' : 'status'}
+      role={kind === 'error' || kind === 'warning' || kind === 'suspended' ? 'alert' : 'status'}
     >
       <NoticeIcon kind={kind} />
-      <span>{children}</span>
+      <span className={styles.formNoticeMessage}>{children}</span>
+      {action ? <span className={styles.formNoticeAction}>{action}</span> : null}
     </div>
   );
 }

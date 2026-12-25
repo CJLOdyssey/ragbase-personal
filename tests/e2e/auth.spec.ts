@@ -155,7 +155,7 @@ test.beforeAll(async () => {
       NODE_ENV: 'development',
       PORT: String(PORT),
       PUBLIC_BASE_URL: ORIGIN,
-      APP_NAME: 'FastGPT',
+      APP_NAME: 'RagBase',
       DATABASE_URL: dbUrl.toString(),
       REDIS_URL: redisUrl.toString(),
       SESSION_SECRET: 'e2e-auth-session-secret-0123456789abcdef',
@@ -253,7 +253,7 @@ test('validates password-mode fields and shows inline agreement links without a 
   await page.waitForSelector('#regEmail');
 });
 
-test('registers a new account, logs in, logs out with notice and returns to login', async ({
+test('registers a new account, logs in, logs out with short toast and returns to login', async ({
   page,
 }) => {
   const email = makeEmail('e2e.register');
@@ -283,7 +283,7 @@ test('registers a new account, logs in, logs out with notice and returns to logi
   await page.locator('button[title="账户菜单"]').click();
   await page.getByRole('menuitem', { name: '退出登录' }).click();
   await page.waitForURL(/\/login\?logout=1/, { timeout: 15_000 });
-  await expect(page.getByText('已退出登录')).toBeVisible();
+  await expect(page.locator('.toast.success')).toContainText('已安全退出登录');
   await assertNoSessionCookie(page.context());
 
   await page.fill('#loginEmail', email);
@@ -399,7 +399,7 @@ test('resets a forgotten password through the two-step flow without auto login',
   await page.getByRole('button', { name: '确认重置' }).click();
 
   await page.waitForURL(/\/login\?reset=1/, { timeout: 15_000 });
-  await expect(page.getByText('密码已重置，请使用新密码登录')).toBeVisible();
+  await expect(page.locator('.toast.info')).toContainText('密码已重置，请使用新密码登录');
   await assertNoSessionCookie(page.context());
 
   await page.fill('#loginEmail', email);
@@ -443,4 +443,31 @@ test('shows a closable session-scoped announcement from site config', async ({ p
   } finally {
     await pool.query('UPDATE site_config SET announcement = NULL');
   }
+});
+
+test('public policy pages scroll on mobile and reach the final section and footer', async ({
+  browser,
+}) => {
+  const context = await browser.newContext({
+    viewport: { width: 360, height: 648 },
+    isMobile: true,
+    hasTouch: true,
+  });
+  const page = await context.newPage();
+  for (const [path, lastHeading] of [
+    ['/privacy', '12. 联系我们'],
+    ['/terms', '13. 联系方式'],
+  ] as const) {
+    await page.goto(`${ORIGIN}${path}`, { waitUntil: 'networkidle' });
+    await page.mouse.move(180, 320);
+    await page.mouse.wheel(0, 900);
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    await expect(page.getByRole('heading', { name: lastHeading })).toBeInViewport();
+    await expect(page.locator('.public-footer')).toBeInViewport();
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+    ).toBe(true);
+  }
+  await context.close();
 });

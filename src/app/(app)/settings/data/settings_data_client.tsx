@@ -413,7 +413,7 @@ export function SettingsDataClient({
         setBackupError(null);
         router.refresh();
       } else if (job.status === 'failed' || job.status === 'cancelled') {
-        showToast(describeBackupJob(job).title, 'error');
+        setBackupError(describeBackupJob(job).title);
       }
     },
     [refreshTrash, router, showToast],
@@ -531,7 +531,7 @@ export function SettingsDataClient({
   async function handleStandardExport() {
     if (backupBusy) return;
     const error = await createExportJob('none', null);
-    if (error) showToast(error, 'error');
+    if (error) setBackupError(error);
   }
 
   function openExportPasswordModal() {
@@ -557,7 +557,6 @@ export function SettingsDataClient({
     if (!aliveRef.current) return;
     if (error) {
       setPasswordError(error);
-      showToast(error, 'error');
       return;
     }
     setPasswordModal(null);
@@ -573,7 +572,6 @@ export function SettingsDataClient({
     } catch {
       // Local persistence is optional; the export request carries the selected value.
     }
-    showToast(next ? '导出备份时将包含回收站' : '导出备份时不再包含回收站', 'info');
   }
 
   async function submitImport(password: string | null): Promise<string | null> {
@@ -612,7 +610,6 @@ export function SettingsDataClient({
       });
       if (aliveRef.current) {
         setImportConfirmError(message);
-        setBackupError(message);
       }
       return message;
     } finally {
@@ -625,7 +622,7 @@ export function SettingsDataClient({
     if (!pendingImport || importPending) return;
     const error = await submitImport(pendingImport.password);
     if (error) {
-      showToast(error, 'error');
+      setImportConfirmError(error);
     }
   }
 
@@ -637,7 +634,6 @@ export function SettingsDataClient({
     const validation = validateBackupFile(file);
     if (validation) {
       setBackupError(validation);
-      showToast(validation, 'error');
       return;
     }
     if (!file) return;
@@ -654,7 +650,6 @@ export function SettingsDataClient({
     const validation = validateBackupFile(file);
     if (validation) {
       setBackupError(validation);
-      showToast(validation, 'error');
       return;
     }
     if (!file) return;
@@ -763,7 +758,6 @@ export function SettingsDataClient({
       } else {
         const message = `已恢复 ${restored.length} 项，${failures.length} 项失败：${failures[0]}`;
         setTrashError(message);
-        showToast(message, 'error');
       }
     } finally {
       trashOpRef.current = false;
@@ -821,7 +815,6 @@ export function SettingsDataClient({
         const message = `已受理 ${removed.length} 项，${failures.length} 项失败：${failures[0]}`;
         setPurgeError(message);
         setTrashError(message);
-        showToast(message, 'error');
       }
     } finally {
       purgeRef.current = false;
@@ -857,7 +850,6 @@ export function SettingsDataClient({
       if (!aliveRef.current) return;
       setClearError(message);
       setTrashError(message);
-      showToast(message, 'error');
     } finally {
       clearRef.current = false;
       if (aliveRef.current) setClearPending(false);
@@ -895,7 +887,6 @@ export function SettingsDataClient({
       const message = getApiErrorMessage(caught, '发送注销验证码失败，请稍后重试');
       if (aliveRef.current) {
         setAccountError(message);
-        showToast(message, 'error');
       }
       return false;
     } finally {
@@ -936,7 +927,6 @@ export function SettingsDataClient({
       const message = getApiErrorMessage(caught, '注销账号失败，请检查验证码后重试');
       if (!aliveRef.current) return;
       setAccountError(message);
-      showToast(message, 'error');
     } finally {
       accountDeleteRef.current = false;
       if (aliveRef.current) setAccountPending(false);
@@ -947,6 +937,8 @@ export function SettingsDataClient({
   // Derived view state
   // ---------------------------------------------------------------------------
 
+  // accountTick drives a re-render every second so the countdown stays accurate.
+  void accountTick;
   const cooldownSeconds = Math.max(0, Math.ceil((cooldownUntil - Date.now()) / 1000));
   const trashCount = trashOverview.counts.total;
   const trashHasItems = entries.length > 0;
@@ -1544,6 +1536,7 @@ export function SettingsDataClient({
                   value={exportPassword}
                   disabled={startingJob}
                   aria-invalid={Boolean(passwordError)}
+                  aria-describedby={passwordError ? 'ragDataExportPasswordError' : undefined}
                   onChange={(event) => {
                     setExportPassword(event.target.value);
                     setPasswordError(null);
@@ -1581,6 +1574,7 @@ export function SettingsDataClient({
                   value={exportConfirm}
                   disabled={startingJob}
                   aria-invalid={Boolean(passwordError)}
+                  aria-describedby={passwordError ? 'ragDataExportPasswordError' : undefined}
                   onChange={(event) => {
                     setExportConfirm(event.target.value);
                     setPasswordError(null);
@@ -1604,7 +1598,11 @@ export function SettingsDataClient({
                 </button>
               </div>
             </div>
-            <p className="rag-data-v24err" role={passwordError ? 'alert' : undefined}>
+            <p
+              id="ragDataExportPasswordError"
+              className="rag-data-v24err"
+              role={passwordError ? 'alert' : undefined}
+            >
               {passwordError ?? ''}
             </p>
           </>
@@ -1628,6 +1626,7 @@ export function SettingsDataClient({
                   placeholder={`至少 ${BACKUP_PASSWORD_MIN_LENGTH} 位`}
                   value={importPassword}
                   aria-invalid={Boolean(passwordError)}
+                  aria-describedby={passwordError ? 'ragDataImportPasswordError' : undefined}
                   onChange={(event) => {
                     setImportPassword(event.target.value);
                     setPasswordError(null);
@@ -1650,7 +1649,11 @@ export function SettingsDataClient({
                 </button>
               </div>
             </div>
-            <p className="rag-data-v24err" role={passwordError ? 'alert' : undefined}>
+            <p
+              id="ragDataImportPasswordError"
+              className="rag-data-v24err"
+              role={passwordError ? 'alert' : undefined}
+            >
               {passwordError ?? ''}
             </p>
             {pendingEncryptedFile ? (
@@ -1916,6 +1919,7 @@ export function SettingsDataClient({
                   value={accountCode}
                   disabled={accountPending}
                   aria-invalid={Boolean(accountError)}
+                  aria-describedby={accountError ? 'ragDataAccountCodeError' : undefined}
                   onChange={(event) => {
                     setAccountCode(event.target.value.replace(/\D/g, '').slice(0, 6));
                     setAccountError(null);
@@ -1941,12 +1945,13 @@ export function SettingsDataClient({
                 </button>
               </div>
             </div>
-            <p className="rag-data-v24err" role={accountError ? 'alert' : undefined}>
+            <p
+              id="ragDataAccountCodeError"
+              className="rag-data-v24err"
+              role={accountError ? 'alert' : undefined}
+            >
               {accountError ?? ''}
             </p>
-            <span className="rag-sr" aria-live="polite">
-              {accountTick >= 0 ? '' : ''}
-            </span>
           </>
         )}
       </Modal>

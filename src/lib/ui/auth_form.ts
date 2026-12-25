@@ -116,6 +116,41 @@ export function describeSendCodeError(error: unknown): AuthFeedback {
   };
 }
 
+/** Maps password-login failures, including rate-limit retry windows and suspension. */
+export function describePasswordLoginError(error: unknown): AuthFeedback {
+  if (error instanceof ApiError) {
+    if (error.code === 'ACCOUNT_SUSPENDED') {
+      return {
+        code: error.code,
+        message: '账号已被暂停，无法登录。请联系管理员恢复后再试。',
+        kind: 'suspended',
+        retryAfterSeconds: null,
+      };
+    }
+    if (error.code === 'NETWORK_ERROR') {
+      return {
+        code: error.code,
+        message: '网络连接失败，请检查网络后重试',
+        kind: 'error',
+        retryAfterSeconds: null,
+      };
+    }
+    const rateLimited = error.code === 'AUTH_LOGIN_RATE_LIMITED';
+    return {
+      code: error.code,
+      message: error.message || '登录失败，请稍后重试',
+      kind: rateLimited ? 'rate_limit' : 'error',
+      retryAfterSeconds: rateLimited ? (retryAfterFromError(error) ?? 60) : null,
+    };
+  }
+  return {
+    code: 'UNEXPECTED_ERROR',
+    message: '登录失败，请稍后重试',
+    kind: 'error',
+    retryAfterSeconds: null,
+  };
+}
+
 /** Maps verification failures, including suspended-account denial. */
 export function describeVerifyError(error: unknown): AuthFeedback {
   if (error instanceof ApiError) {

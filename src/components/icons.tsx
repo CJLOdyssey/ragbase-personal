@@ -2,6 +2,7 @@ import type { SVGProps } from 'react';
 
 export type IconName =
   | 'alert-circle'
+  | 'alert-triangle'
   | 'arrow-left'
   | 'bar-chart'
   | 'clock'
@@ -25,6 +26,7 @@ export type IconName =
   | 'list-filter'
   | 'log-out'
   | 'message-circle'
+  | 'message-dots'
   | 'more-horizontal'
   | 'panel-left'
   | 'paperclip'
@@ -76,6 +78,11 @@ export type IconName =
 
 const ICON_PATHS: Record<IconName, readonly string[]> = {
   'alert-circle': ['M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20Z', 'M12 8v4', 'M12 16h.01'],
+  'alert-triangle': [
+    'M10.3 3.6 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.6a2 2 0 0 0-3.4 0Z',
+    'M12 9v4',
+    'M12 17h.01',
+  ],
   'bar-chart': ['M3 3v18h18', 'M18 17V9', 'M13 17V5', 'M8 17v-3'],
   clock: ['M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Z', 'M12 7v5l3 2'],
   'book-open': [
@@ -128,6 +135,13 @@ const ICON_PATHS: Record<IconName, readonly string[]> = {
   ],
   'log-out': ['M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4', 'm16 17 5-5-5-5', 'M21 12H9'],
   'message-circle': ['M7.9 20A9 9 0 1 0 4 16.1L2 22Z'],
+  // 气泡中间三点：会话列表用，表示"一段对话"。路径取自 lucide message-circle-more。
+  'message-dots': [
+    'M2.992 16.342a2 2 0 0 1 .094 1.167l-1.065 3.29a1 1 0 0 0 1.236 1.168l3.413-.998a2 2 0 0 1 1.099.092 10 10 0 1 0-4.777-4.719',
+    'M8 12h.01',
+    'M12 12h.01',
+    'M16 12h.01',
+  ],
   'more-horizontal': ['M12 12h.01', 'M19 12h.01', 'M5 12h.01'],
   'panel-left': ['M3 4h18v16H3z', 'M9 4v16'],
   paperclip: [
@@ -308,49 +322,57 @@ export function Icon({ name, size = 16, ...rest }: IconProps) {
   );
 }
 
-/** Brand mark used by the sidebar and auth-facing shell surfaces. */
-export function BrandLogo({ size = 28 }: { size?: number }) {
+/** Brand mark used by auth, workspace, public policy and admin brand surfaces. */
+export function BrandLogo({ size = 28, className }: { size?: number; className?: string }) {
+  const gradientA = `rb-brand-a-${size}`;
+  const gradientB = `rb-brand-b-${size}`;
   return (
     <svg
       width={size}
       height={size}
-      viewBox="0 0 49 48"
+      className={className}
+      viewBox="0 0 64 64"
       fill="none"
       xmlns="http://www.w3.org/2000/svg"
       aria-hidden="true"
     >
-      <path
-        d="M20.3692 7.00001L28.9536 7V7.00294C29.0284 7.00099 29.1033 7.00002 29.1782 7.00002C30.3387 7.00002 31.4878 7.2344 32.5599 7.68979C33.6321 8.14518 34.6062 8.81265 35.4268 9.6541C36.2474 10.4956 36.8983 11.4945 37.3424 12.5939C37.7865 13.6933 38.0151 14.8716 38.0151 16.0616L20.3691 16.0616L20.3691 41C19.2418 41 18.1255 40.7655 17.084 40.3097C16.0425 39.854 15.0961 39.1861 14.299 38.344C13.5018 37.502 12.8695 36.5024 12.4381 35.4022C12.0566 34.4292 11.8388 33.3945 11.7935 32.3446H11.7846L11.7846 16.2792H11.7871C11.772 15.6165 11.8258 14.9506 11.9496 14.2938C12.2808 12.536 13.0984 10.9214 14.299 9.6541C15.4995 8.38681 17.0291 7.52377 18.6944 7.17413C19.2486 7.05776 19.8095 7 20.3692 7.00001Z"
-        fill="url(#brand-p0)"
-      />
-      <path
-        d="M27.7569 29.8173H24.7138V21.5343H27.8019V21.5345C28.8803 21.5403 29.9474 21.7544 30.944 22.1651C31.9544 22.5815 32.8725 23.1919 33.6458 23.9613C34.4191 24.7308 35.0326 25.6442 35.4511 26.6496C35.8696 27.6549 36.085 28.7324 36.085 29.8205H27.7569V29.8173Z"
-        fill="url(#brand-p1)"
-      />
       <defs>
         <linearGradient
-          id="brand-p0"
-          x1="24.8999"
-          y1="7"
-          x2="24.8999"
-          y2="41"
+          id={gradientA}
+          x1="8"
+          y1="22"
+          x2="56"
+          y2="26"
           gradientUnits="userSpaceOnUse"
         >
-          <stop stopColor="#326DFF" />
-          <stop offset="1" stopColor="#8EAEFF" />
+          <stop offset="0" stopColor="#10c8ff" />
+          <stop offset=".48" stopColor="#3f8cff" />
+          <stop offset="1" stopColor="#9a6bff" />
         </linearGradient>
         <linearGradient
-          id="brand-p1"
-          x1="30.3994"
-          y1="21.5343"
-          x2="30.3994"
-          y2="29.8205"
+          id={gradientB}
+          x1="30"
+          y1="50"
+          x2="54"
+          y2="50"
           gradientUnits="userSpaceOnUse"
         >
-          <stop stopColor="#326DFF" />
-          <stop offset="1" stopColor="#8EAEFF" />
+          <stop offset="0" stopColor="#4b8dff" />
+          <stop offset="1" stopColor="#9a6bff" />
         </linearGradient>
       </defs>
+      <path
+        fill={`url(#${gradientA})`}
+        d="M13 8H35C43 8 49 13 52.5 20.2C53 21.2 52.3 21.8 51.2 21.8H14.5C10.9 21.8 8.3 19.3 8.3 15.8V12.3C8.3 9.9 10.4 8 13 8Z"
+      />
+      <path
+        fill={`url(#${gradientA})`}
+        d="M22.4 55.9C17.6 51.7 13.8 45.4 13.8 39.4C13.8 32.2 20.2 27 29.8 27H50.4C53 27 55.2 29.2 55.2 31.8V32.2C55.2 34.8 53 36.9 50.4 36.9H30.4C26.2 36.9 24 39.7 24 43.9V54.3C24 56.4 23.3 56.9 22.4 55.9Z"
+      />
+      <path
+        fill={`url(#${gradientB})`}
+        d="M33.6 43.8H48.2C51.1 43.8 52.9 45.2 52.9 47.4C52.9 53.9 45.8 57.6 33.6 57.6C31.2 57.6 29.8 56.2 29.8 53.8V47.8C29.8 45.5 31.3 43.8 33.6 43.8Z"
+      />
     </svg>
   );
 }

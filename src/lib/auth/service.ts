@@ -5,7 +5,6 @@ import { getDb } from '@/lib/db/client';
 import { auditLogs, memorySettings, userSettings, users, verifications } from '@/lib/db/schema';
 import { AppError } from '@/lib/errors/app_error';
 import { getLogger } from '@/lib/logger';
-import { initializeDefaultModelsForNewUser } from '@/lib/model/initialization';
 import { constantTimeEqualHex, hmacSha256Hex, normalizeEmail } from './crypto';
 import type { DbUser } from './session';
 
@@ -192,24 +191,6 @@ export async function finalizeLoginUser(input: {
     });
     return { updated, wasFirstLogin };
   });
-
-  if (finalized.wasFirstLogin) {
-    try {
-      await initializeDefaultModelsForNewUser(input.userId, { ipHash: input.ipHash });
-    } catch (error) {
-      try {
-        getLogger().error({
-          event: 'model.preset_init',
-          msg: 'default model preset initialization failed',
-          status: 'failed',
-          user_id: input.userId,
-          error_code: error instanceof AppError ? error.code : 'INTERNAL_ERROR',
-        });
-      } catch {
-        // Logging failure must never block an otherwise successful login.
-      }
-    }
-  }
 
   return finalized.updated;
 }

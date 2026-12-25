@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent, MouseEvent } from 'react';
 import { Icon } from '@/components/icons';
 import { Modal } from '@/components/ui/modal';
+import { PageErrorState } from '@/components/ui/page_error_state';
 import { useToast } from '@/components/ui/toast';
 import { apiRequest, buildQuery, getApiErrorMessage } from '@/lib/ui/api_client';
 import { formatDetailDate, type DocumentItem } from '@/lib/ui/kb_detail';
@@ -44,6 +45,7 @@ type ItemModalState =
   | { kind: 'tags'; item: DocumentItem; value: string; busy: boolean; error: string | null }
   | { kind: 'delete'; item: DocumentItem; busy: boolean; error: string | null }
   | { kind: 'batch-delete'; ids: string[]; busy: boolean; error: string | null }
+  | { kind: 'reindex'; item: DocumentItem; busy: boolean; error: string | null }
   | null;
 
 interface RowMenuState {
@@ -70,6 +72,7 @@ export function KnowledgeItemsClient() {
   });
   const [loadStatus, setLoadStatus] = useState<LoadStatus>('loading');
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [gateNotice, setGateNotice] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<ItemsViewMode>('list');
   const [searchInput, setSearchInput] = useState('');
   const [filters, setFilters] = useState<ItemsFiltersState>({
@@ -209,9 +212,10 @@ export function KnowledgeItemsClient() {
   const goImport = (source: 'local' | 'url' | 'custom') => {
     setImportMenuOpen(false);
     if (!defaultKb) {
-      showToast('请先创建知识库，再导入资料', 'info');
+      setGateNotice('请先创建知识库，再导入资料');
       return;
     }
+    setGateNotice(null);
     router.push(`/knowledge-bases/${defaultKb.id}/import?source=${source}`);
   };
 
@@ -366,7 +370,13 @@ export function KnowledgeItemsClient() {
       showToast('已提交重新索引，请稍后查看状态', 'success');
       setRefreshTick((value) => value + 1);
     } catch (error) {
-      showToast(getApiErrorMessage(error, '重试索引失败，请稍后重试'), 'error');
+      setRowMenu(null);
+      setModal({
+        kind: 'reindex',
+        item,
+        busy: false,
+        error: getApiErrorMessage(error, '重试索引失败，请稍后重试'),
+      });
     } finally {
       setBusyItemId(null);
     }
@@ -383,7 +393,9 @@ export function KnowledgeItemsClient() {
         ? '编辑标签'
         : modal?.kind === 'batch-delete'
           ? '批量删除资料'
-          : '删除资料';
+          : modal?.kind === 'reindex'
+            ? '重新索引失败'
+            : '删除资料';
 
   const filterOptionsKb = useMemo(
     () => [{ id: 'all', name: '全部' }, ...kbs.map((kb) => ({ id: kb.id, name: kb.name }))],
@@ -392,6 +404,20 @@ export function KnowledgeItemsClient() {
 
   return (
     <div className="page fg-v9-items-page">
+      {gateNotice ? (
+        <div className="kb-action-error" role="alert" aria-live="assertive">
+          <Icon name="alert-triangle" size={15} />
+          <span>{gateNotice}</span>
+          <button
+            type="button"
+            className="kb-action-error-close"
+            aria-label="关闭提示"
+            onClick={() => setGateNotice(null)}
+          >
+            <Icon name="x" size={14} />
+          </button>
+        </div>
+      ) : null}
       <div className="fg-v9-items-header">
         <div>
           <h1 className="page-title">资料管理</h1>
@@ -659,17 +685,12 @@ export function KnowledgeItemsClient() {
                   ) : loadStatus === 'error' ? (
                     <tr>
                       <td colSpan={8}>
-                        <div className="fg-v9-empty">
-                          <b>资料列表加载失败</b>
-                          <span>{loadError ?? '请稍后重试。'}</span>
-                          <button
-                            type="button"
-                            className="btn btn-ghost btn-sm fg-v9-retry"
-                            onClick={() => setRefreshTick((value) => value + 1)}
-                          >
-                            重新加载
-                          </button>
-                        </div>
+                        <PageErrorState
+                          className="fg-v9-retry"
+                          title="资料列表加载失败"
+                          message={loadError ?? '请稍后重试。'}
+                          onRetry={() => setRefreshTick((value) => value + 1)}
+                        />
                       </td>
                     </tr>
                   ) : items.length === 0 ? (
@@ -832,9 +853,12 @@ export function KnowledgeItemsClient() {
         ) : (
           <div className="fg-v9-grid">
             {loadStatus === 'error' ? (
-              <div className="fg-v9-empty" style={{ gridColumn: '1/-1' }}>
-                <b>资料列表加载失败</b>
-                <span>{loadError ?? '请稍后重试。'}</span>
+              <div style={{ gridColumn: '1/-1' }}>
+                <PageErrorState
+                  title="资料列表加载失败"
+                  message={loadError ?? '请稍后重试。'}
+                  onRetry={() => setRefreshTick((value) => value + 1)}
+                />
               </div>
             ) : items.length === 0 ? (
               <div className="fg-v9-empty" style={{ gridColumn: '1/-1' }}>
@@ -1038,11 +1062,16 @@ export function KnowledgeItemsClient() {
               <button
                 type="button"
                 className={`btn ${modal.kind === 'delete' || modal.kind === 'batch-delete' ? 'btn-danger' : 'btn-primary'}`}
-                disabled={modal.busy || (modal.kind === 'batch-delete' && modal.ids.length === 0)}
+                disabled={
+                  modal.busy ||
+                  (modal.kind === 'batch-delete' && modal.ids.length === 0) ||
+                  modal.kind === 'reindex'
+                }
                 onClick={() => {
                   if (modal.kind === 'rename') void submitRename();
                   else if (modal.kind === 'tags') void submitTags();
-                  else void submitDelete();
+                  else if (modal.kind === 'delete' || modal.kind === 'batch-delete')
+                    void submitDelete();
                 }}
               >
                 {modal.busy
@@ -1063,31 +1092,45 @@ export function KnowledgeItemsClient() {
           <label className="fg-items-field">
             <span>资料名称</span>
             <input
+              id="itemRenameInput"
               className="control"
               value={modal.value}
               autoFocus
+              aria-invalid={Boolean(modal.error)}
+              aria-describedby={modal.error ? 'itemRenameError' : undefined}
               onChange={(event) => setModal({ ...modal, value: event.target.value, error: null })}
               onKeyDown={(event) => {
                 if (event.key === 'Enter') void submitRename();
               }}
             />
-            {modal.error ? <small className="fg-items-error">{modal.error}</small> : null}
+            {modal.error ? (
+              <small id="itemRenameError" className="fg-items-error" role="alert">
+                {modal.error}
+              </small>
+            ) : null}
           </label>
         ) : null}
         {modal?.kind === 'tags' ? (
           <label className="fg-items-field">
             <span>标签（用逗号或换行分隔，最多 20 个）</span>
             <input
+              id="itemTagsInput"
               className="control"
               value={modal.value}
               autoFocus
               placeholder="例如：产品, 手册"
+              aria-invalid={Boolean(modal.error)}
+              aria-describedby={modal.error ? 'itemTagsError' : undefined}
               onChange={(event) => setModal({ ...modal, value: event.target.value, error: null })}
               onKeyDown={(event) => {
                 if (event.key === 'Enter') void submitTags();
               }}
             />
-            {modal.error ? <small className="fg-items-error">{modal.error}</small> : null}
+            {modal.error ? (
+              <small id="itemTagsError" className="fg-items-error" role="alert">
+                {modal.error}
+              </small>
+            ) : null}
           </label>
         ) : null}
         {modal?.kind === 'delete' ? (
@@ -1095,7 +1138,11 @@ export function KnowledgeItemsClient() {
             <p>
               将把「<b>{modal.item.name}</b>」移入回收站，该资料的检索结果会立即不可见。
             </p>
-            {modal.error ? <small className="fg-items-error">{modal.error}</small> : null}
+            {modal.error ? (
+              <small id="itemDeleteError" className="fg-items-error" role="alert">
+                {modal.error}
+              </small>
+            ) : null}
           </div>
         ) : null}
         {modal?.kind === 'batch-delete' ? (
@@ -1103,7 +1150,21 @@ export function KnowledgeItemsClient() {
             <p>
               将把已选的 <b>{modal.ids.length}</b> 份资料移入回收站，相关检索结果会立即不可见。
             </p>
-            {modal.error ? <small className="fg-items-error">{modal.error}</small> : null}
+            {modal.error ? (
+              <small id="itemBatchDeleteError" className="fg-items-error" role="alert">
+                {modal.error}
+              </small>
+            ) : null}
+          </div>
+        ) : null}
+        {modal?.kind === 'reindex' ? (
+          <div className="fg-items-confirmtext">
+            <p>资料「{modal.item.name}」的重新索引请求未提交，请检查网络或服务状态后重试。</p>
+            {modal.error ? (
+              <small id="itemReindexError" className="fg-items-error" role="alert">
+                {modal.error}
+              </small>
+            ) : null}
           </div>
         ) : null}
       </Modal>

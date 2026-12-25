@@ -6,6 +6,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
 import { BrandLogo, Icon } from '@/components/icons';
+import { ConfirmDialog } from '@/components/ui/confirm_dialog';
 import { DropdownMenu } from '@/components/ui/dropdown_menu';
 import type { MenuEntry } from '@/components/ui/dropdown_menu';
 import { ErrorBoundary } from '@/components/ui/error_boundary';
@@ -138,6 +139,9 @@ export function AppShell({
   const [recentCollapsed, setRecentCollapsed] = useState(false);
   const [userMenuOpenPath, setUserMenuOpenPath] = useState<string | null>(null);
   const [loggingOut, setLoggingOut] = useState(false);
+  const [loggingOutAll, setLoggingOutAll] = useState(false);
+  const [logoutAllOpen, setLogoutAllOpen] = useState(false);
+  const [mobileLogoutOpen, setMobileLogoutOpen] = useState(false);
   const accountRef = useRef<HTMLButtonElement>(null);
   const mobileOpen = mobileOpenPath === pathname;
   const userMenuOpen = userMenuOpenPath === pathname;
@@ -186,23 +190,47 @@ export function AppShell({
     [canonicalPath, router],
   );
 
+  const leaveToLogin = useCallback(() => {
+    const next = safeNextPath(canonicalPath);
+    const query = `logout=1${next === '/' ? '' : `&next=${encodeURIComponent(next)}`}`;
+    router.replace(`/login?${query}`);
+    router.refresh();
+  }, [canonicalPath, router]);
+
   const logout = useCallback(async () => {
     if (loggingOut) {
       return;
     }
     setLoggingOut(true);
+    setMobileLogoutOpen(false);
     try {
       await apiRequest<void>('/api/v1/auth/logout', { method: 'POST' });
-      const next = safeNextPath(canonicalPath);
-      const query = `logout=1${next === '/' ? '' : `&next=${encodeURIComponent(next)}`}`;
-      router.replace(`/login?${query}`);
-      router.refresh();
+      leaveToLogin();
     } catch (error) {
-      showToast(getApiErrorMessage(error, '退出登录失败，请稍后重试'), 'error');
+      showToast(getApiErrorMessage(error, '退出登录失败，当前仍处于登录状态，请稍后重试'), 'error');
     } finally {
       setLoggingOut(false);
     }
-  }, [canonicalPath, loggingOut, router, showToast]);
+  }, [leaveToLogin, loggingOut, showToast]);
+
+  const logoutAll = useCallback(async () => {
+    if (loggingOutAll) {
+      return;
+    }
+    setLoggingOutAll(true);
+    try {
+      await apiRequest<void>('/api/v1/auth/logout-all', { method: 'POST' });
+      setLogoutAllOpen(false);
+      leaveToLogin();
+    } catch (error) {
+      showToast(
+        getApiErrorMessage(error, '退出全部设备失败，其他设备仍未失效，请稍后重试'),
+        'error',
+      );
+    } finally {
+      setLoggingOutAll(false);
+    }
+  }, [leaveToLogin, loggingOutAll, showToast]);
 
   const menuItems = useMemo<MenuEntry[]>(() => {
     const items: MenuEntry[] = [
@@ -216,18 +244,26 @@ export function AppShell({
       items.push({ id: 'site-config', label: '站点配置', icon: 'key', href: '/admin/site-config' });
     }
     items.push({
+      id: 'logout-all',
+      label: loggingOutAll ? '正在退出…' : '退出全部设备',
+      icon: 'log-out',
+      danger: true,
+      dividerBefore: true,
+      disabled: loggingOutAll || loggingOut,
+      onSelect: () => setLogoutAllOpen(true),
+    });
+    items.push({
       id: 'logout',
       label: loggingOut ? '正在退出…' : '退出登录',
       icon: 'log-out',
       danger: true,
-      dividerBefore: true,
-      disabled: loggingOut,
+      disabled: loggingOut || loggingOutAll,
       onSelect: () => {
         void logout();
       },
     });
     return items;
-  }, [isAdmin, loggingOut, logout]);
+  }, [isAdmin, loggingOut, loggingOutAll, logout]);
 
   const sessionGroups = useMemo(
     () => (recentCollapsed ? [] : groupSessionsByDay(sessions, new Date(todayIso))),
@@ -330,7 +366,7 @@ export function AppShell({
                         onClick={() => setMobileOpenPath(null)}
                       >
                         <span className="recent-ico">
-                          <Icon name="message-circle" size={13} />
+                          <Icon name="message-dots" size={14} strokeWidth={2} />
                         </span>
                         <span className="recent-label">{session.title}</span>
                       </Link>
@@ -355,10 +391,24 @@ export function AppShell({
             }
           >
             <span className="account-avatar">{avatarText}</span>
-            <span className="account-email">{user.email}</span>
-            <span className="version-pill" title={`个人版 v${versionLabel}`}>
-              v{versionLabel}
+            <span className="account-email" title={user.email} aria-label={user.email}>
+              {user.email}
             </span>
+            {/* 版本号仅在内部环境可见；对外界面不暴露构建信息。 */}
+            {process.env.NEXT_PUBLIC_SHOW_VERSION === 'true' ? (
+              <span className="version-pill" title={`当前版本 v${versionLabel}`}>
+                v{versionLabel}
+              </span>
+            ) : null}
+          </button>
+          <button
+            type="button"
+            className="rail-logout"
+            aria-label="退出登录"
+            title="退出登录"
+            onClick={() => setMobileLogoutOpen(true)}
+          >
+            <Icon name="log-out" size={18} />
           </button>
           <DropdownMenu
             open={userMenuOpen}
@@ -381,6 +431,26 @@ export function AppShell({
       <main id="main-content" className={`main${isChatSurface ? ' chat-main' : ''}`}>
         <ErrorBoundary>{children}</ErrorBoundary>
       </main>
+      <ConfirmDialog
+        open={logoutAllOpen}
+        title="退出全部设备"
+        description="将结束该账号在所有浏览器和设备上的登录会话，包括当前设备。之后需要使用邮箱和密码重新登录。"
+        confirmLabel="退出全部设备"
+        danger
+        busy={loggingOutAll}
+        onConfirm={() => void logoutAll()}
+        onCancel={() => setLogoutAllOpen(false)}
+      />
+      <ConfirmDialog
+        open={mobileLogoutOpen}
+        title="退出登录"
+        description="确定要退出当前账号吗？"
+        confirmLabel="退出登录"
+        danger
+        busy={loggingOut}
+        onConfirm={() => void logout()}
+        onCancel={() => setMobileLogoutOpen(false)}
+      />
     </div>
   );
 }

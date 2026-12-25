@@ -41,7 +41,7 @@ export default async function LoginPage({ searchParams }: LoginPageProps) {
     first(query.reset) === '1'
       ? '密码已重置，请使用新密码登录'
       : first(query.logout) === '1'
-        ? '已退出登录'
+        ? '已安全退出登录'
         : first(query.deleted) === '1'
           ? '账号已注销，所有登录会话已失效'
           : null;

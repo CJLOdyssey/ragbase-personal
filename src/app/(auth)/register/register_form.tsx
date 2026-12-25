@@ -9,7 +9,7 @@ import { EmailCodeField } from '@/components/auth/email_code_field';
 import { PasswordField } from '@/components/auth/password_field';
 import styles from '@/app/(auth)/auth.module.css';
 import { validatePasswordPolicy } from '@/lib/auth/password_policy';
-import { ApiError, apiRequest } from '@/lib/ui/api_client';
+import { ApiError, apiRequest, getApiErrorMessage } from '@/lib/ui/api_client';
 import {
   AUTH_EMAIL_MAX_LENGTH,
   AUTH_RESEND_SECONDS,
@@ -61,7 +61,6 @@ export function RegisterForm({
   const [codeError, setCodeError] = useState<string | null>(null);
   const [general, setGeneral] = useState<AuthFeedback | null>(null);
   const [showLoginLink, setShowLoginLink] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
   const [codeSent, setCodeSent] = useState(false);
   const [sentEmail, setSentEmail] = useState('');
   const [sending, setSending] = useState(false);
@@ -129,7 +128,6 @@ export function RegisterForm({
     ) {
       setCodeSent(false);
       setSentEmail('');
-      setNotice(null);
       setCode('');
       setCodeError(null);
       clearResendLock();
@@ -149,7 +147,6 @@ export function RegisterForm({
     sendingRef.current = true;
     setSending(true);
     setGeneral(null);
-    setNotice(null);
     setEmailError(null);
     setEmailRegistered(false);
     const controller = new AbortController();
@@ -164,7 +161,6 @@ export function RegisterForm({
       setCodeSent(true);
       setSentEmail(normalized);
       applyResendLock(AUTH_RESEND_SECONDS);
-      setNotice(`验证码已发送至 ${normalized}，有效期 10 分钟`);
       window.requestAnimationFrame(() => codeRef.current?.focus());
     } catch (error) {
       if (controller.signal.aborted) return;
@@ -234,27 +230,26 @@ export function RegisterForm({
       });
       if (controller.signal.aborted) return;
       completed = true;
-      setNotice('注册成功，正在进入…');
       router.replace(nextPath);
       router.refresh();
     } catch (error) {
       if (controller.signal.aborted) return;
       if (error instanceof ApiError) {
         if (error.code === 'PASSWORD_POLICY_VIOLATION') {
-          setPasswordError(error.message || '密码不符合要求');
+          setPasswordError(getApiErrorMessage(error, '密码不符合要求'));
           window.requestAnimationFrame(() => passwordRef.current?.focus());
         } else if (error.code === 'EMAIL_ALREADY_REGISTERED') {
           setEmailError('该邮箱已注册，请直接登录或找回密码');
           setEmailRegistered(true);
           window.requestAnimationFrame(() => emailRef.current?.focus());
         } else if (error.code === 'AUTH_CODE_INVALID' || error.code === 'AUTH_CODE_EXPIRED') {
-          setCodeError(error.message || '验证码不正确或已失效，请重新获取');
+          setCodeError(getApiErrorMessage(error, '验证码不正确或已失效，请重新获取'));
           setCode('');
           window.requestAnimationFrame(() => codeRef.current?.focus());
         } else if (error.code === 'SERVICE_UNAVAILABLE') {
           setGeneral({
             code: error.code,
-            message: error.message,
+            message: getApiErrorMessage(error, '注册失败，请稍后重试'),
             kind: 'error',
             retryAfterSeconds: null,
           });
@@ -269,7 +264,7 @@ export function RegisterForm({
         } else {
           setGeneral({
             code: error.code,
-            message: error.message || '注册失败，请稍后重试',
+            message: getApiErrorMessage(error, '注册失败，请稍后重试'),
             kind: 'error',
             retryAfterSeconds: null,
           });
@@ -307,9 +302,15 @@ export function RegisterForm({
       customLogoUrl={customLogoUrl}
       siteName={siteName}
     >
-      <form className={styles.form} noValidate aria-busy={submitting} onSubmit={handleSubmit}>
+      <form
+        className={styles.form}
+        method="post"
+        noValidate
+        aria-busy={submitting}
+        onSubmit={handleSubmit}
+      >
         {general ? (
-          <AuthNotice kind={general.kind === 'rate_limit' ? 'info' : 'error'}>
+          <AuthNotice variant="block" kind={general.kind === 'rate_limit' ? 'warning' : 'error'}>
             {general.message}
             {showLoginLink ? (
               <>
@@ -321,7 +322,6 @@ export function RegisterForm({
             ) : null}
           </AuthNotice>
         ) : null}
-        {notice ? <AuthNotice kind="success">{notice}</AuthNotice> : null}
 
         <div className={styles.field}>
           <label className={styles.fieldLabel} htmlFor="regEmail">
@@ -411,6 +411,7 @@ export function RegisterForm({
           onSend={() => void handleSendCode()}
           sending={sending}
           codeSent={codeSent}
+          sentHint={codeSent ? `验证码已发送至 ${email}` : undefined}
           countdown={countdown}
           disabled={submitting}
           invalid={Boolean(codeError)}

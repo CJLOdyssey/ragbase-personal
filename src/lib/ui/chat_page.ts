@@ -234,12 +234,18 @@ export function resolveChatErrorText(errorCode: string | null): string {
       return '尚未配置可用的对话模型，请先在模型服务中完成配置。';
     case 'MODEL_TIMEOUT':
       return '模型响应超时，请稍后重试。';
+    case 'STREAM_TIMEOUT':
+      return '模型长时间没有返回内容，已停止等待，请点击重新生成。';
+    case 'STREAM_INTERRUPTED':
+      return '回答传输中断，请点击重新生成。';
     case 'RETRIEVAL_FAILED':
       return '知识库检索失败，请稍后重试。';
     case 'MODEL_UNAVAILABLE':
     case 'PROVIDER_ERROR':
     case 'UPSTREAM_ERROR':
       return '模型服务暂时不可用，请稍后重试。';
+    case 'MODEL_CREDENTIAL_UNAVAILABLE':
+      return '模型服务凭据不可用，请在模型服务中重新填写 API Key。';
     default:
       return '回答生成失败，请稍后重试。';
   }

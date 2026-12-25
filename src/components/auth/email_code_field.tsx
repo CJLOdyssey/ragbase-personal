@@ -15,6 +15,8 @@ export interface EmailCodeFieldProps {
   disabled?: boolean;
   invalid?: boolean;
   errorId?: string;
+  /** 验证码发送成功后的字段级确认文案（企业规范：成功后必须有明确载体）。 */
+  sentHint?: string;
   inputRef?: RefObject<HTMLInputElement | null>;
   /** Optional extra content directly under the code row (e.g. not-registered CTA). */
   children?: React.ReactNode;
@@ -33,6 +35,7 @@ export function EmailCodeField({
   disabled,
   invalid,
   errorId,
+  sentHint,
   inputRef,
   children,
 }: EmailCodeFieldProps) {
@@ -78,6 +81,11 @@ export function EmailCodeField({
           {sendLabel}
         </button>
       </div>
+      {sentHint && !errorId ? (
+        <div className={styles.fieldHint} role="status">
+          {sentHint}
+        </div>
+      ) : null}
       {children}
     </div>
   );

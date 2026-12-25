@@ -138,7 +138,6 @@ export function SiteConfigAdminClient({ initialConfig, adminEmail }: SiteConfigA
       }
       const message = getApiErrorMessage(caught, '保存失败，请稍后重试');
       setFormError(message);
-      showToast('保存失败，请检查填写内容后重试', 'error');
     } finally {
       busyRef.current = false;
       if (aliveRef.current) {
@@ -188,7 +187,6 @@ export function SiteConfigAdminClient({ initialConfig, adminEmail }: SiteConfigA
         return nextErrors;
       });
       setUploadNotice({ kind: 'success', message: 'Logo 已上传并生效' });
-      showToast('Logo 已上传并生效', 'success');
       router.refresh();
     } catch (caught) {
       if (!aliveRef.current) {
@@ -196,7 +194,6 @@ export function SiteConfigAdminClient({ initialConfig, adminEmail }: SiteConfigA
       }
       const message = getApiErrorMessage(caught, 'Logo 上传失败，请检查文件后重试');
       setUploadNotice({ kind: 'error', message });
-      showToast('Logo 上传失败', 'error');
     } finally {
       busyRef.current = false;
       if (aliveRef.current) {

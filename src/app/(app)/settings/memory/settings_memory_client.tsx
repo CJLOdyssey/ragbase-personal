@@ -131,7 +131,6 @@ export function SettingsMemoryClient({
       if (!aliveRef.current) return;
       const message = errorText(caught, '更新记忆开关失败，请稍后重试');
       setActionError(message);
-      showToast(message, 'error');
     } finally {
       masterRef.current = false;
       if (aliveRef.current) setMasterPending(false);
@@ -159,7 +158,6 @@ export function SettingsMemoryClient({
     const validation = validateMemoryContent(newContent, 'add');
     if (!validation.ok) {
       setNewError(validation.message);
-      showToast(validation.message, 'error');
       newInputRef.current?.focus();
       return;
     }
@@ -183,8 +181,6 @@ export function SettingsMemoryClient({
       if (!aliveRef.current) return;
       const message = errorText(caught, '保存记忆失败，请稍后重试');
       setNewError(message);
-      setActionError(message);
-      showToast(message, 'error');
     } finally {
       addRef.current = false;
       if (aliveRef.current) setAddPending(false);
@@ -216,7 +212,6 @@ export function SettingsMemoryClient({
       if (!aliveRef.current) return;
       const message = errorText(caught, '更新记忆失败，请稍后重试');
       setActionError(message);
-      showToast(message, 'error');
     } finally {
       markItemPending(item.id, false);
     }
@@ -249,7 +244,6 @@ export function SettingsMemoryClient({
     const validation = validateMemoryContent(editDraft, 'edit');
     if (!validation.ok) {
       setEditError(validation.message);
-      showToast(validation.message, 'error');
       editInputRef.current?.focus();
       return;
     }
@@ -274,8 +268,6 @@ export function SettingsMemoryClient({
       if (!aliveRef.current) return;
       const message = errorText(caught, '更新记忆失败，请稍后重试');
       setEditError(message);
-      setActionError(message);
-      showToast(message, 'error');
     } finally {
       editPendingRef.current = false;
       if (aliveRef.current) setEditPendingId(null);
@@ -314,8 +306,6 @@ export function SettingsMemoryClient({
       if (!aliveRef.current) return;
       const message = errorText(caught, '删除记忆失败，请稍后重试');
       setDeleteError(message);
-      setActionError(message);
-      showToast(message, 'error');
     } finally {
       deleteRef.current = false;
       if (aliveRef.current) setDeletePending(false);
@@ -371,8 +361,6 @@ export function SettingsMemoryClient({
         const remaining = ids.length - removed.size;
         const message = `已删除 ${removed.size} 条，仍有 ${remaining} 条未能删除：${firstFailure}`;
         setClearError(message);
-        setActionError(message);
-        showToast('部分记忆删除失败，请稍后重试', 'error');
       }
     } finally {
       clearRef.current = false;
@@ -444,9 +432,9 @@ export function SettingsMemoryClient({
 
                 <main className="rag-settings-main rag-memory-main">
                   {actionError ? (
-                    <span className="rag-sr" role="alert">
+                    <div className="rag-memory-action-error" role="alert" aria-live="assertive">
                       {actionError}
-                    </span>
+                    </div>
                   ) : null}
 
                   <div className="rag-settings-head">
@@ -472,6 +460,7 @@ export function SettingsMemoryClient({
                       role="switch"
                       aria-checked={masterEnabled}
                       aria-label="在对话中参考记忆"
+                      aria-describedby={actionError ? 'rag-memory-action-error' : undefined}
                       disabled={masterPending}
                       onClick={() => void toggleMaster()}
                     >
@@ -644,6 +633,9 @@ export function SettingsMemoryClient({
                                       role="switch"
                                       aria-checked={item.enabled}
                                       aria-label={item.enabled ? '停用记忆' : '启用记忆'}
+                                      aria-describedby={
+                                        actionError ? 'rag-memory-action-error' : undefined
+                                      }
                                       disabled={rowDisabled}
                                       onClick={() => void toggleMemory(item)}
                                     >
