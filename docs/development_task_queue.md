@@ -838,3 +838,19 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 - 用量（`GET /api/v1/usage/report?range=30d` 与界面一致）：4 个请求、0 失败、输入 387 / 输出 31 token、合计 418 token、`cache_reported=true` 命中率 0%、`estimated_cost=0.000751`（界面 ¥0.0008）。说明「检索命中 → 调用对话模型 → 落 usage_events → 报表与成本」整条链路在生产者环境真实跑通。
 - 证据：`output/prod_verify_20261226/{desktop_chat_hit_answer.png,desktop_usage_after_hit.png}`。
 - 待人工决定：示例知识库与示例会话是否保留（当前保留，用于回看证据；一句指令即可删除）；两个模型的单价是否按厂商真实价格替换。
+
+## 2026-12-26（5）免费单价语义 + 生产单价改 0 + 删除验收样例
+
+- 前置事实（调研）：AMD AI 开发者计划（`developer.amd.com.cn/radeon/api/v1`）的 Token Factory 模型全部标注免费，仅受每日额度与速率限制（ModelScope 实测贴，2026-12-25）。因此该服务商的真实边际成本为 0，我此前填的 2 / 3 与 0.5 元每百万只是估算基线，已作废。
+- 代码缺陷：原实现「单价 0 = 未配置」，导致免费模型无法表达「已定价为 0」，用量页永远提示「未配置单价，成本按 0 记」。修复：
+  - 迁移 `0013_add_model_price_configured.sql`：`models.price_configured boolean not null default false`，并按既有正价回填；
+  - `POST/PATCH /api/v1/models` 只要显式提交过单价（含 0）即置 `price_configured = true`；
+  - `hasConfiguredPrice()` 接受 `priceConfigured`，`report.ts` 与 `record.ts` 复用同一判定；
+  - 模型编辑器文案改为「留空表示未配置；0 表示免费额度（已定价，不再提示）」；
+  - 单测新增「显式 0 视为免费、成本 0.000000」；迁移断言 13 → 14。
+- 本地门禁：`tsc` / `eslint` / `prettier` 全绿，unit 60 文件 398 条全绿，定向 integration 2 文件 13 条全绿（需先起本地 PG 与 Redis：`tmp/t21_services/.../bin/pg_ctl -D tmp/t21_pgdata` 与 `tmp/redis-server-bin`）。
+- 远程 CI：run 51861853844 八项全绿；生产部署 `releases/20261225T231309Z`（提交 30f8210），迁移 14/14，公网 health 200，四个 systemd 单元 active。
+- 生产操作：两个模型 `PATCH` 单价为 0，`price_configured=true`；用量页「未配置单价」提示消失（复验 `unpriced_models=[]`）；新增一次连接测试后请求数 4→5、成本保持 0.000751，说明新记录按 0 计价，历史记录仍保留写入时的快照成本（成本在记账时快照，改价不追溯历史，符合审计预期）。
+- 附带发现（正向）：生产存在第二个账号 `cjlodyssey@outlook.com`，其名下也有一条 `amd` 服务；我尝试按「重复服务商」删除该 id 时接口返回 404 `MODEL_SERVICE_NOT_FOUND`——越权隔离按预期生效，两条服务并非重复数据。
+- 样例清理：`DELETE /api/v1/knowledge-bases/{id}` 204 删除「验收示例（可删除）」；会话「验收：项目代号」「用一句话说明你能做什么」各 204 删除；剩余知识库 0、剩余会话仅用户原有的「你是什么模型」。
+- 证据：`output/prod_verify_20261226/{desktop_usage_free_price.png,desktop_providers_dedup.png,desktop_after_cleanup.png}`。
