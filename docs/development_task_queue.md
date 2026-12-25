@@ -819,3 +819,13 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 - 视口：1440×900 与 390×844 各三页签，`scrollWidth === innerWidth`，无横向溢出，`pageerror` 0。
 - 证据：`output/prod_verify_20261226/`（`login_after_rename.png`、`desktop_conn_check.png`、`desktop_usage_after_check.png`、`desktop_1440x900_{providers,defaults,usage}.png`、`mobile_390x844_{providers,defaults,usage}.png`）。
 - 待人工决定：是否把 DeepSeek-V4.1-Flash 设为默认对话模型、Qwen3-Embedding-8B 设为默认嵌入模型；配置模型单价以让成本与缓存命中率可核算。
+
+## 2026-12-26（3）绑定默认对话与嵌入模型
+
+- 操作：`PUT /api/v1/model-bindings`（同源 Origin）返回 200 → `{"chat":"ff47d9c0-…(DeepSeek-V4.1-Flash)","embedding":"78af78d5-…(Qwen3-Embedding-8B)","fallback_chat":null}`；重新 `GET` 回读一致。
+- 界面核对：`#fgAiDefault_chat` 值为 DeepSeek-V4.1-Flash 的模型 id、`#fgAiDefault_embedding` 值为 Qwen3-Embedding-8B 的模型 id；降级模型保持未绑定（用户未要求）。
+- 说明：页面 `body.innerText` 会把 `<select>` 内全部 `<option>` 文本拼进来，因此文本里出现「暂未配置」并不代表未绑定，必须以 `inputValue` 判定。
+- 真实对话复验：新会话提问后返回「当前选定的知识库或附件中没有找到与该问题相关的内容……」。这是 `FALLBACK_NO_HIT_ANSWER` 的既定拒答（`docs/business_rules_and_states.md` 第「检索无命中」条：不调用对话模型、不计费、不写 `usage_events`），当前生产账号知识库数为 0，属规则生效而非缺陷。
+- 用量页：仍为 1 个请求（连接测试）0 Token，与「无命中不计费」一致；成本因未配置单价显示「¥—」。
+- 证据：`output/prod_verify_20261226/{desktop_1440x900_defaults_bound.png,mobile_390x844_defaults_bound.png,desktop_chat_answer.png,desktop_usage_after_chat.png,desktop_kb_list.png}`。
+- 待人工决定：① 是否新建一个示例知识库并上传短文，以验证「检索命中 → 调用模型 → 记录 token」的完整计费链路；② 是否为两个模型配置单价，使成本与缓存命中率可核算。
