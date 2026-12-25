@@ -289,7 +289,11 @@ function isFallbackableEmbeddingError(error: unknown): boolean {
   return (
     error.code === 'MODEL_NOT_CONFIGURED' ||
     error.code === 'MODEL_CONFIG_INVALID' ||
-    error.code === 'MODEL_UNAVAILABLE'
+    error.code === 'MODEL_UNAVAILABLE' ||
+    // A stored credential that cannot be opened (retired master key, tampered
+    // envelope) is an operator-fixable configuration fault: hybrid retrieval
+    // degrades to keyword-only instead of failing the whole search.
+    error.code === 'MODEL_CREDENTIAL_UNAVAILABLE'
   );
 }
 

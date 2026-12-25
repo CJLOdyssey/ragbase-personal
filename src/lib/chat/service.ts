@@ -13,7 +13,6 @@ import {
   modelServices,
   models,
   retrievalLogs,
-  usageEvents,
 } from '@/lib/db/schema';
 import { AppError, type ErrorCode } from '@/lib/errors/app_error';
 import { parseIdempotencyKey } from '@/lib/ingestion/validation';
@@ -28,7 +27,7 @@ import {
   type ChatUsage,
 } from '@/lib/model/chat_client';
 import { ModelGateway, type ChatBindingInfo } from '@/lib/model/gateway';
-import { estimateChatCost } from '@/lib/model/pricing';
+import { recordUsageEvent } from '@/lib/usage/record';
 import { searchKnowledgeChunks, type RetrievalCitation } from '@/lib/retrieval/service';
 import {
   buildChatPrompt,
@@ -47,6 +46,15 @@ import {
 export const CHAT_RUNS_ENDPOINT = 'POST /api/v1/chat/sessions/{id}/runs';
 export const CHAT_RETRY_ENDPOINT = 'POST /api/v1/chat/runs/{id}/retry';
 const DEFAULT_SESSION_TITLE = '新对话';
+
+/**
+ * 默认会话名带上创建时刻，避免侧栏出现多个完全相同的「新对话」，
+ * 首轮提问成功后仍会被问题摘要覆盖。
+ */
+function buildDefaultSessionTitle(now: Date = new Date()): string {
+  const pad = (value: number) => String(value).padStart(2, '0');
+  return `${DEFAULT_SESSION_TITLE} ${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
+}
 const IDEMPOTENCY_TTL_MS = 24 * 60 * 60 * 1000;
 const ACTIVE_RUN_STATUSES = ['pending', 'retrieving', 'generating'] as const;
 const TERMINAL_RUN_STATUSES = ['completed', 'failed', 'partial', 'cancelled'] as const;
@@ -539,7 +547,7 @@ export async function createChatSession(
     .insert(chatSessions)
     .values({
       userId,
-      title: input.title ?? DEFAULT_SESSION_TITLE,
+      title: input.title ?? buildDefaultSessionTitle(),
       kbIds,
       status: 'active',
     })
@@ -679,14 +687,27 @@ async function reserveRun(input: {
       throw runInProgress();
     }
     let nextTitle = session.title;
-    if (input.updateTitleOnFirstRun && session.title === DEFAULT_SESSION_TITLE) {
+    if (input.updateTitleOnFirstRun && session.title.startsWith(DEFAULT_SESSION_TITLE)) {
       const [previous] = await tx
         .select({ id: chatRuns.id })
         .from(chatRuns)
         .where(eq(chatRuns.sessionId, input.sessionId))
         .limit(1);
       if (!previous) {
-        nextTitle = deriveSessionTitle(input.question) || DEFAULT_SESSION_TITLE;
+        const baseTitle = deriveSessionTitle(input.question) || DEFAULT_SESSION_TITLE;
+        // 同一用户下会话标题必须可区分：重名时追加创建时刻，
+        // 避免侧栏出现两条完全相同的记录而无法判断该点进哪一条。
+        const [duplicate] = await tx
+          .select({ id: chatSessions.id })
+          .from(chatSessions)
+          .where(and(eq(chatSessions.userId, session.userId), eq(chatSessions.title, baseTitle)))
+          .limit(1);
+        if (duplicate) {
+          const pad = (value: number) => String(value).padStart(2, '0');
+          nextTitle = `${baseTitle} · ${pad(now.getHours())}:${pad(now.getMinutes())}`;
+        } else {
+          nextTitle = baseTitle;
+        }
       }
     }
     const [created] = await tx
@@ -1217,7 +1238,7 @@ async function finalizeRun(input: {
   }
 }
 
-async function recordUsageEvent(input: {
+async function recordChatUsage(input: {
   userId: string;
   providerKey: string;
   modelName: string;
@@ -1226,25 +1247,19 @@ async function recordUsageEvent(input: {
   latencyMs: number;
   requestId: string;
 }): Promise<void> {
-  await getDb()
-    .insert(usageEvents)
-    .values({
-      userId: input.userId,
-      providerKey: input.providerKey,
-      modelName: input.modelName,
-      operation: 'chat',
-      status: input.status,
-      promptTokens: input.usage.prompt_tokens,
-      completionTokens: input.usage.completion_tokens,
-      reasoningTokens: input.usage.reasoning_tokens,
-      estimatedCost: estimateChatCost(
-        { providerKey: input.providerKey, modelName: input.modelName },
-        input.usage,
-      ),
-      currency: 'CNY',
-      latencyMs: Math.max(0, Math.round(input.latencyMs)),
-      requestId: input.requestId,
-    });
+  await recordUsageEvent({
+    userId: input.userId,
+    providerKey: input.providerKey,
+    modelName: input.modelName,
+    operation: 'chat',
+    status: input.status,
+    promptTokens: input.usage.prompt_tokens,
+    completionTokens: input.usage.completion_tokens,
+    reasoningTokens: input.usage.reasoning_tokens,
+    cachedTokens: input.usage.cached_tokens ?? null,
+    latencyMs: input.latencyMs,
+    requestId: input.requestId,
+  });
 }
 
 function usageTotal(totals: ChatUsage, delta: ChatUsage): void {
@@ -1676,7 +1691,7 @@ export async function startPreparedRun(input: {
           }
           const attemptLatency = Math.max(0, Math.round(performance.now() - attemptStarted));
           usageTotal(totalUsage, attemptUsage);
-          await recordUsageEvent({
+          await recordChatUsage({
             userId: input.userId,
             providerKey: binding.provider_key,
             modelName: binding.model_name,

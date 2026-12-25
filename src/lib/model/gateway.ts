@@ -5,6 +5,7 @@ import { streamChatCompletion, type ChatMessage, type ChatStreamEvent } from './
 import { EmbeddingRequestTooLargeError, requestEmbeddingBatch } from './embedding_client';
 import { EMBEDDING_DIMENSION } from './provider_client';
 import { resolveBoundModel } from './service';
+import { recordUsageEvent } from '@/lib/usage/record';
 
 export const DEFAULT_EMBEDDING_BATCH_SIZE = 16;
 
@@ -15,6 +16,7 @@ export interface EmbedTextsOptions {
 }
 
 async function requestBatchWithSplit(input: {
+  userId: string;
   baseUrl: string;
   apiKey: string;
   modelName: string;
@@ -30,8 +32,9 @@ async function requestBatchWithSplit(input: {
       details: { retryable: false, cancelled: true },
     });
   }
+  const startedAt = Date.now();
   try {
-    return await requestEmbeddingBatch(
+    const result = await requestEmbeddingBatch(
       {
         baseUrl: input.baseUrl,
         apiKey: input.apiKey,
@@ -42,6 +45,16 @@ async function requestBatchWithSplit(input: {
       },
       input.batch,
     );
+    await recordUsageEvent({
+      userId: input.userId,
+      providerKey: input.providerKey,
+      modelName: input.modelName,
+      operation: 'embedding',
+      status: 'success',
+      promptTokens: result.usage?.promptTokens ?? 0,
+      latencyMs: Date.now() - startedAt,
+    });
+    return result.vectors;
   } catch (error) {
     if (error instanceof EmbeddingRequestTooLargeError && input.batch.length > 1) {
       const middle = Math.ceil(input.batch.length / 2);
@@ -56,6 +69,14 @@ async function requestBatchWithSplit(input: {
       return [...left, ...right];
     }
     if (error instanceof EmbeddingRequestTooLargeError) {
+      await recordUsageEvent({
+        userId: input.userId,
+        providerKey: input.providerKey,
+        modelName: input.modelName,
+        operation: 'embedding',
+        status: 'failed',
+        latencyMs: Date.now() - startedAt,
+      });
       throw new AppError({
         code: 'MODEL_UNAVAILABLE',
         message: 'Embedding 请求体过大，无法向量化单个分块',
@@ -63,6 +84,14 @@ async function requestBatchWithSplit(input: {
         details: { retryable: false },
       });
     }
+    await recordUsageEvent({
+      userId: input.userId,
+      providerKey: input.providerKey,
+      modelName: input.modelName,
+      operation: 'embedding',
+      status: 'failed',
+      latencyMs: Date.now() - startedAt,
+    });
     throw error;
   }
 }
@@ -101,6 +130,7 @@ export async function embedTexts(
   for (let offset = 0; offset < inputs.length; offset += batchSize) {
     const batch = inputs.slice(offset, offset + batchSize);
     const vectors = await requestBatchWithSplit({
+      userId,
       baseUrl: model.base_url,
       apiKey: model.api_key,
       modelName: model.model_name,

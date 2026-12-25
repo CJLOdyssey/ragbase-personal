@@ -4,6 +4,7 @@ import {
   BINDING_ROLE_META,
   BINDING_ROLE_ORDER,
   DEFAULT_BINDINGS,
+  DEFAULT_MODEL_CARDS,
   QUICK_PROVIDER_LIMIT,
   buildCreateServicePayload,
   buildUpdateServicePayload,
@@ -19,6 +20,7 @@ import {
   getServiceStatusSummary,
   getServiceVerificationLabel,
   getVisibleProviderPresets,
+  groupServicesByEnabled,
   isModelDefaultForAnyBinding,
   maskApiKeyTail,
   normalizeBindings,
@@ -277,5 +279,45 @@ describe('model service UI helpers', () => {
       getMissingPresetModels(service, [chatModel]).map((model) => `${model.type}:${model.name}`),
     ).toEqual(['embedding:BAAI/bge-m3']);
     expect(getMissingPresetModels(service, [chatModel, embeddingModel])).toEqual([]);
+  });
+});
+
+describe('Cherry 对齐后的列表分组与默认模型角色', () => {
+  it('按启用状态把服务商拆成两组并保持原顺序', () => {
+    const disabledService: ModelServiceDto = {
+      ...service,
+      id: '55555555-5555-4555-8555-555555555555',
+      display_name: '备用服务',
+      status: 'disabled',
+    };
+    const grouped = groupServicesByEnabled([service, disabledService]);
+    expect(grouped.enabled.map((item) => item.id)).toEqual([service.id]);
+    expect(grouped.disabled.map((item) => item.id)).toEqual([disabledService.id]);
+    expect(groupServicesByEnabled([])).toEqual({ enabled: [], disabled: [] });
+  });
+
+  it('默认模型固定为对话/嵌入/图片三角色，图片角色标注能力未接入', () => {
+    expect(DEFAULT_MODEL_CARDS.map((card) => card.id)).toEqual(['chat', 'embedding', 'image']);
+    const chat = DEFAULT_MODEL_CARDS[0]!;
+    const embedding = DEFAULT_MODEL_CARDS[1]!;
+    const image = DEFAULT_MODEL_CARDS[2]!;
+    expect(chat.bindingKey).toBe('chat');
+    expect(chat.fallbackBindingKey).toBe('fallback_chat');
+    expect(chat.unavailableReason).toBeNull();
+    expect(embedding.bindingKey).toBe('embedding');
+    expect(embedding.fallbackBindingKey).toBeNull();
+    expect(image.bindingKey).toBeNull();
+    expect(image.modelType).toBeNull();
+    expect(image.unavailableReason).toBe('图像生成能力未接入');
+  });
+
+  it('每个可配置角色的绑定键都在角色元数据里存在', () => {
+    for (const card of DEFAULT_MODEL_CARDS) {
+      for (const key of [card.bindingKey, card.fallbackBindingKey]) {
+        if (key === null) continue;
+        expect(BINDING_ROLE_META[key]).toBeDefined();
+        expect(BINDING_ROLE_ORDER).toContain(key);
+      }
+    }
   });
 });

@@ -5,6 +5,17 @@ import { EMBEDDING_DIMENSION } from './provider_client';
 export const EMBEDDING_REQUEST_TIMEOUT_MS = 60_000;
 export const MAX_EMBEDDING_RESPONSE_BYTES = 16 * 1024 * 1024;
 
+/** Token accounting reported by the provider; null when the provider omits it. */
+export interface EmbeddingUsage {
+  promptTokens: number;
+  totalTokens: number;
+}
+
+export interface EmbeddingBatchResult {
+  vectors: number[][];
+  usage: EmbeddingUsage | null;
+}
+
 export interface EmbeddingRequestTarget {
   baseUrl: string;
   apiKey: string;
@@ -107,6 +118,28 @@ function statusError(status: number): AppError {
   return embeddingError('MODEL_UNAVAILABLE', `模型服务返回异常状态（HTTP ${status}）`, true);
 }
 
+function parseUsage(payload: unknown): EmbeddingUsage | null {
+  if (!isRecord(payload)) {
+    return null;
+  }
+  const raw = payload.usage;
+  if (!isRecord(raw)) {
+    return null;
+  }
+  const prompt = raw.prompt_tokens;
+  const total = raw.total_tokens;
+  const promptTokens =
+    typeof prompt === 'number' && Number.isFinite(prompt) ? Math.max(0, prompt) : null;
+  const totalTokens =
+    typeof total === 'number' && Number.isFinite(total) ? Math.max(0, total) : null;
+  if (promptTokens === null && totalTokens === null) {
+    return null;
+  }
+  const resolvedPrompt = promptTokens ?? totalTokens ?? 0;
+  const resolvedTotal = totalTokens ?? resolvedPrompt;
+  return { promptTokens: resolvedPrompt, totalTokens: resolvedTotal };
+}
+
 function parseVectors(
   payload: unknown,
   expectedCount: number,
@@ -168,7 +201,7 @@ function parseVectors(
 export async function requestEmbeddingBatch(
   target: EmbeddingRequestTarget,
   inputs: readonly string[],
-): Promise<number[][]> {
+): Promise<EmbeddingBatchResult> {
   const dimension = target.dimensions ?? EMBEDDING_DIMENSION;
   const timeoutMs = target.timeoutMs ?? EMBEDDING_REQUEST_TIMEOUT_MS;
   const controller = new AbortController();
@@ -227,7 +260,10 @@ export async function requestEmbeddingBatch(
     } catch {
       throw embeddingError('MODEL_UNAVAILABLE', '模型服务返回了无法解析的响应', true);
     }
-    return parseVectors(payload, inputs.length, dimension);
+    return {
+      vectors: parseVectors(payload, inputs.length, dimension),
+      usage: parseUsage(payload),
+    };
   } catch (error) {
     if (
       error instanceof EmbeddingRequestTooLargeError ||

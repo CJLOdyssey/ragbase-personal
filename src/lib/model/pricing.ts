@@ -1,55 +1,37 @@
 import type { ChatUsage } from './chat_client';
 
-export interface ModelPrice {
+/**
+ * Unit price for one model, expressed in CNY per 1M tokens.
+ *
+ * A price of 0 means "not configured": usage accounting must never invent a
+ * vendor price, so an unpriced model records cost 0 and the usage report tells
+ * the operator which models still need a price instead of showing a fake amount.
+ */
+export interface ModelUnitPrice {
   inputPerMillion: number;
   outputPerMillion: number;
-  reasoningPerMillion: number;
-  currency: 'CNY';
 }
 
-interface PricingContext {
-  providerKey: string;
-  modelName: string;
-}
+export const UNPRICED_MODEL: ModelUnitPrice = { inputPerMillion: 0, outputPerMillion: 0 };
 
-const MODEL_PRICE_TABLE: Record<string, ModelPrice> = {
-  'DeepSeek-V4.1-Flash': {
-    inputPerMillion: 0,
-    outputPerMillion: 0,
-    reasoningPerMillion: 0,
-    currency: 'CNY',
-  },
-  'Xing4.1-Preview': {
-    inputPerMillion: 0,
-    outputPerMillion: 0,
-    reasoningPerMillion: 0,
-    currency: 'CNY',
-  },
-};
+/** True when the operator has supplied at least one non-zero rate. */
+export function hasConfiguredPrice(price: ModelUnitPrice): boolean {
+  return price.inputPerMillion > 0 || price.outputPerMillion > 0;
+}
 
 /**
- * Returns the configured unit price for a chat model. Prices remain centralized
- * here so usage accounting never spreads vendor-specific constants across code.
- * Models without a verified price entry estimate zero instead of inventing one.
+ * Estimates the cost of one call as a fixed 6-decimal numeric string.
+ *
+ * Prompt tokens are billed at the input rate, completion and reasoning tokens at
+ * the output rate. Negative or non-finite inputs saturate at 0 so a malformed
+ * upstream payload can never produce a negative cost row.
  */
-export function lookupModelPrice(context: PricingContext): ModelPrice {
-  return (
-    MODEL_PRICE_TABLE[context.modelName] ??
-    MODEL_PRICE_TABLE[`${context.providerKey}:${context.modelName}`] ?? {
-      inputPerMillion: 0,
-      outputPerMillion: 0,
-      reasoningPerMillion: 0,
-      currency: 'CNY',
-    }
-  );
-}
-
-/** Formats estimated cost as a non-negative numeric string for numeric(12,6). */
-export function estimateChatCost(context: PricingContext, usage: ChatUsage): string {
-  const price = lookupModelPrice(context);
-  const promptCost = (usage.prompt_tokens / 1_000_000) * price.inputPerMillion;
-  const completionCost = (usage.completion_tokens / 1_000_000) * price.outputPerMillion;
-  const reasoningCost = (usage.reasoning_tokens / 1_000_000) * price.reasoningPerMillion;
-  const total = Math.max(0, promptCost + completionCost + reasoningCost);
-  return total.toFixed(6);
+export function estimateCostFromPrice(price: ModelUnitPrice, usage: ChatUsage): string {
+  const promptTokens = Math.max(0, usage.prompt_tokens || 0);
+  const outputTokens = Math.max(0, (usage.completion_tokens || 0) + (usage.reasoning_tokens || 0));
+  const total =
+    (promptTokens / 1_000_000) * Math.max(0, price.inputPerMillion) +
+    (outputTokens / 1_000_000) * Math.max(0, price.outputPerMillion);
+  const safe = Number.isFinite(total) ? Math.max(0, total) : 0;
+  return safe.toFixed(6);
 }

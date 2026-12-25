@@ -7,13 +7,14 @@ import { Icon } from '@/components/icons';
 import type { IconName } from '@/components/icons';
 import { ProviderBrandIcon } from '@/components/model/provider_brand_icon';
 import { ConfirmDialog } from '@/components/ui/confirm_dialog';
+import { PageErrorState } from '@/components/ui/page_error_state';
 import { useToast } from '@/components/ui/toast';
 import {
   AI_PROVIDER_PRESETS,
   BINDING_ROLE_META,
   BINDING_ROLE_ORDER,
   DEFAULT_BINDINGS,
-  QUICK_PROVIDER_LIMIT,
+  DEFAULT_MODEL_CARDS,
   buildCreateServicePayload,
   buildUpdateServicePayload,
   findPresetByService,
@@ -31,13 +32,15 @@ import {
   getProviderTone,
   getServiceModels,
   getServiceVerificationLabel,
-  getVisibleProviderPresets,
+  groupServicesByEnabled,
   hasFormErrors,
   isModelDefaultForAnyBinding,
   isServiceActive,
   isTestStatusFailed,
+  formatPriceInput,
   maskApiKeyTail,
   normalizeBindings,
+  parsePriceInputs,
   pickServiceTestTarget,
   validateModelForm,
   validateServiceForm,
@@ -54,7 +57,7 @@ import type {
 } from '@/lib/ui/ai_services';
 import { ApiError, apiRequest, getApiErrorMessage } from '@/lib/ui/api_client';
 
-type ViewMode = 'service' | 'default' | 'models';
+type ViewMode = 'service' | 'default';
 type MessageTone = 'ok' | 'err' | 'testing';
 
 interface ViewMessage {
@@ -72,6 +75,10 @@ interface ModelEditorState {
   serviceId: string;
   modelType: ModelType;
   name: string;
+  /** 输入单价（元 / 百万 token），空串表示未填写（按 0 处理）。 */
+  inputPrice: string;
+  /** 输出单价（元 / 百万 token），仅对话模型可填。 */
+  outputPrice: string;
   lockedService: boolean;
   bindKey: BindingKey | null;
 }
@@ -104,7 +111,7 @@ function detailedErrorMessage(error: unknown, fallback: string): string {
     if (error.code === 'MODEL_IN_USE') {
       return error.message || '该资源正被默认绑定或知识库引用，无法删除';
     }
-    return error.message || fallback;
+    return getApiErrorMessage(error, fallback);
   }
   return getApiErrorMessage(error, fallback);
 }
@@ -162,6 +169,8 @@ export function AiServicesClient() {
   const [serviceQuery, setServiceQuery] = useState('');
 
   const [serviceEditId, setServiceEditId] = useState<'new' | string | null>(null);
+  const [addPickerOpen, setAddPickerOpen] = useState(false);
+  const [pickerQuery, setPickerQuery] = useState('');
   const [serviceForm, setServiceForm] = useState<ServiceFormValues>(EMPTY_SERVICE_FORM);
   const [serviceErrors, setServiceErrors] = useState<ServiceFormErrors>({});
   const [serviceMessage, setServiceMessage] = useState<ViewMessage | null>(null);
@@ -182,14 +191,30 @@ export function AiServicesClient() {
   const [syncBusyScope, setSyncBusyScope] = useState<string | null>(null);
 
   const [bindingBusy, setBindingBusy] = useState<BindingKey | null>(null);
+  const [bindingError, setBindingError] = useState<{ key: BindingKey; message: string } | null>(
+    null,
+  );
   const [temperature, setTemperature] = useState('0.2');
   const [temperatureDirty, setTemperatureDirty] = useState(false);
   const [temperatureNotice, setTemperatureNotice] = useState('');
 
-  const [vendorExpanded, setVendorExpanded] = useState(false);
-  const [vendorQuery, setVendorQuery] = useState('');
-
   const [confirmState, setConfirmState] = useState<ConfirmState | null>(null);
+  /**
+   * 停用被拦截时的引用明细：默认绑定键与知识库。服务端 409 或预检查接口都会写入，
+   * 页面据此在详情面板说明“为什么不能停用”并给出解除入口。
+   */
+  /** 模型删除被引用拦截时的明细，与服务商停用同一套“先解释再给出口”的做法。 */
+  const [modelBlock, setModelBlock] = useState<{
+    modelId: string;
+    modelName: string;
+    bindingKeys: string[];
+    knowledgeBases: Array<{ id: string; name: string }>;
+  } | null>(null);
+  const [serviceBlock, setServiceBlock] = useState<{
+    serviceId: string;
+    bindingKeys: string[];
+    knowledgeBases: Array<{ id: string; name: string }>;
+  } | null>(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
 
   const refreshSeqRef = useRef(0);
@@ -300,16 +325,6 @@ export function AiServicesClient() {
     setMobileDetail(true);
   }, [resetTransientEditors]);
 
-  const openModelsView = useCallback(() => {
-    resetTransientEditors();
-    setView('models');
-    setServiceQuery('');
-    setModelQuery('');
-    setModelTypeFilter('all');
-    setModelServiceFilter('all');
-    setMobileDetail(true);
-  }, [resetTransientEditors]);
-
   const openUsageView = useCallback(() => {
     resetTransientEditors();
     router.push('/usage');
@@ -327,6 +342,7 @@ export function AiServicesClient() {
     (id: string) => {
       if (!services.some((service) => service.id === id)) return;
       resetTransientEditors();
+      setAddPickerOpen(false);
       setView('service');
       setSelectedId(id);
       setMobileDetail(true);
@@ -342,8 +358,9 @@ export function AiServicesClient() {
     resetTransientEditors();
     setView('service');
     setMobileDetail(true);
-    setServiceEditId('new');
-    setServiceForm(EMPTY_SERVICE_FORM);
+    setServiceEditId(null);
+    setPickerQuery('');
+    setAddPickerOpen(true);
   }, [resetTransientEditors]);
 
   const startEditService = useCallback(
@@ -366,6 +383,7 @@ export function AiServicesClient() {
 
   const cancelServiceEdit = useCallback(() => {
     setServiceEditId(null);
+    setAddPickerOpen(false);
     setServiceErrors({});
     setServiceMessage(null);
     setApiKeyVisible(false);
@@ -390,7 +408,7 @@ export function AiServicesClient() {
       setServiceMessage(null);
       setApiKeyVisible(false);
       if (hadKey) {
-        showToast('已切换服务商并清空原 API Key，请重新填写', 'info');
+        showToast('已切换服务商并清空原 API Key，请重新填写', 'warning');
       }
     },
     [serviceForm, showToast],
@@ -407,7 +425,7 @@ export function AiServicesClient() {
     setServiceMessage(null);
     setApiKeyVisible(false);
     if (serviceForm.apiKey.trim()) {
-      showToast('已切换到自定义服务商，原 API Key 已清空', 'info');
+      showToast('已切换到自定义服务商，原 API Key 已清空', 'warning');
     }
   }, [serviceForm.apiKey, showToast]);
 
@@ -426,8 +444,7 @@ export function AiServicesClient() {
       kind: 'err',
       text: '请先保存服务并添加模型，再在服务详情中点击「检查」测试真实连接。',
     });
-    showToast('请先保存服务并添加模型后再检查连接', 'info');
-  }, [showToast]);
+  }, []);
 
   const saveService = useCallback(async () => {
     if (serviceSavingRef.current) return;
@@ -440,7 +457,6 @@ export function AiServicesClient() {
     if (hasFormErrors(validation.errors)) {
       const firstError = validation.errors.baseUrl || validation.errors.apiKey || '请检查填写内容';
       setServiceMessage({ kind: 'err', text: firstError });
-      showToast(firstError, 'error');
       return;
     }
     if (editing && editingService) {
@@ -454,7 +470,7 @@ export function AiServicesClient() {
         setServiceErrors({});
         setServiceMessage(null);
         setApiKeyVisible(false);
-        showToast('未检测到需要保存的修改', 'info');
+        setServiceMessage({ kind: 'ok', text: '没有需要保存的修改' });
         return;
       }
       serviceSavingRef.current = true;
@@ -473,7 +489,6 @@ export function AiServicesClient() {
       } catch (error) {
         const message = detailedErrorMessage(error, '保存模型服务失败');
         setServiceMessage({ kind: 'err', text: message });
-        showToast(message, 'error');
       } finally {
         serviceSavingRef.current = false;
         setServiceSaving(false);
@@ -488,6 +503,7 @@ export function AiServicesClient() {
     let created: ModelServiceDto | null = null;
     const createdModels: ModelDto[] = [];
     const syncFailures: string[] = [];
+    let bindWarning = '';
     try {
       created = await apiRequest<ModelServiceDto>('/api/v1/model-services', {
         method: 'POST',
@@ -536,10 +552,7 @@ export function AiServicesClient() {
             );
             setBindings(normalizeBindings(savedBindings));
           } catch (error) {
-            showToast(
-              `服务已保存，但自动绑定默认模型失败：${detailedErrorMessage(error, '绑定失败')}`,
-              'error',
-            );
+            bindWarning = `自动绑定默认模型失败：${detailedErrorMessage(error, '绑定失败')}`;
           }
         }
       }
@@ -555,13 +568,18 @@ export function AiServicesClient() {
       setModelQuery('');
       setModelTypeFilter('all');
       setModelServiceFilter('all');
-      if (syncFailures.length > 0) {
+      const partial = [
+        bindWarning,
+        syncFailures.length > 0
+          ? `${syncFailures.length} 个推荐模型同步失败：${syncFailures.join('、')}`
+          : '',
+      ].filter(Boolean);
+      if (partial.length > 0) {
         setListMessage({
           serviceId: created?.id ?? '',
           kind: 'err',
-          text: `以下推荐模型同步失败：${syncFailures.join('、')}`,
+          text: `服务已保存，但${partial.join('；')}`,
         });
-        showToast(`服务已保存，但 ${syncFailures.length} 个推荐模型同步失败`, 'error');
       } else if (createdModels.length > 0) {
         showToast(`已保存服务，并同步 ${createdModels.length} 个推荐模型`);
       } else if (created) {
@@ -570,7 +588,6 @@ export function AiServicesClient() {
     } catch (error) {
       const message = detailedErrorMessage(error, '保存模型服务失败');
       setServiceMessage({ kind: 'err', text: message });
-      showToast(message, 'error');
     } finally {
       serviceSavingRef.current = false;
       setServiceSaving(false);
@@ -586,7 +603,6 @@ export function AiServicesClient() {
       if (!target) {
         const message = '该服务还没有可用模型，请先添加模型后再测试连接';
         setListMessage({ serviceId, kind: 'err', text: message });
-        showToast(message, 'error');
         return;
       }
       testingGateRef.current = true;
@@ -608,13 +624,11 @@ export function AiServicesClient() {
           const reason = result.message || result.error_code || '上游服务返回失败';
           const text = `连接失败：${reason}`;
           setListMessage({ serviceId, kind: 'err', text });
-          showToast(text, 'error');
         }
         await refreshAll();
       } catch (error) {
         const message = `连接失败：${detailedErrorMessage(error, '无法连接测试服务')}`;
         setListMessage({ serviceId, kind: 'err', text: message });
-        showToast(message, 'error');
         try {
           await refreshAll();
         } catch {
@@ -633,12 +647,14 @@ export function AiServicesClient() {
       if (bindingBusy) return;
       setBindingBusy(key);
       const next: ModelBindingsDto = { ...bindings, [key]: modelId };
+      setBindingError(null);
       try {
         const saved = await apiRequest<Partial<ModelBindingsDto>>('/api/v1/model-bindings', {
           method: 'PUT',
           body: next,
         });
         setBindings(normalizeBindings(saved));
+        setBindingError(null);
         if (modelId) {
           const model = models.find((item) => item.id === modelId);
           showToast(`已设为${BINDING_ROLE_META[key].title}${model ? `：${model.name}` : ''}`);
@@ -646,7 +662,7 @@ export function AiServicesClient() {
           showToast(`已清除${BINDING_ROLE_META[key].title}`);
         }
       } catch (error) {
-        showToast(detailedErrorMessage(error, '更新默认模型失败'), 'error');
+        setBindingError({ key, message: detailedErrorMessage(error, '更新默认模型失败') });
       } finally {
         setBindingBusy(null);
       }
@@ -679,7 +695,7 @@ export function AiServicesClient() {
         }
       }
       if (!serviceId) {
-        showToast('请先添加模型服务商', 'info');
+        setListMessage({ serviceId: '', kind: 'err', text: '请先添加模型服务商，再添加模型' });
         return;
       }
       setModelEditor({
@@ -688,6 +704,8 @@ export function AiServicesClient() {
         serviceId,
         modelType: role.modelType,
         name: '',
+        inputPrice: '',
+        outputPrice: '',
         lockedService: Boolean(lockedServiceId),
         bindKey: role.key,
       });
@@ -695,7 +713,7 @@ export function AiServicesClient() {
       setModelMessage(null);
       setModelNotice(null);
     },
-    [modelServiceFilter, selectedId, services, showToast, view],
+    [modelServiceFilter, selectedId, services, view],
   );
 
   const editModel = useCallback((model: ModelDto) => {
@@ -705,6 +723,8 @@ export function AiServicesClient() {
       serviceId: model.service_id,
       modelType: model.model_type === 'embedding' ? 'embedding' : 'chat',
       name: model.name,
+      inputPrice: formatPriceInput(model.input_price_per_million),
+      outputPrice: formatPriceInput(model.output_price_per_million),
       lockedService: true,
       bindKey: null,
     });
@@ -712,6 +732,28 @@ export function AiServicesClient() {
     setModelMessage(null);
     setModelNotice(null);
   }, []);
+
+  /**
+   * 用量统计会把「未配置单价」的模型链到这里（/ai-services?model=<id>）。
+   * 只处理一次，避免刷新数据后反复抢占用户当前视图。
+   */
+  const deepLinkModelRef = useRef(false);
+  useEffect(() => {
+    if (deepLinkModelRef.current || models.length === 0) return;
+    const params = new URLSearchParams(window.location.search);
+    const modelId = params.get('model');
+    if (!modelId) return;
+    deepLinkModelRef.current = true;
+    const target = models.find((item) => item.id === modelId);
+    if (!target) {
+      showToast('未找到要配置的模型，可能已被删除');
+      return;
+    }
+    setView('service');
+    setMobileDetail(true);
+    selectService(target.service_id);
+    editModel(target);
+  }, [editModel, models, selectService, showToast]);
 
   const cancelModelEditor = useCallback(() => {
     setModelEditor(null);
@@ -735,22 +777,41 @@ export function AiServicesClient() {
       setModelMessage({ kind: 'err', text: firstError });
       return;
     }
+    const priceCheck = parsePriceInputs(
+      modelEditor.inputPrice,
+      modelEditor.modelType === 'chat' ? modelEditor.outputPrice : '',
+    );
+    if (!priceCheck.ok) {
+      setModelMessage({ kind: 'err', text: priceCheck.message });
+      return;
+    }
     modelSavingRef.current = true;
     setModelSaving(true);
     setModelMessage(null);
     const editorSnapshot = modelEditor;
     const trimmedName = editorSnapshot.name.trim();
+    let bindWarning = '';
     try {
       if (editorSnapshot.mode === 'edit' && editorSnapshot.id) {
         const existing = models.find((model) => model.id === editorSnapshot.id);
-        if (existing && existing.name === trimmedName) {
+        const patch: Record<string, unknown> = {};
+        if (!existing || existing.name !== trimmedName) {
+          patch.name = trimmedName;
+        }
+        if (priceCheck.input !== Number(existing?.input_price_per_million ?? 0)) {
+          patch.input_price_per_million = priceCheck.input;
+        }
+        if (priceCheck.output !== Number(existing?.output_price_per_million ?? 0)) {
+          patch.output_price_per_million = priceCheck.output;
+        }
+        if (Object.keys(patch).length === 0) {
           setModelEditor(null);
           setModelErrors({});
           return;
         }
         await apiRequest<ModelDto>(`/api/v1/models/${editorSnapshot.id}`, {
           method: 'PATCH',
-          body: { name: trimmedName },
+          body: patch,
         });
         await refreshAll();
         setModelEditor(null);
@@ -764,6 +825,8 @@ export function AiServicesClient() {
           service_id: editorSnapshot.serviceId,
           name: trimmedName,
           model_type: editorSnapshot.modelType,
+          input_price_per_million: priceCheck.input,
+          output_price_per_million: priceCheck.output,
         },
       });
       const latest = await refreshAll();
@@ -795,17 +858,18 @@ export function AiServicesClient() {
             );
             setBindings(normalizeBindings(savedBindings));
           } catch (error) {
-            showToast(
-              `模型已添加，但自动绑定默认模型失败：${detailedErrorMessage(error, '绑定失败')}`,
-              'error',
-            );
+            bindWarning = `自动绑定默认模型失败：${detailedErrorMessage(error, '绑定失败')}`;
           }
         }
       }
       setModelEditor(null);
       setModelErrors({});
-      setModelNotice(null);
-      showToast(`已添加${getModelTypeLabel(editorSnapshot.modelType)}`);
+      if (bindWarning) {
+        setModelNotice({ kind: 'err', text: `模型已添加，但${bindWarning}` });
+      } else {
+        setModelNotice(null);
+        showToast(`已添加${getModelTypeLabel(editorSnapshot.modelType)}`);
+      }
     } catch (error) {
       const message = detailedErrorMessage(error, '保存模型失败');
       setModelMessage({ kind: 'err', text: message });
@@ -815,12 +879,39 @@ export function AiServicesClient() {
     }
   }, [modelEditor, models, refreshAll, showToast]);
 
+  /** 删除模型前先查引用：有引用就渲染说明块，没有才弹确认。 */
+  const requestDeleteModel = useCallback(
+    async (model: ModelDto) => {
+      try {
+        const refs = await apiRequest<{
+          binding_keys: string[];
+          knowledge_bases: Array<{ id: string; name: string }>;
+        }>(`/api/v1/models/${model.id}/references`);
+        if (refs.binding_keys.length > 0 || refs.knowledge_bases.length > 0) {
+          setModelBlock({
+            modelId: model.id,
+            modelName: model.name,
+            bindingKeys: refs.binding_keys,
+            knowledgeBases: refs.knowledge_bases,
+          });
+          return;
+        }
+      } catch (error) {
+        showToast(detailedErrorMessage(error, '检查模型引用失败'));
+        return;
+      }
+      setConfirmState({ type: 'delete_model', id: model.id, name: model.name });
+    },
+    [showToast],
+  );
+
   const syncPresetModels = useCallback(
     async (scopeServiceId: string) => {
       if (syncGateRef.current) return;
       const scoped = scopeServiceId
         ? services.filter((service) => service.id === scopeServiceId)
         : services;
+      let bindWarning = '';
       const pending: { service: ModelServiceDto; presetName: string; type: ModelType }[] = [];
       for (const service of scoped) {
         const preset = findPresetByService(service);
@@ -879,26 +970,23 @@ export function AiServicesClient() {
               );
               setBindings(normalizeBindings(savedBindings));
             } catch (error) {
-              showToast(
-                `推荐模型已同步，但自动绑定失败：${detailedErrorMessage(error, '绑定失败')}`,
-                'error',
-              );
+              bindWarning = `自动绑定默认模型失败：${detailedErrorMessage(error, '绑定失败')}`;
             }
           }
         }
-        if (failures.length > 0) {
-          setModelNotice({
-            kind: 'err',
-            text: `部分推荐模型同步失败：${failures.join('、')}`,
-          });
-          showToast(`已同步 ${createdModels.length} 个，失败 ${failures.length} 个`, 'error');
+        const partial = [
+          failures.length > 0 ? `部分推荐模型同步失败：${failures.join('、')}` : '',
+          bindWarning,
+        ].filter(Boolean);
+        if (partial.length > 0) {
+          setModelNotice({ kind: 'err', text: partial.join('；') });
         } else {
+          setModelNotice(null);
           showToast(`已同步 ${createdModels.length} 个推荐模型`);
         }
       } catch (error) {
         const message = detailedErrorMessage(error, '同步推荐模型失败');
         setModelNotice({ kind: 'err', text: message });
-        showToast(message, 'error');
       } finally {
         syncGateRef.current = null;
         setSyncBusyScope(null);
@@ -916,21 +1004,52 @@ export function AiServicesClient() {
       if (statusBusyId) return;
       setStatusBusyId(service.id);
       try {
+        if (nextStatus === 'disabled') {
+          const refs = await apiRequest<{
+            binding_keys: string[];
+            knowledge_bases: Array<{ id: string; name: string }>;
+          }>(`/api/v1/model-services/${service.id}/references`);
+          if (refs.binding_keys.length > 0 || refs.knowledge_bases.length > 0) {
+            setServiceBlock({
+              serviceId: service.id,
+              bindingKeys: refs.binding_keys,
+              knowledgeBases: refs.knowledge_bases,
+            });
+            selectService(service.id);
+            return;
+          }
+        }
         await apiRequest<ModelServiceDto>(`/api/v1/model-services/${service.id}`, {
           method: 'PATCH',
           body: { status: nextStatus },
         });
         await refreshAll();
+        setServiceBlock(null);
         showToast(nextStatus === 'active' ? '模型服务已启用' : '模型服务已停用');
       } catch (error) {
-        const message = detailedErrorMessage(error, '更新模型服务状态失败');
-        setListMessage({ serviceId: service.id, kind: 'err', text: message });
-        showToast(message, 'error');
+        if (error instanceof ApiError && error.code === 'MODEL_IN_USE') {
+          const details = error.details as
+            { binding_keys?: unknown; knowledge_base_ids?: unknown } | undefined;
+          const bindingKeys = Array.isArray(details?.binding_keys)
+            ? details.binding_keys.filter((key): key is string => typeof key === 'string')
+            : [];
+          const kbIds = Array.isArray(details?.knowledge_base_ids)
+            ? details.knowledge_base_ids.filter((id): id is string => typeof id === 'string')
+            : [];
+          setServiceBlock({
+            serviceId: service.id,
+            bindingKeys,
+            knowledgeBases: kbIds.map((id) => ({ id, name: '' })),
+          });
+          selectService(service.id);
+        } else {
+          showToast(detailedErrorMessage(error, '更新模型服务状态失败'));
+        }
       } finally {
         setStatusBusyId(null);
       }
     },
-    [refreshAll, showToast, statusBusyId],
+    [refreshAll, selectService, showToast, statusBusyId],
   );
 
   const setTemperatureValue = useCallback((value: string) => {
@@ -942,8 +1061,7 @@ export function AiServicesClient() {
   const saveTemperature = useCallback(() => {
     setTemperatureDirty(false);
     setTemperatureNotice('暂未开放，当前使用服务端默认参数');
-    showToast('回答温度暂未开放，当前使用服务端默认参数', 'info');
-  }, [showToast]);
+  }, []);
 
   const openPresetFromQuick = useCallback(
     (key: string) => {
@@ -989,9 +1107,25 @@ export function AiServicesClient() {
             showToast('模型服务已停用');
           }
         } catch (error) {
-          const message = detailedErrorMessage(error, '停用模型服务失败');
-          setListMessage({ serviceId: current.id, kind: 'err', text: `停用被阻止：${message}` });
-          showToast(`停用被阻止：${message}`, 'error');
+          if (error instanceof ApiError && error.code === 'MODEL_IN_USE') {
+            const details = error.details as
+              { binding_keys?: unknown; knowledge_base_ids?: unknown } | undefined;
+            setServiceBlock({
+              serviceId: current.id,
+              bindingKeys: Array.isArray(details?.binding_keys)
+                ? details.binding_keys.filter((key): key is string => typeof key === 'string')
+                : [],
+              knowledgeBases: Array.isArray(details?.knowledge_base_ids)
+                ? details.knowledge_base_ids
+                    .filter((id): id is string => typeof id === 'string')
+                    .map((id) => ({ id, name: '' }))
+                : [],
+            });
+            selectService(current.id);
+          } else {
+            const message = detailedErrorMessage(error, '停用模型服务失败');
+            setListMessage({ serviceId: current.id, kind: 'err', text: `停用被阻止：${message}` });
+          }
         }
         setConfirmState(null);
         return;
@@ -1007,7 +1141,6 @@ export function AiServicesClient() {
         } catch (error) {
           const message = detailedErrorMessage(error, '删除模型服务失败');
           setListMessage({ serviceId: current.id, kind: 'err', text: `删除被阻止：${message}` });
-          showToast(`删除被阻止：${message}`, 'error');
           setConfirmState(null);
         }
         return;
@@ -1022,8 +1155,25 @@ export function AiServicesClient() {
           setConfirmState(null);
         } catch (error) {
           const message = detailedErrorMessage(error, '删除模型失败');
-          setModelNotice({ kind: 'err', text: `删除被阻止：${message}` });
-          showToast(`删除被阻止：${message}`, 'error');
+          if (error instanceof ApiError && error.code === 'MODEL_IN_USE') {
+            const details = error.details as
+              { binding_keys?: unknown; knowledge_base_ids?: unknown } | undefined;
+            const bindingKeys = Array.isArray(details?.binding_keys)
+              ? details.binding_keys.filter((key): key is string => typeof key === 'string')
+              : [];
+            const kbIds = Array.isArray(details?.knowledge_base_ids)
+              ? details.knowledge_base_ids.filter((id): id is string => typeof id === 'string')
+              : [];
+            setModelBlock({
+              modelId: current.id,
+              modelName: current.name,
+              bindingKeys,
+              knowledgeBases: kbIds.map((id) => ({ id, name: '' })),
+            });
+            setModelNotice(null);
+          } else {
+            setModelNotice({ kind: 'err', text: `删除被阻止：${message}` });
+          }
           setConfirmState(null);
         }
         return;
@@ -1058,7 +1208,6 @@ export function AiServicesClient() {
           await refreshAll().catch(() => null);
           const message = detailedErrorMessage(error, '清除配置失败');
           setListMessage({ serviceId: selectedId, kind: 'err', text: message });
-          showToast(message, 'error');
         }
         setConfirmState(null);
       }
@@ -1066,21 +1215,7 @@ export function AiServicesClient() {
       confirmBusyRef.current = false;
       setConfirmBusy(false);
     }
-  }, [confirmState, refreshAll, selectedId, services, showToast]);
-
-  const filteredServices = useMemo(() => {
-    const query = serviceQuery.trim().toLowerCase();
-    if (!query) return services;
-    return services.filter((service) => serviceHaystack(service).includes(query));
-  }, [serviceQuery, services]);
-
-  const displayedPresets = useMemo(() => {
-    const query = vendorQuery.trim().toLowerCase();
-    if (query) {
-      return AI_PROVIDER_PRESETS.filter((preset) => presetHaystack(preset.key).includes(query));
-    }
-    return getVisibleProviderPresets(vendorExpanded, '');
-  }, [vendorExpanded, vendorQuery]);
+  }, [confirmState, refreshAll, selectService, selectedId, services, showToast]);
 
   const renderNav = () => (
     <nav className="fg-cs-nav" aria-label="模型服务导航">
@@ -1103,15 +1238,6 @@ export function AiServicesClient() {
         <Icon name="sliders" size={16} />
         <span>默认模型</span>
       </button>
-      <button
-        type="button"
-        className={`fg-cs-navitem${view === 'models' ? ' active' : ''}`}
-        id="fgAiNavModels"
-        onClick={openModelsView}
-      >
-        <Icon name="layers" size={16} />
-        <span>全部模型</span>
-      </button>
       <button type="button" className="fg-cs-navitem" id="fgAiNavUsage" onClick={openUsageView}>
         <Icon name="bar-chart-2" size={16} />
         <span>用量统计</span>
@@ -1120,15 +1246,74 @@ export function AiServicesClient() {
   );
 
   const renderProviders = () => {
-    const searchable = services.length >= 2;
     const query = serviceQuery.trim().toLowerCase();
+    const matchedServices = services.filter(
+      (service) => !query || serviceHaystack(service).includes(query),
+    );
+    const { enabled, disabled } = groupServicesByEnabled(matchedServices);
+
+    const renderRow = (service: ModelServiceDto) => {
+      const active = view === 'service' && selectedId === service.id && serviceEditId !== 'new';
+      const editing = serviceEditId === service.id;
+      const tone = getProviderTone(service.display_name);
+      const brandKey = getBrandKeyForService(service);
+      const isOn = isServiceActive(service);
+      const busy = statusBusyId === service.id;
+      return (
+        <div
+          key={service.id}
+          className={`fg-cs-providerrow${active ? ' is-active' : ''}${editing ? ' editing' : ''}`}
+          data-svc-row={service.id}
+        >
+          <button
+            type="button"
+            className="fg-cs-provider fg-ai-svcrow"
+            data-tone={tone}
+            title={getServiceVerificationLabel(service)}
+            onClick={() => selectService(service.id)}
+          >
+            <span
+              className={`fg-cs-providericon${brandKey ? ' fg-cs-brandicon' : ''}`}
+              {...(brandKey ? { 'data-brand': brandKey } : { 'data-tone': String(tone) })}
+              aria-hidden="true"
+            >
+              {brandKey ? (
+                <ProviderBrandIcon brandKey={brandKey} size={24} />
+              ) : (
+                <span>{getProviderInitial(service.display_name)}</span>
+              )}
+            </span>
+            <span className="fg-cs-providername">{service.display_name}</span>
+          </button>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={isOn}
+            aria-label={`${isOn ? '停用' : '启用'} ${service.display_name}`}
+            title={isOn ? '停用' : '启用'}
+            className={`fg-cs-switch fg-cs-rowswitch${isOn ? ' on' : ''}`}
+            disabled={busy}
+            onClick={(event) => {
+              event.stopPropagation();
+              void changeServiceStatus(service, isOn ? 'disabled' : 'active');
+            }}
+          >
+            <i aria-hidden="true" />
+          </button>
+          <span className="fg-cs-providerchev" aria-hidden="true">
+            <Icon name="chevron-right" size={16} />
+          </span>
+        </div>
+      );
+    };
+
     return (
       <aside
         className={`fg-cs-providers${hasAnyServices ? '' : ' is-quick'}`}
         aria-label="服务商列表"
       >
-        <div className="fg-cs-providerbar">
-          {searchable ? (
+        {addPickerOpen ? null : (
+          <div className="fg-cs-providerbar">
             <div className="fg-cs-search">
               <Icon name="search" size={14} />
               <input
@@ -1140,218 +1325,57 @@ export function AiServicesClient() {
                 onChange={(event) => setServiceQuery(event.target.value)}
               />
             </div>
+          </div>
+        )}
+        <div className="fg-cs-providerlist">
+          {hasAnyServices ? null : <div className="fg-cs-listempty">还没有接入任何服务商</div>}
+          <div className="fg-cs-grouphead">
+            <span>已启用</span>
+            <span className="fg-cs-groupcount">{enabled.length}</span>
+          </div>
+          {enabled.length > 0 ? (
+            enabled.map(renderRow)
           ) : (
-            <div className="fg-cs-providercaption">
-              {hasAnyServices ? '服务商' : '常用服务商'}
-              <span className="fg-cs-sr">
-                {query
-                  ? `显示 ${filteredServices.length} / 共 ${services.length} 个服务`
-                  : `共 ${services.length} 个服务`}
-              </span>
+            <div className="fg-cs-listempty">
+              {query ? '没有匹配的已启用服务商' : '没有已启用的服务商'}
             </div>
           )}
-        </div>
-        <div className="fg-cs-providerlist">
-          {hasAnyServices ? (
-            <>
-              {services.map((service) => {
-                const active =
-                  view === 'service' && selectedId === service.id && serviceEditId !== 'new';
-                const editing = serviceEditId === service.id;
-                const match = !query || serviceHaystack(service).includes(query);
-                const tone = getProviderTone(service.display_name);
-                const brandKey = getBrandKeyForService(service);
-                return (
-                  <button
-                    key={service.id}
-                    type="button"
-                    className={`fg-cs-provider fg-ai-svcrow${active ? ' is-active' : ''}${editing ? ' editing' : ''}`}
-                    data-svc-row={service.id}
-                    data-tone={tone}
-                    hidden={!match}
-                    title={getServiceVerificationLabel(service)}
-                    onClick={() => selectService(service.id)}
-                  >
-                    <span
-                      className={`fg-cs-providericon${brandKey ? ' fg-cs-brandicon' : ''}`}
-                      {...(brandKey ? { 'data-brand': brandKey } : { 'data-tone': String(tone) })}
-                      aria-hidden="true"
-                    >
-                      {brandKey ? (
-                        <ProviderBrandIcon brandKey={brandKey} size={24} />
-                      ) : (
-                        <span>{getProviderInitial(service.display_name)}</span>
-                      )}
-                    </span>
-                    <span className="fg-cs-providername">{service.display_name}</span>
-                  </button>
-                );
-              })}
-              {searchable ? (
-                <div className="fg-cs-listempty" hidden={filteredServices.length > 0}>
-                  没有匹配的服务商
-                </div>
-              ) : null}
-            </>
+          <div className="fg-cs-grouphead">
+            <span>未启用</span>
+            <span className="fg-cs-groupcount">{disabled.length}</span>
+          </div>
+          {disabled.length > 0 ? (
+            disabled.map(renderRow)
           ) : (
-            <>
-              <div className="fg-cs-providercaption fg-cs-inline">选择一个常用服务商</div>
-              {AI_PROVIDER_PRESETS.map((preset) => (
-                <button
-                  key={preset.key}
-                  type="button"
-                  className={`fg-cs-provider fg-preset-chip${serviceForm.presetKey === preset.key ? ' active' : ''}`}
-                  data-preset={preset.key}
-                  aria-pressed={serviceForm.presetKey === preset.key}
-                  onClick={() => applyPreset(preset.key)}
-                >
-                  <span className="fg-cs-providericon fg-cs-brandicon" aria-hidden="true">
-                    <ProviderBrandIcon brandKey={preset.key} size={24} />
-                  </span>
-                  <span className="fg-cs-providername">{preset.label}</span>
-                  <span className="fg-cs-quickadd">
-                    <Icon name="plus" size={14} />
-                  </span>
-                </button>
-              ))}
-            </>
+            <div className="fg-cs-listempty">
+              {query ? '没有匹配的未启用服务商' : '没有未启用的服务商'}
+            </div>
           )}
+          {query && matchedServices.length === 0 ? (
+            <div className="fg-cs-listempty">没有匹配的服务商</div>
+          ) : null}
+        </div>
+        <div className="fg-cs-providerfoot">
+          <button
+            type="button"
+            className="btn fg-cs-addproviderbtn"
+            aria-label="添加服务商"
+            title="添加服务商"
+            onClick={startAddService}
+          >
+            <Icon name="plus" size={14} />
+            <span>添加服务商</span>
+          </button>
         </div>
       </aside>
     );
   };
 
-  const renderCommonProviders = () => {
-    const query = vendorQuery.trim().toLowerCase();
-    const showAll = vendorExpanded || Boolean(query);
-    const hasMore = AI_PROVIDER_PRESETS.length > QUICK_PROVIDER_LIMIT;
-    const cardPresets = showAll
-      ? displayedPresets
-      : displayedPresets.slice(0, QUICK_PROVIDER_LIMIT);
-    return (
-      <section className="fg-cs-commonproviders" aria-label="模型供应商">
-        <div className="fg-cs-commonhead">
-          <h3>模型供应商</h3>
-        </div>
-        <div className="fg-cs-vendorsearch">
-          <Icon name="search" size={14} />
-          <input
-            id="fgAiVendorSearchInput"
-            type="text"
-            inputMode="search"
-            value={vendorQuery}
-            placeholder="搜索模型供应商"
-            autoComplete="off"
-            onChange={(event) => setVendorQuery(event.target.value)}
-          />
-        </div>
-        <div
-          className={`fg-cs-commongrid${vendorExpanded ? ' is-expanded' : ''}${query ? ' is-searching' : ''}`}
-          role="group"
-          aria-label="模型供应商"
-        >
-          {cardPresets.map((preset) => {
-            const active = serviceForm.presetKey === preset.key;
-            return (
-              <button
-                key={preset.key}
-                type="button"
-                className={`fg-cs-commoncard fg-preset-chip${active ? ' active' : ''}`}
-                data-preset={preset.key}
-                aria-pressed={active}
-                onClick={() => applyPreset(preset.key)}
-              >
-                <span className="fg-cs-providericon fg-cs-brandicon" aria-hidden="true">
-                  <ProviderBrandIcon brandKey={preset.key} size={24} />
-                </span>
-                <span className="fg-cs-commonname">{preset.label}</span>
-                <span className="fg-cs-commonmark" aria-hidden="true">
-                  <Icon name={active ? 'check' : 'plus'} size={14} />
-                </span>
-              </button>
-            );
-          })}
-          {hasMore && !showAll ? (
-            <button
-              type="button"
-              className="fg-cs-commoncard fg-cs-morecard"
-              id="fgAiMoreCard"
-              aria-label="查看全部模型供应商"
-              onClick={() => {
-                setVendorExpanded(true);
-                setVendorQuery('');
-              }}
-            >
-              <span className="fg-cs-moreicon" aria-hidden="true">
-                <Icon name="layers" size={15} />
-              </span>
-              <span className="fg-cs-commonname">更多</span>
-              <span className="fg-cs-commonmark" aria-hidden="true">
-                <Icon name="chevron-right" size={14} />
-              </span>
-            </button>
-          ) : null}
-          {hasMore && showAll ? (
-            <button
-              type="button"
-              className="fg-cs-commoncard fg-cs-morecard"
-              id="fgAiCollapseCard"
-              aria-label="收起模型供应商"
-              onClick={() => {
-                setVendorExpanded(false);
-                setVendorQuery('');
-              }}
-            >
-              <span className="fg-cs-moreicon" aria-hidden="true">
-                <Icon name="chevron-up" size={15} />
-              </span>
-              <span className="fg-cs-commonname">收起</span>
-              <span className="fg-cs-commonmark" aria-hidden="true">
-                <Icon name="chevron-up" size={14} />
-              </span>
-            </button>
-          ) : null}
-          <div className="fg-cs-vendorempty" hidden={!query || cardPresets.length > 0}>
-            没有匹配的模型供应商
-          </div>
-        </div>
-      </section>
-    );
-  };
-
   const renderServiceForm = () => {
-    const showInlinePresets = Boolean(editingService) || hasAnyServices;
     const activePreset = getPresetByKey(serviceForm.presetKey);
     const editing = Boolean(editingService);
     return (
       <div className="fg-ai-editor fg-cs-editor">
-        {showInlinePresets ? (
-          <div className="fg-ai-presetsblock fg-cs-presetsblock">
-            <div className="fg-cs-fieldhead">
-              <span className="fg-cs-label">选择服务商</span>
-            </div>
-            <div className="fg-v9-presets fg-cs-presets" role="group" aria-label="服务商预设">
-              {AI_PROVIDER_PRESETS.map((preset) => {
-                const active = serviceForm.presetKey === preset.key;
-                return (
-                  <button
-                    key={preset.key}
-                    type="button"
-                    className={`fg-preset-chip${active ? ' active' : ''}`}
-                    data-preset={preset.key}
-                    aria-pressed={active}
-                    onClick={() => applyPreset(preset.key)}
-                  >
-                    <span className="fg-preset-dot fg-preset-logo">
-                      <ProviderBrandIcon brandKey={preset.key} size={14} />
-                    </span>
-                    <span>{preset.label}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        ) : null}
         <div className="fg-ai-form fg-cs-form">
           <div className="fg-ai-field fg-cs-field">
             <div className="fg-cs-fieldhead">
@@ -1376,6 +1400,9 @@ export function AiServicesClient() {
             <div className="fg-cs-fieldhead">
               <label className="fg-cs-label" htmlFor="paKey">
                 API 密钥
+                <span className="fg-cs-req" aria-hidden="true">
+                  *
+                </span>
               </label>
               <span className="fg-cs-hint">
                 <Icon name="lock" size={12} />
@@ -1388,6 +1415,9 @@ export function AiServicesClient() {
                   className="form-control"
                   id="paKey"
                   type={apiKeyVisible ? 'text' : 'password'}
+                  aria-required="true"
+                  aria-invalid={Boolean(serviceErrors.apiKey)}
+                  aria-describedby={serviceErrors.apiKey ? 'paKeyError' : undefined}
                   value={serviceForm.apiKey}
                   placeholder={
                     editing
@@ -1422,7 +1452,9 @@ export function AiServicesClient() {
               </button>
             </div>
             {serviceErrors.apiKey ? (
-              <div className="fg-cs-error">{serviceErrors.apiKey}</div>
+              <div id="paKeyError" className="fg-cs-error" role="alert">
+                {serviceErrors.apiKey}
+              </div>
             ) : null}
             <div className="fg-cs-hint2">
               {
@@ -1443,6 +1475,9 @@ export function AiServicesClient() {
                 <div className="fg-cs-fieldhead">
                   <label className="fg-cs-label" htmlFor="paBaseUrl">
                     API 地址
+                    <span className="fg-cs-req" aria-hidden="true">
+                      *
+                    </span>
                   </label>
                   <span className="fg-cs-hint">OpenAI 兼容格式</span>
                 </div>
@@ -1450,13 +1485,18 @@ export function AiServicesClient() {
                   className="form-control"
                   id="paBaseUrl"
                   value={serviceForm.baseUrl}
+                  aria-required="true"
                   placeholder="例如 https://api.deepseek.com/v1"
                   autoComplete="off"
                   spellCheck={false}
+                  aria-invalid={Boolean(serviceErrors.baseUrl)}
+                  aria-describedby={serviceErrors.baseUrl ? 'paBaseUrlError' : undefined}
                   onChange={(event) => onServiceBaseUrlChange(event.target.value)}
                 />
                 {serviceErrors.baseUrl ? (
-                  <div className="fg-cs-error">{serviceErrors.baseUrl}</div>
+                  <div id="paBaseUrlError" className="fg-cs-error" role="alert">
+                    {serviceErrors.baseUrl}
+                  </div>
                 ) : null}
               </div>
             </div>
@@ -1583,6 +1623,60 @@ export function AiServicesClient() {
                 ? '仅修改展示名称，不改变模型类型、服务商或已保存的默认绑定。'
                 : '模型绑定到当前服务商的 API 地址与密钥。'
               : '保存后将使用所选服务的 API 地址与密钥。'}
+          </div>
+          <div className="fg-ai-pricegroup">
+            <div className="fg-ai-field">
+              <div className="fg-ai-labelrow">
+                <label className="fg-ai-label" htmlFor="paModelInputPrice">
+                  输入单价
+                </label>
+                <span className="fg-ai-tag muted">元 / 百万 token</span>
+              </div>
+              <input
+                className="form-control"
+                id="paModelInputPrice"
+                inputMode="decimal"
+                value={modelEditor.inputPrice}
+                placeholder="留空表示未配置，如 2"
+                autoComplete="off"
+                onChange={(event) => {
+                  const value = event.target.value;
+                  setModelEditor((previous) =>
+                    previous ? { ...previous, inputPrice: value } : previous,
+                  );
+                  setModelMessage(null);
+                }}
+              />
+            </div>
+            {modelEditor.modelType === 'chat' ? (
+              <div className="fg-ai-field">
+                <div className="fg-ai-labelrow">
+                  <label className="fg-ai-label" htmlFor="paModelOutputPrice">
+                    输出单价
+                  </label>
+                  <span className="fg-ai-tag muted">元 / 百万 token</span>
+                </div>
+                <input
+                  className="form-control"
+                  id="paModelOutputPrice"
+                  inputMode="decimal"
+                  value={modelEditor.outputPrice}
+                  placeholder="留空表示未配置，如 8"
+                  autoComplete="off"
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    setModelEditor((previous) =>
+                      previous ? { ...previous, outputPrice: value } : previous,
+                    );
+                    setModelMessage(null);
+                  }}
+                />
+              </div>
+            ) : null}
+            <div className="fg-ai-hint" id="fgAiModelPriceHint">
+              单价用于用量统计的成本折算：留空或 0 表示未配置，成本按 0
+              记并在报表中标注；填入服务商公布的单价后按实际 token 折算。
+            </div>
           </div>
           {!modelEditor.lockedService ? (
             <div className="fg-ai-hint">{getModelTypeHint(modelEditor.modelType)}</div>
@@ -1792,30 +1886,6 @@ export function AiServicesClient() {
     );
   };
 
-  const renderAddGroup = () => {
-    const disabled = !hasAnyServices;
-    return (
-      <div className="fg-ai-addgroup">
-        {BINDING_ROLE_ORDER.map((roleKey) => {
-          const role = BINDING_ROLE_META[roleKey];
-          return (
-            <button
-              key={roleKey}
-              type="button"
-              className="btn fg-ai-addbtn fg-ai-addmini"
-              onClick={() => openModelEditor(roleKey, view === 'service' ? selectedId : undefined)}
-              disabled={disabled}
-              title={disabled ? '请先添加服务' : `添加${role.typeLabel}并绑定到服务`}
-            >
-              <Icon name="plus" size={12} />
-              <span>{role.addLabel}</span>
-            </button>
-          );
-        })}
-      </div>
-    );
-  };
-
   const renderModelBlock = (scopeServiceId: string) => {
     const scope = scopeServiceId;
     const scopeService = scope ? (services.find((service) => service.id === scope) ?? null) : null;
@@ -1856,13 +1926,33 @@ export function AiServicesClient() {
     } else if (allEntries.length === 0) {
       const preset = scopeService ? findPresetByService(scopeService) : null;
       const canSync = scope ? Boolean(preset) : true;
-      content = (
+      content = scope ? (
+        <div className="fg-cs-modelblank" id="fgAiModelBlank">
+          <svg viewBox="0 0 48 48" aria-hidden="true" width="48" height="48">
+            <rect
+              x="6"
+              y="10"
+              width="36"
+              height="28"
+              rx="4"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.6"
+            />
+            <path d="M6 18h36" stroke="currentColor" strokeWidth="1.6" />
+            <circle cx="11.5" cy="14" r="1.1" fill="currentColor" />
+            <circle cx="15.5" cy="14" r="1.1" fill="currentColor" />
+          </svg>
+          <b>请选择模型</b>
+          <span>点击上方的获取模型列表按钮添加模型</span>
+        </div>
+      ) : (
         <>
           <div className="fg-ai-empty">
             <span className="fg-ai-emptyico">
               <Icon name="info" size={16} />
             </span>
-            <span>当前服务还没有添加模型，可一键同步预设模型，或用上方按钮手动添加。</span>
+            <span>当前还没有添加任何模型，可一键同步预设模型，或用上方按钮手动添加。</span>
             {canSync ? (
               <button
                 type="button"
@@ -2083,13 +2173,7 @@ export function AiServicesClient() {
                                 className="btn fg-ai-iconbtn danger"
                                 title="删除模型"
                                 aria-label={`删除模型 ${model.name}`}
-                                onClick={() =>
-                                  setConfirmState({
-                                    type: 'delete_model',
-                                    id: model.id,
-                                    name: model.name,
-                                  })
-                                }
+                                onClick={() => void requestDeleteModel(model)}
                               >
                                 <Icon name="trash" size={15} />
                               </button>
@@ -2114,6 +2198,59 @@ export function AiServicesClient() {
       <>
         {editor}
         <MessageBanner message={modelNotice} id="fgAiModelListMsg" />
+        {modelBlock ? (
+          <div className="fg-ai-testmsg err fg-ai-svcblock" id="fgAiModelBlock" role="alert">
+            <Icon name="circle-alert" size={15} />
+            <div className="fg-ai-svcblockbody">
+              <b>「{modelBlock.modelName}」正在被使用，暂不能删除</b>
+              <p>删除会让下面的引用立刻失效，先把引用换到别的模型，再回来删除。</p>
+              <ul>
+                {modelBlock.bindingKeys.map((key) => (
+                  <li key={key}>
+                    默认绑定：
+                    {key === 'chat'
+                      ? '对话默认模型'
+                      : key === 'embedding'
+                        ? '嵌入默认模型'
+                        : key === 'fallback_chat'
+                          ? '降级对话模型'
+                          : key}
+                  </li>
+                ))}
+                {modelBlock.knowledgeBases.map((kb) => (
+                  <li key={kb.id}>知识库：{kb.name || '正在使用该模型的向量能力'}</li>
+                ))}
+              </ul>
+              <div className="fg-ai-svcblockactions">
+                <button
+                  type="button"
+                  className="btn fg-cs-ghostbtn"
+                  onClick={() => {
+                    setModelBlock(null);
+                    setView('default');
+                    setMobileDetail(true);
+                  }}
+                >
+                  去默认模型
+                </button>
+                <button
+                  type="button"
+                  className="btn fg-cs-ghostbtn"
+                  onClick={() => router.push('/knowledge-bases')}
+                >
+                  去知识库
+                </button>
+                <button
+                  type="button"
+                  className="btn fg-cs-ghostbtn"
+                  onClick={() => setModelBlock(null)}
+                >
+                  知道了
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : null}
         {content}
       </>
     );
@@ -2121,14 +2258,97 @@ export function AiServicesClient() {
 
   const renderServicePanel = () => {
     const isAdding = serviceEditId === 'new' || (!hasAnyServices && !editingService);
+    if (addPickerOpen) {
+      const pickerNeedle = pickerQuery.trim().toLowerCase();
+      const pickerPresets = AI_PROVIDER_PRESETS.filter(
+        (preset) => !pickerNeedle || presetHaystack(preset.key).includes(pickerNeedle),
+      );
+      return (
+        <section
+          className="fg-cs-detail fg-ai-panel"
+          id="fgAiPanelProviderPicker"
+          role="region"
+          aria-label="添加服务商"
+        >
+          <header className="fg-cs-detailhead">
+            <div className="fg-cs-titlewrap">
+              <h2>添加服务商</h2>
+            </div>
+            <button type="button" className="btn fg-cs-ghostbtn" onClick={cancelServiceEdit}>
+              取消
+            </button>
+          </header>
+          <div className="fg-cs-detailbody">
+            <div className="fg-cs-pickerbar">
+              <div className="fg-cs-search">
+                <Icon name="search" size={14} />
+                <input
+                  id="fgAiPickerSearch"
+                  type="search"
+                  value={pickerQuery}
+                  placeholder="搜索服务商"
+                  autoComplete="off"
+                  onChange={(event) => setPickerQuery(event.target.value)}
+                />
+              </div>
+            </div>
+            <div className="fg-cs-pickergrid" role="group" aria-label="服务商预设">
+              {pickerPresets.map((preset) => (
+                <button
+                  key={preset.key}
+                  type="button"
+                  className="fg-cs-pickercard"
+                  data-preset={preset.key}
+                  onClick={() => {
+                    applyPreset(preset.key);
+                    setAddPickerOpen(false);
+                    setServiceEditId('new');
+                  }}
+                >
+                  <span className="fg-cs-providericon fg-cs-brandicon" aria-hidden="true">
+                    <ProviderBrandIcon brandKey={preset.key} size={24} />
+                  </span>
+                  <span className="fg-cs-pickername">{preset.label}</span>
+                  <Icon name="chevron-right" size={15} />
+                </button>
+              ))}
+              <button
+                type="button"
+                className="fg-cs-pickercard is-custom"
+                onClick={() => {
+                  startCustomService();
+                  setAddPickerOpen(false);
+                  setServiceEditId('new');
+                }}
+              >
+                <span className="fg-cs-providericon" data-tone="5" aria-hidden="true">
+                  <Icon name="plug" size={20} />
+                </span>
+                <span className="fg-cs-pickername">自定义服务商</span>
+                <Icon name="chevron-right" size={15} />
+              </button>
+            </div>
+            {pickerPresets.length === 0 ? (
+              <div className="fg-cs-listempty">没有匹配的服务商，试试自定义服务商</div>
+            ) : null}
+          </div>
+        </section>
+      );
+    }
     if (isAdding || editingService) {
       const editing = Boolean(editingService);
+      const panelPreset = getPresetByKey(serviceForm.presetKey);
+      const panelTitle = editing
+        ? '编辑模型服务'
+        : panelPreset
+          ? `连接 ${panelPreset.label}`
+          : '连接模型服务';
       return (
         <section
           className="fg-cs-detail fg-ai-panel fg-ai-serviceformpanel"
           id={isAdding ? 'fgAiPanelServiceEdit' : 'fgAiPanelProviderEdit'}
           role="region"
-          aria-label={editing ? '编辑模型服务' : '连接模型服务'}
+          aria-label={panelTitle}
         >
           {hasAnyServices ? (
             <button type="button" className="fg-ai-backbtn" onClick={mobileBack}>
@@ -2138,19 +2358,10 @@ export function AiServicesClient() {
           ) : null}
           <header className="fg-cs-detailhead">
             <div className="fg-cs-titlewrap">
-              <h2>{editing ? '编辑模型服务' : '连接模型服务'}</h2>
+              <h2>{panelTitle}</h2>
             </div>
-            {editing ? null : (
-              <button type="button" className="btn fg-cs-headadd" onClick={startCustomService}>
-                <Icon name="plus" size={14} />
-                <span>自定义服务商</span>
-              </button>
-            )}
           </header>
-          <div className="fg-cs-detailbody">
-            {hasAnyServices ? null : renderCommonProviders()}
-            {renderServiceForm()}
-          </div>
+          <div className="fg-cs-detailbody">{renderServiceForm()}</div>
         </section>
       );
     }
@@ -2217,19 +2428,12 @@ export function AiServicesClient() {
             <button
               type="button"
               className="btn fg-cs-headadd fg-cs-headadd-compact fg-ai-addservicebtn"
-              aria-label="添加服务商"
-              title="添加服务商"
-              onClick={startAddService}
-            >
-              <Icon name="plus" size={14} />
-              <span>添加服务商</span>
-            </button>
-            <button
-              type="button"
-              className="btn fg-cs-linkbtn"
+              aria-label="编辑服务商"
+              title="编辑服务商"
               onClick={() => startEditService(selectedService)}
             >
-              编辑
+              <Icon name="pencil" size={14} />
+              <span>编辑</span>
             </button>
             <button
               type="button"
@@ -2264,6 +2468,59 @@ export function AiServicesClient() {
           </div>
         </header>
         <div className="fg-cs-detailbody">
+          {serviceBlock && serviceBlock.serviceId === selectedService.id ? (
+            <div className="fg-ai-testmsg err fg-ai-svcblock" id="fgAiSvcBlock" role="alert">
+              <Icon name="circle-alert" size={15} />
+              <div className="fg-ai-svcblockbody">
+                <b>该服务商正在被使用，暂不能停用</b>
+                <p>停用会让下面的引用立刻失效，因此需要先解除引用，再回来停用。</p>
+                <ul>
+                  {serviceBlock.bindingKeys.map((key) => (
+                    <li key={key}>
+                      默认绑定：
+                      {key === 'chat'
+                        ? '对话默认模型'
+                        : key === 'embedding'
+                          ? '嵌入默认模型'
+                          : key === 'fallback_chat'
+                            ? '降级对话模型'
+                            : key}
+                    </li>
+                  ))}
+                  {serviceBlock.knowledgeBases.map((kb) => (
+                    <li key={kb.id}>知识库：{kb.name || '正在使用该服务商的嵌入模型'}</li>
+                  ))}
+                </ul>
+                <div className="fg-ai-svcblockactions">
+                  <button
+                    type="button"
+                    className="btn fg-cs-ghostbtn"
+                    onClick={() => {
+                      setServiceBlock(null);
+                      setView('default');
+                      setMobileDetail(true);
+                    }}
+                  >
+                    去默认模型
+                  </button>
+                  <button
+                    type="button"
+                    className="btn fg-cs-ghostbtn"
+                    onClick={() => router.push('/knowledge-bases')}
+                  >
+                    去知识库
+                  </button>
+                  <button
+                    type="button"
+                    className="btn fg-cs-ghostbtn"
+                    onClick={() => setServiceBlock(null)}
+                  >
+                    知道了
+                  </button>
+                </div>
+              </div>
+            </div>
+          ) : null}
           <div className="fg-cs-field">
             <div className="fg-cs-fieldhead">
               <label>API 密钥</label>
@@ -2311,7 +2568,26 @@ export function AiServicesClient() {
                 <h3>模型</h3>
                 <span className="fg-cs-modelcount">{entries.length}</span>
               </div>
-              {renderAddGroup()}
+              <div className="fg-cs-modeltoolbar">
+                <button
+                  type="button"
+                  className="btn fg-cs-fetchbtn"
+                  disabled={syncBusyScope === selectedService.id}
+                  onClick={() => void syncPresetModels(selectedService.id)}
+                >
+                  <Icon name="download" size={13} />
+                  <span>{syncBusyScope === selectedService.id ? '获取中…' : '获取模型列表'}</span>
+                </button>
+                <button
+                  type="button"
+                  className="btn fg-cs-plusbtn"
+                  aria-label="添加模型"
+                  title="添加模型"
+                  onClick={() => openModelEditor('chat', selectedService.id)}
+                >
+                  <Icon name="plus" size={14} />
+                </button>
+              </div>
             </div>
             {renderModelBlock(selectedService.id)}
           </div>
@@ -2326,6 +2602,76 @@ export function AiServicesClient() {
           </div>
         </div>
       </section>
+    );
+  };
+
+  const renderBindingSelect = (
+    bindingKey: BindingKey,
+    modelType: ModelType,
+    options: { id: string; label: string },
+  ) => {
+    const entries = models.filter((model) => model.model_type === modelType);
+    const boundId = bindings[bindingKey] ?? '';
+    const validId = entries.some((model) => model.id === boundId) ? boundId : '';
+    const roleError = bindingError?.key === bindingKey ? bindingError.message : null;
+    return (
+      <>
+        <div className="fg-ai-bindselectrow">
+          <select
+            className="form-control"
+            id={options.id}
+            aria-label={options.label}
+            aria-describedby={roleError ? 'fgAiBindingError' : undefined}
+            value={validId}
+            disabled={entries.length === 0 || bindingBusy !== null}
+            onChange={(event) => void updateBindings(bindingKey, event.target.value || null)}
+          >
+            {entries.length === 0 ? (
+              <option value="">暂未配置</option>
+            ) : (
+              <>
+                <option value="">暂未配置</option>
+                {services.map((service) => {
+                  const serviceEntries = entries.filter((model) => model.service_id === service.id);
+                  if (serviceEntries.length === 0) return null;
+                  return (
+                    <optgroup key={service.id} label={service.display_name || '未命名服务'}>
+                      {serviceEntries.map((model) => (
+                        <option key={model.id} value={model.id} disabled={!model.enabled}>
+                          {model.name}
+                          {model.enabled ? '' : '（已停用）'}
+                        </option>
+                      ))}
+                    </optgroup>
+                  );
+                })}
+              </>
+            )}
+          </select>
+          <span className="fg-ai-bindchev" aria-hidden="true">
+            <Icon name="chevron-down" size={14} />
+          </span>
+        </div>
+        {roleError ? (
+          <div
+            id="fgAiBindingError"
+            className="kb-action-error fg-ai-binderror"
+            role="alert"
+            aria-live="assertive"
+          >
+            <Icon name="alert-triangle" size={14} />
+            <span>{roleError}</span>
+            <button
+              type="button"
+              className="kb-action-error-close"
+              aria-label="关闭提示"
+              onClick={() => setBindingError(null)}
+            >
+              <Icon name="x" size={13} />
+            </button>
+          </div>
+        ) : null}
+      </>
     );
   };
 
@@ -2368,12 +2714,12 @@ export function AiServicesClient() {
                   <span className="fg-cs-defaultsectionhint">未单独指定时按下列默认值工作</span>
                 </div>
                 <div className="fg-ai-bindgrid fg-cs-defaultlist">
-                  {BINDING_ROLE_ORDER.map((roleKey) => {
-                    const role = BINDING_ROLE_META[roleKey];
-                    const entries = models.filter((model) => model.model_type === role.modelType);
-                    const boundId = bindings[roleKey] ?? '';
-                    const validId = entries.some((model) => model.id === boundId) ? boundId : '';
-                    const current = entries.find((model) => model.id === validId) ?? null;
+                  {DEFAULT_MODEL_CARDS.map((card) => {
+                    const entries = card.modelType
+                      ? models.filter((model) => model.model_type === card.modelType)
+                      : [];
+                    const boundId = card.bindingKey ? (bindings[card.bindingKey] ?? '') : '';
+                    const current = entries.find((model) => model.id === boundId) ?? null;
                     const currentService = current
                       ? (services.find((service) => service.id === current.service_id) ?? null)
                       : null;
@@ -2382,86 +2728,87 @@ export function AiServicesClient() {
                       : entries.length > 0
                         ? '尚未选择默认模型'
                         : '尚未添加可用模型';
+                    const iconName: IconName =
+                      card.id === 'image'
+                        ? 'image'
+                        : card.id === 'embedding'
+                          ? 'database'
+                          : 'message-square';
+                    const addLabel = card.bindingKey
+                      ? BINDING_ROLE_META[card.bindingKey].addLabel
+                      : '';
                     return (
-                      <div className="fg-ai-bindcard" data-role={roleKey} key={roleKey}>
+                      <div
+                        className={`fg-ai-bindcard${card.unavailableReason ? ' is-unavailable' : ''}`}
+                        data-role={card.id}
+                        key={card.id}
+                        aria-disabled={card.unavailableReason ? true : undefined}
+                      >
                         <div className="fg-ai-bindmain">
                           <span className="fg-ai-bindicon">
-                            <Icon name={role.icon} size={17} />
+                            <Icon name={iconName} size={17} />
                           </span>
                           <div className="fg-ai-bindtext">
                             <div className="fg-ai-bindtitle">
-                              <b>{role.title}</b>
-                              <span className="fg-ai-bindtype">{role.typeLabel}</span>
+                              <b>{card.title}</b>
+                              <span className="fg-ai-bindtype">{card.typeLabel}</span>
                             </div>
-                            <div className="fg-ai-binddesc">{role.desc}</div>
+                            <div className="fg-ai-binddesc">{card.desc}</div>
                           </div>
                         </div>
                         <div className="fg-ai-bindside">
-                          <div className="fg-ai-bindselectrow">
-                            <select
-                              className="form-control"
-                              id={`fgAiDefault_${roleKey}`}
-                              aria-label={`${role.title}默认绑定`}
-                              value={validId}
-                              disabled={entries.length === 0 || bindingBusy !== null}
-                              onChange={(event) => {
-                                const nextId = event.target.value || null;
-                                void updateBindings(roleKey, nextId);
-                              }}
-                            >
-                              {entries.length === 0 ? (
-                                <option value="">暂未配置</option>
-                              ) : (
-                                <>
-                                  <option value="">暂未配置</option>
-                                  {services.map((service) => {
-                                    const serviceEntries = entries.filter(
-                                      (model) => model.service_id === service.id,
-                                    );
-                                    if (serviceEntries.length === 0) return null;
-                                    return (
-                                      <optgroup
-                                        key={service.id}
-                                        label={service.display_name || '未命名服务'}
-                                      >
-                                        {serviceEntries.map((model) => (
-                                          <option
-                                            key={model.id}
-                                            value={model.id}
-                                            disabled={!model.enabled}
-                                          >
-                                            {model.name}
-                                            {model.enabled ? '' : '（已停用）'}
-                                          </option>
-                                        ))}
-                                      </optgroup>
-                                    );
-                                  })}
-                                </>
-                              )}
-                            </select>
-                            <span className="fg-ai-bindchev" aria-hidden="true">
-                              <Icon name="chevron-down" size={14} />
-                            </span>
-                          </div>
-                          <div className="fg-ai-bindmeta">
-                            <span className="fg-ai-bindcurrent" title={currentText}>
-                              {currentText}
-                            </span>
-                            <button
-                              type="button"
-                              className="btn fg-ai-addbtn fg-ai-bindadd"
-                              disabled={!hasAnyServices}
-                              title={!hasAnyServices ? '请先添加服务' : '添加模型并绑定到服务'}
-                              onClick={() => openModelEditor(roleKey)}
-                            >
-                              <Icon name="plus" size={12} />
-                              <span>{role.addLabel}</span>
-                            </button>
-                          </div>
+                          {card.unavailableReason ? (
+                            <div className="fg-cs-rolelocked" role="note">
+                              <Icon name="lock" size={13} />
+                              <span>{card.unavailableReason}</span>
+                            </div>
+                          ) : card.bindingKey && card.modelType ? (
+                            <>
+                              {renderBindingSelect(card.bindingKey, card.modelType, {
+                                id: `fgAiDefault_${card.id}`,
+                                label: `${card.title}默认绑定`,
+                              })}
+                              <div className="fg-ai-bindmeta">
+                                <span className="fg-ai-bindcurrent" title={currentText}>
+                                  {currentText}
+                                </span>
+                                <button
+                                  type="button"
+                                  className="btn fg-ai-addbtn fg-ai-bindadd"
+                                  disabled={!hasAnyServices}
+                                  title={!hasAnyServices ? '请先添加服务' : '添加模型并绑定到服务'}
+                                  onClick={() => openModelEditor(card.bindingKey as BindingKey)}
+                                >
+                                  <Icon name="plus" size={12} />
+                                  <span>{addLabel}</span>
+                                </button>
+                              </div>
+                            </>
+                          ) : null}
                         </div>
-                        {entries.length === 0 ? (
-                          <div className="fg-ai-bindempty">{role.emptyText}</div>
+                        {card.fallbackBindingKey ? (
+                          <div className="fg-cs-fallbackrow">
+                            <span className="fg-cs-fallbacklabel">
+                              <Icon name="layers" size={13} />
+                              <span>{card.fallbackTitle}</span>
+                            </span>
+                            <div className="fg-cs-fallbackcontrol">
+                              {renderBindingSelect(card.fallbackBindingKey, 'chat', {
+                                id: 'fgAiDefault_fallback',
+                                label: '降级模型绑定',
+                              })}
+                            </div>
+                            <span className="fg-cs-fallbackhint">
+                              主模型失败时自动切换；不配置则直接报错
+                            </span>
+                          </div>
+                        ) : null}
+                        {!card.unavailableReason && entries.length === 0 ? (
+                          <div className="fg-ai-bindempty">
+                            {card.id === 'chat'
+                              ? '暂未配置对话模型；没有默认对话模型时仅使用本地资料摘录回答。'
+                              : '暂未配置嵌入模型；不配置时使用全文关键词检索。'}
+                          </div>
                         ) : null}
                       </div>
                     );
@@ -2534,24 +2881,6 @@ export function AiServicesClient() {
     );
   };
 
-  const renderAllModelsPanel = () => (
-    <section
-      className="fg-ai-panel fg-ai-modelpanel"
-      id="fgAiPanelModels"
-      role="region"
-      aria-label="全部模型"
-    >
-      <div className="fg-ai-panelhead">
-        <div>
-          <h2>全部模型</h2>
-          <p>管理所有服务商下的模型。</p>
-        </div>
-        {hasAnyServices ? renderAddGroup() : null}
-      </div>
-      <div className="fg-ai-panelbody fg-ai-modelbody">{renderModelBlock('')}</div>
-    </section>
-  );
-
   if (loading) {
     return (
       <div className="page fg-st-page fg-cs-page">
@@ -2576,19 +2905,12 @@ export function AiServicesClient() {
         <h1 className="fg-cs-sr">模型服务</h1>
         <div className="fg-st-scroll">
           <div className="fg-v9-single fg-ai-page">
-            <div className="fg-ai-empty" role="alert">
-              <span className="fg-ai-emptyico">
-                <Icon name="circle-alert" size={16} />
-              </span>
-              <span>{loadError}</span>
-              <button
-                type="button"
-                className="btn fg-ai-smallbtn"
-                onClick={() => void loadInitial()}
-              >
-                重新加载
-              </button>
-            </div>
+            <PageErrorState
+              className="fg-ai-empty"
+              title="模型服务加载失败"
+              message={loadError}
+              onRetry={() => void loadInitial()}
+            />
           </div>
         </div>
       </div>
@@ -2654,21 +2976,17 @@ export function AiServicesClient() {
                 {renderNav()}
                 <div className="fg-cs-body">
                   {view === 'service' ? (
-                    hasAnyServices ? (
-                      <>
-                        {renderProviders()}
-                        {renderServicePanel()}
-                      </>
-                    ) : (
-                      renderServicePanel()
-                    )
+                    <>
+                      {renderProviders()}
+                      {renderServicePanel()}
+                    </>
                   ) : (
                     <section className="fg-cs-detail fg-cs-content">
                       <button type="button" className="fg-ai-backbtn" onClick={mobileBack}>
                         <Icon name="chevron-left" size={15} />
                         <span>返回模型服务</span>
                       </button>
-                      {view === 'default' ? renderDefaultPanel() : renderAllModelsPanel()}
+                      {renderDefaultPanel()}
                     </section>
                   )}
                 </div>
