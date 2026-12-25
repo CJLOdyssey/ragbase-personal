@@ -570,3 +570,230 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 - 验证：本地 dummy 环境生产构建 + Playwright 360×648/390×844/980×1720/1440×900 实测：登录输入 y180–228/250–298、协议单行 y320–338、按钮 392–434、页脚内框 604–624；注册输入 185/255/325/395、协议 465–483、按钮 503–545、返回 561–581、标题 sr-only、页脚同登录；无横向溢出与 pageerror/console error；手机桌面模式主内容视觉中心 y822.5（DeepSeek 828.8，差 6.3px），页脚仅 ICP 贴底。定向单测 5 文件 25/25、`npm run typecheck`、定向 ESLint、Prettier、`npm run build` 通过；提交 `bf3147d`；远程 CI run 51575951212 全部 success。线上 `/privacy`、`/terms` 200 且旧个人身份信息计数 0；证据 `tmp/auth_mobile/live/`、`output/ui_acceptance/current/auth/deepseek_vs_ragbase_mobile_fixed.png`。
 - 生产发布与线上复测：备份 `database_20261224T113648Z.dump` 与配置；发布 `/opt/ragbase/releases/20261224T113649Z`（`bf3147d`，BUILD_ID `4voxURj07bKKJvYniTSjT`，config check 通过、迁移幂等 11/11、web 与三个 Worker active、错误日志为空、health 200）；线上 360×648 登录/注册 `scrollHeight=648`、页脚仅显示“湘ICP备2026028528号-1”内框 604–624、协议均单行、注册标题不可见、协议页已脱敏；回滚版本保留 `20261224T104423Z`（`e632677`）等。
 - 阻塞或人类动作：无代码/部署阻塞。人类项：确认 `support@odopen.top` 已开通可收信，如需换既有企业邮箱替换常量后即发；历史文档保留旧记录未改写。
+
+### 2026-12-24(2) 协议页无法滑动、全站 Logo 未完全更新（仅本机修复）
+- 结果：本地已修复并验证，未提交、未推送、未部署（遵循用户“先在本机改动、未许可不动远程”）。
+- 根因：① `globals.css` 仅对 `.auth-public-shell` 恢复文档滚动，协议页 `.public-doc-page` 未覆盖 `body{overflow:hidden}`，长文被裁切无法滑动；② `BrandLogo`（侧栏/首页/配置预览/协议页页头）与 `assets/logo/default_logo.svg`、`default_favicon.svg` 仍是旧蓝色方形图标，仅认证页 `BrandLockup` 用了新飘带图形。
+- 改动：`globals.css`（`.public-doc-page` 恢复滚动 + 首页透明图标阴影）、`src/components/icons.tsx`（`BrandLogo` 换新图形并支持 className）、`brand_lockup.tsx`（复用 BrandLogo）、`public_policy_page.tsx`（图标尺寸 34）、`public_page.ts`（默认新 Favicon 回退）、`app/layout.tsx`（默认标题与 Favicon）、`assets/logo/default_logo.svg`、`default_favicon.svg`、`tests/unit/brand_assets.test.ts`、`tests/e2e/auth.spec.ts`（协议滑动回归）。
+- 验证：本机生产构建；360×648 真实触屏滑动 scrollY 509/524，滚到底 5492/4832 且末节与页脚可见；桌面 1440×900 正常；登录/注册/协议页新 Logo 与 Favicon 生效；typecheck、定向 ESLint、Prettier、单测 25/25 通过；E2E 新增用例待远程 CI。
+- 待人类/后续：确认后在允许动远程时再提交推送与部署；线上 `site_name` 仍为“个人知识库”，需在站点配置改为 RagBase 或授权修改；用户提供的测试账号信息仅用于后续登录态核验，不写入仓库/日志。
+
+### 2026-12-24(3) 方案 A 提示与反馈体系企业化本机修复与验收
+- 结果：awaiting_human（本机代码、定向测试、构建、Playwright 本机验收与截图完成；未 commit/push/deploy，待用户明确授权远程操作；线上测试用例仍记录线上缺陷，待发布后复测关闭）。
+- 改动文件：新增 `src/lib/ui/toast_policy.ts`、`src/components/ui/inline_error.tsx`、`src/components/ui/notice_strip.tsx`、`src/components/ui/page_error_state.tsx`、`tests/unit/ui_toast_policy.test.ts`、`tests/unit/ui_feedback_contract.test.ts`；修改 `src/components/ui/toast.tsx`、`src/components/icons.tsx`、`src/components/auth/auth_notice.tsx`、`src/lib/ui/api_client.ts`、`src/lib/ui/auth_form.ts`、`src/app/(auth)/auth.module.css`、`src/app/(auth)/{login/login_form,register/register_form,forgot/forgot_form}.tsx`、`src/components/shell/app_shell.tsx`、`src/app/globals.css`（含 `--z-modal:140` 修复移动端弹窗被侧栏遮挡）、`src/app/(app)/admin/site-config/site_config_client.tsx`、`src/app/(app)/ai-services/ai_services_client.tsx`、`src/app/(app)/chat/[id]/chat_client.tsx`、`src/app/(app)/home_client.tsx`、`src/app/(app)/knowledge-bases/[id]/import/knowledge_base_import_client.tsx`、`src/app/(app)/knowledge-bases/[id]/knowledge_base_detail_client.tsx`、`src/app/(app)/knowledge-bases/knowledge_bases_client.tsx`、`src/app/(app)/knowledge-items/knowledge_items_client.tsx`、`src/app/(app)/usage/usage_client.tsx`、`tests/unit/ui_api_client.test.ts`、`tests/unit/ui_auth_form.test.ts`；文档 `docs/testing_standards.md`（6.28）、`docs/ui_fidelity_and_acceptance.md`（6.28）、本队列。
+- 改动摘要：Toast 四级策略/上限 3/时长/ARIA/去重/请求编号复制/悬停暂停由 `toast_policy.ts` 统一；错误色全部 token 化并重写 `.toast*`、`.inline-error`、`.alert-strip`、`.page-error-state`、`.fg-degraded-strip`；新增 `InlineError`、`NoticeStrip`、`PageErrorState` 并接入页面错误态/检索降级；`ApiErrorEnvelope` 提取 `request_id` 并在 `getApiErrorMessage` 追加“（请求编号：xxx）”；登录字段校验下沉字段下、凭据错误留在表单顶部并附找回密码、429 改 warning+倒计时+禁用；注册/忘记密码 rate_limit 统一 warning；退出后 flash 用 `router.replace` 清理 query 保证仅展示一次；账户菜单新增“退出全部设备”真实调用 `/auth/logout-all`，移动端图标栏新增 40×40 平级退出按钮+确认弹窗；站点配置保存失败/Logo 上传/聊天流错误去除双通道；生成中再次发送、最多 5 个附件、无库导入、检索降级统一 warning 语义。
+- 实际执行命令与结果：`npx vitest run --config vitest.config.ts tests/unit/ui_auth_form.test.ts tests/unit/ui_api_client.test.ts tests/unit/ui_toast_policy.test.ts tests/unit/ui_feedback_contract.test.ts` 4 文件 22/22；`npx tsc --noEmit` 通过；改动文件定向 `npx eslint --max-warnings=0` 通过；`npm run build` 通过（`tmp/feedback_fix_build.log`）；`npx tsx tmp/feedback_acceptance.ts`（本地 PostgreSQL 19 临时库 + Redis 6.0.16 `/14` + SMTP sink + `next start -p 3111`）成功，结果 `output/feedback_fix_20261224/acceptance_results.json`：字段错误 topAlerts=0 且字段下展示；401 保留邮箱清空密码并附请求编号/找回密码；429 倒计时 6→5 且按钮“请等待 6s”；菜单 8 项末项 danger；第 6 附件 warning Toast 三角+关闭；3 次 503 仅 1 条 error Toast 去重且 `request_id=req_accept_3`、草稿保留；站点配置 503 仅内联错误含 `req_site_503`、toastCount=0；深色对比度 error 7.66/页面错误 8.36~10.23/warning 8.95；移动 `.rail-logout` 40×40 可见、确认弹窗居中完整；`/auth/logout-all` 204 后 `/login` 无 query、刷新 notice=0、consoleErrors=[]。共 13 张本机验收截图 `output/feedback_fix_20261224/01~13_*.png`。
+- 阻塞或人类动作：按用户要求仅本机改动，未 commit/push/部署、未改线上站点配置/数据；需用户明确授权后再提交推送并发布，发布后对线上 `DEF-RB-UI-001~012` 与 `DEF-RB-REL-001/002` 相关提示条目复测并回填执行记录（线上执行记录 `output/ragbase_test_execution_20261224.csv` 暂保持线上实测结果，不把本机结果冒充线上通过）。待人工后续：禅道实例地址/账号/项目尚未提供，暂不能接入；`InlineError` 组件已提供并供后续页面迁移；一次性测试邮箱注册/改密/注销与业务 CRUD 导入等线上用例仍待授权后执行。
+- 下一步：用户批准后执行 commit/push（develop）→ 远程 CI 全量回归 → 备份并部署 → 线上复测提示体系与协议滚动/Logo → 回填测试用例执行结果与缺陷清单关闭记录。
+
+### 2026-12-25(1) 反馈载体第二轮收敛：知识库/资料/模型服务/数据备份/用量
+- 结果：awaiting_human（本机代码、定向测试、类型检查、Lint、构建、Playwright 本机验收与截图完成；未 commit/push/deploy）。
+- 口径修正：撤回 2026-12-24(3) 中「`getApiErrorMessage` 追加（请求编号：xxx）」的描述——该行为已在第一轮修复中移除，请求编号只保留在 `ApiError.requestId`、服务端响应、日志与请求头，普通用户主文案、Toast、登录错误条、站点配置内联错误均不展示。
+- 改动文件：`src/app/(app)/knowledge-bases/[id]/import/knowledge_base_import_client.tsx`（`localError` + `#fgiLocalError`、行内失败原因、行级「重试」、上传成功项跳过重试、选择器说明改为可展开内联提示）、`src/app/(app)/knowledge-bases/knowledge_bases_client.tsx`（`listActionError` 页面错误条，批量删除/恢复失败不再 Toast）、`src/app/(app)/knowledge-bases/[id]/knowledge_base_detail_client.tsx`（`docActionError` 错误条；引用中已删除资料改为行内「资料已删除」）、`src/app/(app)/settings/data/settings_data_client.tsx`（导入失败只保留确认弹窗错误、包含回收站开关不再弹提示）、`src/app/(app)/ai-services/ai_services_client.tsx`（启停/删除/绑定/部分同步失败合并为单一常驻消息，新增 `bindingError` 与 `aria-describedby`）、`src/app/(app)/usage/usage_client.tsx`（清除按钮禁用 + 就近说明，移除 Toast）、`src/app/(app)/knowledge-items/knowledge_items_client.tsx`（`gateNotice`）、`src/app/(app)/knowledge-items/[id]/knowledge_item_detail_client.tsx`（`chunkNotice`、插入按钮禁用）、`src/app/(app)/knowledge-items/[id]/reindex/knowledge_item_reindex_client.tsx`（`optionNotice`/`submitError`）、`src/app/(app)/chat/[id]/chat_client.tsx`（`feedbackError` 落在消息内）、`src/components/shell/app_shell.tsx`（退出失败文案说明仍处于登录态）、`src/app/globals.css`（`.fgi-local-error`/`.fgi-row-error`/`.fgi-btn-text`/`.kb-action-error`/`.fg-result-deleted`/`.fg-usage-clearhint`/`.chat-feedback-error`，并移除 `var(--color-danger, #b42318)` 硬编码兜底）、`tests/unit/ui_feedback_contract.test.ts`（+6 项契约）、`tmp/feedback_acceptance_round2.ts`、文档 6.29 两处。
+- 实际执行与结果：`npx vitest run tests/unit/ui_feedback_contract.test.ts` 11/11；`ui_api_client`+`ui_auth_form`+`ui_toast_policy`+`brand_assets` 19/19；`npx tsc --noEmit` 通过；改动文件 `npx eslint --max-warnings=0` 通过；`npm run build` 通过；`npx tsx tmp/feedback_acceptance_round2.ts` 成功，`output/feedback_fix_round2_20261225/acceptance_results_round2.json` 中 `allPassed=true`：401 无请求编号且有「找回密码」、429 按钮禁用、批量删除部分失败仅错误条（`toastTexts=[]`）、非法文件与超量文件命中 `#fgiLocalError`、上传 500 行内原因+重试、移动端退出短 Toast 且刷新无残留；8 张截图同目录。
+- 阻塞或人类动作：未授权 commit/push/部署；禅道实例地址/账号/项目/字段仍未提供；模型服务绑定错误条、用量禁用按钮、重建索引未开放说明仅有静态契约测试，未做点击截图；全量 Vitest 交远程 CI。
+- 下一步：授权后 commit→push develop→远程 CI→部署→线上复测本批条目；禅道信息齐备后把 `FFB-001~016` 与 DEF 清单导入缺陷。
+
+### 2026-12-25(3) 反馈载体第三轮收口：限宽、字段级绑定错误与中性提示
+- 结果：awaiting_human（本机代码、定向测试、构建、Playwright 六场景验收与截图全部完成；未 commit/push/deploy）。
+- 触发：用户「修复所有问题，完美修复，不知道的参考企业常用方案」，并点名前端开发 / 后端开发 / 单元测试与回归验证三个 Skill。
+- 改动文件：`src/app/globals.css`（`.kb-action-error` 加 `width:fit-content`/`max-width:100%`；新增 `.ri-param-notice` 与 `.fg-ai-binderror`；`.fg-cs-usageactions` 改纵向排列；`.fg-usage-clearhint` 颜色提到 `--color-text-variant`；`--auth-danger` 统一为 `#b42318`）、`src/app/(auth)/auth.module.css`（错误阴影改 `color-mix`）、`src/app/(app)/ai-services/ai_services_client.tsx`（`bindingError` 改 `{key,message}`，错误下沉到角色行内，移除区块级共用错误条）、`src/app/(app)/usage/usage_client.tsx`（说明文案去重）、`src/app/(app)/knowledge-items/[id]/reindex/knowledge_item_reindex_client.tsx`（未开放说明改 `.ri-param-notice`）、`tests/unit/ui_feedback_contract.test.ts`（+2 项，共 14 项）、`tmp/feedback_acceptance_round3.ts`（新增 canvas 合成背景对比度测量、`__name` 兼容、场景 5 进「默认模型」面板、场景 6 用真实待索引资料直达 reindex）。
+- 实际执行与结果：`npx tsc --noEmit`、改动文件 `eslint --max-warnings=0`、`prettier --check`、`npm run build` 全通过；定向 Vitest 8 文件 **73/73**；`npx tsx tmp/feedback_acceptance_round3.ts` `allPassed=true`（`output/feedback_fix_round3_20261225/acceptance_results_round3.json`）：错误条 350px/5.75:1（深色 6.52:1）、导入内联 5.75:1 且禁用按钮 4.51:1、用量清除禁用 + `fgUsageClearHint`、模型绑定错误就地 5.75:1 且无 Toast/无请求编号、重建索引中性说明 7.21:1 且 `role=status`；`tmp/feedback_acceptance_round2.ts` 回归 `allPassed=true`。
+- 环境记录：本机 Redis 二进制缺失（`/opt/agentstudio-bin` 不存在），改用 `pip install redislite` 内置的 `redis-server` 复制到 `tmp/redis-server-bin` 启动 6379；PostgreSQL 仍由 `tmp/t21_services/.../pg_ctl -D tmp/t21_pgdata` 提供；验收账号 `feedback.admin@local.test` 已在 users/accounts 两表重建（better-auth `hashPassword`），验收数据由 `tmp/seed_acceptance_data.mts` 生成（保留库 + 4 个一次性临时库）。
+- 阻塞或人类动作：仍未授权 commit/push/部署；禅道接入信息仍缺。新发现深色主题未全站覆盖（导入向导、资料管理等旧设计系统页面仍为浅色面板），需单独立项排期，本轮已改为「深色只在支持深色的页面取证」。
+- 下一步：授权后 commit→push develop→远程 CI→部署→线上复测；就「深色主题全站覆盖」是否立项征求用户意见。
+
+### 2026-12-25(4) 测试资产补齐：全类型用例库 v3 与深色主题缺陷登记
+- 结果：completed（交付物已生成并在线发布）；代码无改动，未 commit/push/deploy。
+- 触发：用户指出 v2.1 用例不完整（「你真的生成了所有测试用例了吗」）、要求说明测试分类，并明确「深色主题也是测试缺陷」。
+- 交付物：在线表「RagBase 全类型测试用例库 v3」（`https://my.feishu.cn/sheets/AUf5sqsbmhEuKdtfXgGcvfeJn5b`，5 个子表：说明与口径 / 覆盖矩阵 / 用例总表 230 行 / 缺陷清单 19 行 / 执行与证据）；本地导入源 `output/ragbase_test_suite_v3_20261225.xlsx`；构建脚本 `tmp/test_suite_v3/build_data.py`、`tmp/test_suite_v3/new_cases.py`。
+- 内容要点：12 类测试（功能、接口、UI/视觉、可访问性、兼容性、性能、安全、数据一致性、部署与配置、合规与内容、白盒审查、自动化与回归）；新增 103 条（`TC-RB3-*`）覆盖深色主题、断点、键盘/ARIA/缩放、浏览器与真机矩阵、首屏与并发、越权/CSRF/XSS/上传穿越、软删与备份往返、env 校验与迁移幂等、协议与 AI 标识；v2.1 的 127 条保留编号并重新归类。
+- 缺陷登记：`DEF-2026-12-25-01`（S2/P1）深色主题未覆盖早期设计系统页面（导入向导、资料管理、重建索引、模型服务卡片）；`DEF-2026-12-25-02`（S3/P2）缺深色自动化守卫；`DEF-2026-12-25-03`（S3/P2）重建索引页固定深色画布的观察项。
+- 执行情况（如实）：已执行-通过 10 条、已执行-不通过 2 条、部分执行-通过 4 条、未执行 214 条；性能/兼容性/部署配置/安全渗透类需独立环境、真机或授权，未在本机执行。
+- 文档同步：`docs/testing_standards.md` 6.32、`docs/enterprise_test_case_spec_v2.md` 13.6、本队列。
+- 阻塞或人类动作：深色主题全站覆盖是否立项修复（预计触及导入向导、资料管理、重建索引、模型服务四组页面，需先补深色基线截图）；真机/预发执行需提供设备与环境；禅道接入信息仍缺。
+- 下一步：授权后修复 `DEF-2026-12-25-01` 并补深色截图基线，再按 v3 用例库执行 P0 集。
+
+### 2026-12-25(2) 反馈载体企业规范复核与第二次收口
+- 结果：awaiting_human（本机代码、定向测试、构建、Playwright 验收与截图全部完成；未 commit/push/deploy）。
+- 触发：用户质疑上一轮展示方式是否合规。逐张复核并采样像素后确认 6 项偏差，其中 3 项违反自定单通道规则，已按用户确认的「方案 B」收敛登录恢复入口。
+- 改动文件：`src/components/auth/auth_notice.tsx`（新增 `variant="block"`）、`src/app/(auth)/auth.module.css`（`.formAlertBlock`/`.formAlertBlockWarning`、`.primary:disabled` 改中性灰、禁用态 spinner 配色）、`src/app/(auth)/login/login_form.tsx`（提示块化并移除「找回密码」）、`register_form.tsx`/`forgot_form.tsx`（提示块化）、`src/app/globals.css`（新增 `--color-disabled-bg/-border/-text` 明暗两套；`.btn`/`.fgi-btn`/`.fg-btn-*` 禁用态中性灰；`.fgi-dropzone.maxed` 置灰；`.fgi-btn-text`/`.fgi-iconbtn` 加边界；行操作列排版修正）、`src/app/(app)/knowledge-bases/[id]/import/knowledge_base_import_client.tsx`（`overflowIgnored`、上限只由拖拽区承载、说明合并为 2 行、`aria-disabled`、移除文件复位）、`src/lib/ui/kb_import.ts`（`stepButtonLabel` 支持 `allFailed`）、`src/app/(app)/knowledge-bases/knowledge_bases_client.tsx`（结果条只报失败、`await loadList` 后剔除成功项、移除同义成功 Toast）、`tests/unit/ui_feedback_contract.test.ts`（+1 项禁用态契约与若干断言修正，共 12 项）、`tmp/feedback_acceptance_round2.ts`（断言改为拖拽区承载/仅报失败/卡片数精确减 1/提示块边框）、文档 6.30 两处与用例 §13.3。
+- 实际执行与结果：`npx tsc --noEmit` 通过；改动文件 `eslint --max-warnings=0`、`prettier --check` 通过；`npm run build` 通过（`/tmp/rb_build5.log`）；定向 Vitest 8 文件 69/69；`npx tsx tmp/feedback_acceptance_round2.ts` `allPassed=true`（`output/feedback_fix_round2_20261225/acceptance_results_round2.json`）：登录提示块 5.75:1 且块内无找回密码、页面忘记密码 1 处；禁用按钮 4.51:1（原 1.60/2.87）；导入上限 `.fgi-local-error` 为 0、拖拽区 not-allowed、5 行；批量删除卡片 3→2、结果条不含「已移入回收站」、撤销条单独播报；上传失败行主按钮「全部重试」、行内重试带边框。8 张截图已覆盖更新。
+- 阻塞或人类动作：仍未授权 commit/push/部署；错误条内容限宽（P2）与深色模式新增提示块截图未做；模型服务/用量/重建索引仍仅静态契约覆盖。
+- 下一步：授权后 commit→push develop→远程 CI→部署→线上复测本批条目，并在禅道信息齐备后导入 `TC-RB-UI-019/021/023/024` 对应的执行结果。
+
+### 2026-12-25(5) 深色主题全站覆盖修复与 P0 本机执行（本机，未提交）
+
+- 任务：关闭 `DEF-2026-12-25-01`（深色未覆盖，S2/P1）与 `DEF-2026-12-25-02`（缺深色守卫，S3/P2）；执行可本机验证的 P0 用例批次并如实登记；修复过程中发现的真实缺陷一并修。
+- 方案：双层令牌（`--t-bg/fg/bd-<原字面值>`，浅色取原字面值、深色映射语义令牌），灰阶按亮度分桶（色度 ≤48），高彩度品牌色显式映射；`.fg-cs-page` 二级 `--cs-*` 令牌整族深色覆盖；`color-scheme` 与 `--color-accent-text` 补齐。已否决 `light-dark()`（被构建期 CSS 降级移除）与「整体替换既有令牌」（浅色可感知漂移）两条路线。
+- 规模：`globals.css` 中 1389 处 `var(--t-*)` 引用、416 个令牌变量（浅色/深色各一套）。
+- 实际执行与结果：
+  1. 深色扫描（`tmp/theme_shots.ts`，生产构建 3122 端口）：15 个页面 offenders 全部为 0；证据 `output/dark_theme_audit/after_dark5/`（15 张 png + `scan.json`）。
+  2. 浅色回归：同构建未迁移版 `ref_light` 与迁移后 `tok5_light` 逐页差分，最大 0.569%（阈值 1.0%）。
+  3. P0 批次：`tmp/run_p0_suite.ts` 驱动 26 条，通过 25、失败 0、跳过 1；结果 `output/test_execution_20261225/p0_results.json`。
+  4. 修复的真实缺陷：安全响应头缺失（补 `nosniff`/`DENY`/`Referrer-Policy`/`Permissions-Policy`/COOP/保守 CSP/HSTS）；认证表单缺 `method` 导致密码可能进 URL（三页 `<form>` 补 `method="post"`）。
+  5. 新增测试：`tests/unit/ui_theme_tokens.test.ts`（4 项）、`tests/unit/ui_auth_form_markup.test.ts`（4 项）；定向 Vitest 11 文件 **84/84** 全绿；`tsc --noEmit`、`eslint --max-warnings=0`、`prettier --check`、`npm run build` 全通过。
+  6. 测试数据自清：执行期创建的 6 个知识库已软删除并从回收站彻底清除，回收站恢复为 16 条原始条目。
+- 阻塞或人类动作：commit/push/部署仍未授权；`DEF-2026-12-25-03`（重建索引页固定深色画布）待产品确认；真机 Safari/Firefox、性能压测、部署配置类用例需环境与授权。
+- 下一步（授权后）：commit → push develop → 远程 CI 全量 → 部署 → 线上复测深色与安全头；把本轮 25 条通过结果回写在线用例库「执行与证据」表（需重新发布，URL 会变更，先确认是否接受新链接）。
+
+## 2026-12-25(6) 第二批测试执行与凭据缺陷修复
+
+- 完成：batch2 24 条真实执行（通过 16 / 失败 7 / 跳过 1），失败项逐条定性见 `output/test_execution_20261225/final_report_20261225.md`。
+- 修复：DEF-2026-12-25-04 主密钥轮换导致凭据不可用 + 用户可见内部错误（密钥版本化信封、轮换脚本、503 语义、检索降级）。
+- 阻塞：本机 2 条模型服务密钥需账号主重新填写；pgvector 缺失导致迁移幂等用例无法本机执行。
+
+### 2026-12-25(7) 品牌/内容守卫全绿
+- 完成：`tests/e2e/brand_and_copy.spec.ts` 6/6 通过（站点名、登录页品牌、侧栏品牌、版本号不外露、占位文案、邮箱可还原）；`tests/unit/brand_copy_guard.test.ts` 1/1 通过。
+- 修复：DB `site_config.site_name` → `RagBase`；E2E fixture `APP_NAME` → `RagBase`；版本标签改为 `NEXT_PUBLIC_SHOW_VERSION==='true'` 才渲染；`.account-email` 补 `title`/`aria-label` 完整邮箱。
+- 隐患：本机进程清理按 `comm == "next-server"` 永不失配（comm 实为 `next-server (v1`），已改为前缀匹配，并写入 `docs/testing_standards.md` 7.6。
+- 未完成：截图盘点 15 条中空回答无失败提示、僵尸加载点、引用卡深色与排版塌陷等 12 条界面缺陷仍待修（详见 7.6 之后的缺陷清单）。
+
+### 2026-12-25(8) 对话页可见状态修复
+- 完成并验证：引用卡底色改主题令牌（`var(--color-surface-low)`）、`.si-title` 缩进/箭头内联、`查看全部`仅 `citations.long > 2` 显示；重建索引页 `.reindex-page` 底色与文字改令牌；输入区首选控件加 `is-active`（首页与会话页各一处）；流式空闲守卫（业务帧空窗 12s 出提示、60s 终止并落 `STREAM_TIMEOUT`）与对应文案。
+- 新增断言：`tests/e2e/chat_ui_states.spec.ts`（会话标题不重复、控件选中态）、`tests/unit/theme_token_guard.test.ts`（卡片与专用页禁止硬编码深色、慢提示样式存在）。当前 e2e 8 条全绿，unit 4 条全绿。
+- 未完成（事实）：慢响应提示在真实链路未被观测到。20s 内每 500ms 轮询 `.chat-run-slow` 恒为 0，而 `.chat-pending` 为 1，说明 `slowStreaming` 恒为 false。初步定位为组件 state 在会话页刷新/重挂后丢失，需改为基于 ref 或服务端 run 状态驱动，不能依赖瞬时 state。
+- 事实澄清（关闭两条初始判断）：①「模型选择器缺入口」不成立——`popover === 'model'` 已渲染 `AI 回答 · <模型名>`，截图为未配置模型时的旧状态；②「默认会话名重复」不成立——会话是惰性创建，标题在首问时即被问题摘要覆盖，DB 中不存在 `新对话` 记录；已改为断言「侧栏标题不得重复」以防回归。
+
+### 2026-12-25(9) 慢响应提示与会话重名收口
+- 修复：慢响应提示改为由**内容帧（delta）**重置空闲计时，心跳/检索/重试帧不再推迟提示；阈值抽为 `NEXT_PUBLIC_CHAT_SLOW_HINT_MS`（默认 12000），60s 无内容自动终止并落 `STREAM_TIMEOUT`。
+- 验证：以 1200ms 阈值构建验收包，真实提问后每 400~500ms 轮询 `.chat-run-slow`，连续 19 次采样命中并产出截图 `output/test_execution_20261225/ui_slow_state.png`；随后用默认 12000ms 重建，生产语义不变。
+- 修复：会话标题在同用户下重名时追加 ` · HH:mm`；存量重复由 `scripts/fix_duplicate_session_titles.ts` 幂等修复（本次 `renamed=2`）。
+- 结果：`tests/e2e/brand_and_copy.spec.ts`(6) + `tests/e2e/chat_ui_states.spec.ts`(2) 共 8 条全绿；`tests/unit/brand_copy_guard.test.ts`(1) + `tests/unit/theme_token_guard.test.ts`(3) 共 4 条全绿。
+- 遗留（环境侧，非代码）：本机 PG 无 pgvector，语义向量索引不可用；AMD 端点首包波动大（本次 68 字符回答秒回，早前 14.3s），慢通道建议按环境把 `NEXT_PUBLIC_CHAT_SLOW_HINT_MS` 调到 30000。
+
+### 2026-12-25(10) 本机 pgvector 与线上对齐
+- 安装：为 embedded PostgreSQL 19.0 编译并安装 pgvector 1.0.0（`scripts/setup_local_pgvector.sh` 可复现）。
+- 数据：`chunks.embedding` text → `halfvec(2048)`；建 `chunks_embedding_hnsw_idx`（`halfvec_cosine_ops`）；历史非 2048 维值置空（`scripts/enable_pgvector_and_repair.ts`）。
+- 验证：新文档写入向量成功（`count(embedding)` 由 1 → 3）；检索 `search_mode=hybrid`、`degraded=false`、`candidate_count=2`；同义提问命中 43% 匹配度（`output/test_execution_20261225/vector_semantic_hit.png`）。
+- 回归：e2e 8/8、unit 4/4 仍全绿。
+
+### 2026-12-25(11) 浅色主题深色残留的根因与全量守卫
+- 现象：浅色主题下侧栏选中会话、用户消息气泡、点赞/踩按钮仍为深色；此前已修引用卡与重建索引页，属**逐条具名修补**，未做全量扫描。
+- 根因一：`globals.css` 中 19 处硬编码深色（`#10253b` 选中项、`#1c1e24` 气泡与投票按钮、`#24252d`/`#2a2d36` hover 态、`#17191f` 重建索引内部面板、`#2c2e38` 头像），均未走主题令牌。
+- 根因二：旧守卫只断言 `.sources-card` 与 `.reindex-page` 两个具名规则的底色，新出现的深色选择器天然落在覆盖之外。
+- 根因三：第一版全量扫描器只识别"多行规则块"，对单行 `selector { ... }` 漏检；用注入探针 `.test-guard-probe { background: #101010; }` 做负向验证时发现守卫空转，改按 `选择器{声明}` 逐块解析后才真正拦住。
+- 修复：19 处改为 `var(--color-surface-low|control|high)`、`var(--color-border-subtle)`；用户气泡文字由固定浅色 `--t-fg-e6e7ea` 改为 `var(--color-text)`（否则浅底浅字不可读）。
+- 实测（light）：`.recent-item.active` rgb(241,243,245)、`.user-bubble` rgb(246,248,251)、`.ai-actions .vote` rgb(246,248,251)、`.sources-card` rgb(246,248,251)，文字均为 rgb(24,33,50)。
+- 回归：e2e 8/8、unit 5/5（新增 1 条全量深色背景守卫，含负向探针验证）。
+
+### 2026-12-25(12) 品牌语义位改用 accent 令牌（纠正用灰色顶替）
+- 问题：用户气泡、侧栏当前会话、点赞/踩被统一改成中性灰（`--color-surface-low`/`--color-surface-control`），不符合企业配色体系。
+- 原因：上一轮把"消除硬编码深色"当成唯一目标，挑了现成的中性表面令牌；没有区分「表面层级（卡片/容器）」与「品牌语义位（身份、当前项、选中态）」，而后者必须走 accent 系。守卫只校验"不得是深色"，无法识别"语义用错"，所以灰色一路绿过。
+- 修复（浅色）：用户气泡与当前会话 `background: var(--color-accent-container)`（品牌蓝 16%），选中项文字 `var(--color-accent-text)` 并加 `inset 3px` 品牌色左指示条；点赞/踩默认 `transparent` + 中性描边，hover 品牌浅蓝，已选品牌浅蓝底 + 品牌蓝描边与图标；会话列表图标去掉灰底。
+- 修复（深色）：`accent-text` 在深色下是深蓝会糊底，选中项与已选按钮改用 `var(--color-accent-muted)`，气泡文字用 `var(--color-text)`。
+- 实测：default `rgba(0,0,0,0)`/`rgba(24,33,50,.075)`；hover `rgba(43,95,217,.16)`；rated `rgba(43,95,217,.16)` + 边框 `rgb(43,95,217)`；气泡 `rgba(43,95,217,.16)`。截图 `output/test_execution_20261225/accent_colors_fixed.png`。
+- 回归：e2e 8/8、unit 5/5。
+
+### 2026-12-25(13) 会话列表气泡图标去灰底（真因：变量替身的灰绕过守卫）
+- 问题：用户明确指认的是**对话列表每项左侧的气泡图标**，不是气泡本身，也不是列表行底。
+- 真因：`.recent-ico` 在 `globals.css` 里有**两处重复定义**，背景写的是老令牌 `var(--t-bg-f2f3f5)` / `var(--t-bg-f4f5f7)`（浅灰），图标色 `var(--t-fg-7b8496)`（灰）。上一轮改的是 `.recent-item.active` 的**行底色**，图标本体根本没动。
+- 为什么几轮都绿：守卫只拦硬编码十六进制（`#1c1e24` 之类），`var(--t-bg-f4f5f7)` 是"变量替身的灰"，亮度合法、规则放行，于是灰色一路通过。
+- 修复：合并两处重复定义为一条——默认 `background: transparent` + `--color-text-variant` 图标；hover `--color-accent-container` + `--color-accent`；当前项 `--color-surface`（白）底 + 品牌蓝图标。深色主题：默认透明、hover 品牌浅蓝、当前项 `rgba(255,255,255,.14)` + `--color-accent-muted`。
+- 守卫增强：新增 2 条断言——①品牌语义位白名单（`.recent-ico`、当前项、用户气泡、`.vote.rated` 及深色变体）不得使用 `--t-bg-*` 或 `--color-surface-low/control/high/pressed` 中性灰底、不得硬编码颜色；②`.recent-ico` 默认态必须 `transparent`。
+- 负向验证：把 `.recent-ico` 临时改回 `var(--t-bg-f4f5f7)`，2 条断言立刻报红（"仍使用中性灰底"），恢复后 6/6 全绿——证明守卫不是空转。
+- 实测：默认 `rgba(0,0,0,0)` / `rgb(70,84,106)`；hover `rgba(43,95,217,.16)` / `rgb(43,95,217)`；当前项 `rgb(255,255,255)` / `rgb(43,95,217)`。截图 `output/test_execution_20261225/sidebar_icon_zoom.png`、`page_after_ico.png`。
+- 回归：e2e 8/8、unit 7/7。
+
+### 2026-12-25(14) 会话图标选中态并入选中行同一色系
+- 用户反馈：图标选中态是白色块，与蓝色选中行不同体系。
+- 修复：`.recent-item.active .recent-ico` 由 `background: var(--color-surface)`（白）改为 `transparent`，图标保持 `--color-accent`；深色主题同步由 `rgba(255,255,255,.14)` 改为 `transparent` + `--color-accent-muted`。选中态现为「整行品牌浅蓝 + 3px 品牌左指示条 + 品牌蓝图标」，无白块。
+- 守卫：新增「当前会话气泡图标不得铺白色块」断言，并把该选择器并入品牌语义位白名单。
+- 实测：ACTIVE `background: rgba(0,0,0,0)` / `color: rgb(43,95,217)`。截图 `sidebar_icon_zoom.png`、`page_after_ico.png`。
+- 回归：e2e 8/8、unit 7/7。
+
+### 2026-12-25(15) 颜色体系分层与嵌套关系事实核查 + 嵌套叠加修复
+- 结构事实：`globals.css` 21,852 行。语义层 `--color-*`（43 个）在文件第 11–50 行；桥接层 `--t-*`（416 个定义，414 个被引用）在 20,991 行以后，两层相距约 2.1 万行。仍在引用 `--t-bg-*` 709 次、`--t-fg-*` 982 次。
+- 不同构：浅色桥接是**字面值**（`--t-bg-f4f5f7: #f4f5f7`），深色桥接是**语义令牌**（`var(--color-surface-low)`）。因此浅色主题的"语义位"天生退化为字面值灰，只能逐个打补丁。
+- 层叠隐性契约：548 个选择器存在重复定义（`.v34-dup-layer .fg-modal .modal-head` 达 9 次），生效顺序靠源码位置。已实证：深色 `.recent-item` 的特异性盖掉了选中行文字色（实测 rgb(199,204,214) 而非品牌色），需在深色块显式再声明。
+- 嵌套叠加真缺陷：11 个半透明令牌（accent-container 16%、surface-high 5.5%、surface-pressed 9%、border 13%、border-subtle 7.5%）。当前项行底为 16% 蓝，hover 图标再铺 16% → 合成 0.16+0.16×0.84≈29%，深近一倍。修复：hover 拆成 `:not(.active)` 与 `.active` 两条，当前项内只换图标色（`--color-accent-hover`）。
+- 回滚错误补丁：我此前判断"深色 `--color-accent-text` 是深蓝"，实际深色块早已重定义为 `#8fb2ff`；据此加的 `accent-muted` 覆盖已撤销，统一用 `accent-text`。
+- 双主题实测：light 行底 `rgba(43,95,217,.16)`/文字 `rgb(43,95,217)`，当前项图标 hover `rgba(0,0,0,0)`+`rgb(30,79,196)`；dark 行底同色/文字 `rgb(143,178,255)`，图标 idle 与 hover 均 `rgba(0,0,0,0)`+`rgb(143,178,255)`。
+- 截图：`output/test_execution_20261225/sidebar_light.png`、`sidebar_dark.png`。
+- 回归：e2e 8/8、unit 8/8。
+
+### 2026-12-25(16) 去掉选中态指示条 + 令牌语义归并（含像素回归）
+- 用户问：为什么会加选中态左侧深蓝色条/点。事实：该装饰是我自己用 `box-shadow: inset 3px 0 0 var(--color-accent)` 加上去的，用户从未要求。影响：①行高 32px、圆角 7px，3px 竖条被圆角裁切后两端只剩弧段，视觉上像上下两个孤立蓝点；②与浅蓝行底、品牌蓝图标重复表达选中，形成三重强调；③深色主题还要单独再声明一次，多一处维护点。现已删除该声明（浅色与深色两处），选中态只保留「品牌浅蓝底 + 品牌蓝文字/图标」。
+- 令牌归并（基于实测）：浅色桥接层 416 个 `--t-*` 中，155 个按 ΔE76<2 改为语义令牌引用，261 个按 ΔE76<2 聚为 99 簇、160 处改为簇代表值。深色侧未改动。
+- 像素回归：首页/对话页/服务页浅色最大通道差 6/255，可辨差异（≥6）像素占比 0.02%–0.15%，极微（3–5）0.13%–1.80%；深色三页 100% 无差异。
+- 台账：`docs/color_token_inventory.md`（含结构数字、归并判据、剩余技术债、回退开关 `tmp/globals_before_merge.css`）。
+- 回归：e2e 8/8、unit 9/9，构建通过。
+- 未完成：548 个重复选择器未做 `@layer` 显式分层；99 个局部色族待下沉为组件作用域令牌；2 个死令牌待清理。
+
+### 2026-12-25(17) 消息操作组按钮规格统一（点赞方框去除）
+- 归属体系：**图标按钮（icon button）规格体系**。同一操作组内四个按钮必须共用一套几何规格（尺寸、圆角、描边）。
+- 事实：`.ai-actions button`（复制/重新生成）= 28×26 / 6px / `border: 1px solid transparent`；我曾单独覆盖 `.ai-actions .vote` = 44×29 / 7px / `border: 1px solid var(--color-border-subtle)`，实体描边即用户看到的方框。第四个按钮（踩）同样被放大到 44×29。
+- 结构核对：JSX 中四个按钮完全同构（均只含 14px 图标，无文字、无计数），44px 宽度没有任何内容依据，属于从原型继承的尺寸偏差。
+- 修复：删除 `.ai-actions .vote` 的全部几何覆盖（width/height/border/border-radius），完全继承 `.ai-actions button`；`.vote.rated` 只保留背景与图标色，去掉 `border-color`；深色覆盖同步去掉 `border-color`。
+- 实测四个按钮：均 `28px×26px / 6px / rgba(0,0,0,0)`；点赞 rated `bg rgba(43,95,217,.16)` / `color rgb(43,95,217)`。
+- 守卫：新增断言——`.vote` 若存在不得覆盖 width/height/border/border-radius；`.vote.rated` 不得写 `border-color`；`.ai-actions button` 必须是透明描边。
+- 截图：`output/test_execution_20261225/actions_no_box.png`、`chat_actions_after.png`。
+- 回归：e2e 8/8、unit 9/9。
+
+### 2026-12-25(18) 全站二次扫描：选中态品牌位与按钮组规格
+- 扫描方法（非人工目测）：Playwright 遍历 `/`、`/chat/{id}`、`/ai-services`、`/knowledge-bases`、`/settings/general`、`/settings/memory`、`/settings/data`、`/usage`、`/admin/site-config`，取每个可见 button 的 computed 宽高/圆角/边框/背景，按父容器分组比对；同时静态扫描含 active/selected/current/on 语义且设置 background 的规则 57 条。
+- 修复（7 处选中态用灰/旧令牌冒充品牌位）：`.chat-tool.is-active`（`--color-surface-control`→accent 系）、`.fg-cs-navitem.active`（`--color-disabled-bg`→accent 系，此前把"当前页"画成了"禁用态"）、`.fg-cs-navitem.active svg`、`.fg-cs-provider.is-active`（`--t-bg-e3e5e8`→accent 系）、`.nav-item.active`（浅色 `--t-bg-eef5ff`/`--t-fg-3370ff`、深色 `--color-surface-control`）、`.rag-settings-navitem.on`（`--t-bg-eaf1ff`）、`.fg-ai-navlist .fg-ai-svcrow.is-active`（`--t-bg-e7f0ff` + 边框改 `--color-accent-muted`）、`.fg-kb-detail .fg-history-item.active`、`.fg-ai-navitem.active`、`.fg-ai-page .fg-preset-chip.active`、`.fg-ai-presetrow.active`。
+- 修复（按钮组规格分裂）：知识库页 `.fg-head-actions` 内"批量管理"与"新建"实测 102×34/r6 与 94×36/r8，底边不齐、圆角不一；统一为 36px/r8，复核实测两枚均 36px/r8。
+- 保留未改及理由：`.fg-v9-viewtoggle button.active`、`.rag-settings-seg button.on` 为分段控件白底范式；`.fg-v9-table tr.is-selected td` 为表格行选中（大面积上色影响可读性）；`.rag-settings-saveacts` 主按钮带框、次按钮无框属层级区分；`.fg-cs-ovdefault.on` 用浅绿表达"默认"标签。
+- 守卫：新增「全站选中态必须使用品牌令牌」断言（9 个选择器），并做负向验证——回滚到修前 CSS 时一次抓出 7 条，恢复后全绿。
+- 截图：`output/test_execution_20261225/audit_home_light.png`、`audit_chat_light.png`、`audit_svc_light.png`、`audit_svc_dark.png`、`audit_kb_light.png`、`audit_usage_light.png`。
+- 回归：e2e 8/8、unit 11/11，构建通过。
+- 未完成（事实）：全站仍有 329 处非令牌硬编码颜色（组件局部色）、548 个重复选择器、`@layer` 未分层，均属既有技术债，见 `docs/color_token_inventory.md`。
+
+
+## 2026-12-25（19）技术债清偿：层叠可见化 + 硬编码归令牌
+
+- 范围：`src/app/globals.css`、`playwright.config.ts`、`src/components/auth/email_code_field.tsx`、`src/app/(auth)/{login,register,forgot}/*_form.tsx`、`src/app/(auth)/auth.module.css`、`tests/unit/theme_token_guard.test.ts`
+- 结构：24 个死令牌删除（保留 6 个预留）；顶层 146 个重复选择器合并（21,852 → 21,478 行）；全部既有规则收进 `@layer legacy`，层声明位于 Tailwind `@import` 之后。
+- 颜色：41 处等值接管 + 30 处语义下沉 + 4 处组件令牌化，新增 6 个跨组件语义令牌（`--color-link`/`--color-link-strong`/`--color-hover-border`/`--color-card-hover-border`/`--color-rerank`/`--color-green-action`，深浅各一套）。
+- 产品补齐：`EmailCodeField` 增加 `sentHint`，登录/注册/找回三页在发码成功后给出字段级确认；找回页使用防枚举文案"若该邮箱已注册，验证码已发送，有效期 10 分钟"。
+- 测试基础设施：`playwright.config.ts` 的统一 `launchOptions.executablePath`（读 `BRAND_CHECK_CHROMIUM`），解决 `auth.spec` 走 page fixture 时拿不到浏览器覆盖的问题。
+- 验收：unit 定向 46 条全绿（theme 14 + brand 1 + auth 15 + theme-tokens 4 + feedback 16 中的定向子集）；e2e 16 条全绿（auth 8 + brand 6 + chat_ui 2）；11 张截图对比改造前基线最大可辨像素 0.042%（动态相对时间文本）。
+- 人类动作：无（未 commit / push / 部署，等授权）。
+
+## 2026-12-25（20）解决所有技术债
+
+- 死类清理：`.fg-ai-*` 判死 98 个类，删 262 条规则（类名边界匹配，避免 `.fg-ai-tab` 误伤 `.fg-ai-table`）。
+- `@media` 内重复选择器合并 9 组（递归按花括号深度解析）。
+- 桥接层 `--t-*` 同值合并：411 → 135（85 组，替换引用 444 处，删定义 547 行），行数 21,492 → 19,087。
+- 死令牌清零：清 5 个合并后无引用 + 2 个组件局部（`--svc-ink`/`--svc-soft`）。
+- `APP_NAME` 双真值收敛为 `RagBase`（`schema.ts` + 两份 env 样例）。
+- 输入区 chip 统一 `height:32px; min-width:32px; padding:0 10px`。
+- 守卫与断言同步：移除已删死选择器断言、死令牌白名单补 `--color-accent-muted`、反馈契约去掉行号切片改结构扫描。
+- 安全扫描误报修正：公开环境变量守卫改键白名单；轮换测试夹具改 `placeholder-key-0001`。
+- 验证：build ✓、unit 59 文件 363 测试全绿、e2e 16 项全绿、11 张截图零可辨回归（home/chat 差异为 chip 高度预期变更）。
+- 未做：`--t-*` 浅色值归并语义令牌（ΔE ≥12，属设计决策，需设计确认）。
+
+
+## 2026-12-25（21）格式规范化与桥接层收尾
+
+- `globals.css` 按项目 Prettier 规范格式化：9 处 `{` 后紧跟内容清零，`prettier --check` 通过，像素零变化。
+- 3 个纯别名 `--t-*` 收敛（浅深两侧同指语义令牌）：`--t-bg-edf2fa`/`--t-bg-f4f8ff`/`--t-fg-152136`，改写引用 11 处，135 → 132。
+- 新增第 15 条守卫：`--t-*` 数量棘轮 ≤132，只减不增。
+- 色差实测：ΔE≥10 的 62 个、3~10 的 27 个、不可比 43 个 → 桥接层不可机械清零，转设计侧决策。
+- 验证：build ✓、unit 59 文件 364 测试、e2e 16 项、11 张截图零可辨回归之外的预期 chip 位移。
+- 环境坑：PG/Redis 停服时 next start 会 503，截图会伪造成"样式崩坏"；依赖恢复后须重启 Next 进程（连接池缓存失败不自愈）。
+
+
+## 2026-12-25（22）桥接层清零
+
+- 用户确认接受浅色主题颜色调整后执行：133 个 `--t-*` 全部改写为语义令牌，引用改写 1,191 处，删除定义 264 行。
+- 新增 `--color-rerank-container`（浅 `color-mix(--color-rerank 12%, #fff)` / 深 18%），保住 rerank 紫色语义。
+- 清理死令牌 `--color-surface-sidebar`、`--color-avatar-fallback`（唯一引用随桥接层消失）。
+- `globals.css` 19,263 → 18,995 行；`--t-*` 定义与引用均为 0。
+- 视觉影响：深色与认证页 0.00%；浅色 0.57%（知识库）~ 3.13%（用量）。
+- 守卫升级：`--t-*` 必须为空；深色覆盖契约从 `--t-*` 改指向 `--color-*`。
+- 验证：unit 59 文件 364 测试、e2e 16 项、build ✓、prettier ✓。
+
+## 2026-12-25（23）会话列表气泡图标改为三点
+
+- `icons.tsx` 新增 `message-dots`（沿用 lucide `message-circle-more` 路径：气泡轮廓 + `M8/M12/M16 12h.01` 三点）。
+- `app_shell.tsx` 会话列表项图标由 `message-circle` 13px 换成 `message-dots` 14px、`strokeWidth 2`；实际渲染尺寸仍由 `.recent-ico svg { 24px }` 决定，故三点在 2px 点径、4px 间距下清晰可辨。
+- 其余两处 `message-circle`（侧栏折叠入口、设置页数据类型图标）不变。
+- 深浅主题、hover、选中态截图核验：选中态为品牌浅蓝底 + 品牌蓝三点气泡。
+- 像素影响仅限侧栏图标列（增量约 0.09%，差异框 x 20~43 / y 302~452），其余页面无变化。
+- 验证：build ✓、unit 364、e2e 16 项全绿。
+
+- 2026-12-25（24）彩色文字令牌补齐：85 处硬编码 `color:` 归并到 10 个语义文字令牌（info/success/warning/danger/purple × 标准+强调，warning 单档）；影子灰阶 `--fg-gray-*` 文字位 116 处、`--fg-blue` 61 处并入 `--color-text-*`；`--color-text-subtle` 抬到 4.54/4.94、`--color-text-muted` 抬到 5.44；清除 `.fg-kb-detail` 品牌色漂移与深色 accent 漏写；新增 `--color-accent-solid` 保证主按钮白字 ≥4.5；删除 `--color-warning-strong` 与 4 个死灰阶。守卫：单元 7 条新增（22 条）、新增 e2e `text_contrast.spec.ts`（浅/深 × 4 页，逐文本节点 WCAG AA，首跑 75 处不达标 → 0）。回归：单元 371 全绿、e2e 19 passed、像素差异 0.75%~2.22%。未授权 commit/push/deploy。
+
+- 2026-12-25（25）外壳缝隙修复：`.main.chat-main` 去掉 `margin-left: 32px`（侧栏与内容区之间透出 body 灰底，1440/1920 可见 32px 竖灰带）并清理重复 `background`；删除重复的 `@media (max-width:980px)` 让位块；`--cs-bg`/`--cs-text-2` 统一到全局令牌，消除服务页 9px 双灰。验证：1440/1920/390 三视口 × 4 页左右缝隙全为 0。守卫：单元「内容区不得通过外边距露出外壳底色」（剥离 @media，移动端 64px rail 不误伤）、新增 e2e `layout_seams.spec.ts`。回归：单元 372 全绿、e2e 21 passed。未授权 commit/push/deploy。

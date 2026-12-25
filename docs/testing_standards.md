@@ -295,3 +295,112 @@ npm run lint
 - 自动化：`npx vitest run tests/unit/{ui_auth_form,ui_routes,ui_site_config_admin,ui_settings_about,legal_policy_content}.test.ts` 25/25 通过；`npm run typecheck`、定向 ESLint、Prettier、`npm run build` 通过；远程 CI run 51575951212 全部 success。
 - 线上复测：生产 `/opt/ragbase/releases/20261224T113649Z`（`bf3147d`）health 200、四个 systemd 服务 active、无错误日志；Playwright 真实线上 360×648 登录/注册/忘记密码/协议页与本地一致，页脚仅 ICP 且 `footer` 596–648，协议正文无个人身份信息。证据 `tmp/auth_mobile/live/`、`output/ui_acceptance/current/auth/deepseek_vs_ragbase_mobile_fixed.png`。
 - 边界：`support@odopen.top` 为本次企业化文本统一角色邮箱，未验证邮箱收信能力，已登记为人类上线确认项；未做真机 iOS/Android 与软键盘验证。
+
+## 6.27 协议页滑动与品牌图形本机验证（2026-12-24，未推送）
+
+- 本机 dummy 环境构建 `next start -p 3121`，Playwright 360×648 触屏上下文通过 CDP 真实 `touchStart/touchMove/touchEnd` 滑动：`/privacy` 首屏滑动后 scrollY=509，`/terms` scrollY=524；连续滚轮至底 scrollY=5492/4832 等于最大滚动距离，末节标题与页脚进入视口；桌面 1440×900 滚轮与底部页脚可达；无横向溢出与运行错误。
+- 品牌：登录/注册/协议页 `.brandLogo`/`.public-doc-logo svg` 渲染 3 段新渐变飘带路径；`link[rel~="icon"]` 为 `/assets/logo/default_favicon.svg`；默认 logo/favicon 资产含新渐变、无旧蓝色方块；`validateLogoBuffer` 通过。`npm run typecheck`、定向 ESLint、Prettier、5 个单测文件 25/25 通过；新增 E2E 协议滑动用例未在本机执行（无本地数据库/测试库），留待远程 CI。
+
+## 6.28 提示与反馈体系企业化改造本机验收（2026-12-24，仅本机，未推送/未部署）
+
+- 范围与约束：按用户方案 A 先在本机完成提示与反馈体系专项修复，与协议页滚动、全站 Logo 修复合并为同一批本机改动；未获用户明确授权前不 commit/push/deploy、不改线上配置或数据。覆盖测试用例 `TC-RB-UI-001~018`、`TC-RB-WB-UI-002~004` 以及 `AUTH-005/011/017~019` 的提示一致性条目。
+- 企业提示规范落地：Toast 仅四级 `success/info/warning/error`，最大同屏 3 条；时长 success/info 4000ms、warning 6000ms、error 8000ms；错误 `role=alert` + `aria-live=assertive`，其余 `role=status` + `polite`；每个 Toast 带可见关闭按钮（`aria-label="关闭提示"`），悬停/聚焦暂停计时；同义消息去重；普通用户可见文案不直接拼接 `request_id`，请求编号仅保留在 `ApiError.requestId`、日志及后续结构化排障详情中。错误不再使用硬编码红色，统一 `--color-danger*`/`--color-warning` token，深色模式实测对比度：error Toast/banner/formError 7.66、页面错误态 8.36/10.23、warning 条/Toast 8.95，均 ≥ WCAG AA 4.5。
+- 载体与位置规范：字段级本地校验错误下沉到输入框下方（`.inline-error`，`aria-invalid`/`aria-describedby`、`role=alert`）；服务端凭据错误保留在表单顶部 `AuthNotice`，同一错误条右侧提供“找回密码”动作（`role=alert`），表单下方仍保留独立“忘记密码”入口；429 限流使用 warning 级 `AuthNotice`（三角图标、实时递减秒数、提交按钮禁用并显示“请等待 Ns”，倒计时结束清除）；页面加载失败统一 `PageErrorState`（`role=alert` + “重试”）；常驻降级用 `NoticeStrip tone="warning"`；同一次失败只保留一个主载体，禁止“内联错误 + 同义 Toast”双通道；聊天流错误保留在消息流内 `.chat-run-error`，不再额外弹 Toast。退出登录后通过短 Toast 展示“已安全退出登录”，同时用 `router.replace` 清理 `logout/reset/deleted` 参数；刷新、前进后退不重复出现，登录页不再保留常驻内联成功条。
+- 退出登录规范：桌面账户菜单末项为 danger 色“退出登录”，其前新增 danger 色“退出全部设备”（`ConfirmDialog` 二次确认，调用真实 `POST /api/v1/auth/logout-all` 返回 204 后回登录页）；移动端图标栏提供与头像平级的独立退出按钮（40×40、`aria-label="退出登录"`），点击弹确认框，≤2 步完成退出。弹窗需覆盖移动端侧栏，本轮验收发现移动端 `.sidebar` 的 z-index 120 高于 `--z-modal` 100 导致确认框被遮挡，已将 `--z-modal` 提升至 140（仍低于 Toast 200）。
+- 本机实测证据（`tmp/feedback_acceptance.ts`，日志 `tmp/feedback_acceptance_run.log`，结果 `output/feedback_fix_20261224/acceptance_results.json`，截图 `output/feedback_fix_20261224/01~13_*.png`）：① 非法邮箱字段下错误 `#loginEmailError`，topAlerts=0，`aria-invalid=true`；② 错误密码 401 顶部仅显示“邮箱或密码不正确”，右侧提供“找回密码”动作，不展示请求编号；邮箱保留、密码清空；③ 拦截 429（retry_after_seconds=6）warning 三角、按钮禁用“请等待 6s”，1.3s 后倒计时 6→5；④ 真实登录后菜单 8 项，末项“退出登录”为 danger，前一项“退出全部设备”；⑤ 第 6 个附件触发 `.toast.warning`（三角、关闭按钮、role=status/polite）；⑥ 3 次 503 创建会话仅 1 条 `.toast.error`，主文案不显示请求编号，role=alert/assertive/atomic=true、草稿保留；⑦ 站点配置 503 仅内联 `.rag-admin-alert` 展示业务错误文案、不含请求编号、toastCount=0、草稿保留；⑧ 深色探针全部达到 AA；⑨ 移动 390×844 `.rail-logout` 可见 40×40、`aria-label=退出登录`，弹窗居中完整覆盖侧栏；⑩ 菜单点“退出全部设备”真实调用 `/auth/logout-all` 204，落 `/login` 无 query、显示“已安全退出登录”短 Toast，刷新后 Toast 与内联成功条均为 0；consoleErrors=[]。
+- 自动化与构建：定向 Vitest 4 文件 22/22（`ui_auth_form`、`ui_api_client`、`ui_toast_policy`、`ui_feedback_contract`）；`npx tsc --noEmit`、改动文件定向 ESLint `--max-warnings=0`、`npm run build` 通过（日志 `tmp/feedback_fix_build.log`）；本轮为提示体系与 CSS 层级改动，全量 Vitest 交远程 CI。边界：尚未提交、推送、部署，线上仍为旧行为；验收为本机 Chromium 设备模拟，未做真机 iOS/Android/微信浏览器验收。
+
+## 6.29 反馈载体第二轮收敛与模块级验收（2026-12-25，仅本机，未推送/未部署）
+
+- 范围：承接 6.28，把「同一次失败只保留一个主载体」推进到知识库、资料、模型服务、数据备份、用量、重建索引等剩余模块；仍限定本机改动，未 commit/push/deploy，线上为旧行为。
+- 新增判定规则：
+  1. 门禁类提示（未创建知识库、文件仍在上传、已达到最大文件数、资料处理中）不得只用 Toast；应写在触发控件附近的常驻区域，并给触发控件补 `aria-describedby`。
+  2. 列表/详情页动作失败（启停、批量删除、批量恢复、切换默认模型、绑定默认模型）使用页面内可关闭错误条（`role="alert"`、`aria-live="assertive"`），保留失败对象选中状态以便重试。
+  3. 行级失败（文件读取、文档上传、分块索引）在行内展示失败原因与「重试」/「删除」动作，不使用「错误」标签 + `title` 的隐式表达。
+  4. 未开放能力使用禁用控件 + 就近说明（`aria-describedby`），不再用点击 Toast 解释；「未开放」不属于错误，语义用 `role="status"`。
+  5. 部分成功必须给出可继续操作的文案，例如「已移入回收站 1 个，1 个失败，失败的已保留选中，可重新删除」。
+  6. 一次性成功结果用短 Toast；开关类偏好（是否包含回收站）只靠控件状态表达，不再弹提示。
+- 本机实测（`tmp/feedback_acceptance_round2.ts`，日志 `tmp/feedback_round2_server.log`，结果 `output/feedback_fix_round2_20261225/acceptance_results_round2.json`，截图 `output/feedback_fix_round2_20261225/01~08_*.png`）：登录 401 主文案「邮箱或密码不正确」+ 右侧「找回密码」、无请求编号、密码清空；429 warning「尝试过于频繁，请在 45 秒后重试」+ 提交按钮禁用；批量删除注入 1 次 500 后仅出现页面错误条、`toastTexts=[]`；非法文件 `.exe` 触发 `#fgiLocalError` 且 `aria-describedby` 命中 1 处；6 个文件超出上限提示「本次仅保留前 5 个」、表格 5 行、无 Toast；上传接口 500 后行内显示失败原因且「重试」存在、无 Toast；移动端退出仅短 Toast「已安全退出登录」，刷新后 Toast 数 0、`logout` 参数不残留。
+- 自动化与构建：`tests/unit/ui_feedback_contract.test.ts` 扩到 11 项通过（新增 6 项覆盖导入、批量删除、数据备份、模型服务、用量/重建索引、资料与对话反馈），并修正 `globals.css` 中 `var(--color-danger, #b42318)` 的硬编码兜底；定向 Vitest 4 文件 19/19（`ui_api_client`、`ui_auth_form`、`ui_toast_policy`、`brand_assets`）；`npx tsc --noEmit`、改动文件 `eslint --max-warnings=0`、`npm run build` 通过；全量 Vitest 仍交远程 CI。
+- 边界：本轮验收为本机 Chromium 设备模拟（1440×900 / 390×844）；模型服务绑定错误条、重建索引未开放说明、用量页禁用按钮通过静态契约测试覆盖，未做真实点击截图；未做真机 iOS/Android 与读屏软件验证。
+
+## 6.30 单通道的判定标准与禁用态基线（2026-12-25，仅本机）
+
+- 「单通道」的判定不是「有没有弹 Toast」，而是**同一事实在界面上只出现一次**，且载体语义与可执行性一致：
+  1. 同一条件不得同时以「控件状态文字」与「错误条」表达（如文件数量上限）。
+  2. 报错误时必须禁止继续提交；若允许继续，则应为 info/warning，而不是 error。
+  3. 部分成功场景：结果条只报失败，成功由撤销条/成功提示单独报，二者不得互相复述数量。
+  4. 删除后重新拉取列表必须剔除已成功项，避免陈旧响应把已删项带回造成「既删成功又还在」的自相矛盾。
+- 禁用态基线（WCAG 对禁用控件豁免，但企业产品仍要求文案可读）：
+  - 令牌 `--color-disabled-bg/-border/-text`，浅色 #f2f4f7/#e4e7ec/#667085（文字对底 4.51:1），深色 #262b33/#333a44/#9aa3b2。
+  - 禁止白字压浅色品牌底的写法（实测 #B9CDF8 白字 1.60:1、#6199F0 白字 2.87:1）。
+  - 禁用态不使用 `opacity` 兜底，避免与正常态混淆；加载态需同步 spinner 配色。
+- 表单级服务端错误使用有边界提示块（底色 + 边框 + 图标 + 文本），字段级仍为输入框下方文字行；恢复入口只保留一处。
+- 复核方法：截图后采样计算文字/背景对比度，而不是凭肉眼判定「看起来能读」；本次复核脚本见 `docs/ui_fidelity_and_acceptance.md` 6.30。
+
+## 6.31 载体层级选择与对比度实测方法（2026-12-25，仅本机）
+
+- 同一类失败先判层级，再定载体，避免「有提示但不对位」：
+  1. 单字段/单控件操作失败 → 字段级内联，挂在出错控件紧邻位置，`aria-describedby` 只指向该控件。默认模型绑定保存失败属此类（三个角色下拉共用一个错误条不成立，因为用户无法判断哪一行失败）。
+  2. 整表单提交失败（凭据错误、限流）→ 表单顶部有边界提示块，且恢复入口全页只保留一处。
+  3. 列表/页面级动作失败（批量删除、页面加载）→ 页面常驻错误态 + 真实重试，成功结果由独立播报通道承担。
+  4. 瞬时成功 → 短 Toast；未开放能力 → 禁用控件 + 就近中性说明（`role="status"`），不得用告警红表达「未开放」。
+- 错误条宽度基线：动作错误条按内容收缩（`width: fit-content`，`max-width: 100%`），不得横跨整个内容区，关闭钮须贴近文案；字段级错误条应与该字段等宽。
+- 对比度实测方法（替代手工估算）：
+  - `getComputedStyle` 返回的可能是 `color(srgb …)`、`rgba(…, .28)` 等现代颜色串，正则解析 `rgba()` 会失败；
+  - 在页面上下文用 canvas 逐层合成祖先背景像素，再与文字色计算 WCAG 对比度，避免半透明底色与 `color-mix()` 误判；
+  - 阈值：正文/标签 ≥4.5:1，禁用态文字仍按 ≥4.5:1 自校（WCAG 豁免但企业规范不豁免）。
+- 取证纪律：深色证据只在**确实支持深色主题**的页面取；若页面本身仍是浅色设计系统（导入向导、资料管理），不得把主题缺口当作载体验收结论，应单列为主题覆盖问题。
+- 自动化：新增断言须能区分旧实现，例如「错误条出现在对应 role 的 bindcard 内」「`aria-describedby` 不再指向区块级 id」「用量说明不含动作名重复」。
+
+## 6.32 测试类型全景与全量用例库 v3（2026-12-25，仅本机）
+
+- 结论先行：v2.1 的 127 条**不等于「所有测试用例」**——它只覆盖功能、部分接口/UI 与 22 条白盒，缺少深色主题、浏览器兼容矩阵、性能、部署配置、可访问性深度与自动化回归的系统用例。v3 补齐为 **230 条 / 12 类测试 / 13 个一级模块**。
+- 12 类测试（企业常用分层，同一用例只归一个主类型）：
+  1. 功能：主流程、分支、边界、状态迁移、异常恢复、幂等；
+  2. 接口：状态码、错误码与结构、分页/排序/幂等、鉴权、内容协商、脱敏回显；
+  3. UI/视觉：令牌与主题一致性、像素对齐、响应式断点、三态、禁用态与对比度、层级与截断；
+  4. 可访问性：键盘与焦点、ARIA 关联与播报、标签关联、200% 缩放、文字对比度；
+  5. 兼容性：Chrome/Edge/Safari/Firefox、iOS/Android 真机、系统缩放、字体回退；
+  6. 性能：首屏 LCP/CLS、接口 P95、大列表、批量上传、并发、检索时延；
+  7. 安全：认证与越权、CSRF、XSS、上传校验、路径穿越、口令策略、限流、会话失效、备份/日志脱敏；
+  8. 数据一致性：软删除与回收站、级联、计数自洽、备份往返、并发写、唯一约束、索引计数；
+  9. 部署与配置：环境变量校验、生产弱密钥拦截、迁移幂等、恢复演练、回滚、结构化日志、可选依赖降级；
+  10. 合规与内容：协议可读性与内容边界、备案、生成式 AI 标识、注销数据删除告知；
+  11. 白盒审查：服务端/前端代码级审查；
+  12. 自动化与回归：定向单测、契约测试、E2E 冒烟、视觉基线、CI 策略。
+- 执行口径：只登记有真实截图或接口回执的结果。当前 **已执行-通过 10 条、已执行-不通过 2 条、部分执行-通过 4 条、未执行 214 条**；未执行集中在性能、兼容性（Safari/Firefox/真机）、部署配置与安全渗透——它们需要独立环境或真机，本机与线上旧版本都不构成执行条件。
+- 用例库位置：在线表「RagBase 全类型测试用例库 v3」（说明与口径 / 覆盖矩阵 / 用例总表 / 缺陷清单 / 执行与证据 五个子表），本地中间文件 `output/ragbase_test_suite_v3_20261225.xlsx` 仅作导入源。
+- 覆盖矩阵的用法：矩阵里出现「未覆盖」的组合必须在任务队列登记补齐，不允许在报告里用「已覆盖主要场景」含糊过去。
+- 深色主题定性：这不是某一轮的样式瑕疵，而是**设计系统级缺口**——`globals.css` 只有 34 条 `:root[data-theme='dark']` 规则，导入向导 `.fgi-dropzone`（深色下实测 `rgb(249,251,253)`）、资料管理 `.fg-v9-table`、重建索引 `.ri-panel`、模型服务卡片都硬编码浅色。已登记 `DEF-2026-12-25-01`（S2/P1）与缺自动化守卫的 `DEF-2026-12-25-02`。
+- 取证纪律补充：主题类断言一律同时取「背景与文字」两个色值算对比度，不接受「看起来变深了」；同一页面浅色通过不等于深色通过，必须分开两行用例。
+
+## 6.33 主题令牌测试口径与 P0 本机执行结果（2026-12-25 晚）
+
+- 主题类用例的生产判据（替代「肉眼看变深了」）：
+  1. **双层令牌契约**：字面色值只允许出现在令牌定义处，业务规则必须引用 `var(--t-*)`；每个 `--t-*` 必须在 `:root[data-theme='dark']` 有同名覆盖。该契约已固化为 `tests/unit/ui_theme_tokens.test.ts`（4 项），并在 CI 中作为深色回归的守门用例（原 `DEF-2026-12-25-02`）。
+  2. **像素回归**：迁移前后必须用同一生产构建、同一数据、同一视口抓同主题截图做差分，阈值沿用 `6.32` 的 1.0%（桌面）/1.5%（移动）。本轮实测最大 0.569%。
+  3. **深色扫描**：面积 ≥1500px² 的元素逐一合成实际背景，亮度 >0.55 判浅色残留、正文对比度 <3:1 判低对比，两条件都必须是 0 才算通过。
+- 执行器与登记口径：本机 P0 批次由 `tmp/run_p0_suite.ts` 统一驱动（真实请求 + 真实页面），结果落盘 `output/test_execution_20261225/p0_results.json`，每条含 `status/evidence` 两字段；`skip` 必须写清缺什么环境或授权，不允许用 `skip` 掩盖失败。
+- 本轮 P0 执行结果：**26 条被驱动，通过 25、失败 0、跳过 1**（`TC-RB-UI-004` 需真实触发一次 Toast 才能取到 aria 属性，当前页面无 toast 实例）。失败项在修复后全部转绿，转绿前均为真实缺陷：
+  1. `TC-RB-SEC-005`：`next.config.ts` 缺全部安全响应头 → 已补基线头与保守 CSP；
+  2. `TC-RB3-FN-008`：执行器 multipart 传参缺陷（非产品缺陷），改为浏览器内 `FormData` 后取到 409 `DOCUMENT_QUOTA_EXCEEDED`「单次最多导入 5 个文件」；
+  3. `TC-RB-SEC-006`（文件名穿越）：服务端取 basename 净化且对象键为文档 ID，判定为通过而非缺陷；用例步骤已按实际契约改写。
+- 仍未执行（如实登记，不折算为通过）：性能类 7 条（需压测环境）、兼容性 Safari/Firefox 与真机 6 条（本机仅 Chromium headless）、部署与配置 2 条（需独立进程注入弱密钥启动）、安全渗透类（需授权窗口）、Chat/检索/索引流水线相关的长链路 P0（需真实模型配额与索引队列跑通）。这些在用例库中保持「未执行」，待环境到位后按同一执行器扩展。
+
+## 6.34 凭据类故障的测试口径（2026-12-25）
+
+- 密文不可解必须返回 503 `MODEL_CREDENTIAL_UNAVAILABLE`，文案面向账号主（「重新填写 API Key」），不得出现配置项名称或密钥片段。
+- hybrid 检索在凭据不可用时必须降级为关键词检索并返回 `degraded=true`，不得 500；日志记 `retrieval.embedding_fallback`。
+- 断言脚本必须区分表单级错误与字段级错误：前者断言单条 `role=alert`，后者断言 `aria-invalid` + `aria-describedby`。
+- Playwright 的 `page.evaluate` 内禁止使用会被打包器注入 `__name` 的箭头函数助手，颜色与几何计算应回传原始值到 Node 侧。
+- 本机 embedded PostgreSQL 不含 pgvector，迁移类用例只能验证「前置校验拒绝运行」，不能声明幂等通过。
+
+## 7.6 本机 E2E 假红/假绿的运行态陷阱（2026-12-25 复盘）
+
+品牌断言连续两轮出现「同一份代码，两次结果不同」，根因不是断言逻辑，而是**本机残留 `next-server` 进程仍在服务旧的 `.next` 产物的快照**：
+
+- 症状：页面渲染 Next 的 `This page couldn't load`，控制台 `GET /_next/static/chunks/<old-hash>.js` 返回 500、MIME `text/plain`、`Failed to load chunk`；此时「版本号不外露」这类"界面不出现某物"的断言会**假绿**（错误页本来什么都没有）。
+- 根因：`/proc/<pid>/comm` 对 Next 16 只保留前 15 字符，实际值是 `next-server (v1`，用 `comm == "next-server"` 匹配永远不命中，旧进程从未被真正杀掉；新的 `next start` 因 EADDRINUSE 静默退出，旧进程继续服务已删除的构建。
+- 规范：清理必须按**前缀**匹配（`case "$comm" in next-server*) kill -9 ;; esac`），并在跑断言前做两道校验：`ps` 中只剩一个新进程、登录页引用的全部 `/_next/static/chunks/*.js` 逐个 curl 均为 200。两项任一不满足，本次结果一律判为无效，不得据此判断回归。
+- 推论：任何"界面不得出现 X"的否定式断言，必须同时断言一个**必然存在的正向锚点**（如 `.account-email`、侧栏品牌名），否则页面整体崩掉时会被判为通过。

@@ -192,3 +192,13 @@ Logo 上传 `POST /api/v1/admin/site-config/logo`（multipart 字段 `file`）�
 - AMD 接口无 Rerank 模型：不启用重排，混合检索使用向量与关键词分数融合。
 - 天翼 AI 曾有一次旧密钥 401；新密钥已实测可用，上线时使用有效 Key 并轮换历史暴露密钥。
 - OSS/PostgreSQL/Redis 的具体资源规格需根据实际访问量评估，不在文档中编造容量承诺。
+## 本机复现向量检索（与线上一致）
+
+本机开发环境使用 `@embedded-postgres`（PostgreSQL 19.0），它不带服务端头文件与 `pg_config`，因此 `create extension vector` 会直接失败。复现步骤已脚本化：
+
+1. `scripts/setup_local_pgvector.sh`：下载 PostgreSQL 19.0 源码与 pgvector v1.0.0，用源码树的头文件与 PGXS 编译 `vector.so`，安装到 embedded 的 `lib/`（同时放一份到 `lib/postgresql/`，多架构布局下服务端按 `$libdir` 查找）与 `share/postgresql/extension/`。
+   - 两个坑：① PostgreSQL 发布包已含生成的解析器，但 `configure` 强制检查 `bison`/`flex`，脚本用仅打印版本号的占位程序绕过；② PGXS 安装到 `lib/postgresql/pgxs` 后 `top_srcdir` 会多算一级，编译时直接指定源码树的 `pgxs.mk`。
+2. `scripts/enable_pgvector_and_repair.ts`：`create extension vector`，把 `chunks.embedding` 从 `text` 收敛为 `halfvec(2048)`（维度不是 2048 的历史值置空，交由重索引重建），并创建 `chunks_embedding_hnsw_idx`（`halfvec_cosine_ops`）。
+3. 重索引：`NODE_OPTIONS="--conditions=react-server" npx tsx src/workers/import_worker.ts`，再通过上传接口写入新文档触发 embedding。
+
+2026-12-25 本机验收结果：`pgvector=1.0.0`，`chunks.embedding=halfvec`，HNSW 索引存在；新上传文档 `indexed` 且 `count(embedding)=1`；检索日志 `search_mode=hybrid`、`degraded=false`；同义提问「那台水下设备最近做了什么维护？」命中原文「编号 QX-77 的深海探测器…」，匹配度 43%，证明语义通道而非关键词。

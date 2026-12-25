@@ -121,3 +121,15 @@
 - [ ] 未在 `NODE_ENV=production` 启用测试适配器或假成功逻辑。
 - [ ] 生产必需项已配置，历史暴露凭据已在上线前轮换。
 - [ ] 未在客户端 bundle 中出现服务端密钥或数据库连接串。
+
+## 主密钥轮换与信封加密（2026-12-25）
+
+模型服务 API Key 使用 AES-256-GCM 信封加密，密文格式 `v2.<keyId>.<iv>.<tag>.<ciphertext>`，AAD 绑定 keyId。轮换流程：
+
+1. 生成新的 32 字节主密钥，写入 `APP_ENCRYPTION_KEY`，并把 `APP_ENCRYPTION_KEY_ID` 提升为新值（如 `k2`）。
+2. 把旧密钥以 `k1:<base64>` 追加到 `APP_ENCRYPTION_PREVIOUS_KEYS`，重启 web/worker/cleanup 进程；旧密文在此期间仍可解密。
+3. `npx tsx scripts/rotate_model_keys.ts` 预演，确认 `pending_reencrypt` 数量。
+4. `npx tsx scripts/rotate_model_keys.ts --apply` 重加密；脚本幂等，已在新主密钥下的行自动跳过。
+5. 脚本报告 `unreadable=0` 后，从 `APP_ENCRYPTION_PREVIOUS_KEYS` 移除旧密钥。
+
+约束：旧密钥一旦丢失，对应密文永久不可解，唯一恢复方式是账号主重新填写 API Key；脚本只报告、不伪造成功。
