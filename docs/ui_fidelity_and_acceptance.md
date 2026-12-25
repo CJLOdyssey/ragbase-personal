@@ -360,3 +360,112 @@
 - 验证：本地生产构建（dummy env，`next start -p 3121`，注入真实备案号）360×648/390×844 量测：登录输入框 y180–228/250–298、协议 y320–338 单行、操作行 y362–380、按钮 y392–434、切换触控区 y438–482、页脚内框 y604–624；注册说明 y144–161、输入 y185/255/325/395（48px）、协议 y465–483 单行、按钮 y503–545、返回登录 y561–581、页脚同登录；h1 “注册账号”视觉不可见（sr-only）；错误态与验证码态协议仍单行、无横向溢出、无 console/pageerror。手机桌面模式 980×1720：版心 560、控件 66、主内容块视觉中心 y822.5（DeepSeek 828.8，差 6.3px）、页脚仅 ICP 贴底。`/privacy`、`/terms` 200，正文含“RagBase 服务运营方 / support@odopen.top / v2.0”，个人姓名与个人 QQ 邮箱计数 0。定向单测 `ui_auth_form`、`ui_routes`、`ui_site_config_admin`、`ui_settings_about`、`legal_policy_content` 共 25 用例通过；`npm run typecheck`、定向 ESLint、Prettier、`npm run build` 通过；远程 CI run 51575951212 全部 success。提交 `bf3147d`。
 - 生产发布与线上复测：备份 `database_20261224T113648Z.dump` 与配置；发布 `/opt/ragbase/releases/20261224T113649Z`（提交 `bf3147d`，BUILD_ID `4voxURj07bKKJvYniTSjT`，配置校验通过、迁移幂等 11/11、web 与三个 Worker 均 active、错误日志为空、健康接口 200）。线上 360×648 复测与本地几何一致：登录/注册 `scrollHeight=648`、页脚仅显示“湘ICP备2026028528号-1”且内框 604–624、登录与注册协议均单行、注册页“注册账号”标题不可见、`/privacy` 与 `/terms` 无个人身份信息；证据图 `output/ui_acceptance/current/auth/deepseek_vs_ragbase_mobile_fixed.png`，线上原始截图 `tmp/auth_mobile/live/`。回滚版本保留 `20261224T104423Z`（`e632677`）等。
 - 人类事项：协议联系邮箱使用角色地址 `support@odopen.top`，上线后请确认该邮箱已开通并可收信；如需改为既有企业邮箱，仅需替换 `policy_content.ts` 中常量并重新发布。历史提交/文档中的旧记录未改写，当前公开协议页已完全脱敏。
+
+## 6.27 协议页滑动回归与全站品牌图形统一（2026-12-24，仅本机修复，未推送/未部署）
+
+- 问题：① `/privacy`、`/terms` 长文无法滑动，页面底部内容不可达；② 新渐变飘带 Logo 仅登录/注册页生效，工作台侧栏、首页空态、站点配置预览、公开协议页页头及默认 logo/favicon 资源仍使用旧蓝色方形校徽。
+- 修复：`globals.css` 将原生文档滚动恢复规则扩展到 `.public-doc-page`（`html/body height:auto; min-height:100%; body overflow-y:auto`），解决工作台全局 `body{overflow:hidden}` 导致协议页无法滑动的问题；`components/icons.tsx` 的 `BrandLogo` 替换为新版渐变飘带图形并支持 `className`，`brand_lockup.tsx` 复用同一组件；`assets/logo/default_logo.svg`、`default_favicon.svg` 同步更新为新图形；`public_page.ts` 为公开页元数据补充默认新 Favicon 回退；`app/layout.tsx` 默认标题改为 RagBase 并登记新 Favicon；首页透明图标阴影改用 `drop-shadow`。
+- 验证（本机 dummy 环境生产构建 + `next start -p 3121`）：360×648 触屏真实滑动后 `/privacy` scrollY=509、`/terms` scrollY=524；滚到底 scrollY 分别 5492/4832（等于最大滚动距离），末节“12. 联系我们”“13. 联系方式”与页脚均在视口内（页脚 y597–648）；桌面 1440×900 滚轮滑动与底部可达；无横向溢出、无 pageerror/console error。登录/注册/协议页均渲染 3 段新飘带路径，Favicon 链接指向 `/assets/logo/default_favicon.svg`，两份默认 SVG 含新渐变且无旧 `#1f6feb`/`<rect>`；`validateLogoBuffer` 校验通过。`npm run typecheck`、定向 ESLint、Prettier 与 5 个相关单测文件 25/25 通过；新增 `tests/unit/brand_assets.test.ts` 与 `tests/e2e/auth.spec.ts` 协议滑动回归用例（E2E 待远程 CI 执行）。
+- 边界：本轮按用户要求仅修改本机工作区，未提交、未推送、未部署；线上仍是 `20261224T113649Z`（`bf3147d`），上述修复尚未上线。线上站点配置 `site_name` 仍为“个人知识库”，侧栏/公开协议页品牌文字读取该配置；本站本轮未修改远程配置，待允许动远程后可在站点配置中改为 RagBase。登录后工作台侧栏、首页空态与站点配置预览共用新版 `BrandLogo`，因本机无数据库未做登录态截图验证。
+
+## 6.28 提示与反馈体系企业化改造本机验收（2026-12-24，仅本机，未推送/未部署）
+
+- 触发与范围：方案 A 本机完成提示与反馈体系专项修复，并与 6.27 协议页滚动、全站 Logo 修复合并验收；在用户明确授权前未 commit/push/deploy，未改线上配置或数据。测试用例对应 `TC-RB-UI-001~018`、`TC-RB-WB-UI-002~004`、`TC-RB-AUTH-005/011/017~019`。
+- 视觉规范：Toast 四级（success/info/warning/error）同屏最多 3 条，success/info 4000ms、warning 6000ms、error 8000ms；warning 采用三角图标与 `--color-warning`，error 采用 `--color-danger*` token，关闭按钮 `aria-label="关闭提示"`，普通用户主文案不直接展示请求编号，`request_id` 保留在错误对象、日志和后续结构化排障详情中；错误 `role=alert`/`assertive`，其余 `role=status`/`polite`。字段校验错误位于输入框下方（`.inline-error`）；服务端凭据错误位于表单顶部，错误条右侧提供“找回密码”，表单下方仍保留独立“忘记密码”；429 限流为 warning 级提示+实时倒计时+按钮禁用“请等待 Ns”；页面错误态统一 `PageErrorState` + “重试”；同一次失败只保留一个主载体（禁止内联错误与同义 Toast 双通道）。深色模式对比度实测：error 7.66、页面错误 8.36/10.23、warning 8.95。
+- 退出体系：桌面账户菜单末项“退出登录”（danger），新增其前“退出全部设备”（danger，确认弹窗→真实 `/api/v1/auth/logout-all` 204）；移动端图标栏新增 40×40 平级退出按钮（`aria-label="退出登录"`），确认弹窗 ≤2 步退出；退出后登录页“已退出登录”仅展示一次，URL query 清理后刷新不再出现。验收中发现并修复移动端弹窗被 `.sidebar`（z-index 120）遮挡左侧的问题：将 `--z-modal` 由 100 提升至 140（Toast 200 仍最高）。
+- 截图与实测（`output/feedback_fix_20261224/`，34 项行级证据见 `acceptance_results.json`）：`01_login_field_error_light.png` 字段下错误；`02_login_invalid_credentials_light.png` 401 顶部提示+找回密码；`03_login_rate_limit_warning_light.png` 429 warning+倒计时+禁用；`04_account_menu_admin_light.png` 8 项菜单与 danger 退出项；`05_toast_warning_attachment_limit_light.png` 第 6 附件警告 Toast；`06_toast_error_request_id_dedupe_light.png` 3 次错误去重+请求编号；`07_site_config_inline_error_light.png` 站点配置仅内联错误+请求编号；`08_toast_error_dark_request_id.png`、`09_toast_warning_dark.png` 深色 Toast；`10_mobile_rail_logout_light.png` 移动图标栏退出按钮；`11_mobile_logout_confirm_light.png` 移动确认弹窗（层级修复后居中完整）；`12_logout_notice_once_light.png` 退出后一次性提示；`13_logout_after_reload_no_notice.png` 刷新后无提示。验收脚本 `tmp/feedback_acceptance.ts`，日志 `tmp/feedback_acceptance_run.log`，`consoleErrors=[]`。
+- 自动化：定向 Vitest 4 文件 22/22、`npx tsc --noEmit`、定向 ESLint、`npm run build` 通过；全量 Vitest 交远程 CI。限制：未真机 iOS/Android/微信浏览器验证；改动尚未提交推送与部署，线上仍为旧提示行为。
+
+## 6.29 反馈载体第二轮收敛截图清单（2026-12-25，仅本机，未推送/未部署）
+
+- 范围：知识库列表批量删除部分失败、知识库导入（本地文件校验/数量上限/上传失败）、移动端退出短 Toast；模型服务绑定失败、用量页禁用按钮、重建索引未开放说明由静态契约测试覆盖。
+- 截图目录：`output/feedback_fix_round2_20261225/`；结构化结果：同目录 `acceptance_results_round2.json`（`allPassed=true`）；脚本：`tmp/feedback_acceptance_round2.ts`；服务日志：`tmp/feedback_round2_server.log`。
+- 清单：
+  1. `01_login_invalid_credentials_desktop.png`：1440×900 登录 401，表单顶部「邮箱或密码不正确」+ 右侧「找回密码」，无请求编号，邮箱保留、密码清空。
+  2. `02_login_rate_limited_desktop.png`：429 warning「尝试过于频繁，请在 45 秒后重试」，提交按钮禁用并显示「请等待 Ns」。
+  3. `03_kb_batch_delete_partial_failure_desktop.png`：批量删除 1 成功 1 失败，页面级红色错误条「已移入回收站 1 个，1 个失败，失败的已保留选中，可重新删除」，失败卡片保持选中，底部撤销条保留；无同义 Toast。
+  4. `04_import_invalid_file_inline_error_desktop.png`：上传 `.exe` 后拖拽区下方红色内联错误「以下文件无法导入：not_allowed.exe（不支持的文件类型）」，`下一步` 禁用。
+  5. `05_import_max_files_inline_error_desktop.png`：一次选 6 个文件，提示「本次仅保留前 5 个」，表格 5 行，无 Toast。
+  6. `06_import_upload_failure_inline_desktop.png`：上传接口 500 后每行显示失败原因 + 「导入失败」标签 + 「重试」，无 Toast。
+  7. `07_logout_toast_mobile.png`：390×844 退出后仅短 Toast「已安全退出登录」，无内联常驻成功条。
+  8. `08_logout_after_reload_mobile.png`：刷新后 Toast 数 0、`logout` 参数不残留。
+- 验收口径：同一次失败不得同时出现在内联错误与 Toast；行级失败必须有可见原因与恢复动作；门禁提示必须贴近触发控件并关联 `aria-describedby`；未开放能力使用禁用控件 + 就近说明。
+
+## 6.30 反馈载体企业规范复核与第二次收口（2026-12-25，仅本机，未推送/未部署）
+
+- 触发：用户质疑「这展示方式符合企业规范吗」。逐张复核 6.29 的 8 张截图并采样像素后，确认 6 项偏差，其中 3 项违反上一轮自定的单通道规则。**作废范围**：6.29 中「登录错误条右侧提供找回密码」「批量删除错误条同时报成功与失败」「导入上限以红色错误条提示」三项口径自本节起不再适用；其余（请求编号隐藏、退出短 Toast、行级重试）继续有效。
+- 复核发现的偏差与判定：
+  1. 导入页文件数量上限同屏两处播报（拖拽区「已达到最大文件数量」+ 红色错误条「本次仅保留前 5 个」），且拖拽区仍为激活态、错误条之下按钮仍可点 —— P1。
+  2. 禁用主按钮白字压浅蓝：`下一步` #B9CDF8 底 vs 白字 1.60:1、限流按钮 #6199F0 vs 白字 2.87:1，形似可点 —— P1。
+  3. 批量删除部分失败时成功项被陈旧列表响应带回，失败项勾选与蓝描边并存，成功与失败状态不可区分；结果条又复述了撤销条的成功数 —— P1。
+  4. 上传失败行状态徽标与原因文本重复表达，「重试」为裸文字且紧贴删除图标；全失败时主按钮仍写「开始上传」 —— P2。
+  5. 登录错误为无容器裸红字，且错误条「找回密码」与下方「忘记密码」并存 —— P1（重复入口）。
+  6. 错误条横跨内容区、关闭钮距文案过远 —— P2（保留观察，本轮不改）。
+- 修复：
+  - 登录/注册/找回密码的表单级提示改为有边界提示块（`AuthNotice variant="block"`：`--color-danger-tint` 底、`--color-danger-border` 边框、圆角 10、图标 + 文本），凭据错误按用户确认的方案 B 收敛为「仅提示文案」，恢复入口只保留表单下方「忘记密码」。
+  - 新增 `--color-disabled-bg/-border/-text`（浅色 #f2f4f7 / #e4e7ec / #667085，深色 #262b33 / #333a44 / #9aa3b2），`.btn`、`.fgi-btn`、`.fg-btn-primary/-default/-danger`、认证主按钮的禁用态一律改为中性灰；认证按钮加载态 spinner 配色同步；`opacity` 兜底全部移除。
+  - 导入页数量上限只由拖拽区承载：达 5 个后拖拽区置灰（`--color-disabled-bg`、`cursor: not-allowed`、`aria-disabled`）并显示「已达上限，本次有 N 个文件未加入 / 请先在下方表格移除文件，再继续添加」，`localError` 不再承载上限；拖拽区说明由 3 行合并为 2 行。
+  - 批量删除：结果条只报失败（「1 个知识库删除失败，已保留选中，可重新删除」），成功由 `kb-undo-bar` 单独播报并提供撤销；成功后重新拉取列表改为 `await` 并剔除已删除项，杜绝陈旧响应回填；单条删除与批量全成功的同义成功 Toast 移除。
+  - 上传失败行：「重试」改为带边框 52×28 按钮、与删除图标间隔 8px；全部失败时主按钮文案为「共 N 个文件 | 全部重试」（`stepButtonLabel(..., allFailed)`）。
+- 复测（本机，同一脚本 `tmp/feedback_acceptance_round2.ts`，结果 `output/feedback_fix_round2_20261225/acceptance_results_round2.json`，`allPassed=true`）：
+  - 登录错误块 `background rgb(253,236,235)`、`border 1px rgb(242,184,181)`、文字 `#b42318` → **5.75:1**；`noticeHasRecoveryLink=false`、页面「忘记密码」入口 1 处、密码清空。
+  - 禁用按钮文字 `#667085`：限流按钮 4.51:1（原 2.87）、`下一步` 4.51:1（原 1.60）。
+  - 导入上限：拖拽区背景 `rgb(242,244,247)`、`cursor=not-allowed`、`.fgi-local-error` 数量 0、表格 5 行、无 Toast。
+  - 批量删除：`cardsBefore 3 → after 2`（精确减 1）、结果条不含「已移入回收站」、撤销条「已将 1 个知识库移入回收站 / 撤销」、`toastTexts=[]`。
+  - 上传失败：行内原因 + 带边框「重试」、主按钮「共 5 个文件 | 全部重试」、无 Toast。
+- 验证链：`npx tsc --noEmit`、改动文件 `eslint --max-warnings=0`、`prettier --check`、`npm run build` 均通过；定向 Vitest 8 文件 **69/69**（`ui_feedback_contract` 12 项含新增「禁用态令牌与无 #b9cdf8」「上限不进 localError」断言）。全量 Vitest 仍交远程 CI。
+- 截图（同目录，覆盖旧版）：`01_login_invalid_credentials_desktop.png`、`02_login_rate_limited_desktop.png`、`03_kb_batch_delete_partial_failure_desktop.png`、`04_import_invalid_file_inline_error_desktop.png`、`05_import_max_files_inline_error_desktop.png`、`06_import_upload_failure_inline_desktop.png`、`07/08_*mobile`。
+- 已知遗留：错误条内容限宽（P2）未做；模型服务绑定错误条、用量禁用按钮、重建索引未开放说明仍只有静态契约覆盖；深色模式下新增提示块与禁用态未单独截图；未做真机与读屏软件验证；改动仍未提交、未推送、未部署。
+
+## 6.31 反馈载体第三轮收口：限宽、字段级错误与中性提示（2026-12-25，仅本机，未推送/未部署）
+
+- 触发：用户「修复所有问题，完美修复，不知道的参考企业常用方案」，并要求按前端开发 / 后端开发 / 单元测试与回归验证三个 Skill 执行。
+- 本轮改动：
+  1. 动作错误条内容限宽：`.kb-action-error` 增加 `width: fit-content; max-width: 100%; box-sizing: border-box`，关闭钮回到文案右侧，不再横跨整行（残留 P2 结清）。
+  2. 认证错误红统一：`--auth-danger: #b42318`，认证输入框错误阴影改用 `color-mix(in srgb, var(--auth-danger) 12%, transparent)`；提示块、字段错误、按钮焦点同源。
+  3. 未开放说明改中性：新增 `.ri-param-notice`（`--color-surface-low` 底、`--color-border` 边、`--color-text-variant` 字），重建索引「该参数暂未开放」由告警红改为中性说明，保留 `role="status"`。
+  4. 模型绑定失败下沉到字段级：`bindingError` 由 `string` 改为 `{ key, message }`，错误条渲染在对应角色下拉正下方（`#fgAiBindingError`，宽度与下拉对齐），`aria-describedby` 只指向该行 select；移除「默认模型角色」区块顶部三行共用的错误条。
+  5. 用量页清除入口：按钮与说明改为上下两行（`flex-direction: column; align-items: flex-end; gap: 6px`），说明文案去掉重复的动作名，改为「暂未开放，当前保留真实用量数据」，颜色提到 `--color-text-variant`。
+  6. 修正上轮误用的不存在令牌（`--color-surface-muted`、`--color-text-secondary`）。
+- 对比度测量方法修正：此前脚本按 `getComputedStyle` 字符串匹配 `rgba()`，遇到 `color(srgb …)` 或半透明底色会返回 `null`。本轮改为在页面内用 canvas 逐层合成祖先背景取实际像素，再算 WCAG 对比度，测量值可直接复算（`tmp/feedback_acceptance_round3.ts` 的 `measuredContrast`）。
+- 本机验收（脚本 `tmp/feedback_acceptance_round3.ts`，端口 3112，结果 `output/feedback_fix_round3_20261225/acceptance_results_round3.json`，`allPassed=true`）：
+  1. `01_kb_action_error_compact_light.png`：批量删除部分失败，错误条宽 **350px**（内容区 1180px），文字 `#b42318` / 底 `#f9eded` → **5.75:1**，`narrowerThanContent=true`。
+  2. `02_kb_action_error_dark.png`：深色主题同一错误条，文字 `#ff9d99` / 合成底 `#362f36` → **6.52:1**。
+  3. `03_import_local_error_light.png`：导入非法文件，`#fgiLocalError` 文字 `#b42318` / 底 `#fdeceb` → **5.75:1**；`下一步` 禁用态 `#667085` on `#f2f4f7` → **4.51:1**。
+  4. `04_usage_clear_disabled_hint.png`：清除按钮 `disabled=true`、`aria-describedby=fgUsageClearHint`、说明「暂未开放，当前保留真实用量数据」、点击无效（`disabled-blocked`）。
+  5. `05_ai_binding_error_inline.png`：注入 `PUT /api/v1/model-bindings` 500 后选择「暂未配置」，错误条出现在「默认助手模型」下拉正下方，宽 247px，`selectDescribedBy=fgAiBindingError`，`toastTexts=[]`，无请求编号，对比度 **5.75:1**。
+  6. `06_reindex_option_notice.png`：点 `.ri-unsupported` 后 `.ri-param-notice` 显示「该参数暂未开放，当前仅支持分块存储，以及分块大小与重叠设置」，`role=status`，文字 `#46546a` / 底 `#f6f8fb` → **7.21:1**，`usesDangerColor=false`。
+- 验证链：`npx tsc --noEmit`、改动文件 `eslint --max-warnings=0`、`prettier --check`、`npm run build` 全通过；定向 Vitest 8 文件 **73/73**（`ui_feedback_contract` 14 项，新增限宽/中性提示/字段级绑定错误/用量说明分行与令牌修正断言）；第二轮脚本回归 `allPassed=true`。全量 Vitest 仍交远程 CI。
+- 已知遗留（本轮新发现，未在本任务内改动）：深色主题覆盖是**设计系统级缺口**——`reindex` 之外，导入向导（`.fgi-*`）与资料管理/资料列表（`.fg-v9-*`）等旧页面在上层切换深色后仍渲染浅色面板（实测 `.fgi-dropzone` 深色下仍为 `rgb(249,251,253)`、文字仍为浅色）。本轮取证改为「深色载体只在支持深色的页面取证」（知识库列表错误条），不再把主题缺口混入载体验收。建议单独立项「深色主题全站覆盖」，需另行排期。
+- 说明：`.reindex-page` 的深色画布 + 白色卡片是原型既有设计（`background:#0f1117`），非主题缺陷，6.31-06 为该设计的浅色主题截图。
+- 状态：改动仍在本机工作区，**未 commit、未 push、未部署**，线上 `https://ragbase.odopen.top` 仍为 20261224T113649Z。
+
+## 6.32 深色主题从「遗留」升级为缺陷登记（2026-12-25）
+
+- 定性变更：上节把深色覆盖写成「已知遗留，建议立项」，用户指出「深色主题这个也是测试缺陷」——本轮改为按缺陷管理，进入缺陷清单而不是留在设计说明里。
+- `DEF-2026-12-25-01`（S2/P1）深色主题未覆盖早期设计系统页面：
+  - 实测对象与值：导入向导 `.fgi-dropzone` 深色下背景仍 `rgb(249,251,253)`、文字仍为浅色；资料管理 `.fg-v9-table` / `.fg-v9-filterbar` 与模型服务卡片硬编码 `#fff` / `#f8fafc`；重建索引 `.ri-panel` 固定 `background:#fff; color:#1f2329`。
+  - 根因：`src/app/globals.css` 全文只有 34 条 `:root[data-theme='dark']` 规则，早期页面用字面色值而非令牌，主题切换无法作用到它们。
+  - 影响：切深色后同一页面出现浅色面板与深色外壳并存，正文对比度与观感均不达标；不涉及数据与安全。
+  - 期望：面板、边框、文字、表格斑马纹、输入框全部走令牌，对比度 ≥4.5:1。
+  - 修复路径（待立项）：① 先把四组页面的字面色值替换为令牌（`--color-surface` / `--color-border` / `--color-text` 系列）；② 补深色截图基线与「硬编码 #fff 背景」静态检查（对应 `DEF-2026-12-25-02`）；③ 逐页复测 `TC-RB3-UI-003/004` 与 `A11Y-005`。
+- `DEF-2026-12-25-03`（S3/P2，观察项）：重建索引页 `.reindex-page` 固定深色画布 + 白色卡片，在浅色主题下仍为深色。属原型既有设计，未确认是否为最终意图，需产品确认后再决定是否跟随主题。
+- 用例侧配套：`TC-RB3-UI-003` / `UI-004` 是**预期失败**用例（修复前必须失败），修复后转绿，作为缺陷关闭的判据；`TC-RB3-UI-002` 为深色提示块正向用例（6.52:1 通过），说明「深色部分达标」与「深色整体未覆盖」是两件事。
+
+## 6.33 深色主题全站覆盖修复（DEF-2026-12-25-01 关闭，2026-12-25）
+
+- 结论：`DEF-2026-12-25-01`（S2/P1）已修复。本机生产构建下 15 个页面深色扫描 offenders 全为 0，浅色主题像素回归最大差异 **0.569%**（阈值 1.0%），依赖的历史缺陷全部转绿。
+- 方案选型（企业常用 + 2026 现行做法，逐项试过再定）：
+  1. 先试 CSS 原生 `light-dark()` + 回退声明（渐进增强写法）。构建产物中该函数被 Next 16 的 Lightning CSS 按浏览器目标降级移除，产物内 `light-dark(` 计数为 0，深色完全不生效 → **否决**。
+  2. 再试「字面色值整体替换为既有语义令牌」。浅色下出现可感知色阶漂移（`#8b8e96→#7a879a`、`#344054→#46546a`），违背「浅色像素不变」→ **否决**。
+  3. 采用**双层令牌**：把字面色值升级为带属性语义的 `--t-<bg|fg|bd>-<原字面值>` 变量，`:root` 中取原字面值（浅色像素严格不变，可证明），`:root[data-theme='dark']` 中映射到语义令牌；灰阶按亮度分桶自动归类（色度 ≤48 视为灰阶，避免藏青 `#172033` 被误判为品牌色而漏映射），高彩度品牌色走显式映射表。最终规模：**1389 处 `var(--t-*)` 引用、416 个令牌变量**（浅色 416 + 深色 416），`color-scheme: light/dark` 与 `--color-accent-text`（深色 `#8fb2ff`）一并补齐。
+  4. 二级色阶单独覆盖：`.fg-cs-page`（模型服务/用量页自带 15 个 `--cs-*` 令牌）在深色下提供整族覆盖，不再靠父级继承；`.rag-settings-savebar` 的 `rgba(255,255,255,.94)` 改为 `color-mix(in srgb, var(--t-bg-ffffff) 94%, transparent)`。
+- 复测证据（生产构建 `npm run build` + `next start -p 3122`，脚本 `tmp/theme_shots.ts`，结果 `output/dark_theme_audit/after_dark5/`）：
+  1. 深色 offenders：home / knowledge_bases / kb_detail / kb_import / knowledge_items / item_detail / item_reindex / ai_services / usage / settings_general / settings_memory / settings_data / about / site_config / login 全部 **0**。扫描口径：面积 ≥1500px² 元素，合成实际背景亮度 >0.55 视为浅色残留，正文对比度 <3:1 视为低对比。
+  2. 浅色回归：以同一构建、未迁移版本（`ref_light`）为基线，与迁移后（`tok5_light`）逐页做像素差分（RGB 任一通道差 >6 计为差异像素）：14 页 0.000%，ai_services 0.182%、usage 0.211%、knowledge_bases 0.569%，最大 0.569% ≪ 1.0% 阈值。
+  3. 深色下 `settings_data` 曾残留 2 处禁用按钮对比度 2.48，根因为激活态底色 `#e2e3e6` 未进灰阶桶；迁移后为 `var(--color-disabled-bg)`，禁用态与主题一致。
+- 配套缺陷：`DEF-2026-12-25-02`（缺深色自动化守卫）一并关闭，新增 `tests/unit/ui_theme_tokens.test.ts` 4 项断言：① 两套主题都声明 `color-scheme`；② 每个 `--t-*` 在深色块必须有同名覆盖（防漏映射）；③ 全文件不允许出现 `background: #fff/#ffffff` 硬编码；④ `.fg-cs-page` 必须有深色整族覆盖且 `--color-accent-text` 双端齐全。
+- 同轮发现的第二个真实缺陷（已修）：`next.config.ts` 未配置任何安全响应头，`/login` 响应缺少 `X-Content-Type-Options` / `X-Frame-Options` / `Referrer-Policy` / CSP。已按 2026 基线补齐 `nosniff`、`DENY`、`strict-origin-when-cross-origin`、`Permissions-Policy`、`COOP`、保守 CSP（`frame-ancestors 'none'`、`object-src 'none'`、`base-uri 'self'`、`form-action 'self'`，script/style 暂留 `'unsafe-inline'`，待 nonce 中间件后收紧）与 HSTS；对应用例 `TC-RB-SEC-005` 由失败转通过。
+- 第三个真实缺陷（已修，本轮早前提交于工作区）：认证表单缺 `method`，JS 未水合时以 GET 原生提交会把密码写进 URL。三个认证页所有 `<form>` 补 `method="post"`，并新增 `tests/unit/ui_auth_form_markup.test.ts` 断言兜底。
+- 验证链：`npx tsc --noEmit`、改动文件 `eslint --max-warnings=0`、`prettier --check`、`npm run build` 全通过；定向 Vitest **11 文件 84 项全绿**（原 8 文件 76 项 + 新增主题守卫 4 项 + 认证表单守卫 4 项）。
+- 遗留与待确认：`DEF-2026-12-25-03`（重建索引页固定深色画布）仍待产品确认是否跟随主题；真机 Safari/Firefox 与深色系统偏好下的实机验证未执行（本机仅有 Chromium headless）；改动仍在本机工作区，**未 commit / 未 push / 未部署**，线上仍为 `20261224T113649Z`。
