@@ -829,3 +829,12 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 - 用量页：仍为 1 个请求（连接测试）0 Token，与「无命中不计费」一致；成本因未配置单价显示「¥—」。
 - 证据：`output/prod_verify_20261226/{desktop_1440x900_defaults_bound.png,mobile_390x844_defaults_bound.png,desktop_chat_answer.png,desktop_usage_after_chat.png,desktop_kb_list.png}`。
 - 待人工决定：① 是否新建一个示例知识库并上传短文，以验证「检索命中 → 调用模型 → 记录 token」的完整计费链路；② 是否为两个模型配置单价，使成本与缓存命中率可核算。
+
+## 2026-12-26（4）生产链路闭环：单价、示例知识库与命中计费
+
+- 单价：`PATCH /api/v1/models/{id}` 均 200。DeepSeek-V4.1-Flash 输入 2 元/百万、输出 3 元/百万；Qwen3-Embedding-8B 输入 0.5 元/百万、输出 0。**这两个数字是估算基线，不是厂商公布价**，用于让成本与缓存命中率有数可算，可在模型编辑器里随时改。
+- 示例知识库：`POST /api/v1/knowledge-bases` 201（`54813b17-…`，名称「验收示例（可删除）」，绑定嵌入模型 Qwen3-Embedding-8B）；`POST /documents/custom-text` 202，文档 `fd7ba9e5-…` 最终 `status=indexed`、1 个分块。
+- 真实问答：新会话提问「项目代号是什么，上线日期是哪天？」→ 回答「根据检索资料，项目代号为「星桥」，上线日期为 2026 年 12 月 25 日。[1]」，附参考资料 [1]（匹配度 55%）。
+- 用量（`GET /api/v1/usage/report?range=30d` 与界面一致）：4 个请求、0 失败、输入 387 / 输出 31 token、合计 418 token、`cache_reported=true` 命中率 0%、`estimated_cost=0.000751`（界面 ¥0.0008）。说明「检索命中 → 调用对话模型 → 落 usage_events → 报表与成本」整条链路在生产者环境真实跑通。
+- 证据：`output/prod_verify_20261226/{desktop_chat_hit_answer.png,desktop_usage_after_hit.png}`。
+- 待人工决定：示例知识库与示例会话是否保留（当前保留，用于回看证据；一句指令即可删除）；两个模型的单价是否按厂商真实价格替换。
