@@ -1,4 +1,4 @@
--- T42: add purpose-isolated email verification codes for registration and password reset.
+-- Add purpose-isolated email verification codes for registration and password reset.
 -- Affected objects: new table auth_email_codes and four indexes (including two partial unique indexes).
 -- Lock risk: creates a new empty table only; no existing table is altered or backfilled.
 -- Rollback / roll-forward: roll back app and keep the compatible empty table; forward-fix preferred.

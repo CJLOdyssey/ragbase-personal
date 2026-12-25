@@ -1,4 +1,4 @@
--- T44: record prompt-cache telemetry per model call so the usage page can show a real hit rate.
+-- Record prompt-cache telemetry per model call so the usage page can show a real hit rate.
 -- Affected objects: one nullable integer column on usage_events plus one range check.
 -- Lock risk: adds a nullable column with no default on a small table; no rewrite or backfill.
 -- Nullable on purpose: NULL means "provider returned no cache telemetry", which must stay
