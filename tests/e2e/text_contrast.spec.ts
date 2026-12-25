@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import type { Page } from '@playwright/test';
 
 /**
  * 真实页面文字对比度门禁。
@@ -23,18 +24,7 @@ const PAGES = [
   { path: '/knowledge-bases', name: '知识库' },
 ];
 
-type Sample = {
-  path: string;
-  text: string;
-  color: string;
-  bg: string;
-  ratio: number;
-  size: number;
-  bold: boolean;
-  need: number;
-};
-
-async function login(page: import('@playwright/test').Page) {
+async function login(page: Page) {
   await page.goto(`${BASE}/login`, { waitUntil: 'networkidle' });
   await page.fill('#loginEmail', EMAIL);
   await page.fill('#loginPassword', PASSWORD);
@@ -44,7 +34,7 @@ async function login(page: import('@playwright/test').Page) {
   });
 }
 
-async function audit(page: import('@playwright/test').Page, path: string) {
+async function audit(page: Page) {
   return page.evaluate(() => {
     const parse = (raw: string) => {
       const m = raw.match(/rgba?\(([^)]+)\)/);
@@ -166,7 +156,7 @@ test.describe('文字对比度门禁', () => {
         await page.goto(`${BASE}${item.path}`, { waitUntil: 'networkidle' });
         await page.evaluate((t) => document.documentElement.setAttribute('data-theme', t), theme);
         await page.waitForTimeout(600);
-        const samples = await audit(page, item.path);
+        const samples = await audit(page);
         expect(samples.length, `${item.name} 未采到任何文本样本`).toBeGreaterThan(8);
         for (const s of samples) {
           if (s.ratio + 0.01 < s.need) {

@@ -539,7 +539,7 @@ export function ChatClient({
         });
       }
     },
-    [refreshSession, router, runs, session.id],
+    [refreshSession, router, runs, session.id, slowHintMs],
   );
 
   const submitQuestion = useCallback(

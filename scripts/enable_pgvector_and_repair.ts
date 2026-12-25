@@ -54,7 +54,9 @@ async function main(): Promise<void> {
       "select indexdef from pg_indexes where indexname = 'chunks_embedding_hnsw_idx'",
     );
     console.log(`column_after=${after.rows[0]?.udt_name}`);
-    console.log(`chunks_total=${stats.rows[0]?.total ?? 0} with_vector=${stats.rows[0]?.with_vec ?? 0}`);
+    console.log(
+      `chunks_total=${stats.rows[0]?.total ?? 0} with_vector=${stats.rows[0]?.with_vec ?? 0}`,
+    );
     console.log(`hnsw=${idx.rows[0]?.indexdef ?? 'missing'}`);
   } finally {
     await client.end();
