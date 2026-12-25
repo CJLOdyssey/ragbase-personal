@@ -745,14 +745,18 @@ export function AiServicesClient() {
     if (!modelId) return;
     deepLinkModelRef.current = true;
     const target = models.find((item) => item.id === modelId);
-    if (!target) {
-      showToast('未找到要配置的模型，可能已被删除');
-      return;
-    }
-    setView('service');
-    setMobileDetail(true);
-    selectService(target.service_id);
-    editModel(target);
+    // 放到本次渲染之后的微任务里执行：先让列表出首屏，再打开编辑器，
+    // 不在 effect 内同步改状态，避免级联渲染。
+    queueMicrotask(() => {
+      if (!target) {
+        showToast('未找到要配置的模型，可能已被删除');
+        return;
+      }
+      setView('service');
+      setMobileDetail(true);
+      selectService(target.service_id);
+      editModel(target);
+    });
   }, [editModel, models, selectService, showToast]);
 
   const cancelModelEditor = useCallback(() => {

@@ -5,7 +5,6 @@ import {
   encryptApiKey,
   getApiKeyLast4,
   readEnvelopeKeyId,
-  resolveMasterKeyRing,
   type MasterKeyRing,
 } from '@/lib/model/encryption';
 import { parsePreviousKeyRing } from '@/lib/config/schema';

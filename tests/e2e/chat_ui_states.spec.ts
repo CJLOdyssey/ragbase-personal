@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import type { Page } from '@playwright/test';
 
 /**
  * 对话页可见状态守卫：
@@ -13,7 +14,7 @@ test.use({
     : undefined,
 });
 
-async function login(page: import('@playwright/test').Page): Promise<void> {
+async function login(page: Page): Promise<void> {
   await page.goto(`${BASE}/login`, { waitUntil: 'networkidle' });
   await page.fill('#loginEmail', 'feedback.admin@local.test');
   await page.fill('#loginPassword', 'Local-Acceptance-Pass-2026');
