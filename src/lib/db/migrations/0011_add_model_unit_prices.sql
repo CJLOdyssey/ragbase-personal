@@ -1,4 +1,4 @@
--- T43: per-model unit prices so usage cost is computed from operator-supplied rates.
+-- Per-model unit prices so usage cost is computed from operator-supplied rates.
 -- Affected objects: two nullable-free numeric columns on models plus two check constraints.
 -- Lock risk: adds columns with constant defaults on a small table; no rewrite, no backfill.
 -- Rollback / roll-forward: roll back app and keep the columns (defaults are 0 = unknown price);
