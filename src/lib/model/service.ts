@@ -11,6 +11,7 @@ import {
   users,
 } from '@/lib/db/schema';
 import { AppError } from '@/lib/errors/app_error';
+import { recordUsageEvent } from '@/lib/usage/record';
 import { decryptApiKey, encryptApiKey, getApiKeyLast4 } from './encryption';
 import { EMBEDDING_DIMENSION, testProviderConnection } from './provider_client';
 import type {
@@ -43,6 +44,8 @@ const modelSelection = {
   modelType: models.modelType,
   capabilitiesJson: models.capabilitiesJson,
   enabled: models.enabled,
+  inputPricePerMillion: models.inputPricePerMillion,
+  outputPricePerMillion: models.outputPricePerMillion,
   createdAt: models.createdAt,
   updatedAt: models.updatedAt,
   deletedAt: models.deletedAt,
@@ -142,6 +145,8 @@ export function toModelDto(row: ModelRow): ModelDto {
     model_type: row.modelType as ModelType,
     enabled: row.enabled,
     capabilities: normalizeCapabilities(row.capabilitiesJson),
+    input_price_per_million: Number(row.inputPricePerMillion ?? 0),
+    output_price_per_million: Number(row.outputPricePerMillion ?? 0),
     created_at: row.createdAt.toISOString(),
     updated_at: row.updatedAt.toISOString(),
   };
@@ -501,6 +506,8 @@ export async function createModel(userId: string, input: CreateModelInput): Prom
           modelType: input.model_type,
           capabilitiesJson: input.capabilities,
           enabled: true,
+          inputPricePerMillion: input.input_price_per_million.toFixed(6),
+          outputPricePerMillion: input.output_price_per_million.toFixed(6),
         })
         .returning();
       if (!created) {
@@ -558,6 +565,12 @@ export async function updateModel(
       if (patch.capabilities !== undefined) {
         updates.capabilitiesJson = patch.capabilities;
       }
+      if (patch.input_price_per_million !== undefined) {
+        updates.inputPricePerMillion = patch.input_price_per_million.toFixed(6);
+      }
+      if (patch.output_price_per_million !== undefined) {
+        updates.outputPricePerMillion = patch.output_price_per_million.toFixed(6);
+      }
       if (Object.keys(updates).length === 0) {
         return toModelDto(existing);
       }
@@ -609,6 +622,108 @@ export async function deleteModel(userId: string, modelId: string): Promise<void
       .set({ deletedAt: new Date() })
       .where(and(eq(models.id, modelId), eq(models.userId, userId)));
   });
+}
+
+export interface ModelReferenceDto {
+  binding_keys: string[];
+  knowledge_bases: Array<{ id: string; name: string }>;
+}
+
+/** Lists what prevents deleting or disabling one model: bindings and knowledge bases. */
+export async function getModelReferences(
+  userId: string,
+  modelId: string,
+): Promise<ModelReferenceDto> {
+  const db = getDb();
+  const [model] = await db
+    .select({ id: models.id })
+    .from(models)
+    .where(and(eq(models.id, modelId), eq(models.userId, userId), isNull(models.deletedAt)))
+    .limit(1);
+  if (!model) {
+    throw modelNotFound();
+  }
+  const bindingRows = await db
+    .select({ bindingKey: modelBindings.bindingKey })
+    .from(modelBindings)
+    .where(and(eq(modelBindings.userId, userId), eq(modelBindings.modelId, modelId)))
+    .orderBy(asc(modelBindings.bindingKey));
+  const kbRows = await db
+    .select({ id: knowledgeBases.id, name: knowledgeBases.name })
+    .from(knowledgeBases)
+    .where(
+      and(
+        eq(knowledgeBases.userId, userId),
+        isNull(knowledgeBases.deletedAt),
+        eq(knowledgeBases.embeddingModelId, modelId),
+      ),
+    )
+    .orderBy(asc(knowledgeBases.name));
+  return {
+    binding_keys: bindingRows.map((row) => row.bindingKey),
+    knowledge_bases: kbRows.map((row) => ({ id: row.id, name: row.name })),
+  };
+}
+
+export interface ModelServiceReferenceDto {
+  binding_keys: string[];
+  knowledge_bases: Array<{ id: string; name: string }>;
+}
+
+/**
+ * Lists what currently prevents a service from being disabled: default bindings
+ * and knowledge bases that pin one of its models. The model-服务商 page uses it to
+ * explain and link to the blocker instead of letting the switch fail.
+ */
+export async function getModelServiceReferences(
+  userId: string,
+  serviceId: string,
+): Promise<ModelServiceReferenceDto> {
+  const db = getDb();
+  const [service] = await db
+    .select({ id: modelServices.id })
+    .from(modelServices)
+    .where(
+      and(
+        eq(modelServices.id, serviceId),
+        eq(modelServices.userId, userId),
+        isNull(modelServices.deletedAt),
+      ),
+    )
+    .limit(1);
+  if (!service) {
+    throw modelServiceNotFound();
+  }
+  const serviceModels = await db
+    .select({ id: models.id })
+    .from(models)
+    .where(
+      and(eq(models.userId, userId), eq(models.serviceId, serviceId), isNull(models.deletedAt)),
+    );
+  const modelIds = serviceModels.map((row) => row.id);
+  if (modelIds.length === 0) {
+    return { binding_keys: [], knowledge_bases: [] };
+  }
+  const bindingRows = await db
+    .select({ bindingKey: modelBindings.bindingKey })
+    .from(modelBindings)
+    .where(and(eq(modelBindings.userId, userId), inArray(modelBindings.modelId, modelIds)))
+    .orderBy(asc(modelBindings.bindingKey));
+  const kbRows = await db
+    .select({ id: knowledgeBases.id, name: knowledgeBases.name })
+    .from(knowledgeBases)
+    .where(
+      and(
+        eq(knowledgeBases.userId, userId),
+        isNull(knowledgeBases.deletedAt),
+        inArray(knowledgeBases.embeddingModelId, modelIds),
+      ),
+    )
+    .orderBy(asc(knowledgeBases.name));
+  return {
+    binding_keys: bindingRows.map((row) => row.bindingKey),
+    knowledge_bases: kbRows.map((row) => ({ id: row.id, name: row.name })),
+  };
 }
 
 /** Returns the user's three model bindings with missing keys represented as null. */
@@ -921,6 +1036,15 @@ export async function testModelConnection(
         isNull(modelServices.deletedAt),
       ),
     );
+
+  await recordUsageEvent({
+    userId,
+    providerKey: service.providerKey,
+    modelName: model.name,
+    operation: 'connection_test',
+    status: result.ok ? 'success' : 'failed',
+    latencyMs: result.latency_ms,
+  });
 
   return {
     result,

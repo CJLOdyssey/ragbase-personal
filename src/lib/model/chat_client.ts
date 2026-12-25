@@ -17,6 +17,8 @@ export interface ChatUsage {
   prompt_tokens: number;
   completion_tokens: number;
   reasoning_tokens: number;
+  /** 提示词缓存命中 token；null 表示上游未返回该计量。 */
+  cached_tokens?: number | null;
 }
 
 export interface ChatStreamTarget {
@@ -50,11 +52,24 @@ function normalizeUsage(raw: unknown): ChatUsage | null {
   if (!isRecord(raw)) {
     return null;
   }
-  const details = isRecord(raw.completion_tokens_details) ? raw.completion_tokens_details : {};
+  const completionDetails = isRecord(raw.completion_tokens_details)
+    ? raw.completion_tokens_details
+    : {};
+  const promptDetails = isRecord(raw.prompt_tokens_details) ? raw.prompt_tokens_details : {};
+  // OpenAI 兼容字段是 prompt_tokens_details.cached_tokens；DeepSeek 原生还提供
+  // prompt_cache_hit_tokens。两者都没有时返回 null，表示“没采集到”，不是“0 命中”。
+  const cachedRaw = promptDetails.cached_tokens ?? raw.prompt_cache_hit_tokens;
+  const cachedTokens =
+    typeof cachedRaw === 'number' && Number.isInteger(cachedRaw) && cachedRaw >= 0
+      ? cachedRaw
+      : null;
   return {
     prompt_tokens: nonNegativeInteger(raw.prompt_tokens),
     completion_tokens: nonNegativeInteger(raw.completion_tokens),
-    reasoning_tokens: nonNegativeInteger(raw.reasoning_tokens ?? details.reasoning_tokens),
+    reasoning_tokens: nonNegativeInteger(
+      raw.reasoning_tokens ?? completionDetails.reasoning_tokens,
+    ),
+    cached_tokens: cachedTokens,
   };
 }
 

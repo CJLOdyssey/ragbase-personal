@@ -22,6 +22,8 @@ export interface ModelDto {
   model_type: ModelType | string;
   capabilities: Record<string, unknown>;
   enabled: boolean;
+  input_price_per_million?: number | string | null;
+  output_price_per_million?: number | string | null;
   created_at: string;
   updated_at: string;
 }
@@ -235,6 +237,77 @@ export const DEFAULT_BINDINGS: ModelBindingsDto = {
   embedding: null,
   fallback_chat: null,
 };
+
+/** One card in the default-model page. Roles follow the product decision: 对话 / 嵌入 / 图片. */
+export interface DefaultModelCard {
+  readonly id: 'chat' | 'embedding' | 'image';
+  readonly title: string;
+  readonly typeLabel: string;
+  readonly desc: string;
+  /** Binding key backing this card; null when the capability has no binding slot yet. */
+  readonly bindingKey: BindingKey | null;
+  readonly modelType: ModelType | null;
+  /** Optional second binding row rendered inside the same card (degradation chain). */
+  readonly fallbackBindingKey: BindingKey | null;
+  readonly fallbackTitle: string | null;
+  /** Non-null when the role cannot be configured yet; the card renders disabled with this reason. */
+  readonly unavailableReason: string | null;
+}
+
+export const DEFAULT_MODEL_CARDS: readonly DefaultModelCard[] = [
+  {
+    id: 'chat',
+    title: '对话模型',
+    typeLabel: '对话',
+    desc: '新对话与知识库问答默认使用；主模型失败时按下方降级模型重试。',
+    bindingKey: 'chat',
+    modelType: 'chat',
+    fallbackBindingKey: 'fallback_chat',
+    fallbackTitle: '降级模型',
+    unavailableReason: null,
+  },
+  {
+    id: 'embedding',
+    title: '嵌入模型',
+    typeLabel: '向量',
+    desc: '把资料与问题转换为向量，用于知识库语义检索。',
+    bindingKey: 'embedding',
+    modelType: 'embedding',
+    fallbackBindingKey: null,
+    fallbackTitle: null,
+    unavailableReason: null,
+  },
+  {
+    id: 'image',
+    title: '图片模型',
+    typeLabel: '图像',
+    desc: '用于图像生成与编辑。当前产品还没有图像生成链路，接入后即可选择。',
+    bindingKey: null,
+    modelType: null,
+    fallbackBindingKey: null,
+    fallbackTitle: null,
+    unavailableReason: '图像生成能力未接入',
+  },
+];
+
+export interface GroupedServices {
+  readonly enabled: readonly ModelServiceDto[];
+  readonly disabled: readonly ModelServiceDto[];
+}
+
+/** Splits services into the two list groups shown in the provider sidebar. */
+export function groupServicesByEnabled(services: readonly ModelServiceDto[]): GroupedServices {
+  const enabled: ModelServiceDto[] = [];
+  const disabled: ModelServiceDto[] = [];
+  for (const service of services) {
+    if (isServiceActive(service)) {
+      enabled.push(service);
+    } else {
+      disabled.push(service);
+    }
+  }
+  return { enabled, disabled };
+}
 
 export function getPresetByKey(key: string | null | undefined): ProviderPreset | null {
   if (!key) return null;
@@ -690,4 +763,39 @@ export function getModelTypeHint(type: ModelType): string {
 
 export function countModelsByService(serviceId: string, models: readonly ModelDto[]): number {
   return models.reduce((count, model) => (model.service_id === serviceId ? count + 1 : count), 0);
+}
+
+/** 单价输入框回填：0 视为未填写，保持空串以显示占位提示。 */
+export function formatPriceInput(value: number | string | null | undefined): string {
+  const parsed = Number(value ?? 0);
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    return '';
+  }
+  return String(parsed);
+}
+
+export type PriceParseResult =
+  { ok: true; input: number; output: number } | { ok: false; message: string };
+
+/**
+ * 解析两个单价输入框（元 / 百万 token）。空串按 0 处理（未配置），
+ * 其余必须是 0 到 1e6 的有限数字，与后端 zod schema 的边界保持一致。
+ */
+export function parsePriceInputs(input: string, output: string): PriceParseResult {
+  const parse = (raw: string): number | null => {
+    const trimmed = raw.trim();
+    if (trimmed === '') return 0;
+    const value = Number(trimmed);
+    if (!Number.isFinite(value) || value < 0 || value > 1_000_000) return null;
+    return value;
+  };
+  const inputValue = parse(input);
+  if (inputValue === null) {
+    return { ok: false, message: '输入单价需为 0 到 1000000 之间的数字（元 / 百万 token）' };
+  }
+  const outputValue = parse(output);
+  if (outputValue === null) {
+    return { ok: false, message: '输出单价需为 0 到 1000000 之间的数字（元 / 百万 token）' };
+  }
+  return { ok: true, input: inputValue, output: outputValue };
 }

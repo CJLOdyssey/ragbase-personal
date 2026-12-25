@@ -4,6 +4,7 @@ import {
   check,
   index,
   jsonb,
+  numeric,
   pgTable,
   text,
   uniqueIndex,
@@ -73,6 +74,14 @@ export const models = pgTable(
       .notNull()
       .default(sql`'{}'::jsonb`),
     enabled: boolean('enabled').notNull().default(true),
+    /** Operator-supplied input price in CNY per 1M tokens; 0 means "price unknown". */
+    inputPricePerMillion: numeric('input_price_per_million', { precision: 12, scale: 6 })
+      .notNull()
+      .default(sql`0`),
+    /** Operator-supplied output price in CNY per 1M tokens; 0 means "price unknown". */
+    outputPricePerMillion: numeric('output_price_per_million', { precision: 12, scale: 6 })
+      .notNull()
+      .default(sql`0`),
     createdAt: createdAtColumn(),
     updatedAt: updatedAtColumn(),
     deletedAt: nullableTimestampColumn('deleted_at'),
@@ -84,6 +93,14 @@ export const models = pgTable(
     index('models_user_service_idx').on(table.userId, table.serviceId),
     check('models_model_type_check', sql`${table.modelType} IN ('chat', 'embedding')`),
     check('models_name_not_blank_check', sql`char_length(btrim(${table.name})) > 0`),
+    check(
+      'models_input_price_per_million_check',
+      sql`${table.inputPricePerMillion} >= 0 AND ${table.inputPricePerMillion} <= 1000000`,
+    ),
+    check(
+      'models_output_price_per_million_check',
+      sql`${table.outputPricePerMillion} >= 0 AND ${table.outputPricePerMillion} <= 1000000`,
+    ),
   ],
 );
 

@@ -165,6 +165,8 @@ export const usageEvents = pgTable(
     promptTokens: integer('prompt_tokens').notNull().default(0),
     completionTokens: integer('completion_tokens').notNull().default(0),
     reasoningTokens: integer('reasoning_tokens').notNull().default(0),
+    /** 提示词缓存命中 token；NULL 表示上游没有返回缓存计量，不能当作 0 命中。 */
+    cachedTokens: integer('cached_tokens'),
     estimatedCost: numeric('estimated_cost', { precision: 12, scale: 6 })
       .notNull()
       .default(sql`0`),
@@ -185,6 +187,10 @@ export const usageEvents = pgTable(
     check('usage_events_completion_tokens_check', sql`${table.completionTokens} >= 0`),
     check('usage_events_reasoning_tokens_check', sql`${table.reasoningTokens} >= 0`),
     check('usage_events_estimated_cost_check', sql`${table.estimatedCost} >= 0`),
+    check(
+      'usage_events_cached_tokens_check',
+      sql`${table.cachedTokens} IS NULL OR ${table.cachedTokens} >= 0`,
+    ),
     check(
       'usage_events_latency_ms_check',
       sql`${table.latencyMs} IS NULL OR ${table.latencyMs} >= 0`,

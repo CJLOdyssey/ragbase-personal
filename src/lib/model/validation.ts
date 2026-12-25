@@ -28,6 +28,8 @@ export interface ModelDto {
   model_type: ModelType;
   enabled: boolean;
   capabilities: ModelCapabilities;
+  input_price_per_million: number;
+  output_price_per_million: number;
   created_at: string;
   updated_at: string;
 }
@@ -64,12 +66,16 @@ export interface CreateModelInput {
   name: string;
   model_type: ModelType;
   capabilities: ModelCapabilities;
+  input_price_per_million: number;
+  output_price_per_million: number;
 }
 
 export interface UpdateModelPatch {
   name?: string;
   enabled?: boolean;
   capabilities?: ModelCapabilities;
+  input_price_per_million?: number;
+  output_price_per_million?: number;
 }
 
 export interface TestConnectionInput {
@@ -157,12 +163,20 @@ const updateModelServiceSchema = z
   })
   .strict();
 
+const unitPriceSchema = z
+  .number()
+  .min(0, { message: '单价不能为负数' })
+  .max(1_000_000, { message: '单价超出允许范围' })
+  .refine((value) => Number.isFinite(value), { message: '单价必须为数字' });
+
 const createModelSchema = z
   .object({
     service_id: uuidSchema,
     name: modelNameSchema,
     model_type: z.enum(['chat', 'embedding']),
     capabilities: capabilitiesSchema.optional(),
+    input_price_per_million: unitPriceSchema.optional(),
+    output_price_per_million: unitPriceSchema.optional(),
   })
   .strict();
 
@@ -171,6 +185,8 @@ const updateModelSchema = z
     name: modelNameSchema.optional(),
     enabled: z.boolean().optional(),
     capabilities: capabilitiesSchema.optional(),
+    input_price_per_million: unitPriceSchema.optional(),
+    output_price_per_million: unitPriceSchema.optional(),
   })
   .strict();
 
@@ -362,6 +378,8 @@ export function parseCreateModel(raw: unknown): CreateModelInput {
     name: parsed.name,
     model_type: parsed.model_type,
     capabilities: parsed.capabilities ?? {},
+    input_price_per_million: parsed.input_price_per_million ?? 0,
+    output_price_per_million: parsed.output_price_per_million ?? 0,
   };
 }
 
@@ -377,6 +395,12 @@ export function parseUpdateModelPatch(raw: unknown): UpdateModelPatch {
   }
   if (parsed.capabilities !== undefined) {
     patch.capabilities = parsed.capabilities;
+  }
+  if (parsed.input_price_per_million !== undefined) {
+    patch.input_price_per_million = parsed.input_price_per_million;
+  }
+  if (parsed.output_price_per_million !== undefined) {
+    patch.output_price_per_million = parsed.output_price_per_million;
   }
   if (Object.keys(patch).length === 0) {
     throw validationError([{ field: '', message: '至少需要修改一个字段' }]);

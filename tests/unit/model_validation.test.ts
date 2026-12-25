@@ -122,6 +122,7 @@ describe('model validation', () => {
       service_id: UUID_A.toUpperCase(),
       name: '  DeepSeek-V4.1-Flash  ',
       model_type: 'chat',
+      input_price_per_million: 2,
       capabilities: {
         streaming: true,
         thinking: true,
@@ -141,10 +142,16 @@ describe('model validation', () => {
         budget: 10,
         optional: null,
       },
+      input_price_per_million: 2,
+      output_price_per_million: 0,
     });
     expect(
       parseCreateModel({ service_id: UUID_A, name: 'embed', model_type: 'embedding' }).capabilities,
     ).toEqual({});
+    expect(
+      parseCreateModel({ service_id: UUID_A, name: 'embed', model_type: 'embedding' })
+        .input_price_per_million,
+    ).toBe(0);
 
     expectCode(
       () => parseCreateModel({ service_id: UUID_A, name: 'x', model_type: 'rerank' }),

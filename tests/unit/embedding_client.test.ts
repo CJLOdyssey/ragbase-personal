@@ -86,10 +86,11 @@ describe('embedding provider client', () => {
           { index: 1, embedding: vector(2) },
           { index: 0, embedding: vector(1) },
         ],
+        usage: { prompt_tokens: 7, total_tokens: 7 },
       });
     });
 
-    const vectors = await requestEmbeddingBatch(
+    const { vectors, usage } = await requestEmbeddingBatch(
       {
         baseUrl: server.baseUrl,
         apiKey: API_KEY,
@@ -99,6 +100,7 @@ describe('embedding provider client', () => {
       ['first', 'second'],
     );
 
+    expect(usage).toEqual({ promptTokens: 7, totalTokens: 7 });
     expect(vectors).toHaveLength(2);
     expect(vectors[0]).toEqual(vector(1));
     expect(vectors[1]).toEqual(vector(2));
