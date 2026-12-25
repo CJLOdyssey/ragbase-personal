@@ -28,3 +28,6 @@ output/*
 .vscode/
 # 本地上传的站点公开资源（开发/测试本地适配器写入，不入库）
 assets/site/*
+
+# 本地设计稿生成流水（体积大、可重跑）
+ui-design-runs/
