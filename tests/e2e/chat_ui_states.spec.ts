@@ -6,7 +6,13 @@ import type { Page } from '@playwright/test';
  * 1) 新建会话的默认名必须带创建时刻，避免侧栏出现多个完全相同的「新对话」；
  * 2) 三控件在"已启用"时必须有选中态标记，未启用时不得伪装成选中。
  */
+// 这些用例需要一台已建好账号与数据的实例；CI 不提供浏览器可用的实例时跳过，
+// 本机验收用 BRAND_CHECK_BASE_URL=http://127.0.0.1:3122 显式开启。
 const BASE = process.env.BRAND_CHECK_BASE_URL ?? 'http://127.0.0.1:3122';
+test.skip(
+  !process.env.BRAND_CHECK_BASE_URL,
+  '未设置 BRAND_CHECK_BASE_URL：跳过需要真实实例与账号的界面验收',
+);
 
 test.use({
   launchOptions: process.env.BRAND_CHECK_CHROMIUM

@@ -45,7 +45,16 @@ describe('streaming chat client', () => {
       { type: 'reasoning', delta: '先思考' },
       { type: 'content', delta: '你' },
       { type: 'content', delta: '好' },
-      { type: 'usage', usage: { prompt_tokens: 11, completion_tokens: 2, reasoning_tokens: 3 } },
+      {
+        type: 'usage',
+        // 上游没给缓存计量时显式置 null，不能当成 0 命中。
+        usage: {
+          prompt_tokens: 11,
+          completion_tokens: 2,
+          reasoning_tokens: 3,
+          cached_tokens: null,
+        },
+      },
     ]);
     const request = server.requests[0];
     expect(request?.path).toBe('/v1/chat/completions');

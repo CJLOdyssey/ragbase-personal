@@ -7367,14 +7367,14 @@
     border: 1px solid var(--color-border);
     border-radius: 6px;
     background: var(--color-surface);
-    color: var(--color-primary);
+    color: var(--color-accent);
     font-size: 12.5px;
     font-weight: 500;
     cursor: pointer;
     margin-right: 8px;
   }
   .fgi-btn-text:hover {
-    border-color: var(--color-primary);
+    border-color: var(--color-accent);
   }
   .fgi-upload-status td {
     vertical-align: middle;
@@ -19471,28 +19471,31 @@
   color: var(--color-text-muted);
 }
 .fg-usage-heatmonths span {
-  width: 12px;
-  flex: 0 0 12px;
+  width: 14px;
+  flex: 0 0 14px;
   white-space: nowrap;
 }
 .fg-usage-heatgrid {
   display: flex;
-  gap: 3px;
+  gap: 4px;
   min-width: max-content;
 }
 .fg-usage-heatcol {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 4px;
 }
 .fg-usage-heatcell {
-  width: 12px;
-  height: 12px;
+  width: 14px;
+  height: 14px;
   padding: 0;
   border: 0;
   border-radius: 3px;
   background: var(--color-surface-control);
   cursor: pointer;
+}
+.fg-usage-heatcell:not(.is-blank):hover {
+  box-shadow: 0 0 0 1px var(--color-accent);
 }
 .fg-usage-heatcell.is-blank {
   background: transparent;
@@ -19521,8 +19524,8 @@
   color: var(--color-text-muted);
 }
 .fg-usage-heatlegend i {
-  width: 10px;
-  height: 10px;
+  width: 12px;
+  height: 12px;
   border-radius: 2px;
   background: var(--color-surface-control);
 }
@@ -19890,29 +19893,6 @@
   }
 }
 
-/* 用量统计：热力图尺寸与移动端细节（置于文件末尾以覆盖历史规则） */
-.fg-usage-heatmonths span {
-  width: 14px;
-  flex: 0 0 14px;
-}
-.fg-usage-heatgrid {
-  gap: 4px;
-}
-.fg-usage-heatcol {
-  gap: 4px;
-}
-.fg-usage-heatcell {
-  width: 14px;
-  height: 14px;
-  border-radius: 3px;
-}
-.fg-usage-heatcell:not(.is-blank):hover {
-  box-shadow: 0 0 0 1px var(--color-accent);
-}
-.fg-usage-heatlegend i {
-  width: 12px;
-  height: 12px;
-}
 @media (max-width: 760px) {
   .fg-cs-workspace .fg-cs-nav,
   .app .fg-cs-workspace .fg-cs-nav,
@@ -19987,7 +19967,7 @@
   margin: 0;
   font-size: 12px;
   line-height: 1.6;
-  color: var(--color-text-secondary);
+  color: var(--color-text-muted);
 }
 .fg-ai-svcblock .fg-ai-svcblockbody ul {
   margin: 0;
@@ -19997,7 +19977,7 @@
   gap: 2px;
   font-size: 12px;
   line-height: 1.6;
-  color: var(--color-text-primary);
+  color: var(--color-text);
 }
 .fg-ai-svcblock .fg-ai-svcblockactions {
   display: flex;
@@ -20031,36 +20011,36 @@
   gap: 6px 8px;
   margin: 0 0 14px;
   padding: 10px 12px;
-  border: 1px solid var(--fg-border-strong);
+  border: 1px solid var(--color-border-strong);
   border-radius: 10px;
-  background: var(--fg-surface-muted);
-  color: var(--fg-text-secondary);
+  background: var(--color-surface-low);
+  color: var(--color-text-muted);
   font-size: 12.5px;
   line-height: 1.5;
 }
 
 .fg-usage-unpriced > svg {
-  color: var(--fg-warning, #b45309);
+  color: var(--color-warning, #b45309);
   flex: none;
 }
 
 .fg-usage-unpricedlink {
   padding: 1px 6px;
-  border: 1px solid var(--fg-border-strong);
+  border: 1px solid var(--color-border-strong);
   border-radius: 6px;
-  background: var(--fg-surface);
-  color: var(--fg-text-primary);
+  background: var(--color-surface);
+  color: var(--color-text);
   font-size: 12px;
   font-weight: 500;
   cursor: pointer;
 }
 
 .fg-usage-unpricedlink:hover {
-  border-color: var(--fg-accent);
-  color: var(--fg-accent);
+  border-color: var(--color-accent);
+  color: var(--color-accent);
 }
 
 .fg-usage-unpricedlink:focus-visible {
-  outline: 2px solid var(--fg-accent);
+  outline: 2px solid var(--color-accent);
   outline-offset: 1px;
 }

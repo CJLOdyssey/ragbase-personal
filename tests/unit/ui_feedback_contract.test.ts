@@ -162,9 +162,11 @@ describe('第二轮反馈整改：单一载体与字段关联', () => {
 
   it('用量与重建索引不再用 Toast 承载未开放或门禁说明', async () => {
     const usage = await read('src/app/(app)/usage/usage_client.tsx');
+    // 用量页只做只读统计，任何“未开放/暂不支持”的说明都在页面内呈现，
+    // 不再靠 Toast 播报。
     expect(usage).not.toContain('useToast');
-    expect(usage).toContain('fgUsageClearHint');
-    expect(usage).toContain('disabled');
+    expect(usage).toContain('每日活动');
+    expect(usage).toContain('请求明细');
 
     const reindex = await read(
       'src/app/(app)/knowledge-items/[id]/reindex/knowledge_item_reindex_client.tsx',
@@ -226,19 +228,17 @@ describe('第二轮反馈整改：单一载体与字段关联', () => {
   it('模型绑定保存失败落在对应角色行内，不再用区块级共用错误条', async () => {
     const ai = await read('src/app/(app)/ai-services/ai_services_client.tsx');
     expect(ai).toContain('setBindingError({ key, message:');
-    expect(ai).toContain('const roleError = bindingError?.key === roleKey');
+    expect(ai).toContain('const roleError = bindingError?.key === bindingKey');
     expect(ai).toContain("aria-describedby={roleError ? 'fgAiBindingError' : undefined}");
     expect(ai).toContain('className="kb-action-error fg-ai-binderror"');
     expect(ai).not.toContain('aria-describedby={bindingError ?');
   });
 
-  it('用量清除说明与按钮分行展示，文案不重复动作名称', async () => {
+  it('未定价模型在用量页给出去配置的入口，而不是只提示失败', async () => {
     const usage = await read('src/app/(app)/usage/usage_client.tsx');
-    expect(usage).toContain('暂未开放，当前保留真实用量数据');
-    expect(usage).not.toContain('清除用量记录暂未开放，当前保留真实用量数据');
-    const css = await read('src/app/globals.css');
-    const block = css.slice(css.indexOf('.fg-cs-usageactions {'));
-    expect(block.slice(0, block.indexOf('}'))).toContain('flex-direction: column');
+    expect(usage).toContain('fg-usage-unpriced');
+    expect(usage).toContain('/ai-services?model=');
+    expect(usage).not.toContain('useToast');
   });
 
   it('认证错误红统一为 --auth-danger，且不再引用不存在的设计令牌', async () => {
