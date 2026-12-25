@@ -8,6 +8,26 @@ describe('model unit price', () => {
     expect(hasConfiguredPrice({ inputPerMillion: 2, outputPerMillion: 0 })).toBe(true);
   });
 
+  it('accepts an explicit zero price as a free model once the operator confirmed it', () => {
+    // 免费额度模型：单价 0 且标记为已定价，不能被用量页当成「没填单价」。
+    expect(
+      hasConfiguredPrice({ inputPerMillion: 0, outputPerMillion: 0, priceConfigured: true }),
+    ).toBe(true);
+    expect(
+      hasConfiguredPrice({ inputPerMillion: 0, outputPerMillion: 0, priceConfigured: false }),
+    ).toBe(false);
+    expect(
+      estimateCostFromPrice(
+        { inputPerMillion: 0, outputPerMillion: 0, priceConfigured: true },
+        {
+          prompt_tokens: 1_000_000,
+          completion_tokens: 1_000_000,
+          reasoning_tokens: 0,
+        },
+      ),
+    ).toBe('0.000000');
+  });
+
   it('bills prompt tokens at the input rate and output+reasoning at the output rate', () => {
     const cost = estimateCostFromPrice(
       { inputPerMillion: 2, outputPerMillion: 8 },

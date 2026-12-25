@@ -82,6 +82,11 @@ export const models = pgTable(
     outputPricePerMillion: numeric('output_price_per_million', { precision: 12, scale: 6 })
       .notNull()
       .default(sql`0`),
+    /**
+     * 是否已由操作者确认过单价。真值为「已定价」，此时 0 代表免费额度而不是「没填」，
+     * 用量页据此决定要不要提示「未配置单价」。
+     */
+    priceConfigured: boolean('price_configured').notNull().default(false),
     createdAt: createdAtColumn(),
     updatedAt: updatedAtColumn(),
     deletedAt: nullableTimestampColumn('deleted_at'),

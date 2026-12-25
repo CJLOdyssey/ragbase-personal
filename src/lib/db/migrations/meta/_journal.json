@@ -92,6 +92,13 @@
       "when": 1798224000000,
       "tag": "0012_add_usage_cached_tokens",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1798310400000,
+      "tag": "0013_add_model_price_configured",
+      "breakpoints": true
     }
   ]
 }
