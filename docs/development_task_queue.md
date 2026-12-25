@@ -797,3 +797,15 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 - 2026-12-25（24）彩色文字令牌补齐：85 处硬编码 `color:` 归并到 10 个语义文字令牌（info/success/warning/danger/purple × 标准+强调，warning 单档）；影子灰阶 `--fg-gray-*` 文字位 116 处、`--fg-blue` 61 处并入 `--color-text-*`；`--color-text-subtle` 抬到 4.54/4.94、`--color-text-muted` 抬到 5.44；清除 `.fg-kb-detail` 品牌色漂移与深色 accent 漏写；新增 `--color-accent-solid` 保证主按钮白字 ≥4.5；删除 `--color-warning-strong` 与 4 个死灰阶。守卫：单元 7 条新增（22 条）、新增 e2e `text_contrast.spec.ts`（浅/深 × 4 页，逐文本节点 WCAG AA，首跑 75 处不达标 → 0）。回归：单元 371 全绿、e2e 19 passed、像素差异 0.75%~2.22%。未授权 commit/push/deploy。
 
 - 2026-12-25（25）外壳缝隙修复：`.main.chat-main` 去掉 `margin-left: 32px`（侧栏与内容区之间透出 body 灰底，1440/1920 可见 32px 竖灰带）并清理重复 `background`；删除重复的 `@media (max-width:980px)` 让位块；`--cs-bg`/`--cs-text-2` 统一到全局令牌，消除服务页 9px 双灰。验证：1440/1920/390 三视口 × 4 页左右缝隙全为 0。守卫：单元「内容区不得通过外边距露出外壳底色」（剥离 @media，移动端 64px rail 不误伤）、新增 e2e `layout_seams.spec.ts`。回归：单元 372 全绿、e2e 21 passed。未授权 commit/push/deploy。
+
+## 2026-12-26（1）推送 develop 与生产部署上线
+
+- 提交与推送：7 个改造提交 + 1 个 CI 修复提交（`a7858a5`）全部推送到 `origin/develop`。
+- 远程 CI 首轮失败定位（run 51815606014）：迁移计数 11→13、SQL 注释含任务编号、13 个未定义 CSS 令牌、重复顶层选择器、4 条过期契约测试、"首次登录自动写入预置服务商"3 条集成用例（登录已不再自动开通，`initialization.ts` 仅评测脚本 `run_ai_evaluation.ts` 使用），以及 e2e 在无实例的 CI 里连 `127.0.0.1:3122` 失败。
+- 修复：`tests/integration/database_migration` 13/13；`models.integration` 三条改写为"登录/注册均不写预置"；`chat.integration` 两条按真实行为改写（默认标题带创建时刻、检索阶段嵌入调用计入用量则对话用量 4 条 + 嵌入 1 条）；`chat_client` 补 `cached_tokens: null`；`globals.css` 令牌替换与重复选择器合并；`theme_token_guard` 新增"引用前必须定义且不留裸引用"守卫；4 个需真实账号的 e2e 改为 `BRAND_CHECK_BASE_URL` 显式开关，无实例时跳过而非空跑失败。
+- 本地门禁：`tsc --noEmit`、`eslint . --max-warnings=0`、`prettier --check .` 全绿；`tests/unit` 60 文件 397 条全绿；`tests/integration` 定向 16 文件 100 条全绿（`ragbase_migration_test` 独立库）。
+- 远程 CI（run 51818906423）：security / unit / visual / integration / static / migration / e2e / build 八项全绿。
+- 生产部署：`releases/20261225T173705Z` 切换为 current，迁移 13/13、public 表 27、`usage_events.cached_tokens` 存在；`/api/v1/health` 本机与公网均 200；web 与三个 worker 均 active；`/api/v1/usage/report`、`/api/v1/model-services`、`/api/v1/models` 均 401（路由存在，需登录）。
+- 部署过程中的环境事实：源码目录需先 `npm ci` 才能跑 `config:check`（`tsx` 不在全局 PATH）；1.6G 内存下 `next build` 的类型检查阶段触发 V8 堆上限 OOM，扩容 4G swap 并设 `NODE_OPTIONS=--max-old-space-size=2048` 后通过；健康检查在重启窗口出现两次 502 后转为 200。
+- 磁盘治理：删除 6 个历史 release 与 `source.tmp/node_modules`，`/opt` 由 82% 降到 76%（余 9.2G）。
+- 待人工确认：线上站点标题仍为"登录 · 个人知识库"（站点配置数据未改，仅代码上线）；生产账号登录后的三页签实机截图需用户提供可用账号或在浏览器完成登录后补拍。
