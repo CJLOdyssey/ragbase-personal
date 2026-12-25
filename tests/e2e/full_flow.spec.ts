@@ -403,7 +403,7 @@ test.beforeAll(async () => {
     NODE_ENV: 'development',
     PORT: String(PORT),
     PUBLIC_BASE_URL: ORIGIN,
-    APP_NAME: 'FastGPT',
+    APP_NAME: 'RagBase',
     DATABASE_URL: dbUrl.toString(),
     REDIS_URL: redisUrl.toString(),
     SESSION_SECRET: 'e2e-full-flow-session-secret-0123456789abcdef',
@@ -525,11 +525,10 @@ test('runs the full product flow through the real UI and backing services', asyn
 
   await runStage('model_config', page, async () => {
     await page.goto(`${ORIGIN}/ai-services`, { waitUntil: 'networkidle' });
-    await page.waitForSelector('#fgAiVendorSearchInput');
-    await page
-      .locator('.fg-cs-commoncard:not(.fg-cs-morecard)')
-      .filter({ hasText: 'DeepSeek' })
-      .click();
+    // 对齐 Cherry v2 后：服务商预设收进「添加服务商」选择器，左栏只列已/未启用的服务商
+    await page.click('.fg-cs-addproviderbtn');
+    await page.waitForSelector('.fg-cs-pickergrid');
+    await page.locator('.fg-cs-pickercard').filter({ hasText: 'DeepSeek' }).first().click();
     await page.waitForSelector('#paBaseUrl');
     await page.fill('#paBaseUrl', upstreamBaseUrl);
     await page.fill('#paKey', API_KEY);

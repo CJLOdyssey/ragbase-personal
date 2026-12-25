@@ -28,7 +28,7 @@ export function PublicPolicyPage({ kind, config }: PublicPolicyPageProps) {
             {config.logo_url && config.logo_url !== DEFAULT_SITE_LOGO_URL ? (
               <Image src={config.logo_url} alt="" width={32} height={32} unoptimized />
             ) : (
-              <BrandLogo size={28} />
+              <BrandLogo size={34} />
             )}
           </span>
           <span>{config.site_name}</span>

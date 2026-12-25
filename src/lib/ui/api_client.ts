@@ -8,6 +8,7 @@ export interface ApiErrorEnvelope {
     code: string;
     message: string;
     details?: unknown;
+    request_id?: string;
   };
   request_id?: string;
 }
@@ -140,7 +141,8 @@ export async function apiRequest<T>(path: string, options: ApiRequestOptions = {
         message: payload.error.message,
         status: response.status,
         details: payload.error.details,
-        requestId: payload.request_id ?? response.headers.get('x-request-id'),
+        requestId:
+          payload.error.request_id ?? payload.request_id ?? response.headers.get('x-request-id'),
       });
     }
     throw new ApiError({

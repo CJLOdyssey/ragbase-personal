@@ -109,8 +109,8 @@ export function SettingsGeneralClient({
       savingRef.current = false;
       if (!aliveRef.current) return;
       setSaving(false);
+      // 保存失败由底部常驻错误区承载；不再叠加自动消失的 Toast。
       setErrorMessage(getApiErrorMessage(caught, '保存失败，请稍后重试'));
-      showToast('保存失败，请稍后重试', 'error');
     }
   }
 
@@ -273,7 +273,7 @@ export function SettingsGeneralClient({
                   {statusText}
                 </span>
                 {errorMessage ? (
-                  <span className="rag-sr" role="alert">
+                  <span className="rag-settings-save-error" role="alert" aria-live="assertive">
                     {errorMessage}
                   </span>
                 ) : null}

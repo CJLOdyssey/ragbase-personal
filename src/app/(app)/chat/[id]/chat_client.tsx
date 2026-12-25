@@ -94,6 +94,7 @@ export function ChatClient({
   const [runs, setRuns] = useState<ChatRunItem[]>(initialRuns);
   const [title, setTitle] = useState(session.title);
   const [draft, setDraft] = useState('');
+  const [composerError, setComposerError] = useState<string | null>(null);
   const [streamingRunId, setStreamingRunId] = useState<string | null>(null);
   const [popover, setPopover] = useState<HomePopover>(null);
   const [selectedKbId, setSelectedKbId] = useState<string>(() => {
@@ -108,6 +109,7 @@ export function ChatClient({
   const [attachmentStatus, setAttachmentStatus] = useState<'idle' | 'loading' | 'ready' | 'error'>(
     'idle',
   );
+  const [attachmentError, setAttachmentError] = useState('');
   const [selectedAttachments, setSelectedAttachments] = useState<string[]>(
     () =>
       parseChatHandoff({
@@ -116,6 +118,7 @@ export function ChatClient({
       }).attachmentIds,
   );
   const [feedback, setFeedback] = useState<Record<string, 'good' | 'bad'>>({});
+  const [feedbackError, setFeedbackError] = useState<Record<string, string>>({});
   const [collapsedThinking, setCollapsedThinking] = useState<Record<string, boolean>>({});
   const [sourcesModal, setSourcesModal] = useState<SourcesModalState | null>(null);
   const [memoryModalOpen, setMemoryModalOpen] = useState(false);
@@ -135,6 +138,10 @@ export function ChatClient({
   const initialScrollSkippedRef = useRef(false);
 
   const activeRuns = runs.filter((run) => isActiveRunStatus(run.status));
+  // 慢响应提示：模型首包超过阈值的 run，用于把"空白 + 三个点"变成有解释的等待态。
+  const [slowStreaming, setSlowStreaming] = useState(false);
+  // 慢响应阈值：默认 12s 首包无内容即提示；验收环境可通过 NEXT_PUBLIC_CHAT_SLOW_HINT_MS 收紧。
+  const slowHintMs = Number(process.env.NEXT_PUBLIC_CHAT_SLOW_HINT_MS ?? 12000) || 12000;
   const hasActiveRun = activeRuns.length > 0 || streamingRunId !== null;
 
   const selectedKbIds = useMemo(
@@ -277,15 +284,16 @@ export function ChatClient({
       }
       setAttachmentOptions(payload.items.filter(isAttachableDocument));
       setAttachmentStatus('ready');
+      setAttachmentError('');
       documentsLoadedRef.current = true;
     } catch (error) {
       if (!mountedRef.current) {
         return;
       }
       setAttachmentStatus('error');
-      showToast(getApiErrorMessage(error, '加载资料失败，请稍后重试'), 'error');
+      setAttachmentError(getApiErrorMessage(error, '加载资料失败，请稍后重试'));
     }
-  }, [showToast]);
+  }, []);
 
   const closePopover = useCallback((restoreFocus = false) => {
     setPopover(null);
@@ -316,10 +324,12 @@ export function ChatClient({
         return;
       }
       if (runs.some((run) => isActiveRunStatus(run.status))) {
-        showToast('当前回答生成中，请先停止或等待完成', 'info');
+        setComposerError('当前回答生成中，请先停止或等待完成');
+        composerRef.current?.focus();
         return;
       }
       sendingRef.current = true;
+      setComposerError(null);
       const localId = newLocalRunId();
       const controller = new AbortController();
       activeStreamRef.current = { runId: localId, controller };
@@ -343,7 +353,24 @@ export function ChatClient({
       setRuns((current) => [...current, provisional]);
       let targetId = localId;
       let sawTerminal = false;
-      let streamErrorToast: string | null = null;
+      // 空闲守卫：模型首包 12s 未到给出可见提示，60s 无任何帧则终止并允许重试。
+      let slowTimer: ReturnType<typeof setTimeout> | null = null;
+      let timeoutTimer: ReturnType<typeof setTimeout> | null = null;
+      const clearStreamTimers = () => {
+        if (slowTimer) clearTimeout(slowTimer);
+        if (timeoutTimer) clearTimeout(timeoutTimer);
+        slowTimer = null;
+        timeoutTimer = null;
+      };
+      const bumpStreamIdle = () => {
+        clearStreamTimers();
+        slowTimer = setTimeout(() => setSlowStreaming(true), slowHintMs);
+        timeoutTimer = setTimeout(() => {
+          updateRun((run) => ({ ...run, status: 'failed', error_code: 'STREAM_TIMEOUT' }));
+          controller.abort();
+        }, 60000);
+      };
+      bumpStreamIdle();
       const updateRun = (updater: (run: ChatRunItem) => ChatRunItem) => {
         setRuns((current) => current.map((run) => (run.id === targetId ? updater(run) : run)));
       };
@@ -389,6 +416,7 @@ export function ChatClient({
               streamDone = true;
               continue;
             }
+
             const data = (frame.data ?? {}) as Record<string, unknown>;
             if (frame.event === 'meta') {
               const runId = typeof data.run_id === 'string' ? data.run_id : null;
@@ -434,6 +462,9 @@ export function ChatClient({
             } else if (frame.event === 'delta') {
               const content = typeof data.content === 'string' ? data.content : '';
               if (content) {
+                // 只有真正产出内容才算"有进展"：心跳/检索/重试类帧都不能推迟慢响应提示，
+                // 否则模型首包慢时用户永远看不到解释。
+                bumpStreamIdle();
                 updateRun((run) => ({
                   ...run,
                   status: 'generating',
@@ -464,24 +495,19 @@ export function ChatClient({
               sawTerminal = true;
               const status = data.status === 'partial' ? 'partial' : 'failed';
               const code = typeof data.code === 'string' ? data.code : 'INTERNAL_ERROR';
-              const message =
-                typeof data.message === 'string' && data.message.trim()
-                  ? data.message
-                  : resolveChatErrorText(code);
               updateRun((run) => ({
                 ...run,
                 status,
                 error_code: code,
               }));
-              streamErrorToast = message;
             }
           }
         }
+        clearStreamTimers();
         if (controller.signal.aborted) {
           updateRun((run) => ({ ...run, status: 'cancelled', error_code: null }));
         } else if (!sawTerminal) {
           updateRun((run) => ({ ...run, status: 'failed', error_code: 'NETWORK_ERROR' }));
-          streamErrorToast = '回答连接中断，请重新生成。';
         }
       } catch (error) {
         if (controller.signal.aborted || isAbortError(error)) {
@@ -491,21 +517,20 @@ export function ChatClient({
           if (input.body !== undefined) {
             setDraft(input.question);
           }
-          showToast(error.message, 'error');
+          setComposerError(getApiErrorMessage(error, '发送失败，请稍后重试'));
+          composerRef.current?.focus();
         } else {
           updateRun((run) => ({ ...run, status: 'failed', error_code: 'NETWORK_ERROR' }));
-          streamErrorToast = '网络异常，请检查连接后重试。';
         }
       } finally {
+        clearStreamTimers();
+        setSlowStreaming(false);
         if (activeStreamRef.current?.controller === controller) {
           activeStreamRef.current = null;
         }
         sendingRef.current = false;
         if (mountedRef.current) {
           setStreamingRunId(null);
-          if (streamErrorToast) {
-            showToast(streamErrorToast, 'error');
-          }
         }
         void refreshSession().then(() => {
           if (mountedRef.current) {
@@ -514,7 +539,7 @@ export function ChatClient({
         });
       }
     },
-    [refreshSession, router, runs, session.id, showToast],
+    [refreshSession, router, runs, session.id],
   );
 
   const submitQuestion = useCallback(
@@ -524,13 +549,15 @@ export function ChatClient({
       }
       const normalized = normalizeHomeDraft(rawQuestion);
       if (normalized.error) {
-        showToast(normalized.error, 'error');
+        setComposerError(normalized.error);
+        composerRef.current?.focus();
         return;
       }
       if (!normalized.text) {
         return;
       }
       const attachmentIds = explicitAttachmentIds ?? selectedAttachments;
+      setComposerError(null);
       setDraft('');
       void streamRun({
         question: normalized.text,
@@ -542,7 +569,7 @@ export function ChatClient({
         },
       });
     },
-    [selectedAttachments, selectedKbIds, session.id, showToast, streamRun],
+    [selectedAttachments, selectedKbIds, session.id, streamRun],
   );
 
   // Consume the one-time handoff produced by the home composer and clean the URL.
@@ -602,6 +629,12 @@ export function ChatClient({
         return;
       }
       feedbackBusyRef.current.add(run.id);
+      setFeedbackError((current) => {
+        if (!(run.id in current)) return current;
+        const next = { ...current };
+        delete next[run.id];
+        return next;
+      });
       try {
         await apiRequest<FeedbackResponse>(`/api/v1/chat/runs/${run.id}/feedback`, {
           method: 'POST',
@@ -613,7 +646,8 @@ export function ChatClient({
         }
       } catch (error) {
         if (mountedRef.current) {
-          showToast(getApiErrorMessage(error, '提交反馈失败，请稍后重试'), 'error');
+          const message = getApiErrorMessage(error, '提交反馈失败，请稍后重试');
+          setFeedbackError((current) => ({ ...current, [run.id]: message }));
         }
       } finally {
         feedbackBusyRef.current.delete(run.id);
@@ -779,6 +813,12 @@ export function ChatClient({
                         </div>
                       </div>
                     ) : null}
+                    {active && slowStreaming && paragraphs.length === 0 ? (
+                      <div className="chat-run-slow" role="status">
+                        <Icon name="sparkle" size={13} />
+                        <span>模型响应较慢，仍在等待回答…</span>
+                      </div>
+                    ) : null}
                     {active && paragraphs.length === 0 ? (
                       <div className="ai-text chat-pending" aria-label="回答生成中">
                         <span className="chat-typing-dot" />
@@ -793,14 +833,16 @@ export function ChatClient({
                             参考资料 ({run.citations.length})
                             <Icon name="chevron-down" size={12} />
                           </span>
-                          <button
-                            type="button"
-                            className="view-detail"
-                            onClick={() => openSourcesModal(run.id, 1)}
-                          >
-                            <Icon name="eye" size={12} />
-                            查看全部
-                          </button>
+                          {run.citations.length > 2 ? (
+                            <button
+                              type="button"
+                              className="view-detail"
+                              onClick={() => openSourcesModal(run.id, 1)}
+                            >
+                              <Icon name="eye" size={12} />
+                              查看全部
+                            </button>
+                          ) : null}
                         </div>
                         {run.citations.slice(0, 2).map((citation, index) => (
                           <button
@@ -909,6 +951,11 @@ export function ChatClient({
                         >
                           <Icon name="thumbs-down" size={14} />
                         </button>
+                        {feedbackError[run.id] ? (
+                          <span className="chat-feedback-error" role="alert">
+                            {feedbackError[run.id]}
+                          </span>
+                        ) : null}
                         <span className="time">{time}</span>
                       </div>
                     ) : null}
@@ -924,13 +971,24 @@ export function ChatClient({
         <div className="composer-float">
           <textarea
             ref={composerRef}
+            id="chatComposerInput"
             value={draft}
             placeholder="问点什么吧，我会从你的资料里找答案…"
             aria-label="输入问题"
-            onChange={(event) => setDraft(event.target.value)}
+            aria-invalid={Boolean(composerError)}
+            aria-describedby={composerError ? 'chatComposerError' : undefined}
+            onChange={(event) => {
+              setDraft(event.target.value);
+              setComposerError(null);
+            }}
             onKeyDown={handleComposerKeyDown}
             disabled={streamingRunId !== null}
           />
+          {composerError ? (
+            <div id="chatComposerError" className="chat-composer-error" role="alert">
+              {composerError}
+            </div>
+          ) : null}
           {selectedAttachments.length > 0 ? (
             <div className="chat-attach-list chat-composer-attachments">
               {selectedAttachments.map((id, index) => {
@@ -956,7 +1014,7 @@ export function ChatClient({
           <div className="chat-toolbar">
             <button
               type="button"
-              className="chat-tool"
+              className={`chat-tool${memoryContents.length > 0 ? ' is-active' : ''}`}
               title="查看长期记忆"
               aria-label={`查看长期记忆，共 ${memoryContents.length} 条`}
               data-pop-trigger="memory"
@@ -970,7 +1028,7 @@ export function ChatClient({
             </button>
             <button
               type="button"
-              className="chat-tool"
+              className={`chat-tool${selectedKbId !== 'all' ? ' is-active' : ''}`}
               title="选择知识库范围"
               aria-label={`知识库范围：${kbLabel}`}
               aria-haspopup="menu"
@@ -984,7 +1042,7 @@ export function ChatClient({
             </button>
             <button
               type="button"
-              className="chat-tool"
+              className={`chat-tool${Boolean(chatModelName) ? ' is-active' : ''}`}
               title="当前回答方式"
               aria-label={`当前回答方式：${chatModelName ? `AI 回答，${chatModelName}` : '未配置模型'}`}
               aria-haspopup="menu"
@@ -1103,8 +1161,8 @@ export function ChatClient({
                 <div className="chat-pop-status">正在加载资料…</div>
               ) : null}
               {attachmentStatus === 'error' ? (
-                <div className="chat-pop-status chat-pop-error">
-                  <span>资料加载失败</span>
+                <div className="chat-pop-status chat-pop-error" role="alert">
+                  <span>{attachmentError || '资料加载失败'}</span>
                   <button
                     type="button"
                     className="chat-pop-retry"
@@ -1131,7 +1189,7 @@ export function ChatClient({
                         onClick={() => {
                           const result = toggleAttachmentSelection(selectedAttachments, doc.id);
                           if (result.reason === 'limit') {
-                            showToast('最多选择 5 个附件', 'info');
+                            setComposerError('最多选择 5 个附件');
                             return;
                           }
                           setSelectedAttachments(result.ids);

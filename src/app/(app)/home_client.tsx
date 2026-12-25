@@ -5,7 +5,6 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BrandLogo, Icon } from '@/components/icons';
-import { useToast } from '@/components/ui/toast';
 import { apiRequest, buildQuery, getApiErrorMessage } from '@/lib/ui/api_client';
 import {
   type HomeDocumentOption,
@@ -55,8 +54,8 @@ export interface HomeClientProps {
 /** Home / new-chat composer wired to real knowledge bases, model bindings and sessions. */
 export function HomeClient({ knowledgeBases, chatModelName, sendMode, logoUrl }: HomeClientProps) {
   const router = useRouter();
-  const { showToast } = useToast();
   const [draft, setDraft] = useState('');
+  const [composerError, setComposerError] = useState<string | null>(null);
   const [selectedKbId, setSelectedKbId] = useState('all');
   const [popover, setPopover] = useState<HomePopover>(null);
   const [attachments, setAttachments] = useState<SelectedAttachment[]>([]);
@@ -170,7 +169,7 @@ export function HomeClient({ knowledgeBases, chatModelName, sendMode, logoUrl }:
       doc.id,
     );
     if (result.reason === 'limit') {
-      showToast('最多关联 5 个附件', 'error');
+      setComposerError('最多关联 5 个附件');
       return;
     }
     if (result.reason === 'removed') {
@@ -186,7 +185,7 @@ export function HomeClient({ knowledgeBases, chatModelName, sendMode, logoUrl }:
     }
     const normalized = normalizeHomeDraft(draft);
     if (normalized.error) {
-      showToast(normalized.error, 'error');
+      setComposerError(normalized.error);
       return;
     }
     if (!normalized.text) {
@@ -195,6 +194,7 @@ export function HomeClient({ knowledgeBases, chatModelName, sendMode, logoUrl }:
     pendingRef.current = true;
     if (mountedRef.current) {
       setPending(true);
+      setComposerError(null);
     }
     try {
       const session = await apiRequest<{ id: string }>('/api/v1/chat/sessions', {
@@ -210,7 +210,7 @@ export function HomeClient({ knowledgeBases, chatModelName, sendMode, logoUrl }:
       router.refresh();
     } catch (error) {
       if (mountedRef.current) {
-        showToast(getApiErrorMessage(error, '创建对话失败，请稍后重试'), 'error');
+        setComposerError(getApiErrorMessage(error, '创建对话失败，请稍后重试'));
       }
     } finally {
       pendingRef.current = false;
@@ -258,9 +258,19 @@ export function HomeClient({ knowledgeBases, chatModelName, sendMode, logoUrl }:
               rows={2}
               placeholder={SEND_PLACEHOLDER}
               aria-label="输入问题"
-              onChange={(event) => setDraft(event.target.value)}
+              aria-invalid={Boolean(composerError)}
+              aria-describedby={composerError ? 'homeComposerError' : undefined}
+              onChange={(event) => {
+                setDraft(event.target.value);
+                setComposerError(null);
+              }}
               onKeyDown={handleKeyDown}
             />
+            {composerError ? (
+              <div id="homeComposerError" className="chat-composer-error" role="alert">
+                {composerError}
+              </div>
+            ) : null}
             {attachments.length > 0 ? (
               <div className="chat-attach-list" aria-label="已关联附件">
                 {attachments.map((item) => (
@@ -283,7 +293,7 @@ export function HomeClient({ knowledgeBases, chatModelName, sendMode, logoUrl }:
             <div className="chat-toolbar">
               <button
                 type="button"
-                className="chat-tool"
+                className={`chat-tool${kbLabel !== '全部知识库' ? ' is-active' : ''}`}
                 ref={kbTriggerRef}
                 aria-haspopup="menu"
                 aria-expanded={popover === 'kb'}
@@ -297,7 +307,7 @@ export function HomeClient({ knowledgeBases, chatModelName, sendMode, logoUrl }:
               </button>
               <button
                 type="button"
-                className="chat-tool"
+                className={`chat-tool${modelConfigured ? ' is-active' : ''}`}
                 ref={modelTriggerRef}
                 title={modelConfigured ? '当前回答方式' : '未配置模型服务，点击前往配置'}
                 aria-haspopup="menu"

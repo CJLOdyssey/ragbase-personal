@@ -100,7 +100,9 @@ async function readText(file: File): Promise<string> {
   return text.length > 1_200_000 ? text.slice(0, 1_200_000) : text;
 }
 function errInfo(error: unknown): { message: string; code: string } {
-  if (error instanceof ApiError) return { message: error.message, code: error.code };
+  if (error instanceof ApiError) {
+    return { message: getApiErrorMessage(error), code: error.code };
+  }
   return { message: getApiErrorMessage(error), code: 'REQUEST_FAILED' };
 }
 function errorRow(entry: SourceItem, message: string): SourceItem {
@@ -126,10 +128,14 @@ export function KnowledgeBaseImportClient({
   const [processOpen, setProcessOpen] = useState(true);
   const [previewId, setPreviewId] = useState<string | null>(null);
   const [urlInput, setUrlInput] = useState('');
+  const [urlError, setUrlError] = useState('');
   const [selector, setSelector] = useState('');
   const [customName, setCustomName] = useState('');
   const [customText, setCustomText] = useState('');
   const [customError, setCustomError] = useState('');
+  const [localError, setLocalError] = useState('');
+  const [overflowIgnored, setOverflowIgnored] = useState(0);
+  const [selectorHintOpen, setSelectorHintOpen] = useState(false);
   const [existing, setExisting] = useState<ExistingDocument[]>([]);
   const [duplicates, setDuplicates] = useState<DuplicateMatch[]>([]);
   const [choices, setChoices] = useState<DuplicateAction[]>([]);
@@ -170,73 +176,71 @@ export function KnowledgeBaseImportClient({
     };
   }, [kbId]);
 
-  const addFiles = useCallback(
-    (list: File[]) => {
-      if (!list.length) return;
-      const accepted: File[] = [];
-      let rejected = '';
-      for (const file of list) {
-        const err = validateImportFile(file);
-        if (err) rejected = `${file.name}: ${err}`;
-        else accepted.push(file);
+  const addFiles = useCallback((list: File[]) => {
+    if (!list.length) return;
+    const accepted: File[] = [];
+    const rejectedNames: string[] = [];
+    for (const file of list) {
+      const err = validateImportFile(file);
+      if (err) rejectedNames.push(`${file.name}（${err}）`);
+      else accepted.push(file);
+    }
+    setLocalError(rejectedNames.length ? `以下文件无法导入：${rejectedNames.join('；')}` : '');
+    setSources((prev) => {
+      const room = Math.max(0, 5 - prev.length);
+      const chosen = accepted.slice(0, room);
+      const overflow = accepted.length - room;
+      setOverflowIgnored(overflow > 0 ? overflow : 0);
+      if (!chosen.length) return prev;
+      const additions: SourceItem[] = chosen.map((file) => ({
+        id: uid(),
+        name: file.name,
+        size: file.size,
+        format: importFileFormat(file.name),
+        kind: 'local',
+        file,
+        text: '',
+        readError: null,
+        uploading: true,
+        progress: 0,
+        status: 'waiting',
+        error: null,
+        overwrite: false,
+      }));
+      for (const item of additions) {
+        const file = item.file;
+        if (!file) continue;
+        void readText(file)
+          .then((text) => {
+            if (!text.trim() && TEXT_EXTS.has(importFileFormat(file.name))) {
+              throw new Error('empty');
+            }
+            setSources((cur) =>
+              cur.map((entry) =>
+                entry.id === item.id
+                  ? { ...entry, text, uploading: false, progress: 100, readError: null }
+                  : entry,
+              ),
+            );
+          })
+          .catch(() => {
+            setSources((cur) =>
+              cur.map((entry) =>
+                entry.id === item.id
+                  ? {
+                      ...entry,
+                      uploading: false,
+                      progress: 0,
+                      readError: '文件内容为空或无法读取',
+                    }
+                  : entry,
+              ),
+            );
+          });
       }
-      if (rejected) showToast(rejected, 'error');
-      setSources((prev) => {
-        const room = Math.max(0, 5 - prev.length);
-        const chosen = accepted.slice(0, room);
-        if (accepted.length > room) showToast('单次最多导入 5 个文件', 'error');
-        if (!chosen.length) return prev;
-        const additions: SourceItem[] = chosen.map((file) => ({
-          id: uid(),
-          name: file.name,
-          size: file.size,
-          format: importFileFormat(file.name),
-          kind: 'local',
-          file,
-          text: '',
-          readError: null,
-          uploading: true,
-          progress: 0,
-          status: 'waiting',
-          error: null,
-          overwrite: false,
-        }));
-        for (const item of additions) {
-          const file = item.file;
-          if (!file) continue;
-          void readText(file)
-            .then((text) => {
-              if (!text.trim() && TEXT_EXTS.has(importFileFormat(file.name))) {
-                throw new Error('empty');
-              }
-              setSources((cur) =>
-                cur.map((entry) =>
-                  entry.id === item.id
-                    ? { ...entry, text, uploading: false, progress: 100, readError: null }
-                    : entry,
-                ),
-              );
-            })
-            .catch(() => {
-              setSources((cur) =>
-                cur.map((entry) =>
-                  entry.id === item.id
-                    ? {
-                        ...entry,
-                        uploading: false,
-                        progress: 0,
-                        readError: '文件内容为空或无法读取',
-                      }
-                    : entry,
-                ),
-              );
-            });
-        }
-        return [...prev, ...additions];
-      });
-    },
-    [showToast],
-  );
+      return [...prev, ...additions];
+    });
+  }, []);
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -267,10 +271,16 @@ export function KnowledgeBaseImportClient({
 
   const nextFromSource = () => {
     if (source === 'local') {
-      if (sources.some((item) => item.uploading))
-        return showToast('文件仍在上传中，请稍候', 'error');
+      if (sources.some((item) => item.uploading)) {
+        setLocalError('文件仍在上传中，请稍候');
+        return;
+      }
       const ready = sources.filter((item) => !item.readError);
-      if (!ready.length) return showToast('请先上传文件', 'error');
+      if (!ready.length) {
+        setLocalError(sources.length ? '已选文件均无法读取，请移除后重新上传' : '请先上传文件');
+        return;
+      }
+      setLocalError('');
       setSources(ready);
       const dups = detectImportDuplicates(
         ready.map((item) => item.name),
@@ -285,9 +295,18 @@ export function KnowledgeBaseImportClient({
     }
     if (source === 'url') {
       const parsed = parseImportUrls(urlInput);
-      if (parsed.invalid.length) return showToast('请输入有效的 http/https 链接', 'error');
-      if (!parsed.urls.length) return showToast('请输入链接', 'error');
-      if (parsed.urls.length > 10) return showToast('每次最多输入 10 个链接', 'error');
+      if (parsed.invalid.length) {
+        setUrlError('请输入有效的 http/https 链接');
+        return;
+      }
+      if (!parsed.urls.length) {
+        setUrlError('请输入链接');
+        return;
+      }
+      if (parsed.urls.length > 10) {
+        setUrlError('每次最多输入 10 个链接');
+        return;
+      }
       const next: SourceItem[] = parsed.urls.map((url) => ({
         id: uid(),
         name: url,
@@ -310,7 +329,7 @@ export function KnowledgeBaseImportClient({
     const invalid = validateCustomText(customName, customText);
     if (invalid) {
       setCustomError(invalid);
-      return showToast(invalid, 'error');
+      return;
     }
     setCustomError('');
     const item: SourceItem = {
@@ -345,7 +364,10 @@ export function KnowledgeBaseImportClient({
       .filter((item) => !skipped.has(item.name.toLowerCase()))
       .map((item) => ({ ...item, overwrite: overwritten.has(item.name.toLowerCase()) }));
     setDuplicates([]);
-    if (!remaining.length) return showToast('重复文件已全部跳过，未导入', 'error');
+    if (!remaining.length) {
+      setLocalError('重复文件已全部跳过，未导入任何文件');
+      return;
+    }
     setSources(remaining);
     setStep(1);
   };
@@ -359,6 +381,7 @@ export function KnowledgeBaseImportClient({
     setUploading(true);
     if (source === 'local') {
       for (const item of sources) {
+        if (item.status === 'finish') continue;
         patchSource(item.id, { status: 'creating', error: null });
         try {
           if (!item.file) throw new Error('文件不存在');
@@ -417,6 +440,7 @@ export function KnowledgeBaseImportClient({
   };
 
   const allFinished = sources.length > 0 && sources.every((item) => item.status === 'finish');
+  const allFailed = sources.length > 0 && sources.every((item) => Boolean(item.error));
   useEffect(() => {
     if (!allFinished || uploading) return;
     showToast(source === 'custom' ? '自定义文本已提交导入' : '导入成功，请等待训练');
@@ -517,6 +541,7 @@ export function KnowledgeBaseImportClient({
               <div
                 className={`fgi-dropzone ${sources.length >= 5 ? 'maxed' : ''}`}
                 role="button"
+                aria-disabled={sources.length >= 5}
                 tabIndex={sources.length >= 5 ? -1 : 0}
                 onClick={() => {
                   if (sources.length < 5) inputRef.current?.click();
@@ -528,26 +553,30 @@ export function KnowledgeBaseImportClient({
                   }
                 }}
                 onDragOver={(event) => event.preventDefault()}
+                aria-describedby={localError ? 'fgiLocalError' : undefined}
                 onDrop={(event) => {
                   event.preventDefault();
-                  if (sources.length >= 5) showToast('已达到最大文件数量', 'error');
-                  else addFiles(Array.from(event.dataTransfer.files));
+                  if (sources.length < 5) addFiles(Array.from(event.dataTransfer.files));
                 }}
               >
                 <span className="fgi-dz-icon">
                   <Icon name="upload" size={30} />
                 </span>
                 {sources.length >= 5 ? (
-                  <span className="fgi-dz-sub">已达到最大文件数量</span>
+                  <>
+                    <span className="fgi-dz-title">
+                      {overflowIgnored > 0
+                        ? `已达上限，本次有 ${overflowIgnored} 个文件未加入`
+                        : '已达 5 个文件上限'}
+                    </span>
+                    <span className="fgi-dz-sub">请先在下方表格移除文件，再继续添加</span>
+                  </>
                 ) : (
                   <>
                     <span className="fgi-dz-title">点击或拖动文件到此处上传</span>
                     <span className="fgi-dz-sub">
-                      支持 PDF、Word、PPT、Excel、TXT、MD、CSV、JSON、HTML 等类型文件
-                    </span>
-                    <span className="fgi-dz-sub">
-                      支持 PDF / DOCX / PPTX / XLSX / TXT / MD / CSV / JSON / HTML 等；图片支持
-                      JPG、PNG、WebP
+                      支持 PDF / DOCX / PPTX / XLSX / TXT / MD / CSV / JSON / HTML，图片支持 JPG /
+                      PNG / WebP
                     </span>
                     <span className="fgi-dz-sub">
                       单次最多 5 个文件，文档 ≤ 20 MB，图片 ≤ 10 MB（图片仅存储，不参与检索）
@@ -591,8 +620,9 @@ export function KnowledgeBaseImportClient({
                         </td>
                         <td>
                           {item.readError ? (
-                            <span className="fgi-tag error" title={item.readError}>
-                              错误
+                            <span className="fgi-row-error" role="alert">
+                              <Icon name="alert-triangle" size={13} />
+                              {item.readError}
                             </span>
                           ) : (
                             <span className="fgi-progwrap">
@@ -614,9 +644,10 @@ export function KnowledgeBaseImportClient({
                             className="fgi-iconbtn"
                             type="button"
                             title={item.uploading ? '取消' : '删除'}
-                            onClick={() =>
-                              setSources((cur) => cur.filter((entry) => entry.id !== item.id))
-                            }
+                            onClick={() => {
+                              setOverflowIgnored(0);
+                              setSources((cur) => cur.filter((entry) => entry.id !== item.id));
+                            }}
                           >
                             <Icon name={item.uploading ? 'x' : 'trash'} size={14} />
                           </button>
@@ -625,6 +656,16 @@ export function KnowledgeBaseImportClient({
                     ))}
                   </tbody>
                 </table>
+              ) : null}
+              {localError ? (
+                <div
+                  id="fgiLocalError"
+                  className="fgi-inline-error fgi-local-error"
+                  role="alert"
+                  aria-live="polite"
+                >
+                  {localError}
+                </div>
               ) : null}
               <div className="fgi-foot">
                 <button
@@ -656,10 +697,20 @@ export function KnowledgeBaseImportClient({
                   className="fgi-textarea fgi-linkarea"
                   rows={10}
                   value={urlInput}
+                  aria-invalid={Boolean(urlError)}
+                  aria-describedby={urlError ? 'fgiLinksError' : undefined}
                   placeholder="仅支持静态链接，如果上传后数据为空，可能该链接无法被读取&#10;每行一个，每次最多 10 个链接"
-                  onChange={(event) => setUrlInput(event.target.value)}
+                  onChange={(event) => {
+                    setUrlInput(event.target.value);
+                    setUrlError('');
+                  }}
                 />
               </div>
+              {urlError ? (
+                <div id="fgiLinksError" className="fgi-inline-error" role="alert">
+                  {urlError}
+                </div>
+              ) : null}
               <div className="fgi-formrow top">
                 <label className="fgi-label" htmlFor="fgiSelectorInput">
                   选择器
@@ -667,11 +718,9 @@ export function KnowledgeBaseImportClient({
                     <button
                       type="button"
                       className="fgi-link fgi-linkbtn"
-                      onClick={() =>
-                        showToast(
-                          '选择器用于指定网页中需要提取的正文区域，例如 body .content #document',
-                        )
-                      }
+                      aria-expanded={selectorHintOpen}
+                      aria-controls="fgiSelectorHint"
+                      onClick={() => setSelectorHintOpen((open) => !open)}
                     >
                       使用教程
                     </button>
@@ -684,6 +733,11 @@ export function KnowledgeBaseImportClient({
                   onChange={(event) => setSelector(event.target.value)}
                   placeholder="body .content #document"
                 />
+                {selectorHintOpen ? (
+                  <p className="fgi-dz-sub fgi-selector-hint" id="fgiSelectorHint">
+                    选择器用于指定网页中需要提取的正文区域，例如 body .content #document。
+                  </p>
+                ) : null}
               </div>
               <p className="fgi-dz-sub fgi-link-note">
                 系统会抓取公开网页正文；若目标站点有跨域限制导致抓取失败，请复制正文后改用「自定义文本」导入。
@@ -733,6 +787,8 @@ export function KnowledgeBaseImportClient({
                 <input
                   id="fgiCustomName"
                   className="fgi-input fgi-custom-name"
+                  aria-invalid={Boolean(customError)}
+                  aria-describedby={customError ? 'fgiCustomError' : undefined}
                   value={customName}
                   maxLength={255}
                   placeholder="资料名称"
@@ -750,6 +806,8 @@ export function KnowledgeBaseImportClient({
                   id="fgiCustomText"
                   className="fgi-textarea"
                   rows={15}
+                  aria-invalid={Boolean(customError)}
+                  aria-describedby={customError ? 'fgiCustomError' : undefined}
                   value={customText}
                   placeholder="资料内容"
                   onChange={(event) => {
@@ -758,7 +816,11 @@ export function KnowledgeBaseImportClient({
                   }}
                 />
               </div>
-              {customError ? <div className="fgi-inline-error">{customError}</div> : null}
+              {customError ? (
+                <div id="fgiCustomError" className="fgi-inline-error" role="alert">
+                  {customError}
+                </div>
+              ) : null}
               <div className="fgi-foot">
                 <button
                   className="fgi-btn"
@@ -1072,12 +1134,16 @@ export function KnowledgeBaseImportClient({
                           </span>
                           <span>{item.name}</span>
                         </div>
+                        {item.error ? (
+                          <div className="fgi-row-error" role="alert">
+                            <Icon name="alert-triangle" size={13} />
+                            {item.error}
+                          </div>
+                        ) : null}
                       </td>
                       <td>
                         {item.error ? (
-                          <span className="fgi-tag error" title={item.error}>
-                            错误
-                          </span>
+                          <span className="fgi-tag error">导入失败</span>
                         ) : item.status === 'finish' ? (
                           <span className="fgi-tag finish">完成</span>
                         ) : item.status === 'creating' ? (
@@ -1087,14 +1153,25 @@ export function KnowledgeBaseImportClient({
                         )}
                       </td>
                       <td>
+                        {!uploading && item.error ? (
+                          <button
+                            className="fgi-btn-text"
+                            type="button"
+                            title="重新提交该来源"
+                            onClick={() => void startUpload()}
+                          >
+                            重试
+                          </button>
+                        ) : null}
                         {!uploading && item.status !== 'finish' ? (
                           <button
                             className="fgi-iconbtn danger"
                             type="button"
                             title="删除"
-                            onClick={() =>
-                              setSources((cur) => cur.filter((entry) => entry.id !== item.id))
-                            }
+                            onClick={() => {
+                              setOverflowIgnored(0);
+                              setSources((cur) => cur.filter((entry) => entry.id !== item.id));
+                            }}
                           >
                             <Icon name="trash" size={14} />
                           </button>
@@ -1112,7 +1189,7 @@ export function KnowledgeBaseImportClient({
                   disabled={uploading || sources.length === 0}
                   onClick={() => void startUpload()}
                 >
-                  {stepButtonLabel(sources.length, 3, allFinished)}
+                  {stepButtonLabel(sources.length, 3, allFinished, allFailed)}
                 </button>
               </div>
             </div>

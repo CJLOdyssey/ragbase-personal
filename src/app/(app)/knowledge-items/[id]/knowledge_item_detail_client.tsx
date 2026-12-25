@@ -69,6 +69,7 @@ export function KnowledgeItemDetailClient({
   const [saving, setSaving] = useState(false);
   const [notFound, setNotFound] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [chunkNotice, setChunkNotice] = useState<string | null>(null);
   const requestSeq = useRef(0);
   const jobIdRef = useRef<string | null>(initialJobId);
 
@@ -232,20 +233,22 @@ export function KnowledgeItemDetailClient({
   const openChunk = (chunk: ChunkItem) => {
     if (!doc) return;
     if (doc.status !== 'indexed') {
-      showToast(
-        doc.status === 'failed' ? '资料训练异常，请调整训练参数重建索引' : '资料处理中，暂不可编辑',
-        'error',
+      setChunkNotice(
+        doc.status === 'failed'
+          ? '资料训练异常，暂不可编辑数据，请调整训练参数后重建索引'
+          : '资料处理中，暂不可编辑数据，请等待训练完成',
       );
       return;
     }
     if (chunk.index_status === 'pending' || chunk.index_status === 'stale') {
-      showToast('数据索引中，暂不可编辑', 'error');
+      setChunkNotice('该数据仍在建立索引，暂不可编辑，请稍后重试');
       return;
     }
     if (chunk.index_status === 'failed') {
-      showToast('分块索引失败，请通过调整训练参数重建索引', 'error');
+      setChunkNotice('该数据索引失败，暂不可编辑，请通过调整训练参数重建索引');
       return;
     }
+    setChunkNotice(null);
     setDraftError(null);
     setDraft({
       chunk,
@@ -393,7 +396,9 @@ export function KnowledgeItemDetailClient({
             <button
               type="button"
               className="fg-data-act"
-              onClick={() => showToast('插入分块暂未开放', 'info')}
+              disabled
+              title="插入分块暂未开放"
+              aria-label="插入分块，暂未开放"
             >
               插入
             </button>
@@ -439,6 +444,18 @@ export function KnowledgeItemDetailClient({
           <div className="fg-data-errorbanner" role="alert">
             {doc.error_code ? `${doc.error_code}：` : ''}
             {doc.error_message}
+          </div>
+        )}
+        {chunkNotice && (
+          <div className="fg-data-errorbanner" role="alert" aria-live="assertive">
+            {chunkNotice}
+            <button
+              type="button"
+              className="fg-data-clearsearch"
+              onClick={() => setChunkNotice(null)}
+            >
+              知道了
+            </button>
           </div>
         )}
         {loadError && (
@@ -561,7 +578,12 @@ export function KnowledgeItemDetailClient({
               className="fg-ce-ta"
               value={draft.text}
               maxLength={10000}
-              onChange={(event) => setDraft({ ...draft, text: event.target.value })}
+              aria-invalid={Boolean(draftError)}
+              aria-describedby={draftError ? 'fgCeError' : undefined}
+              onChange={(event) => {
+                setDraft({ ...draft, text: event.target.value });
+                setDraftError(null);
+              }}
               placeholder="请输入内容"
             />
             <div className="fg-ce-row">
@@ -591,7 +613,7 @@ export function KnowledgeItemDetailClient({
               </p>
             )}
             {draftError && (
-              <p className="fg-ce-error" role="alert">
+              <p id="fgCeError" className="fg-ce-error" role="alert">
                 {draftError}
               </p>
             )}

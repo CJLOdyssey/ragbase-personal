@@ -12,7 +12,15 @@ import {
 import type { ReactNode } from 'react';
 import { Icon } from '@/components/icons';
 
-export type ToastTone = 'success' | 'error' | 'info';
+import {
+  TOAST_DURATION_MS,
+  TOAST_MAX_VISIBLE,
+  toastAria,
+  toastDedupeKey,
+} from '@/lib/ui/toast_policy';
+import type { ToastTone } from '@/lib/ui/toast_policy';
+
+export type { ToastTone } from '@/lib/ui/toast_policy';
 
 interface ToastItem {
   id: number;
@@ -24,42 +32,137 @@ interface ToastContextValue {
   showToast: (message: string, tone?: ToastTone) => void;
 }
 
+interface ToastTimerEntry {
+  timer: ReturnType<typeof setTimeout> | null;
+  startedAt: number;
+  remainingMs: number;
+  paused: boolean;
+}
+
 const ToastContext = createContext<ToastContextValue | null>(null);
 
+function toneIcon(tone: ToastTone): 'check' | 'alert-circle' | 'alert-triangle' | 'info' {
+  if (tone === 'success') return 'check';
+  if (tone === 'error') return 'alert-circle';
+  if (tone === 'warning') return 'alert-triangle';
+  return 'info';
+}
+
 /**
- * Provides a single bottom-centered toast region with auto-dismiss and
- * cleanup for timers on unmount.
+ * Provides one bottom-centered toast region with four semantic levels,
+ * accessible live regions, manual dismissal, deduplication and paused timing.
  */
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const nextId = useRef(1);
-  const timers = useRef(new Map<number, ReturnType<typeof setTimeout>>());
+  const timers = useRef(new Map<number, ToastTimerEntry>());
+  const keyToId = useRef(new Map<string, number>());
+  const idToKey = useRef(new Map<number, string>());
 
-  const dismiss = useCallback((id: number) => {
-    const timer = timers.current.get(id);
-    if (timer) {
-      clearTimeout(timer);
-      timers.current.delete(id);
+  const clearTimer = useCallback((id: number) => {
+    const entry = timers.current.get(id);
+    if (entry?.timer) {
+      clearTimeout(entry.timer);
+      entry.timer = null;
     }
-    setToasts((items) => items.filter((item) => item.id !== id));
   }, []);
+
+  const removeToast = useCallback(
+    (id: number) => {
+      clearTimer(id);
+      timers.current.delete(id);
+      const key = idToKey.current.get(id);
+      if (key) keyToId.current.delete(key);
+      idToKey.current.delete(id);
+      setToasts((items) => items.filter((item) => item.id !== id));
+    },
+    [clearTimer],
+  );
+
+  const armTimer = useCallback(
+    (id: number, entry: ToastTimerEntry) => {
+      if (entry.paused || entry.remainingMs <= 0) return;
+      entry.startedAt = Date.now();
+      entry.timer = setTimeout(() => removeToast(id), entry.remainingMs);
+    },
+    [removeToast],
+  );
+
+  const pauseToast = useCallback((id: number) => {
+    const entry = timers.current.get(id);
+    if (!entry || entry.paused) return;
+    entry.paused = true;
+    if (entry.timer) {
+      clearTimeout(entry.timer);
+      entry.timer = null;
+    }
+    entry.remainingMs = Math.max(0, entry.remainingMs - (Date.now() - entry.startedAt));
+  }, []);
+
+  const resumeToast = useCallback(
+    (id: number) => {
+      const entry = timers.current.get(id);
+      if (!entry || !entry.paused) return;
+      entry.paused = false;
+      armTimer(id, entry);
+    },
+    [armTimer],
+  );
 
   const showToast = useCallback(
     (message: string, tone: ToastTone = 'info') => {
+      const trimmed = message.trim();
+      if (!trimmed) return;
+      const key = toastDedupeKey(trimmed, tone);
+      const existingId = keyToId.current.get(key);
+      if (existingId !== undefined) {
+        const entry = timers.current.get(existingId);
+        if (entry) {
+          clearTimer(existingId);
+          entry.remainingMs = TOAST_DURATION_MS[tone];
+          entry.paused = false;
+          armTimer(existingId, entry);
+        }
+        setToasts((items) =>
+          items.map((item) => (item.id === existingId ? { ...item, message: trimmed } : item)),
+        );
+        return;
+      }
       const id = nextId.current;
       nextId.current += 1;
-      setToasts((items) => [...items, { id, message, tone }]);
-      const timer = setTimeout(() => dismiss(id), 3200);
-      timers.current.set(id, timer);
+      keyToId.current.set(key, id);
+      idToKey.current.set(id, key);
+      setToasts((items) => {
+        const next = [...items, { id, message: trimmed, tone }];
+        while (next.length > TOAST_MAX_VISIBLE) {
+          const dropped = next.shift();
+          if (dropped) {
+            clearTimer(dropped.id);
+            timers.current.delete(dropped.id);
+            const droppedKey = idToKey.current.get(dropped.id);
+            if (droppedKey) keyToId.current.delete(droppedKey);
+            idToKey.current.delete(dropped.id);
+          }
+        }
+        return next;
+      });
+      const entry: ToastTimerEntry = {
+        timer: null,
+        startedAt: Date.now(),
+        remainingMs: TOAST_DURATION_MS[tone],
+        paused: false,
+      };
+      timers.current.set(id, entry);
+      armTimer(id, entry);
     },
-    [dismiss],
+    [armTimer, clearTimer],
   );
 
   useEffect(() => {
     const activeTimers = timers.current;
     return () => {
-      for (const timer of activeTimers.values()) {
-        clearTimeout(timer);
+      for (const entry of activeTimers.values()) {
+        if (entry.timer) clearTimeout(entry.timer);
       }
       activeTimers.clear();
     };
@@ -70,22 +173,35 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   return (
     <ToastContext.Provider value={value}>
       {children}
-      <div className="toast-wrap" role="status" aria-live="polite" aria-atomic="false">
-        {toasts.map((toast) => (
-          <div key={toast.id} className={`toast ${toast.tone}`}>
-            <Icon
-              name={
-                toast.tone === 'success'
-                  ? 'check'
-                  : toast.tone === 'error'
-                    ? 'alert-circle'
-                    : 'info'
-              }
-              size={14}
-            />
-            <span>{toast.message}</span>
-          </div>
-        ))}
+      <div className="toast-wrap">
+        {toasts.map((toast) => {
+          const { role, live } = toastAria(toast.tone);
+          return (
+            <div
+              key={toast.id}
+              className={`toast ${toast.tone}`}
+              role={role}
+              aria-live={live}
+              aria-atomic="true"
+              data-toast-tone={toast.tone}
+              onMouseEnter={() => pauseToast(toast.id)}
+              onMouseLeave={() => resumeToast(toast.id)}
+              onFocus={() => pauseToast(toast.id)}
+              onBlur={() => resumeToast(toast.id)}
+            >
+              <Icon name={toneIcon(toast.tone)} size={15} />
+              <span className="toast-message">{toast.message}</span>
+              <button
+                type="button"
+                className="toast-close"
+                aria-label="关闭提示"
+                onClick={() => removeToast(toast.id)}
+              >
+                <Icon name="x" size={13} />
+              </button>
+            </div>
+          );
+        })}
       </div>
     </ToastContext.Provider>
   );

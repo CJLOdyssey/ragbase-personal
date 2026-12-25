@@ -57,6 +57,8 @@ export function KnowledgeItemReindexClient({ documentId }: KnowledgeItemReindexC
   const [step, setStep] = useState<StepKey>(1);
   const [customPanel, setCustomPanel] = useState(false);
   const [paramError, setParamError] = useState<string | null>(null);
+  const [optionNotice, setOptionNotice] = useState<string | null>(null);
+  const [submitError, setSubmitError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const submitLock = useRef(false);
   const idempotencyKeyRef = useRef<string | null>(null);
@@ -111,7 +113,7 @@ export function KnowledgeItemReindexClient({ documentId }: KnowledgeItemReindexC
   };
 
   const showUnsupported = () => {
-    showToast('该参数暂未开放，当前仅支持分块存储与分块大小/重叠', 'info');
+    setOptionNotice('该参数暂未开放，当前仅支持分块存储，以及分块大小与重叠设置');
   };
 
   const updateParams = (patch: Partial<ReindexParams>) => {
@@ -137,11 +139,13 @@ export function KnowledgeItemReindexClient({ documentId }: KnowledgeItemReindexC
       return;
     }
     if (processingBlocked) {
-      showToast('资料正在处理中，暂不可重新处理', 'error');
+      setParamError('资料正在处理中，请等待处理完成后再重新处理');
+      setStep(1);
       return;
     }
     submitLock.current = true;
     setSubmitting(true);
+    setSubmitError(null);
     try {
       if (!idempotencyKeyRef.current) {
         idempotencyKeyRef.current =
@@ -165,7 +169,7 @@ export function KnowledgeItemReindexClient({ documentId }: KnowledgeItemReindexC
           : `/knowledge-items/${documentId}`,
       );
     } catch (err) {
-      showToast(getApiErrorMessage(err), 'error');
+      setSubmitError(getApiErrorMessage(err));
       setSubmitting(false);
       submitLock.current = false;
     }
@@ -422,11 +426,21 @@ export function KnowledgeItemReindexClient({ documentId }: KnowledgeItemReindexC
                   {paramError}
                 </p>
               )}
+              {optionNotice && !paramError && (
+                <p className="ri-param-notice" role="status" aria-live="polite">
+                  {optionNotice}
+                </p>
+              )}
             </div>
           )}
 
           {status === 'ready' && step === 2 && (
             <>
+              {submitError && (
+                <p className="ri-param-error" role="alert" aria-live="assertive">
+                  {submitError}
+                </p>
+              )}
               <div className="ri-preview-panel">
                 <div className="ri-preview-left">
                   <div className="ri-preview-file">

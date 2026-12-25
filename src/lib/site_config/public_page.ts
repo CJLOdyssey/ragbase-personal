@@ -16,12 +16,17 @@ export async function getPublicSiteConfigSafe(): Promise<SiteConfigView> {
   }
 }
 
-/** Builds metadata with the configured favicon when it is a safe asset URL. */
+const DEFAULT_PUBLIC_FAVICON_URL = '/assets/logo/default_favicon.svg';
+
+/** Builds metadata with the configured favicon, falling back to the tracked RagBase icon. */
 export function buildPublicPageMetadata(config: SiteConfigView, title: string): Metadata {
   const favicon =
-    config.favicon_url && isAllowedSiteAssetUrl(config.favicon_url) ? config.favicon_url : null;
+    config.favicon_url && isAllowedSiteAssetUrl(config.favicon_url)
+      ? config.favicon_url
+      : DEFAULT_PUBLIC_FAVICON_URL;
+  const type = favicon.toLowerCase().endsWith('.svg') ? 'image/svg+xml' : undefined;
   return {
     title: `${title} · ${config.site_name}`,
-    icons: favicon ? { icon: [{ url: favicon }] } : undefined,
+    icons: { icon: [{ url: favicon, ...(type ? { type } : {}) }] },
   };
 }

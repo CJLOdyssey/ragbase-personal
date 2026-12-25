@@ -5,6 +5,7 @@ import {
   AUTH_RESEND_SECONDS,
   computeCountdownSeconds,
   createResendCountdown,
+  describePasswordLoginError,
   describeSendCodeError,
   describeVerifyError,
   isValidLoginEmail,
@@ -134,6 +135,48 @@ describe('login form contract', () => {
     );
     expect(network).toMatchObject({ code: 'NETWORK_ERROR', kind: 'error' });
     expect(network.message).toBe('网络连接失败，请检查网络后重试');
+  });
+
+  it('maps password login rate limits to warning feedback with retry seconds', () => {
+    const limited = describePasswordLoginError(
+      new ApiError({
+        code: 'AUTH_LOGIN_RATE_LIMITED',
+        message: '尝试过于频繁，请在 897 秒后重试',
+        status: 429,
+        details: { retry_after_seconds: 897 },
+        requestId: 'req_rate_1',
+      }),
+    );
+    expect(limited).toEqual({
+      code: 'AUTH_LOGIN_RATE_LIMITED',
+      message: '尝试过于频繁，请在 897 秒后重试',
+      kind: 'rate_limit',
+      retryAfterSeconds: 897,
+    });
+
+    const fallbackSeconds = describePasswordLoginError(
+      new ApiError({
+        code: 'AUTH_LOGIN_RATE_LIMITED',
+        message: '尝试过于频繁',
+        status: 429,
+      }),
+    );
+    expect(fallbackSeconds.retryAfterSeconds).toBe(60);
+
+    const invalid = describePasswordLoginError(
+      new ApiError({
+        code: 'AUTH_INVALID_CREDENTIALS',
+        message: '邮箱或密码不正确',
+        status: 401,
+        requestId: 'req_login_1',
+      }),
+    );
+    expect(invalid).toEqual({
+      code: 'AUTH_INVALID_CREDENTIALS',
+      message: '邮箱或密码不正确',
+      kind: 'error',
+      retryAfterSeconds: null,
+    });
   });
 
   it('resolves configured policy links and keeps safe fallbacks', () => {

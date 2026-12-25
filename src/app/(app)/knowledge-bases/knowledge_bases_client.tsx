@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, KeyboardEvent, MouseEvent } from 'react';
 import { Icon } from '@/components/icons';
 import { Modal } from '@/components/ui/modal';
+import { PageErrorState } from '@/components/ui/page_error_state';
 import { useToast } from '@/components/ui/toast';
 import { apiRequest, buildQuery, getApiErrorMessage } from '@/lib/ui/api_client';
 import {
@@ -75,6 +76,7 @@ export function KnowledgeBasesClient() {
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [undoState, setUndoState] = useState<UndoState | null>(null);
+  const [listActionError, setListActionError] = useState<string | null>(null);
   const [undoBusy, setUndoBusy] = useState(false);
   const [nowMs, setNowMs] = useState(0);
 
@@ -366,7 +368,6 @@ export function KnowledgeBasesClient() {
         setSelectedIds((current) => current.filter((id) => id !== kb.id));
         setDeleteModal(null);
         setUndoState({ ids: [kb.id], label: `已将「${kb.name}」移入回收站` });
-        showToast('已移入回收站，可撤销恢复', 'success');
       } catch (error) {
         if (!mountedRef.current) return;
         setDeleteError(getApiErrorMessage(error, '删除失败，请稍后重试'));
@@ -400,16 +401,17 @@ export function KnowledgeBasesClient() {
     }
     if (failed.length > 0) {
       setSelectedIds(failed);
-      if (succeeded.length > 0) {
-        showToast(`已移入回收站 ${succeeded.length} 个，${failed.length} 个失败`, 'error');
-      } else {
-        showToast('批量删除失败，请稍后重试', 'error');
-      }
-      void loadList(query.trim());
+      setListActionError(
+        succeeded.length > 0
+          ? `${failed.length} 个知识库删除失败，已保留选中，可重新删除`
+          : `批量删除失败，${failed.length} 个知识库已保留选中，请稍后重试`,
+      );
+      // 重新拉取时剔除已删除项，避免成功项被陈旧响应带回列表（与结果条矛盾）。
+      await loadList(query.trim());
+      setItems((current) => current.filter((item) => !succeeded.includes(item.id)));
     } else {
       setSelectedIds([]);
       setBatchMode(false);
-      showToast(`已移入回收站 ${succeeded.length} 个知识库`, 'success');
     }
   };
 
@@ -436,11 +438,10 @@ export function KnowledgeBasesClient() {
       showToast(`已恢复 ${restored} 个知识库`, 'success');
     } else {
       setUndoState((current) => (current ? { ...current, ids: failed } : null));
-      showToast(
+      setListActionError(
         restored > 0
-          ? `已恢复 ${restored} 个，${failed.length} 个恢复失败`
-          : '恢复失败，请稍后在数据与备份中重试',
-        'error',
+          ? `已恢复 ${restored} 个，${failed.length} 个恢复失败，可再次点击撤销恢复重试`
+          : '恢复失败，请稍后在「设置-数据与回收站」中重试',
       );
     }
     await loadList(query.trim());
@@ -568,6 +569,20 @@ export function KnowledgeBasesClient() {
       </div>
 
       <div className="fg-kb-content">
+        {listActionError ? (
+          <div className="kb-action-error" role="alert" aria-live="assertive">
+            <Icon name="alert-triangle" size={15} />
+            <span>{listActionError}</span>
+            <button
+              type="button"
+              className="kb-action-error-close"
+              aria-label="关闭提示"
+              onClick={() => setListActionError(null)}
+            >
+              <Icon name="x" size={14} />
+            </button>
+          </div>
+        ) : null}
         {status === 'loading' ? (
           <div className="fg-kb-grid kb-grid-skeleton" aria-busy="true" role="status">
             <span className="sr-only">正在加载知识库…</span>
@@ -587,19 +602,12 @@ export function KnowledgeBasesClient() {
             ))}
           </div>
         ) : status === 'error' ? (
-          <div className="fg-kb-empty kb-error-state" role="alert">
-            <Icon name="alert-circle" size={46} />
-            <b>加载知识库失败</b>
-            <span>{errorMessage ?? '服务暂时不可用，请稍后重试'}</span>
-            <button
-              type="button"
-              className="fg-btn-primary"
-              onClick={() => void loadList(query.trim())}
-            >
-              <Icon name="refresh-cw" size={14} />
-              重新加载
-            </button>
-          </div>
+          <PageErrorState
+            className="kb-error-state"
+            title="知识库加载失败"
+            message={errorMessage ?? '服务暂时不可用，请稍后重试'}
+            onRetry={() => void loadList(query.trim())}
+          />
         ) : sortedItems.length === 0 ? (
           <div className={`fg-kb-empty${filtered ? ' is-filtered' : ''}`}>
             <Icon name="folder-open" size={46} />
@@ -867,11 +875,15 @@ export function KnowledgeBasesClient() {
               <span className="kb-field-label">名称</span>
               <input
                 ref={formInputRef}
+                id="kbNameInput"
                 className="control kb-input"
                 value={formModal.name}
                 maxLength={80}
                 placeholder="给知识库取一个名字"
                 aria-invalid={Boolean(formModal.touched && formValidation?.errors.name)}
+                aria-describedby={
+                  formModal.touched && formValidation?.errors.name ? 'kbNameError' : undefined
+                }
                 onChange={(event) =>
                   setFormModal((current) =>
                     current
@@ -881,16 +893,25 @@ export function KnowledgeBasesClient() {
                 }
               />
               {formModal.touched && formValidation?.errors.name ? (
-                <span className="kb-field-error">{formValidation.errors.name}</span>
+                <span id="kbNameError" className="kb-field-error" role="alert">
+                  {formValidation.errors.name}
+                </span>
               ) : null}
             </label>
             <label className="kb-field">
               <span className="kb-field-label">介绍</span>
               <textarea
+                id="kbDescriptionInput"
                 className="control kb-textarea"
                 value={formModal.description}
                 maxLength={500}
                 placeholder="请输入介绍（选填）"
+                aria-invalid={Boolean(formModal.touched && formValidation?.errors.description)}
+                aria-describedby={
+                  formModal.touched && formValidation?.errors.description
+                    ? 'kbDescriptionError'
+                    : 'kbDescriptionCount'
+                }
                 onChange={(event) =>
                   setFormModal((current) =>
                     current
@@ -904,12 +925,14 @@ export function KnowledgeBasesClient() {
                   )
                 }
               />
-              <span className="kb-field-hint">
+              <span id="kbDescriptionCount" className="kb-field-hint">
                 {formModal.description.trim().length} / 500
-                {formModal.touched && formValidation?.errors.description ? (
-                  <span className="kb-field-error"> · {formValidation.errors.description}</span>
-                ) : null}
               </span>
+              {formModal.touched && formValidation?.errors.description ? (
+                <span id="kbDescriptionError" className="kb-field-error" role="alert">
+                  {formValidation.errors.description}
+                </span>
+              ) : null}
             </label>
             {formModal.error ? (
               <p className="kb-form-error" role="alert">
@@ -964,10 +987,13 @@ export function KnowledgeBasesClient() {
               <span className="kb-field-label">请输入「{deleteModal.kb.name}」以确认删除</span>
               <input
                 ref={deleteInputRef}
+                id="kbDeleteConfirmInput"
                 className="control kb-input"
                 value={deleteInput}
                 autoComplete="off"
                 placeholder={deleteModal.kb.name}
+                aria-invalid={Boolean(deleteError)}
+                aria-describedby={deleteError ? 'kbDeleteConfirmError' : undefined}
                 onChange={(event) => {
                   setDeleteInput(event.target.value);
                   setDeleteError(null);
@@ -975,7 +1001,7 @@ export function KnowledgeBasesClient() {
               />
             </label>
             {deleteError ? (
-              <p className="kb-form-error" role="alert">
+              <p id="kbDeleteConfirmError" className="kb-form-error" role="alert">
                 {deleteError}
               </p>
             ) : null}

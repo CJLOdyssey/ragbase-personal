@@ -163,10 +163,18 @@ describe('security regression static checks', () => {
   });
 
   it('does not expose server environment variables through NEXT_PUBLIC names', () => {
+    // 允许的公开键：仅非敏感的前端展示/阈值配置；其余 NEXT_PUBLIC_ 一律视为泄漏面
+    const allowedPublicKeys = new Set([
+      'NEXT_PUBLIC_CHAT_SLOW_HINT_MS',
+      'NEXT_PUBLIC_SHOW_VERSION',
+    ]);
     const files = walkSourceFiles('src');
-    const publicEnvFiles = files.filter((relativePath) =>
-      readFileSync(resolve(REPO_ROOT, relativePath), 'utf8').includes('NEXT_PUBLIC_'),
-    );
+    const publicEnvFiles = files.filter((relativePath) => {
+      const content = readFileSync(resolve(REPO_ROOT, relativePath), 'utf8');
+      return [...content.matchAll(/NEXT_PUBLIC_[A-Z0-9_]+/g)].some(
+        (m) => !allowedPublicKeys.has(m[0]),
+      );
+    });
     expect(publicEnvFiles).toEqual([]);
 
     const exampleEnv = readFileSync(resolve(REPO_ROOT, 'config/.env.example'), 'utf8');

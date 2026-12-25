@@ -40,6 +40,76 @@ const requiredSecretString = () =>
       .refine((value) => !PLACEHOLDER_PATTERN.test(value), 'must not be a placeholder'),
   );
 
+const KEY_ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,15}$/;
+const KEY_BYTES = 32;
+const BASE64_KEY_PATTERN = /^[A-Za-z0-9+/]+={0,2}$/;
+
+/** Parses `keyId:base64Key,keyId:base64Key` into an ordered id → key map. */
+export function parsePreviousKeyRing(raw: string | undefined): Map<string, string> {
+  const ring = new Map<string, string>();
+  if (!raw) {
+    return ring;
+  }
+  for (const entry of raw.split(',')) {
+    const trimmed = entry.trim();
+    if (trimmed === '') {
+      continue;
+    }
+    const separator = trimmed.indexOf(':');
+    if (separator <= 0) {
+      continue;
+    }
+    const keyId = trimmed.slice(0, separator).trim();
+    const key = trimmed.slice(separator + 1).trim();
+    // Only well-formed 32-byte keys enter the ring; a malformed entry must not
+    // silently degrade every decryption that depends on the retired key.
+    if (!KEY_ID_PATTERN.test(keyId) || !BASE64_KEY_PATTERN.test(key)) {
+      continue;
+    }
+    if (
+      Buffer.from(key, 'base64').length !== KEY_BYTES ||
+      Buffer.from(key, 'base64').toString('base64') !== key
+    ) {
+      continue;
+    }
+    ring.set(keyId, key);
+  }
+  return ring;
+}
+
+function isValidPreviousKeyRing(raw: string | undefined): boolean {
+  if (!raw) {
+    return true;
+  }
+  const entries = raw
+    .split(',')
+    .map((entry) => entry.trim())
+    .filter((entry) => entry !== '');
+  if (entries.length === 0) {
+    return false;
+  }
+  const seen = new Set<string>();
+  for (const entry of entries) {
+    const separator = entry.indexOf(':');
+    if (separator <= 0) {
+      return false;
+    }
+    const keyId = entry.slice(0, separator).trim();
+    const key = entry.slice(separator + 1).trim();
+    if (!KEY_ID_PATTERN.test(keyId) || seen.has(keyId)) {
+      return false;
+    }
+    if (!BASE64_KEY_PATTERN.test(key) || Buffer.from(key, 'base64').length !== 32) {
+      return false;
+    }
+    if (Buffer.from(key, 'base64').toString('base64') !== key) {
+      return false;
+    }
+    seen.add(keyId);
+  }
+  return true;
+}
+
 const urlString = (optional = false) => {
   const base = z
     .string()
@@ -143,7 +213,7 @@ const baseEnvSchema = z.object({
         );
       }, 'must be an origin URL without credentials, path, query, hash or trailing slash'),
   ),
-  APP_NAME: stringWithDefault('个人知识库').refine(
+  APP_NAME: stringWithDefault('RagBase').refine(
     (value) => value.length <= 80,
     'must be at most 80 characters',
   ),
@@ -162,6 +232,16 @@ const baseEnvSchema = z.object({
     const decoded = Buffer.from(value, 'base64');
     return decoded.length === 32 && decoded.toString('base64') === value;
   }, 'must be base64-encoded 32-byte key'),
+  // Envelope encryption key id. Rotating the master key means publishing a new
+  // key id here and keeping the retired key in APP_ENCRYPTION_PREVIOUS_KEYS so
+  // existing ciphertext stays decryptable until it is re-encrypted.
+  APP_ENCRYPTION_KEY_ID: stringWithDefault('k1').refine(
+    (value) => /^[a-z0-9][a-z0-9_-]{0,15}$/.test(value),
+    'must match ^[a-z0-9][a-z0-9_-]{0,15}$',
+  ),
+  APP_ENCRYPTION_PREVIOUS_KEYS: secretString().refine(isValidPreviousKeyRing, {
+    message: 'must be comma separated <keyId>:<base64-32-byte-key> pairs with unique ids',
+  }),
   ALIYUN_OSS_REGION: stringWithDefault('cn-guangzhou'),
   ALIYUN_OSS_ENDPOINT: optionalUrlString(),
   ALIYUN_OSS_BUCKET: optionalString(),
@@ -485,6 +565,8 @@ export type ServerConfig = {
   redisUrl: string;
   sessionSecret: string;
   appEncryptionKey: string;
+  appEncryptionKeyId: string;
+  appEncryptionPreviousKeys: Map<string, string>;
   oss: {
     region: string;
     endpoint: string | undefined;
@@ -607,6 +689,8 @@ export function parseServerEnv(raw: Record<string, string | undefined>): ServerC
     redisUrl: value.REDIS_URL,
     sessionSecret: value.SESSION_SECRET,
     appEncryptionKey: value.APP_ENCRYPTION_KEY,
+    appEncryptionKeyId: value.APP_ENCRYPTION_KEY_ID,
+    appEncryptionPreviousKeys: parsePreviousKeyRing(value.APP_ENCRYPTION_PREVIOUS_KEYS),
     oss: {
       region: value.ALIYUN_OSS_REGION,
       endpoint: value.ALIYUN_OSS_ENDPOINT,

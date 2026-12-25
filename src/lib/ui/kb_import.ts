@@ -189,9 +189,15 @@ export function duplicatePolicyForAction(
   return actions[0] ?? 'reject';
 }
 
-export function stepButtonLabel(count: number, step: number, allFinished: boolean): string {
+export function stepButtonLabel(
+  count: number,
+  step: number,
+  allFinished: boolean,
+  allFailed = false,
+): string {
   if (step === 3) {
     if (allFinished) return `共 ${count} 个文件 | 完成上传`;
+    if (allFailed) return `共 ${count} 个文件 | 全部重试`;
     return `共 ${count} 个文件 | 开始上传`;
   }
   return count > 0 ? `共 ${count} 个文件 | 下一步` : '下一步';

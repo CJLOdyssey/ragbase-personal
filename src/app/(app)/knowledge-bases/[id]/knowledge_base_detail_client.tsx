@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { Icon } from '@/components/icons';
+import { NoticeStrip } from '@/components/ui/notice_strip';
 import { Modal } from '@/components/ui/modal';
 import { useToast } from '@/components/ui/toast';
 import { ApiError, apiRequest, buildQuery, getApiErrorMessage } from '@/lib/ui/api_client';
@@ -302,6 +303,7 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
   const [bootState, setBootState] = useState<'loading' | 'ready' | 'missing' | 'error'>('loading');
   const [bootError, setBootError] = useState<string | null>(null);
   const [docsError, setDocsError] = useState<string | null>(null);
+  const [docActionError, setDocActionError] = useState<string | null>(null);
   const [docsLoading, setDocsLoading] = useState(false);
   const [tab, setTab] = useState<ActiveTab>('items');
   const [filters, setFilters] = useState<FiltersState>({ query: '', tag: null, folderId: null });
@@ -631,6 +633,7 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
   const toggleDisabled = async (doc: DocumentItem) => {
     if (togglingIds.includes(doc.id)) return;
     setTogglingIds((prev) => [...prev, doc.id]);
+    setDocActionError(null);
     try {
       const updated = await apiRequest<DocumentItem>(`/api/v1/documents/${doc.id}`, {
         method: 'PATCH',
@@ -642,7 +645,7 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
         'success',
       );
     } catch (error) {
-      showToast(getApiErrorMessage(error), 'error');
+      setDocActionError(getApiErrorMessage(error));
     } finally {
       setTogglingIds((prev) => prev.filter((id) => id !== doc.id));
     }
@@ -1133,6 +1136,21 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
                 </div>
               ) : null}
 
+              {docActionError ? (
+                <div className="kb-action-error" role="alert" aria-live="assertive">
+                  <Icon name="alert-triangle" size={15} />
+                  <span>{docActionError}</span>
+                  <button
+                    type="button"
+                    className="kb-action-error-close"
+                    aria-label="关闭提示"
+                    onClick={() => setDocActionError(null)}
+                  >
+                    <Icon name="x" size={14} />
+                  </button>
+                </div>
+              ) : null}
+
               <div className="fg-coll-tablewrap">
                 {docsError ? (
                   <div className="fg-coll-empty" role="alert">
@@ -1497,11 +1515,13 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
               <div className="fg-test-right">
                 {activeResult ? (
                   <>
+                    {activeResult.degraded ? (
+                      <NoticeStrip tone="warning" className="fg-degraded-strip">
+                        向量模型不可用，已降级为全文检索
+                      </NoticeStrip>
+                    ) : null}
                     <div className="fg-params-title-row">
                       <h3 className="fg-params-title">测试参数</h3>
-                      {activeResult.degraded ? (
-                        <span className="fg-params-degraded">向量模型不可用，已降级为全文检索</span>
-                      ) : null}
                     </div>
                     <div className="fg-params-card">
                       <table className="fg-params-table">
@@ -1556,18 +1576,18 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
                                 >
                                   <Icon name="pencil" size={12} /> 编辑数据
                                 </button>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    if (citation.document_deleted) {
-                                      showToast('该资料已被删除', 'error');
-                                      return;
-                                    }
-                                    openDocumentModal(citation.document_id);
-                                  }}
-                                >
-                                  <Icon name="external-link" size={12} /> 查看资料
-                                </button>
+                                {citation.document_deleted ? (
+                                  <span className="fg-result-deleted" title="该资料已被删除">
+                                    <Icon name="alert-triangle" size={12} /> 资料已删除
+                                  </span>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => openDocumentModal(citation.document_id)}
+                                  >
+                                    <Icon name="external-link" size={12} /> 查看资料
+                                  </button>
+                                )}
                               </span>
                               <span className="fg-token-badge">T</span>
                               <span>{citation.token_count ?? tokensEstimate(citation.text)}</span>
