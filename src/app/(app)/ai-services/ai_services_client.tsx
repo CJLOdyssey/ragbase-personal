@@ -1641,7 +1641,7 @@ export function AiServicesClient() {
                 id="paModelInputPrice"
                 inputMode="decimal"
                 value={modelEditor.inputPrice}
-                placeholder="留空表示未配置，如 2"
+                placeholder="留空表示未配置；0 表示免费，如 2"
                 autoComplete="off"
                 onChange={(event) => {
                   const value = event.target.value;
@@ -1665,7 +1665,7 @@ export function AiServicesClient() {
                   id="paModelOutputPrice"
                   inputMode="decimal"
                   value={modelEditor.outputPrice}
-                  placeholder="留空表示未配置，如 8"
+                  placeholder="留空表示未配置；0 表示免费，如 8"
                   autoComplete="off"
                   onChange={(event) => {
                     const value = event.target.value;
@@ -1678,8 +1678,8 @@ export function AiServicesClient() {
               </div>
             ) : null}
             <div className="fg-ai-hint" id="fgAiModelPriceHint">
-              单价用于用量统计的成本折算：留空或 0 表示未配置，成本按 0
-              记并在报表中标注；填入服务商公布的单价后按实际 token 折算。
+              单价用于用量统计的成本折算：留空表示未配置，报表会标注成本按 0 记；填 0
+              表示免费额度（已定价，成本记 0 且不再提示）；填入服务商公布的单价后按实际 token 折算。
             </div>
           </div>
           {!modelEditor.lockedService ? (

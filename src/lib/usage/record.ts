@@ -45,6 +45,7 @@ export async function resolveModelUnitPrice(
     .select({
       inputPrice: models.inputPricePerMillion,
       outputPrice: models.outputPricePerMillion,
+      priceConfigured: models.priceConfigured,
     })
     .from(models)
     .innerJoin(
@@ -70,6 +71,7 @@ export async function resolveModelUnitPrice(
   return {
     inputPerMillion: Number.isFinite(inputPerMillion) ? Math.max(0, inputPerMillion) : 0,
     outputPerMillion: Number.isFinite(outputPerMillion) ? Math.max(0, outputPerMillion) : 0,
+    priceConfigured: row.priceConfigured === true,
   };
 }
 

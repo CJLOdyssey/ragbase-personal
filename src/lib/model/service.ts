@@ -46,6 +46,7 @@ const modelSelection = {
   enabled: models.enabled,
   inputPricePerMillion: models.inputPricePerMillion,
   outputPricePerMillion: models.outputPricePerMillion,
+  priceConfigured: models.priceConfigured,
   createdAt: models.createdAt,
   updatedAt: models.updatedAt,
   deletedAt: models.deletedAt,
@@ -508,6 +509,7 @@ export async function createModel(userId: string, input: CreateModelInput): Prom
           enabled: true,
           inputPricePerMillion: input.input_price_per_million.toFixed(6),
           outputPricePerMillion: input.output_price_per_million.toFixed(6),
+          priceConfigured: input.input_price_per_million > 0 || input.output_price_per_million > 0,
         })
         .returning();
       if (!created) {
@@ -570,6 +572,13 @@ export async function updateModel(
       }
       if (patch.output_price_per_million !== undefined) {
         updates.outputPricePerMillion = patch.output_price_per_million.toFixed(6);
+      }
+      // 只要操作者显式提交过单价（哪怕是 0，代表免费额度），就视为「已定价」。
+      if (
+        patch.input_price_per_million !== undefined ||
+        patch.output_price_per_million !== undefined
+      ) {
+        updates.priceConfigured = true;
       }
       if (Object.keys(updates).length === 0) {
         return toModelDto(existing);

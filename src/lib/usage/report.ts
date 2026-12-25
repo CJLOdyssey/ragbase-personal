@@ -1,5 +1,6 @@
 import 'server-only';
 import { and, desc, eq, gte, inArray, isNull, sql } from 'drizzle-orm';
+import { hasConfiguredPrice } from '@/lib/model/pricing';
 import { getDb } from '@/lib/db/client';
 import { models, usageEvents } from '@/lib/db/schema';
 import { AppError } from '@/lib/errors/app_error';
@@ -305,6 +306,7 @@ export async function getUsageReport(
         name: models.name,
         input: models.inputPricePerMillion,
         output: models.outputPricePerMillion,
+        priceConfigured: models.priceConfigured,
       })
       .from(models)
       .where(
@@ -315,7 +317,14 @@ export async function getUsageReport(
         ),
       );
     for (const row of priceRows) {
-      if (toNumber(row.input) > 0 || toNumber(row.output) > 0) {
+      // 已定价标记优先：单价为 0 且标记为真，表示免费额度，不是「没填」。
+      if (
+        hasConfiguredPrice({
+          inputPerMillion: toNumber(row.input),
+          outputPerMillion: toNumber(row.output),
+          priceConfigured: row.priceConfigured,
+        })
+      ) {
         pricedModels.add(row.name);
       } else {
         unpricedModelIds.set(row.name, row.id);
