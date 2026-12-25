@@ -809,3 +809,13 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 - 部署过程中的环境事实：源码目录需先 `npm ci` 才能跑 `config:check`（`tsx` 不在全局 PATH）；1.6G 内存下 `next build` 的类型检查阶段触发 V8 堆上限 OOM，扩容 4G swap 并设 `NODE_OPTIONS=--max-old-space-size=2048` 后通过；健康检查在重启窗口出现两次 502 后转为 200。
 - 磁盘治理：删除 6 个历史 release 与 `source.tmp/node_modules`，`/opt` 由 82% 降到 76%（余 9.2G）。
 - 待人工确认：线上站点标题仍为"登录 · 个人知识库"（站点配置数据未改，仅代码上线）；生产账号登录后的三页签实机截图需用户提供可用账号或在浏览器完成登录后补拍。
+
+## 2026-12-26（2）线上站点更名与三页签生产验收
+
+- 站点更名：用管理员账号在 `https://ragbase.odopen.top/admin/site-config` 把 `site_name` 由「个人知识库」改为「RagBase」，`PATCH /api/v1/admin/site-config` 返回 200，提示「站点配置已保存并生效」，刷新后回读为 `RagBase`；未带会话访问 `/login` 标题变为「登录 · RagBase」，页面品牌区同步更新，控制台 0 报错。
+- 服务商页（生产）：AMD 服务商 + 2 个模型（Qwen3-Embedding-8B 向量、DeepSeek-V4.1-Flash 对话）。原先显示的「验证失败 / 连接模型服务超时」是 12-24 遗留的历史测试结果；本轮点击「检查」触发真实连接测试，返回「连接通过 · DeepSeek-V4.1-Flash」，状态转为「已验证」。服务器侧 `curl https://developer.amd.com.cn/radeon/api/v1/models` 返回 401（缺鉴权属正常），排除网络出口问题。
+- 默认模型页（生产）：对话 / 降级 / 嵌入三个角色均为「暂未配置」，图片模型为「图像生成能力未接入」锁定态；模型已有但未绑定，属真实状态而非缺陷。
+- 用量统计页（生产）：连接测试后概览变为「0 Token / 1 个请求，其中失败 0 次」，缓存命中率显示「—（上游未返回缓存计量）」，并提示「1 个模型未配置单价，成本按 0 记：DeepSeek-V4.1-Flash」，与缓存计量与未定价闭环设计一致。
+- 视口：1440×900 与 390×844 各三页签，`scrollWidth === innerWidth`，无横向溢出，`pageerror` 0。
+- 证据：`output/prod_verify_20261226/`（`login_after_rename.png`、`desktop_conn_check.png`、`desktop_usage_after_check.png`、`desktop_1440x900_{providers,defaults,usage}.png`、`mobile_390x844_{providers,defaults,usage}.png`）。
+- 待人工决定：是否把 DeepSeek-V4.1-Flash 设为默认对话模型、Qwen3-Embedding-8B 设为默认嵌入模型；配置模型单价以让成本与缓存命中率可核算。
