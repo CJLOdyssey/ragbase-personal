@@ -460,4 +460,20 @@ describe('彩色文字令牌体系', () => {
   it('已废弃的背景语义令牌不应残留零引用定义', () => {
     expect(css).not.toMatch(/(^|\n)\s*--color-warning-strong\s*:/);
   });
+  it('样式里引用的令牌必须在使用处之前有定义，且不留裸引用', () => {
+    // 未定义令牌不会报错：浏览器只是丢掉这条声明，于是颜色静默失效。
+    // 允许 `var(--x, fallback)` 这种显式兜底的自定义钩子，其余必须能查到定义。
+    const defined = new Set<string>();
+    for (const m of allSourceText().matchAll(/(--[a-z0-9-]+)\s*:/g)) defined.add(m[1] ?? '');
+    const offenders: string[] = [];
+    for (const m of css.matchAll(/var\((--[a-z0-9-]+)(\s*,)?/g)) {
+      const token = m[1] ?? '';
+      if (m[2]) continue;
+      if (!defined.has(token)) offenders.push(token);
+    }
+    expect(
+      [...new Set(offenders)],
+      `引用了未定义的令牌：${[...new Set(offenders)].join(', ')}`,
+    ).toEqual([]);
+  });
 });

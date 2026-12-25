@@ -1177,159 +1177,48 @@ describe('model services, models and bindings APIs', () => {
     }
   });
 
-  it('initializes presets on first login only and never resurrects deleted configuration', async () => {
+  it('never auto-provisions shared presets on first login', async () => {
     applySharedPresetEnv();
     const firstUser = await login('preset-first@example.test', { firstLogin: true });
 
     const servicesResponse = await listServices(firstUser.cookie);
     expect(servicesResponse.status).toBe(200);
     const servicesText = await servicesResponse.text();
-    const services = JSON.parse(servicesText) as ServiceBody[];
-    expect(services).toHaveLength(2);
+    expect(JSON.parse(servicesText) as ServiceBody[]).toEqual([]);
     expect(servicesText).not.toContain('synthetic_preset_shared_key_1111');
-    expect(servicesText).not.toContain('synthetic_preset_fallback_key_2222');
-    expect(services.map((item) => item.provider_key).sort()).toEqual(['amd', 'teleai']);
-
-    const bindingsResponse = await getBindings(firstUser.cookie);
-    expect(bindingsResponse.status).toBe(200);
-    const bindings = (await bindingsResponse.json()) as BindingsBody;
-    expect(bindings.chat).not.toBeNull();
-    expect(bindings.embedding).not.toBeNull();
-    expect(bindings.fallback_chat).not.toBeNull();
-
-    const models = (await (await listModels(firstUser.cookie)).json()) as ModelBody[];
-    expect(models).toHaveLength(3);
-    expect(models.find((item) => item.id === bindings.chat)?.name).toBe('preset-chat-model');
-    expect(models.find((item) => item.id === bindings.embedding)?.name).toBe(
-      'preset-embedding-model',
-    );
-    expect(models.find((item) => item.id === bindings.fallback_chat)?.name).toBe(
-      'preset-fallback-model',
-    );
-    expect(models.find((item) => item.id === bindings.embedding)?.capabilities).toEqual({});
-    expect(models.find((item) => item.id === bindings.chat)?.capabilities).toEqual({
-      streaming: true,
-    });
-
-    const resolvedChat = await resolveBoundModel(firstUser.user.id, 'chat');
-    expect(resolvedChat).toMatchObject({
-      model_id: bindings.chat,
-      model_name: 'preset-chat-model',
-      provider_key: 'amd',
-      api_key: 'synthetic_preset_shared_key_1111',
-    });
-    const resolvedEmbedding = await resolveBoundModel(firstUser.user.id, 'embedding');
-    expect(resolvedEmbedding).toMatchObject({
-      model_id: bindings.embedding,
-      model_name: 'preset-embedding-model',
-      provider_key: 'amd',
-      api_key: 'synthetic_preset_shared_key_1111',
-    });
-    const resolvedFallback = await resolveBoundModel(firstUser.user.id, 'fallback_chat');
-    expect(resolvedFallback).toMatchObject({
-      model_id: bindings.fallback_chat,
-      model_name: 'preset-fallback-model',
-      provider_key: 'teleai',
-      api_key: 'synthetic_preset_fallback_key_2222',
-    });
-
-    const serviceRows = await pool.query<{
-      id: string;
-      provider_key: string;
-      api_key_ciphertext: string;
-      deleted_at: Date | null;
-    }>(
-      'SELECT id, provider_key, api_key_ciphertext, deleted_at FROM model_services WHERE user_id = $1',
-      [firstUser.user.id],
-    );
-    expect(serviceRows.rows).toHaveLength(2);
-    const amdRow = serviceRows.rows.find((row) => row.provider_key === 'amd');
-    const teleaiRow = serviceRows.rows.find((row) => row.provider_key === 'teleai');
-    expect(decryptApiKey(amdRow?.api_key_ciphertext as string)).toBe(
-      'synthetic_preset_shared_key_1111',
-    );
-    expect(decryptApiKey(teleaiRow?.api_key_ciphertext as string)).toBe(
-      'synthetic_preset_fallback_key_2222',
-    );
-    const presetAudits = await pool.query<{ operation: string; metadata: string }>(
-      `SELECT metadata_json->>'operation' AS operation, metadata_json::text AS metadata
-       FROM audit_logs
-       WHERE action = 'model.api_key_update' AND actor_user_id = $1`,
-      [firstUser.user.id],
-    );
-    expect(presetAudits.rows).toHaveLength(2);
-    expect(presetAudits.rows.map((row) => row.operation)).toEqual(['preset_init', 'preset_init']);
-    const auditText = presetAudits.rows.map((row) => row.metadata).join(' ');
-    expect(auditText).not.toContain('synthetic_preset_shared_key_1111');
-    expect(auditText).not.toContain('synthetic_preset_fallback_key_2222');
-
-    expect((await putBindings(firstUser.cookie, {})).status).toBe(200);
-    for (const service of services) {
-      expect((await deleteService(firstUser.cookie, service.id)).status).toBe(204);
-    }
-    const deletedServices = await pool.query<{ count: number }>(
-      `SELECT count(*)::int AS count FROM model_services
-       WHERE user_id = $1 AND deleted_at IS NOT NULL`,
-      [firstUser.user.id],
-    );
-    expect(deletedServices.rows[0]?.count).toBe(2);
-
-    const secondLogin = await login('preset-first@example.test');
-    expect((await (await listServices(secondLogin.cookie)).json()) as ServiceBody[]).toHaveLength(
-      0,
-    );
-    expect((await (await getBindings(secondLogin.cookie)).json()) as BindingsBody).toEqual({
+    expect((await (await getBindings(firstUser.cookie)).json()) as BindingsBody).toEqual({
       chat: null,
       embedding: null,
       fallback_chat: null,
     });
-    const afterSecondLogin = await pool.query<{ services: number; models: number }>(
-      `SELECT
-         (SELECT count(*)::int FROM model_services WHERE user_id = $1) AS services,
-         (SELECT count(*)::int FROM models WHERE user_id = $1) AS models`,
-      [firstUser.user.id],
-    );
-    expect(afterSecondLogin.rows[0]).toEqual({ services: 2, models: 3 });
-    const auditAfterSecondLogin = await pool.query<{ count: number }>(
-      `SELECT count(*)::int AS count FROM audit_logs
-       WHERE action = 'model.api_key_update' AND actor_user_id = $1`,
-      [firstUser.user.id],
-    );
-    expect(auditAfterSecondLogin.rows[0]?.count).toBe(2);
+    expect((await (await listModels(firstUser.cookie)).json()) as ModelBody[]).toEqual([]);
 
-    clearAiPresetEnv();
-    resetServerConfigCacheForTests();
-    const existingUser = await login('preset-existing@example.test', { firstLogin: true });
-    const manual = await createServiceOk(existingUser.cookie, {
+    const created = await createServiceOk(firstUser.cookie, {
       provider_key: 'manual',
       display_name: 'Manual Service',
       base_url: 'https://manual.example.test/v1',
       api_key: 'synthetic_manual_key_3333',
     });
-    applySharedPresetEnv();
-    const existingSecondLogin = await login('preset-existing@example.test');
-    const existingServices = (await (
-      await listServices(existingSecondLogin.cookie)
-    ).json()) as ServiceBody[];
-    expect(existingServices.map((item) => item.id)).toEqual([manual.id]);
-    expect((await (await getBindings(existingSecondLogin.cookie)).json()) as BindingsBody).toEqual({
-      chat: null,
-      embedding: null,
-      fallback_chat: null,
-    });
+    expect((await (await listServices(firstUser.cookie)).json()) as ServiceBody[]).toHaveLength(1);
+    expect((await deleteService(firstUser.cookie, created.id)).status).toBe(204);
+
+    const secondLogin = await login('preset-first@example.test');
+    expect((await (await listServices(secondLogin.cookie)).json()) as ServiceBody[]).toEqual([]);
+    const counts = await pool.query<{ services: number; models: number }>(
+      `SELECT
+         (SELECT count(*)::int FROM model_services
+          WHERE user_id = $1 AND deleted_at IS NULL) AS services,
+         (SELECT count(*)::int FROM models
+          WHERE user_id = $1 AND deleted_at IS NULL) AS models`,
+      [firstUser.user.id],
+    );
+    expect(counts.rows[0]).toEqual({ services: 0, models: 0 });
   });
 
-  it('skips incomplete presets and honors fallback enablement while never blocking login', async () => {
+  it('ignores incomplete or disabled preset configuration at login', async () => {
     applySharedPresetEnv({ AI_FALLBACK_ENABLED: 'false' });
     const noFallbackUser = await login('preset-no-fallback@example.test', { firstLogin: true });
-    const services = (await (await listServices(noFallbackUser.cookie)).json()) as ServiceBody[];
-    expect(services.map((item) => item.provider_key)).toEqual(['amd']);
-    const bindings = (await (await getBindings(noFallbackUser.cookie)).json()) as BindingsBody;
-    expect(bindings.chat).not.toBeNull();
-    expect(bindings.embedding).not.toBeNull();
-    expect(bindings.fallback_chat).toBeNull();
-    const models = (await (await listModels(noFallbackUser.cookie)).json()) as ModelBody[];
-    expect(models.map((item) => item.model_type).sort()).toEqual(['chat', 'embedding']);
+    expect((await (await listServices(noFallbackUser.cookie)).json()) as ServiceBody[]).toEqual([]);
 
     clearAiPresetEnv();
     process.env.AI_PRIMARY_PROVIDER = 'amd';
@@ -1343,33 +1232,25 @@ describe('model services, models and bindings APIs', () => {
       embedding: null,
       fallback_chat: null,
     });
-    expect((await (await listModels(partialUser.cookie)).json()) as ModelBody[]).toEqual([]);
   });
 
-  it('initializes presets for already verified users completed through registration auto-login', async () => {
+  it('does not create preset services when a registered user completes auto-login', async () => {
     applySharedPresetEnv();
     try {
       const email = 'preset-register@example.test';
       const userId = await ensureRegisteredTestUser(pool, email);
-      const verified = await pool.query<{ email_verified_at: Date | null }>(
-        'SELECT email_verified_at FROM users WHERE id = $1',
-        [userId],
-      );
-      expect(verified.rows[0]?.email_verified_at).not.toBeNull();
-
       await finalizeLoginUser({ userId, email, ipHash: null, method: 'register' });
 
       const services = await pool.query<{ provider_key: string }>(
-        `SELECT provider_key FROM model_services
-         WHERE user_id = $1 AND deleted_at IS NULL ORDER BY provider_key`,
+        `SELECT provider_key FROM model_services WHERE user_id = $1 AND deleted_at IS NULL`,
         [userId],
       );
-      expect(services.rows.map((row) => row.provider_key)).toEqual(['amd', 'teleai']);
+      expect(services.rows).toEqual([]);
       const bindings = await pool.query<{ count: number }>(
-        `SELECT count(*)::int AS count FROM model_bindings WHERE user_id = $1`,
+        'SELECT count(*)::int AS count FROM model_bindings WHERE user_id = $1',
         [userId],
       );
-      expect(bindings.rows[0]?.count).toBeGreaterThan(0);
+      expect(bindings.rows[0]?.count).toBe(0);
     } finally {
       clearAiPresetEnv();
       resetServerConfigCacheForTests();

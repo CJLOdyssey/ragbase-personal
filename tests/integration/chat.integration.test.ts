@@ -591,7 +591,8 @@ describe('chat sessions and streaming runs', () => {
     expect(((await invalidKb.json()) as ErrorBody).error.code).toBe('KB_NOT_FOUND');
 
     const created = await createSession(owner.cookie, { kb_ids: [kbId] });
-    expect(created.title).toBe('新对话');
+    // 默认标题带创建时刻，避免侧栏出现多个无法区分的「新对话」（见 chat_ui_states 用例）。
+    expect(created.title).toMatch(/^新对话 \d{2}-\d{2} \d{2}:\d{2}$/);
     expect(created.kb_ids).toEqual([kbId]);
 
     const second = await createSession(owner.cookie, { title: '第二个会话' });
@@ -977,15 +978,25 @@ describe('chat sessions and streaming runs', () => {
       provider_fallback: true,
       model_id: fallbackModelId,
     });
-    const usage = await pool.query<{ status: string; provider_key: string; model_name: string }>(
-      'SELECT status, provider_key, model_name FROM usage_events ORDER BY created_at ASC',
+    const usage = await pool.query<{
+      status: string;
+      provider_key: string;
+      model_name: string;
+      operation: string;
+    }>(
+      'SELECT status, provider_key, model_name, operation FROM usage_events ORDER BY created_at ASC',
     );
-    expect(usage.rows).toHaveLength(4);
-    expect(usage.rows.slice(0, 3).every((item) => item.status === 'failed')).toBe(true);
-    expect(usage.rows[3]).toMatchObject({
+    // 检索阶段的查询向量走嵌入模型，也会计入用量；对话侧仍是 3 次失败重试 + 1 次成功降级。
+    const chatUsage = usage.rows.filter((item) => item.operation === 'chat');
+    expect(chatUsage).toHaveLength(4);
+    expect(chatUsage.slice(0, 3).every((item) => item.status === 'failed')).toBe(true);
+    expect(chatUsage[3]).toMatchObject({
       status: 'success',
       model_name: 'fallback-chat',
     });
+    const embeddingUsage = usage.rows.filter((item) => item.operation === 'embedding');
+    expect(embeddingUsage).toHaveLength(1);
+    expect(embeddingUsage[0]).toMatchObject({ status: 'success' });
   });
 
   it('persists partial answers on mid-stream failures without retrying or falling back', async () => {

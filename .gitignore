@@ -31,3 +31,6 @@ assets/site/*
 
 # 本地设计稿生成流水（体积大、可重跑）
 ui-design-runs/
+
+# 本地 redis 快照
+dump.rdb

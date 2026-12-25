@@ -8,7 +8,13 @@ import { expect, test } from '@playwright/test';
  * 这里在真实浏览器里量几何边界，两个视口 × 四个页面都要求缝隙为 0。
  */
 
+// 这些用例需要一台已建好账号与数据的实例；CI 不提供浏览器可用的实例时跳过，
+// 本机验收用 BRAND_CHECK_BASE_URL=http://127.0.0.1:3122 显式开启。
 const BASE = process.env.BRAND_CHECK_BASE_URL ?? 'http://127.0.0.1:3122';
+test.skip(
+  !process.env.BRAND_CHECK_BASE_URL,
+  '未设置 BRAND_CHECK_BASE_URL：跳过需要真实实例与账号的界面验收',
+);
 const EMAIL = process.env.BRAND_CHECK_EMAIL ?? 'feedback.admin@local.test';
 const PASSWORD = process.env.BRAND_CHECK_PASSWORD ?? 'Local-Acceptance-Pass-2026';
 
