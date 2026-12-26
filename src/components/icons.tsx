@@ -26,6 +26,7 @@ export type IconName =
   | 'list-filter'
   | 'log-out'
   | 'message-circle'
+  | 'menu'
   | 'message-dots'
   | 'more-horizontal'
   | 'panel-left'
@@ -144,6 +145,7 @@ const ICON_PATHS: Record<IconName, readonly string[]> = {
     'M16 12h.01',
   ],
   'more-horizontal': ['M12 12h.01', 'M19 12h.01', 'M5 12h.01'],
+  menu: ['M4 6h16', 'M4 12h16', 'M4 18h16'],
   'panel-left': ['M3 4h18v16H3z', 'M9 4v16'],
   paperclip: [
     'm21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48',

@@ -744,7 +744,7 @@ const STATE_CASES: ShotCase[] = [
     themes: ['light'],
     viewports: MAIN_VIEWPORTS,
     uiSpecRefs: ['UI-13'],
-    notes: '侧栏折叠为图标栏',
+    notes: '侧栏收起（宽度归零，左上保留折叠键）',
   },
   {
     id: 'shared_about_modal',
@@ -883,7 +883,7 @@ const COMPONENT_INVENTORY = {
     'drawer: session memory drawer',
     'menu/popover: chat knowledge-base popover / user menu',
     'toast: error toast',
-    'sidebar: collapsed icon rail',
+    'sidebar: hidden（宽度归零，无图标轨）',
     'auth gate: login / register / error',
   ],
   not_separately_captured:
@@ -1713,7 +1713,8 @@ async function applyState(
           g.ui['userMenu'] = true;
           break;
         case 'sidebar_collapsed':
-          g.ui['sidebarCollapsed'] = true;
+          // 收起/展开统一由主内容区左上角的折叠键触发
+          document.querySelector<HTMLButtonElement>('.sb-toggle')?.click();
           break;
         case 'about_modal':
           if (typeof g.modal === 'function') {

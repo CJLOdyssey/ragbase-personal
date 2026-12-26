@@ -43,7 +43,16 @@ describe('提示与反馈实现契约', () => {
     expect(css).toContain('var(--color-warning)');
     expect(css).toContain('.alert-strip.warning');
     expect(css).toContain('.page-error-state');
-    expect(css).toContain('.sidebar:not(.mobile-expanded) .rail-logout');
+    // 侧栏收起改为宽度归零：不再有 64px 图标轨，折叠键常驻主内容区左上
+    expect(css).toContain('.sidebar.is-hidden');
+    expect(css).toContain('.page-topbar');
+    expect(css).toContain('.sb-toggle');
+    expect(css).not.toContain('.sidebar.collapsed');
+    // 侧栏内折叠键只在窄屏覆盖抽屉里出现
+    expect(css).toMatch(/\.sidebar-collapse \{[^}]*display: none/);
+    expect(css).toMatch(
+      /\.sidebar\.mobile-expanded \.sidebar-collapse \{[^}]*display: inline-flex/,
+    );
   });
 
   it('页面错误态统一为“重试”并接入统一组件', async () => {
@@ -80,6 +89,9 @@ describe('提示与反馈实现契约', () => {
     expect(shell).toContain('/api/v1/auth/logout-all');
     expect(shell).toContain('退出全部设备');
     expect(shell).toContain('rail-logout');
+    expect(shell).toContain('page-topbar');
+    expect(shell).toContain('is-hidden');
+    expect(shell).toContain('aria-modal');
     const detail = await read(
       'src/app/(app)/knowledge-bases/[id]/knowledge_base_detail_client.tsx',
     );

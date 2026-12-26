@@ -1,0 +1,1128 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>RagBase · 首页（线上高仿）</title>
+    <style>
+      /* ===== 设计令牌：数值取自 src/app/globals.css :root（浅色） ===== */
+      :root {
+        color-scheme: light;
+        --color-accent: #1c4fc2;
+        --color-accent-text: #1c4fc2;
+        --color-accent-container: rgba(28, 79, 194, 0.16);
+        --color-accent-hover: #17439f;
+        --color-bg: #eef1f5;
+        --color-border: rgba(24, 33, 50, 0.13);
+        --color-border-strong: #cfd5df;
+        --color-border-subtle: rgba(24, 33, 50, 0.075);
+        --color-surface: #ffffff;
+        --color-surface-high: rgba(24, 33, 50, 0.055);
+        --color-surface-low: #f6f8fb;
+        --color-text: #182132;
+        --color-text-muted: #5d6b82;
+        --color-text-on-accent: #ffffff;
+        --color-text-variant: #46546a;
+        --shadow-elevated: 0 18px 50px rgba(18, 32, 58, 0.18);
+        --da-sidebar-width: 260px;
+        --font-sans: 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei', -apple-system,
+          BlinkMacSystemFont, 'Segoe UI', sans-serif;
+        --z-side: 20;
+        --z-menu: 78;
+        --cmp-pad-x: 16px;
+      }
+
+      * { box-sizing: border-box; }
+      html, body { height: 100%; margin: 0; }
+      body {
+        font-family: var(--font-sans);
+        background: var(--color-bg);
+        color: var(--color-text);
+        -webkit-font-smoothing: antialiased;
+      }
+      button { font-family: inherit; cursor: pointer; }
+      a { color: inherit; text-decoration: none; }
+      .ic { width: 16px; height: 16px; flex: 0 0 auto; display: block; }
+
+      /* ===== 壳层 ===== */
+      .app { display: flex; height: 100vh; width: 100%; overflow: hidden; }
+
+      /* ===== 侧边栏（桌面展开 260 / 折叠 64） ===== */
+      .sidebar {
+        width: var(--da-sidebar-width);
+        min-width: var(--da-sidebar-width);
+        max-width: var(--da-sidebar-width);
+        height: 100vh;
+        flex-shrink: 0;
+        display: flex;
+        flex-direction: column;
+        padding: 4px 16px 16px;
+        background: var(--color-surface);
+        border-right: 1px solid var(--color-border);
+        position: relative;
+        z-index: var(--z-side);
+        transition: width 0.2s ease, min-width 0.2s ease, padding 0.2s ease;
+      }
+      .sidebar-top {
+        height: 56px;
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        padding: 8px 0 0;
+      }
+      .brand-logo { width: 32px; height: 32px; flex-shrink: 0; display: grid; place-items: center; }
+      .brand-logo svg { width: 32px; height: 32px; }
+      .brand-name {
+        font-size: 18px;
+        font-weight: 700;
+        margin-left: 2px;
+        letter-spacing: -0.01em;
+        white-space: nowrap;
+      }
+      .sidebar-collapse {
+        width: 32px;
+        height: 32px;
+        margin-left: auto;
+        background: var(--color-surface);
+        border: 1px solid var(--color-border-strong);
+        border-radius: 8px;
+        color: var(--color-text);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        padding: 0;
+        transition: background 0.15s, border-color 0.15s;
+      }
+      .sidebar-collapse:hover { background: var(--color-surface-low); }
+
+      .new-chat-btn {
+        margin-top: 16px;
+        height: 40px;
+        width: 100%;
+        border-radius: 10px;
+        background: var(--color-surface);
+        border: 1px solid var(--color-border-strong);
+        box-shadow: 0 1px 2px rgba(20, 32, 60, 0.04);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        font-size: 13.5px;
+        font-weight: 550;
+        color: var(--color-text);
+        white-space: nowrap;
+        transition: background 0.15s;
+      }
+      .new-chat-btn:hover { background: var(--color-surface-low); }
+
+      .sidebar-nav { display: flex; flex-direction: column; gap: 2px; margin-top: 16px; }
+      .nav-item {
+        height: 40px;
+        padding: 0 12px;
+        border-radius: 8px;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        color: var(--color-text);
+        font-size: 14px;
+        white-space: nowrap;
+        transition: background 0.15s;
+        border: 0;
+        background: transparent;
+        width: 100%;
+        text-align: left;
+      }
+      .nav-item:hover { background: var(--color-surface-low); }
+
+      .recent-wrap {
+        margin-top: 18px;
+        flex: 1;
+        min-height: 0;
+        overflow-y: auto;
+        overflow-x: hidden;
+        padding-bottom: 8px;
+      }
+      .recent-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        width: 100%;
+        height: 28px;
+        padding: 0 8px;
+        border: 0;
+        background: transparent;
+        border-radius: 7px;
+        font-size: 12px;
+        font-weight: 600;
+        letter-spacing: 0.02em;
+        color: var(--color-text-variant);
+      }
+      .recent-head:hover { background: var(--color-surface-low); }
+      .rc-count { display: inline-flex; align-items: center; gap: 3px; color: var(--color-text-muted); }
+      .recent-title { font-size: 12px; color: var(--color-text-muted); padding: 6px 8px 8px; }
+      .recent-item {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        height: 32px;
+        padding: 0 6px;
+        border-radius: 7px;
+        font-size: 12.5px;
+        color: var(--color-text-variant);
+        margin: 0 -4px;
+        width: calc(100% + 8px);
+        cursor: pointer;
+        position: relative;
+      }
+      .recent-item:hover { background: var(--color-surface-low); color: var(--color-text); }
+      .recent-item.active { background: var(--color-accent-container); color: var(--color-accent-text); }
+      .recent-ico {
+        width: 28px;
+        height: 28px;
+        border-radius: 7px;
+        display: inline-grid;
+        place-items: center;
+        background: transparent;
+        color: var(--color-text-variant);
+        flex-shrink: 0;
+      }
+      .recent-ico svg { width: 24px; height: 24px; }
+      .recent-item:hover .recent-ico { background: var(--color-accent-container); color: var(--color-accent); }
+      .recent-item.active .recent-ico { background: transparent; color: var(--color-accent); }
+      .recent-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1; }
+
+      .user-menu-wrap { position: relative; margin-top: 10px; }
+      .sidebar-account {
+        margin-left: -4px;
+        margin-right: -4px;
+        width: calc(100% + 8px);
+        height: 54px;
+        border-radius: 10px;
+        display: flex;
+        align-items: center;
+        gap: 15px;
+        padding: 0 12px 0 20px;
+        background: var(--color-surface-low);
+        border: 1px solid transparent;
+        font-size: 13.5px;
+        color: var(--color-text);
+      }
+      .sidebar-account:hover { background: var(--color-bg); border-color: var(--color-border-strong); }
+      .account-avatar {
+        width: 36px;
+        height: 36px;
+        flex: 0 0 36px;
+        border-radius: 50%;
+        background: var(--color-surface-high);
+        color: var(--color-text-muted);
+        display: grid;
+        place-items: center;
+        font-weight: 600;
+        font-size: 14px;
+      }
+      .account-email {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        font-weight: 500;
+      }
+      .rail-logout {
+        display: none;
+        width: 40px;
+        height: 40px;
+        align-items: center;
+        justify-content: center;
+        border: 0;
+        border-radius: 10px;
+        background: transparent;
+        color: var(--color-text-variant);
+      }
+      .rail-logout:hover { background: var(--color-surface-low); color: var(--color-text); }
+
+      /* 折叠态：64px 图标轨 */
+      .sidebar.collapsed {
+        width: 64px;
+        min-width: 64px;
+        max-width: 64px;
+        padding: 10px 10px 12px;
+      }
+      .sidebar.collapsed .sidebar-top {
+        height: auto;
+        padding: 0;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 4px;
+      }
+      .sidebar.collapsed .brand-logo { width: 40px; height: 40px; border-radius: 11px; margin: 0 auto; }
+      .sidebar.collapsed .brand-logo svg { width: 32px; height: 32px; }
+      .sidebar.collapsed .brand-name,
+      .sidebar.collapsed .recent-wrap,
+      .sidebar.collapsed .account-email { display: none; }
+      .sidebar.collapsed .sidebar-collapse { width: 32px; height: 26px; margin: 0 auto; }
+      .sidebar.collapsed .new-chat-btn {
+        width: 44px;
+        min-width: 44px;
+        height: 44px;
+        margin: 8px auto 0;
+        padding: 0;
+        border-radius: 12px;
+        flex: 0 0 44px;
+        gap: 0;
+      }
+      .sidebar.collapsed .new-chat-btn span,
+      .sidebar.collapsed .nav-item span { display: none; }
+      .sidebar.collapsed .sidebar-nav { align-items: center; gap: 4px; margin: 8px 0 0; padding: 0; width: 100%; }
+      .sidebar.collapsed .nav-item { justify-content: center; width: 44px; padding: 0; }
+      .sidebar.collapsed .nav-item svg { width: 19px; height: 19px; }
+      .sidebar.collapsed .user-menu-wrap { margin-top: auto; }
+      .sidebar.collapsed .sidebar-account {
+        width: 44px;
+        height: 44px;
+        min-height: 44px;
+        margin: auto auto 0;
+        padding: 0;
+        gap: 0;
+        border-radius: 12px;
+        justify-content: center;
+      }
+      .sidebar.collapsed .account-avatar { width: 32px; height: 32px; flex: 0 0 32px; }
+
+      /* ===== 主内容区 ===== */
+      .chat-page {
+        background: var(--color-bg);
+        flex: 1;
+        min-width: 0;
+        min-height: 0;
+        height: 100%;
+        display: flex;
+        flex-direction: column;
+      }
+      .home-page { background: transparent; }
+      .home-scroll { flex: 1; min-height: 0; overflow-y: auto; display: flex; }
+      .home-wrap {
+        flex: 1;
+        min-height: 100%;
+        width: 100%;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        padding: 28px 24px 44px;
+      }
+      .home-logo-tile {
+        width: 62px;
+        height: 62px;
+        border-radius: 16px;
+        display: grid;
+        place-items: center;
+        margin: -7px 0 10px;
+      }
+      .home-logo-tile svg { width: 62px; height: 62px; filter: drop-shadow(0 10px 18px rgba(20, 43, 80, 0.14)); }
+      .home-title {
+        margin: 8px 0 0;
+        font-size: 30px;
+        font-weight: 700;
+        letter-spacing: -0.025em;
+        line-height: 1.3;
+        text-align: center;
+      }
+      .home-sub { margin: 10px 0 0; font-size: 14.5px; line-height: 1.6; color: var(--color-text-variant); }
+
+      .composer-stack { width: 100%; display: flex; flex-direction: column; align-items: center; }
+      .chat-input-card {
+        width: min(100%, 820px);
+        margin-top: 34px;
+        border-radius: 18px;
+        border: 1px solid var(--color-border-strong);
+        background: var(--color-surface);
+        box-shadow: 0 14px 40px rgba(27, 50, 96, 0.08), 0 1px 2px rgba(20, 32, 60, 0.04);
+        overflow: visible;
+        position: relative;
+      }
+      .chat-input-card textarea {
+        width: 100%;
+        height: 92px;
+        min-height: 92px;
+        padding: 12px 22px 4px;
+        font-size: 15px;
+        line-height: 1.65;
+        color: var(--color-text);
+        border: none;
+        outline: none;
+        background: transparent;
+        resize: none;
+        display: block;
+        border-radius: 16px 16px 0 0;
+        font-family: inherit;
+        box-sizing: border-box;
+      }
+      .chat-input-card textarea::placeholder { color: var(--color-text-variant); }
+
+      .chat-toolbar {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 6px;
+        position: relative;
+        --cmp-pad-x: 16px;
+        padding: 12px 16px 14px;
+      }
+      .chat-tool {
+        height: 32px;
+        min-width: 32px;
+        padding: 0 10px;
+        border-radius: 8px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 7px;
+        font-size: 13px;
+        color: var(--color-text-variant);
+        background: transparent;
+        border: 0;
+        white-space: nowrap;
+      }
+      .chat-tool:hover { background: var(--color-surface-low); color: var(--color-text); }
+      .chat-tool.is-open { background: var(--color-surface-low); color: var(--color-text); }
+
+      .chat-model-pill {
+        margin-left: auto;
+        height: 32px;
+        max-width: 46%;
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        padding: 0 6px 0 9px;
+        border: 0;
+        border-radius: 12px;
+        background: var(--color-surface-high);
+        color: var(--color-text);
+        font-size: 13px;
+        line-height: 1.4;
+      }
+      .chat-model-pill .pill-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .chat-model-pill.is-open { background: var(--color-surface-pressed, rgba(24, 33, 50, 0.09)); }
+
+      .chat-send {
+        margin-left: 0;
+        min-width: 92px;
+        height: 38px;
+        padding: 0 17px;
+        border-radius: 10px;
+        font-size: 13.5px;
+        font-weight: 600;
+        background: var(--color-bg);
+        color: var(--color-text-variant);
+        gap: 6px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        border: 0;
+      }
+      .chat-send[aria-disabled='true'] { opacity: 0.7; cursor: default; }
+      .chat-send:not([aria-disabled='true']) {
+        background: var(--color-accent);
+        color: var(--color-text-on-accent);
+      }
+
+      /* ===== ＋ 面板（208 宽，贴 ＋ 左缘） ===== */
+      .cmp-pop {
+        position: absolute;
+        left: var(--cmp-pad-x, 0);
+        right: auto;
+        bottom: calc(100% - 4px);
+        z-index: var(--z-menu);
+        width: 208px;
+        padding: 8px 6px 6px;
+        border: 1px solid var(--color-border);
+        border-radius: 14px;
+        background: var(--color-surface);
+        box-shadow: var(--shadow-elevated);
+      }
+      .cmp-pop[hidden] { display: none; }
+      .cmp-pop-caption {
+        padding: 2px 8px 6px;
+        font-size: 12px;
+        font-weight: 600;
+        letter-spacing: 0.02em;
+        color: var(--color-text-variant);
+      }
+      .cmp-item {
+        width: 100%;
+        height: 40px;
+        padding: 0 8px;
+        border: 0;
+        border-radius: 10px;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        background: transparent;
+        color: var(--color-text);
+        font-size: 13.5px;
+        text-align: left;
+        white-space: nowrap;
+      }
+      .cmp-item:hover { background: var(--color-surface-low); }
+      .cmp-item svg { color: var(--color-text-variant); }
+      .cmp-item-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+      .cmp-item-tail { flex: 0 0 auto; font-size: 11.5px; color: var(--color-text-variant); }
+      .cmp-divider { height: 1px; margin: 5px 4px; background: var(--color-border-subtle); }
+      .cmp-check {
+        width: 16px;
+        height: 16px;
+        flex: 0 0 16px;
+        border: 1.5px solid var(--color-border-strong);
+        border-radius: 4px;
+        display: grid;
+        place-items: center;
+        color: transparent;
+      }
+      .cmp-check svg { width: 11px; height: 11px; color: inherit; }
+      .cmp-item.is-checked .cmp-check {
+        background: var(--color-accent);
+        border-color: var(--color-accent);
+        color: var(--color-text-on-accent);
+      }
+
+      /* 二级：选择知识库（面板内替换） */
+      .cmp-sub-back {
+        width: 100%;
+        height: 32px;
+        padding: 0 8px;
+        border: 0;
+        border-radius: 8px;
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        background: transparent;
+        color: var(--color-text-variant);
+        font-size: 12px;
+        font-weight: 600;
+      }
+      .cmp-sub-back:hover { background: var(--color-surface-low); }
+      .cmp-sub-foot {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 6px 8px 2px;
+        margin-top: 4px;
+        border-top: 1px solid var(--color-border-subtle);
+      }
+      .cmp-sub-note { font-size: 11.5px; color: var(--color-text-muted); }
+      .cmp-sub-done {
+        border: 0;
+        background: transparent;
+        color: var(--color-accent);
+        font-size: 12px;
+        font-weight: 600;
+        padding: 4px 2px;
+      }
+
+      /* ===== 模型面板（286 宽，右缘对齐发送按钮） ===== */
+      .cmp-pop.is-model {
+        left: auto;
+        right: var(--cmp-pad-x, 0);
+        width: 286px;
+        padding: 6px;
+        border-radius: 12px;
+        box-shadow: var(--shadow-elevated);
+      }
+      .cmp-pop.is-model .cmp-pop-caption { padding: 4px 8px 6px; font-size: 11.5px; }
+      .cmp-item.is-model-item > svg:last-of-type { opacity: 0; width: 13px; height: 13px; margin-left: auto; }
+      .cmp-item.is-model-item.is-checked > svg:last-of-type { opacity: 1; color: var(--color-accent); }
+
+      /* 推理强度：最底一行 + 该行上方浮出五档 */
+      .cmp-effort-wrap { position: relative; }
+      .cmp-item.is-effort .cmp-item-tail { margin-left: auto; }
+      .cmp-item.is-effort.is-open { background: var(--color-surface-low); }
+      .cmp-effort-pop {
+        position: absolute;
+        left: 0;
+        bottom: calc(100% + 4px);
+        width: 136px;
+        max-height: min(228px, 46vh);
+        overflow-y: auto;
+        z-index: 3;
+        padding: 4px;
+        border-radius: 12px;
+        background: var(--color-surface);
+        box-shadow: var(--shadow-elevated);
+      }
+      .cmp-effort-pop[hidden] { display: none; }
+      .cmp-effort-pop .cmp-item { height: 40px; padding: 0 10px; border-radius: 8px; font-size: 15px; }
+      .cmp-effort-pop .cmp-item > svg:last-child { margin-left: auto; opacity: 0; width: 13px; height: 13px; }
+      .cmp-effort-pop .cmp-item.is-checked > svg:last-child { opacity: 1; color: var(--color-text); }
+
+      /* 焦点可见性 */
+      :focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px; }
+
+      /* ===== 窄屏：≤980px 常驻 64px 图标轨 + 覆盖抽屉（与线上一致） ===== */
+      .scrim {
+        display: none;
+        position: fixed;
+        inset: 0;
+        background: rgba(15, 20, 30, 0.45);
+        z-index: 60;
+      }
+      @media (max-width: 980px) {
+        .sidebar:not(.mobile-expanded) {
+          width: 64px;
+          min-width: 64px;
+          max-width: 64px;
+          padding: 10px 10px 12px;
+        }
+        .sidebar:not(.mobile-expanded) .sidebar-top {
+          height: auto;
+          padding: 0;
+          display: flex;
+          flex-direction: column;
+          align-items: center;
+          justify-content: center;
+          gap: 4px;
+        }
+        .sidebar:not(.mobile-expanded) .brand-logo { width: 40px; height: 40px; margin: 0 auto; }
+        .sidebar:not(.mobile-expanded) .brand-name,
+        .sidebar:not(.mobile-expanded) .recent-wrap,
+        .sidebar:not(.mobile-expanded) .account-email { display: none; }
+        .sidebar:not(.mobile-expanded) .sidebar-collapse { width: 32px; height: 26px; margin: 0 auto; }
+        .sidebar:not(.mobile-expanded) .new-chat-btn {
+          width: 44px;
+          min-width: 44px;
+          height: 44px;
+          margin: 8px auto 0;
+          padding: 0;
+          border-radius: 12px;
+          flex: 0 0 44px;
+          gap: 0;
+        }
+        .sidebar:not(.mobile-expanded) .new-chat-btn span,
+        .sidebar:not(.mobile-expanded) .nav-item span { display: none; }
+        .sidebar:not(.mobile-expanded) .sidebar-nav { align-items: center; gap: 4px; margin: 8px 0 0; padding: 0; width: 100%; }
+        .sidebar:not(.mobile-expanded) .nav-item { justify-content: center; width: 44px; padding: 0; }
+        .sidebar:not(.mobile-expanded) .nav-item svg { width: 19px; height: 19px; }
+        .sidebar:not(.mobile-expanded) .user-menu-wrap {
+          margin-top: auto;
+          display: flex;
+          flex-direction: column;
+          align-items: center;
+          gap: 6px;
+        }
+        .sidebar:not(.mobile-expanded) .rail-logout { display: flex; }
+        .sidebar:not(.mobile-expanded) .sidebar-account {
+          width: 44px;
+          height: 44px;
+          min-height: 44px;
+          margin: 0 auto;
+          padding: 0;
+          gap: 0;
+          border-radius: 12px;
+          justify-content: center;
+        }
+        .sidebar.mobile-expanded {
+          position: fixed;
+          left: 0;
+          top: 0;
+          z-index: 70;
+          width: 260px;
+          min-width: 260px;
+          max-width: 260px;
+          padding: 4px 16px 16px;
+          box-shadow: 0 18px 50px rgba(18, 32, 58, 0.28);
+        }
+        .scrim.is-on { display: block; }
+        .chat-toolbar { --cmp-pad-x: 8px; }
+        .home-wrap { padding: 24px 12px 32px; }
+        .home-title { font-size: 24px; }
+      }
+      @media (max-width: 560px) {
+        .chat-input-card textarea { height: 84px; min-height: 84px; padding: 12px 16px 4px; }
+        .chat-send { min-width: 78px; padding: 0 13px; }
+        .cmp-pop { width: 200px; }
+        .cmp-pop.is-model { width: min(286px, calc(100vw - 32px)); }
+      }
+    </style>
+  </head>
+  <body>
+    <!-- ===== 图标符号表（路径取自 src/components/icons.tsx，1.8 描边 24 viewBox） ===== -->
+    <svg width="0" height="0" style="position: absolute" aria-hidden="true" focusable="false">
+      <defs>
+        <symbol id="i-panel-left" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h18v16H3z"/><path d="M9 4v16"/></symbol>
+        <symbol id="i-message-circle" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/></symbol>
+        <symbol id="i-book-open" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 7v14"/><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/></symbol>
+        <symbol id="i-key" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"/><path d="M16.5 7.5h.01"/></symbol>
+        <symbol id="i-message-dots" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2.992 16.342a2 2 0 0 1 .094 1.167l-1.065 3.29a1 1 0 0 0 1.236 1.168l3.413-.998a2 2 0 0 1 1.099.092 10 10 0 1 0-4.777-4.719"/><path d="M8 12h.01"/><path d="M12 12h.01"/><path d="M16 12h.01"/></symbol>
+        <symbol id="i-chevron-down" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></symbol>
+        <symbol id="i-chevron-up" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m18 15-6-6-6 6"/></symbol>
+        <symbol id="i-chevron-left" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></symbol>
+        <symbol id="i-chevron-right" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></symbol>
+        <symbol id="i-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="M5 12h14"/></symbol>
+        <symbol id="i-upload" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5"/><path d="M12 3v12"/></symbol>
+        <symbol id="i-box" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8v8a2 2 0 0 1-1 1.73l-7 4a2 2 0 0 1-2 0l-7-4A2 2 0 0 1 3 16V8a2 2 0 0 1 1-1.73l7-4a2 2 0 0 1 2 0l7 4A2 2 0 0 1 21 8z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></symbol>
+        <symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></symbol>
+        <symbol id="i-external-link" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></symbol>
+        <symbol id="i-send" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></symbol>
+        <symbol id="i-sun-burst" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6Z"/><path d="M12 2.5v3"/><path d="M12 18.5v3"/><path d="M2.5 12h3"/><path d="M18.5 12h3"/><path d="M5 5l2 2"/><path d="M17 17l2 2"/><path d="M19 5l-2 2"/><path d="M7 17l-2 2"/></symbol>
+        <symbol id="i-log-out" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/></symbol>
+      </defs>
+    </svg>
+
+    <div class="app">
+      <!-- ===== 侧边栏 ===== -->
+      <aside class="sidebar" id="sidebar" aria-label="主导航">
+        <div class="sidebar-top">
+          <div class="brand-logo">
+            <svg viewBox="0 0 64 64" fill="none" aria-hidden="true">
+              <defs>
+                <linearGradient id="rb-a" x1="8" y1="22" x2="56" y2="26" gradientUnits="userSpaceOnUse">
+                  <stop offset="0" stop-color="#10c8ff" /><stop offset=".48" stop-color="#3f8cff" /><stop offset="1" stop-color="#9a6bff" />
+                </linearGradient>
+                <linearGradient id="rb-b" x1="30" y1="50" x2="54" y2="50" gradientUnits="userSpaceOnUse">
+                  <stop offset="0" stop-color="#4b8dff" /><stop offset="1" stop-color="#9a6bff" />
+                </linearGradient>
+              </defs>
+              <path fill="url(#rb-a)" d="M13 8H35C43 8 49 13 52.5 20.2C53 21.2 52.3 21.8 51.2 21.8H14.5C10.9 21.8 8.3 19.3 8.3 15.8V12.3C8.3 9.9 10.4 8 13 8Z" />
+              <path fill="url(#rb-a)" d="M22.4 55.9C17.6 51.7 13.8 45.4 13.8 39.4C13.8 32.2 20.2 27 29.8 27H50.4C53 27 55.2 29.2 55.2 31.8V32.2C55.2 34.8 53 36.9 50.4 36.9H30.4C26.2 36.9 24 39.7 24 43.9V54.3C24 56.4 23.3 56.9 22.4 55.9Z" />
+              <path fill="url(#rb-b)" d="M33.6 43.8H48.2C51.1 43.8 52.9 45.2 52.9 47.4C52.9 53.9 45.8 57.6 33.6 57.6C31.2 57.6 29.8 56.2 29.8 53.8V47.8C29.8 45.5 31.3 43.8 33.6 43.8Z" />
+            </svg>
+          </div>
+          <span class="brand-name">RagBase</span>
+          <button type="button" class="sidebar-collapse" id="collapseBtn" aria-label="收起侧边栏" aria-expanded="true" title="收起/展开侧边栏（Ctrl/⌘+B）">
+            <svg class="ic" width="18" height="18" aria-hidden="true"><use href="#i-panel-left" /></svg>
+          </button>
+        </div>
+
+        <button type="button" class="new-chat-btn">
+          <svg class="ic" aria-hidden="true"><use href="#i-message-circle" /></svg>
+          <span>新建对话</span>
+        </button>
+
+        <nav class="sidebar-nav" aria-label="模块导航">
+          <a class="nav-item" href="#knowledge-bases">
+            <svg class="ic" aria-hidden="true"><use href="#i-book-open" /></svg>
+            <span>知识库</span>
+          </a>
+          <a class="nav-item" href="#ai-services">
+            <svg class="ic" aria-hidden="true"><use href="#i-key" /></svg>
+            <span>模型服务</span>
+          </a>
+        </nav>
+
+        <div class="recent-wrap">
+          <button type="button" class="recent-head" id="recentHead" aria-expanded="true">
+            <span>最近对话</span>
+            <span class="rc-count">3
+              <svg class="ic" width="12" height="12" aria-hidden="true"><use href="#i-chevron-up" /></svg>
+            </span>
+          </button>
+          <div id="recentGroups">
+            <div class="recent-group">
+              <div class="recent-title">今天</div>
+              <a class="recent-item active" href="#chat-1" aria-current="page">
+                <span class="recent-ico"><svg aria-hidden="true"><use href="#i-message-dots" /></svg></span>
+                <span class="recent-label">把季度报告整理成要点</span>
+              </a>
+              <a class="recent-item" href="#chat-2">
+                <span class="recent-ico"><svg aria-hidden="true"><use href="#i-message-dots" /></svg></span>
+                <span class="recent-label">合同模板里有哪些条款</span>
+              </a>
+            </div>
+            <div class="recent-group">
+              <div class="recent-title">昨天</div>
+              <a class="recent-item" href="#chat-3">
+                <span class="recent-ico"><svg aria-hidden="true"><use href="#i-message-dots" /></svg></span>
+                <span class="recent-label">对比两份报价单</span>
+              </a>
+            </div>
+          </div>
+        </div>
+
+        <div class="user-menu-wrap">
+          <button type="button" class="sidebar-account" aria-haspopup="menu" aria-expanded="false" title="账户菜单">
+            <span class="account-avatar">F</span>
+            <span class="account-email" title="feedback.admin@local.test">feedback.admin@local.test</span>
+          </button>
+          <button type="button" class="rail-logout" aria-label="退出登录" title="退出登录">
+            <svg class="ic" width="18" height="18" aria-hidden="true"><use href="#i-log-out" /></svg>
+          </button>
+        </div>
+      </aside>
+
+      <div class="scrim" id="scrim" aria-hidden="true"></div>
+
+      <!-- ===== 主内容区 ===== -->
+      <main class="chat-page home-page">
+        <div class="home-scroll">
+          <div class="home-wrap">
+            <div class="home-logo-tile">
+              <svg viewBox="0 0 64 64" fill="none" aria-hidden="true">
+                <defs>
+                  <linearGradient id="rb-a2" x1="8" y1="22" x2="56" y2="26" gradientUnits="userSpaceOnUse">
+                    <stop offset="0" stop-color="#10c8ff" /><stop offset=".48" stop-color="#3f8cff" /><stop offset="1" stop-color="#9a6bff" />
+                  </linearGradient>
+                  <linearGradient id="rb-b2" x1="30" y1="50" x2="54" y2="50" gradientUnits="userSpaceOnUse">
+                    <stop offset="0" stop-color="#4b8dff" /><stop offset="1" stop-color="#9a6bff" />
+                  </linearGradient>
+                </defs>
+                <path fill="url(#rb-a2)" d="M13 8H35C43 8 49 13 52.5 20.2C53 21.2 52.3 21.8 51.2 21.8H14.5C10.9 21.8 8.3 19.3 8.3 15.8V12.3C8.3 9.9 10.4 8 13 8Z" />
+                <path fill="url(#rb-a2)" d="M22.4 55.9C17.6 51.7 13.8 45.4 13.8 39.4C13.8 32.2 20.2 27 29.8 27H50.4C53 27 55.2 29.2 55.2 31.8V32.2C55.2 34.8 53 36.9 50.4 36.9H30.4C26.2 36.9 24 39.7 24 43.9V54.3C24 56.4 23.3 56.9 22.4 55.9Z" />
+                <path fill="url(#rb-b2)" d="M33.6 43.8H48.2C51.1 43.8 52.9 45.2 52.9 47.4C52.9 53.9 45.8 57.6 33.6 57.6C31.2 57.6 29.8 56.2 29.8 53.8V47.8C29.8 45.5 31.3 43.8 33.6 43.8Z" />
+              </svg>
+            </div>
+            <h1 class="home-title">你好，有什么可以帮你？</h1>
+            <p class="home-sub">问问你的知识库，答案有据可查</p>
+
+            <div class="composer-stack">
+              <div class="chat-input-card">
+                <textarea id="chatInput" rows="2" placeholder="问点什么吧，我会从你的资料里找答案..." aria-label="输入问题"></textarea>
+
+                <div class="chat-toolbar" id="toolbar">
+                  <!-- ＋ 触发 -->
+                  <button type="button" class="chat-tool" id="plusBtn" aria-haspopup="menu" aria-expanded="false" aria-label="添加资料">
+                    <svg class="ic" aria-hidden="true"><use href="#i-plus" /></svg>
+                  </button>
+
+                  <!-- ＋ 面板：一级 -->
+                  <div class="cmp-pop" id="plusPop" role="menu" aria-label="添加资料" hidden>
+                    <div class="cmp-pop-caption">添加</div>
+                    <button type="button" class="cmp-item" role="menuitem" id="uploadItem">
+                      <svg class="ic" width="15" height="15" aria-hidden="true"><use href="#i-upload" /></svg>
+                      <span class="cmp-item-label">上传文件或图片</span>
+                    </button>
+                    <button type="button" class="cmp-item" role="menuitem" id="kbItem" aria-haspopup="menu">
+                      <svg class="ic" width="15" height="15" aria-hidden="true"><use href="#i-book-open" /></svg>
+                      <span class="cmp-item-label">选择知识库</span>
+                      <span class="cmp-item-tail" id="kbLabel">全部知识库</span>
+                      <svg class="ic" width="12" height="12" aria-hidden="true"><use href="#i-chevron-right" /></svg>
+                    </button>
+                  </div>
+
+                  <!-- ＋ 面板：二级（知识库，面板内替换） -->
+                  <div class="cmp-pop" id="kbPop" role="menu" aria-label="选择知识库" hidden>
+                    <button type="button" class="cmp-sub-back" id="kbBack">
+                      <svg class="ic" width="13" height="13" aria-hidden="true"><use href="#i-chevron-left" /></svg>
+                      选择知识库
+                    </button>
+                    <button type="button" class="cmp-item is-checked" role="menuitemcheckbox" aria-checked="true" data-kb="all">
+                      <span class="cmp-check" aria-hidden="true"><svg aria-hidden="true"><use href="#i-check" /></svg></span>
+                      <span class="cmp-item-label">全部知识库</span>
+                    </button>
+                    <button type="button" class="cmp-item is-checked" role="menuitemcheckbox" aria-checked="true" data-kb="kb-1">
+                      <span class="cmp-check" aria-hidden="true"><svg aria-hidden="true"><use href="#i-check" /></svg></span>
+                      <span class="cmp-item-label">产品资料库</span>
+                    </button>
+                    <button type="button" class="cmp-item is-checked" role="menuitemcheckbox" aria-checked="true" data-kb="kb-2">
+                      <span class="cmp-check" aria-hidden="true"><svg aria-hidden="true"><use href="#i-check" /></svg></span>
+                      <span class="cmp-item-label">合同与报价</span>
+                    </button>
+                    <div class="cmp-sub-foot">
+                      <span class="cmp-sub-note" id="kbNote">已选 2 个 · 可多选</span>
+                      <button type="button" class="cmp-sub-done" id="kbDone">完成</button>
+                    </div>
+                  </div>
+
+                  <!-- 模型胶囊：靠右紧邻发送 -->
+                  <button type="button" class="chat-model-pill" id="modelBtn" aria-haspopup="menu" aria-expanded="false">
+                    <span class="pill-name">DeepSeek V4.1 Flash</span>
+                    <svg class="ic" width="13" height="13" aria-hidden="true"><use href="#i-chevron-down" /></svg>
+                  </button>
+
+                  <!-- 模型面板：列表 → 添加模型 → 分割线 → 推理强度 -->
+                  <div class="cmp-pop is-model" id="modelPop" role="menu" aria-label="选择模型" hidden>
+                    <div class="cmp-pop-caption">选择模型</div>
+                    <button type="button" class="cmp-item is-model-item is-checked" role="menuitemradio" aria-checked="true" data-model="DeepSeek V4.1 Flash">
+                      <svg class="ic" width="15" height="15" aria-hidden="true"><use href="#i-box" /></svg>
+                      <span class="cmp-item-label">DeepSeek V4.1 Flash</span>
+                      <svg aria-hidden="true"><use href="#i-check" /></svg>
+                    </button>
+                    <button type="button" class="cmp-item is-model-item" role="menuitemradio" aria-checked="false" data-model="豆包 2.2 Turbo">
+                      <svg class="ic" width="15" height="15" aria-hidden="true"><use href="#i-box" /></svg>
+                      <span class="cmp-item-label">豆包 2.2 Turbo</span>
+                      <svg aria-hidden="true"><use href="#i-check" /></svg>
+                    </button>
+                    <button type="button" class="cmp-item is-model-item" role="menuitemradio" aria-checked="false" data-model="Kimi K3.2 Flash">
+                      <svg class="ic" width="15" height="15" aria-hidden="true"><use href="#i-box" /></svg>
+                      <span class="cmp-item-label">Kimi K3.2 Flash</span>
+                      <svg aria-hidden="true"><use href="#i-check" /></svg>
+                    </button>
+                    <a class="cmp-item" href="#ai-services" role="menuitem">
+                      <svg class="ic" width="15" height="15" aria-hidden="true"><use href="#i-plus" /></svg>
+                      <span class="cmp-item-label">添加模型</span>
+                      <svg class="ic" width="12" height="12" aria-hidden="true"><use href="#i-external-link" /></svg>
+                    </a>
+                    <div class="cmp-divider"></div>
+                    <div class="cmp-effort-wrap">
+                      <button type="button" class="cmp-item is-effort" id="effortBtn" aria-haspopup="menu" aria-expanded="false">
+                        <svg class="ic" width="15" height="15" aria-hidden="true"><use href="#i-sun-burst" /></svg>
+                        <span class="cmp-item-label">推理强度</span>
+                        <span class="cmp-item-tail" id="effortLabel">高</span>
+                        <svg class="ic" width="12" height="12" aria-hidden="true"><use href="#i-chevron-right" /></svg>
+                      </button>
+                      <div class="cmp-effort-pop" id="effortPop" role="menu" aria-label="推理强度" hidden>
+                        <button type="button" class="cmp-item" role="menuitemradio" aria-checked="false" data-effort="低">
+                          <span class="cmp-item-label">低</span>
+                          <svg aria-hidden="true"><use href="#i-check" /></svg>
+                        </button>
+                        <button type="button" class="cmp-item" role="menuitemradio" aria-checked="false" data-effort="中">
+                          <span class="cmp-item-label">中</span>
+                          <svg aria-hidden="true"><use href="#i-check" /></svg>
+                        </button>
+                        <button type="button" class="cmp-item is-checked" role="menuitemradio" aria-checked="true" data-effort="高">
+                          <span class="cmp-item-label">高</span>
+                          <svg aria-hidden="true"><use href="#i-check" /></svg>
+                        </button>
+                        <button type="button" class="cmp-item" role="menuitemradio" aria-checked="false" data-effort="极高">
+                          <span class="cmp-item-label">极高</span>
+                          <svg aria-hidden="true"><use href="#i-check" /></svg>
+                        </button>
+                        <button type="button" class="cmp-item" role="menuitemradio" aria-checked="false" data-effort="最高">
+                          <span class="cmp-item-label">最高</span>
+                          <svg aria-hidden="true"><use href="#i-check" /></svg>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <button type="button" class="chat-send" id="sendBtn" aria-disabled="true">
+                    <svg class="ic" width="15" height="15" aria-hidden="true"><use href="#i-send" /></svg>
+                    发送
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </main>
+    </div>
+
+    <script>
+      // ===== 状态：侧栏折叠 / 窄屏抽屉 / 三个浮层 / 已选知识库 / 推理强度 =====
+      const state = {
+        collapsed: false,
+        mobileOpen: false,
+        plusOpen: false,
+        kbOpen: false,
+        modelOpen: false,
+        effortOpen: false,
+        reasoning: '高',
+      };
+
+      // ===== 折叠状态持久化：与优化版共用同一套键位与字段，两版折叠行为一致 =====
+      const LS_KEY = 'ragbase.home.prototype.v2';
+
+      function saveCollapsed() {
+        try {
+          const raw = localStorage.getItem(LS_KEY);
+          const pref = raw ? JSON.parse(raw) : {};
+          pref.collapsed = state.collapsed;
+          localStorage.setItem(LS_KEY, JSON.stringify(pref));
+        } catch (e) { /* 隐私模式下写入会失败，忽略 */ }
+      }
+
+      (function loadCollapsed() {
+        try {
+          const raw = localStorage.getItem(LS_KEY);
+          if (!raw) return;
+          const pref = JSON.parse(raw);
+          if (typeof pref.collapsed === 'boolean') state.collapsed = pref.collapsed;
+        } catch (e) { /* 忽略损坏的本地偏好 */ }
+      })();
+
+      const sidebar = document.getElementById('sidebar');
+      const collapseBtn = document.getElementById('collapseBtn');
+      const scrim = document.getElementById('scrim');
+      const plusBtn = document.getElementById('plusBtn');
+      const plusPop = document.getElementById('plusPop');
+      const kbPop = document.getElementById('kbPop');
+      const modelBtn = document.getElementById('modelBtn');
+      const modelPop = document.getElementById('modelPop');
+      const effortBtn = document.getElementById('effortBtn');
+      const effortPop = document.getElementById('effortPop');
+      const effortLabel = document.getElementById('effortLabel');
+      const kbLabel = document.getElementById('kbLabel');
+      const kbNote = document.getElementById('kbNote');
+      const chatInput = document.getElementById('chatInput');
+      const sendBtn = document.getElementById('sendBtn');
+      const recentHead = document.getElementById('recentHead');
+      const recentGroups = document.getElementById('recentGroups');
+
+      const isNarrow = () => window.matchMedia('(max-width: 980px)').matches;
+
+      function render() {
+        sidebar.classList.toggle('collapsed', state.collapsed && !state.mobileOpen);
+        sidebar.classList.toggle('mobile-expanded', state.mobileOpen);
+        scrim.classList.toggle('is-on', state.mobileOpen && isNarrow());
+
+        plusPop.hidden = !state.plusOpen || state.kbOpen;
+        kbPop.hidden = !state.plusOpen || !state.kbOpen;
+        plusBtn.classList.toggle('is-open', state.plusOpen);
+        plusBtn.setAttribute('aria-expanded', String(state.plusOpen));
+        modelPop.hidden = !state.modelOpen;
+        modelBtn.classList.toggle('is-open', state.modelOpen);
+        modelBtn.setAttribute('aria-expanded', String(state.modelOpen));
+        effortPop.hidden = !state.effortOpen;
+        effortBtn.classList.toggle('is-open', state.effortOpen);
+        effortBtn.setAttribute('aria-expanded', String(state.effortOpen));
+
+        collapseBtn.setAttribute('aria-expanded', String(state.mobileOpen || !state.collapsed));
+        collapseBtn.setAttribute(
+          'aria-label',
+          state.mobileOpen ? '收起侧边栏' : state.collapsed ? '展开侧边栏' : '收起侧边栏',
+        );
+
+        const picked = [...kbPop.querySelectorAll('[data-kb]')].filter(
+          (el) => el.dataset.kb !== 'all' && el.classList.contains('is-checked'),
+        ).length;
+        const allChecked = kbPop.querySelector('[data-kb="all"]').classList.contains('is-checked');
+        kbLabel.textContent = allChecked ? '全部知识库' : picked === 0 ? '未选择' : '已选 ' + picked + ' 个';
+        kbNote.textContent = allChecked ? '全部知识库 · 可多选' : '已选 ' + picked + ' 个 · 可多选';
+
+        sendBtn.setAttribute('aria-disabled', chatInput.value.trim() ? 'false' : 'true');
+      }
+
+      function closeAll(except) {
+        if (except !== 'plus') {
+          state.plusOpen = false;
+          state.kbOpen = false;
+        }
+        if (except !== 'model') {
+          state.modelOpen = false;
+          state.effortOpen = false;
+        }
+        render();
+      }
+
+      // 侧栏折叠 / 抽屉：与优化版同一套规则（Ctrl/⌘+B、图标双态不变、折叠后按钮留在轨顶）
+      function toggleSidebar() {
+        if (isNarrow()) {
+          state.mobileOpen = !state.mobileOpen;
+        } else {
+          state.collapsed = !state.collapsed;
+          saveCollapsed();
+        }
+        render();
+      }
+      collapseBtn.addEventListener('click', toggleSidebar);
+
+      document.addEventListener('keydown', (event) => {
+        const mod = event.metaKey || event.ctrlKey;
+        if (mod && event.key.toLowerCase() === 'b') {
+          event.preventDefault();
+          toggleSidebar();
+        }
+      });
+      scrim.addEventListener('click', () => {
+        state.mobileOpen = false;
+        render();
+      });
+
+      // ＋ 面板
+      plusBtn.addEventListener('click', () => {
+        const next = !state.plusOpen;
+        closeAll();
+        state.plusOpen = next;
+        state.kbOpen = false;
+        render();
+      });
+      document.getElementById('kbItem').addEventListener('click', () => {
+        state.kbOpen = true;
+        render();
+      });
+      document.getElementById('kbBack').addEventListener('click', () => {
+        state.kbOpen = false;
+        render();
+      });
+      document.getElementById('kbDone').addEventListener('click', () => closeAll());
+      document.getElementById('uploadItem').addEventListener('click', () => closeAll());
+
+      // 知识库选择（面板内二级，可多选）
+      kbPop.addEventListener('click', (event) => {
+        const item = event.target.closest('[data-kb]');
+        if (!item) return;
+        if (item.dataset.kb === 'all') {
+          const on = !item.classList.contains('is-checked');
+          kbPop.querySelectorAll('[data-kb]').forEach((el) => {
+            el.classList.toggle('is-checked', on);
+            el.setAttribute('aria-checked', String(on));
+          });
+        } else {
+          item.classList.toggle('is-checked');
+          item.setAttribute('aria-checked', String(item.classList.contains('is-checked')));
+          const boxes = [...kbPop.querySelectorAll('[data-kb]:not([data-kb="all"])')];
+          const allOn = boxes.every((el) => el.classList.contains('is-checked'));
+          const allItem = kbPop.querySelector('[data-kb="all"]');
+          allItem.classList.toggle('is-checked', allOn);
+          allItem.setAttribute('aria-checked', String(allOn));
+        }
+        render();
+      });
+
+      // 模型面板
+      modelBtn.addEventListener('click', () => {
+        const next = !state.modelOpen;
+        closeAll();
+        state.modelOpen = next;
+        state.effortOpen = false;
+        render();
+      });
+      modelPop.addEventListener('click', (event) => {
+        const item = event.target.closest('[data-model]');
+        if (!item) return;
+        modelPop.querySelectorAll('[data-model]').forEach((el) => {
+          const on = el === item;
+          el.classList.toggle('is-checked', on);
+          el.setAttribute('aria-checked', String(on));
+        });
+        modelBtn.querySelector('.pill-name').textContent = item.dataset.model;
+        closeAll();
+      });
+
+      // 推理强度浮层（贴该行上方）
+      effortBtn.addEventListener('click', (event) => {
+        event.stopPropagation();
+        state.effortOpen = !state.effortOpen;
+        render();
+      });
+      effortPop.addEventListener('click', (event) => {
+        const item = event.target.closest('[data-effort]');
+        if (!item) return;
+        effortPop.querySelectorAll('[data-effort]').forEach((el) => {
+          const on = el === item;
+          el.classList.toggle('is-checked', on);
+          el.setAttribute('aria-checked', String(on));
+        });
+        state.reasoning = item.dataset.effort;
+        effortLabel.textContent = state.reasoning;
+        state.effortOpen = false;
+        render();
+      });
+
+      // 最近对话整体折叠
+      recentHead.addEventListener('click', () => {
+        const on = recentGroups.hasAttribute('hidden');
+        if (on) recentGroups.removeAttribute('hidden');
+        else recentGroups.setAttribute('hidden', '');
+        recentHead.setAttribute('aria-expanded', String(on));
+        recentHead.querySelector('use').setAttribute('href', on ? '#i-chevron-up' : '#i-chevron-down');
+      });
+
+      // 输入联动发送按钮
+      chatInput.addEventListener('input', render);
+
+      // 点空白处关闭浮层 / Esc 关闭
+      document.addEventListener('click', (event) => {
+        if (event.target.closest('#toolbar')) return;
+        if (state.plusOpen || state.modelOpen) closeAll();
+      });
+      document.addEventListener('keydown', (event) => {
+        if (event.key !== 'Escape') return;
+        if (state.mobileOpen) state.mobileOpen = false;
+        closeAll();
+      });
+
+      render();
+    </script>
+  </body>
+</html>

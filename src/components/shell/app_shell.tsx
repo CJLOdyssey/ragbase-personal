@@ -136,6 +136,7 @@ export function AppShell({
     readCollapsedServerSnapshot,
   );
   const [mobileOpenPath, setMobileOpenPath] = useState<string | null>(null);
+  const [isNarrow, setIsNarrow] = useState(false);
   const [recentCollapsed, setRecentCollapsed] = useState(false);
   const [userMenuOpenPath, setUserMenuOpenPath] = useState<string | null>(null);
   const [loggingOut, setLoggingOut] = useState(false);
@@ -143,6 +144,8 @@ export function AppShell({
   const [logoutAllOpen, setLogoutAllOpen] = useState(false);
   const [mobileLogoutOpen, setMobileLogoutOpen] = useState(false);
   const accountRef = useRef<HTMLButtonElement>(null);
+  const sidebarRef = useRef<HTMLElement>(null);
+  const sbToggleRef = useRef<HTMLButtonElement>(null);
   const mobileOpen = mobileOpenPath === pathname;
   const userMenuOpen = userMenuOpenPath === pathname;
 
@@ -178,6 +181,37 @@ export function AppShell({
     }
     persistCollapsed(!collapsed);
   }, [collapsed, pathname]);
+
+  useEffect(() => {
+    const mq = window.matchMedia('(max-width: 980px)');
+    const sync = () => setIsNarrow(mq.matches);
+    sync();
+    mq.addEventListener('change', sync);
+    return () => mq.removeEventListener('change', sync);
+  }, []);
+
+  // 抽屉打开时把焦点移入导航，关闭后还给主区折叠键
+  useEffect(() => {
+    if (mobileOpen) {
+      sidebarRef.current?.focus();
+    }
+  }, [mobileOpen]);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && mobileOpen) {
+        setMobileOpenPath(null);
+        sbToggleRef.current?.focus();
+        return;
+      }
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'b') {
+        event.preventDefault();
+        toggleSidebar();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [mobileOpen, toggleSidebar]);
 
   const navigate = useCallback(
     (href: string) => {
@@ -274,8 +308,12 @@ export function AppShell({
   return (
     <div className="app" id="app">
       <aside
-        className={`sidebar${collapsed ? ' collapsed' : ''}${mobileOpen ? ' mobile-expanded' : ''}`}
+        ref={sidebarRef}
+        tabIndex={-1}
+        className={`sidebar${collapsed ? ' is-hidden' : ''}${mobileOpen ? ' mobile-expanded' : ''}`}
         aria-label="主导航"
+        role={mobileOpen ? 'dialog' : undefined}
+        aria-modal={mobileOpen ? true : undefined}
       >
         <div className="sidebar-top">
           <div className="brand-logo">
@@ -286,13 +324,13 @@ export function AppShell({
             )}
           </div>
           <span className="brand-name">{siteConfig.site_name}</span>
+          {/* 抽屉内右上角的收起键：桌面由 CSS 隐藏，窄屏覆盖抽屉时出现 */}
           <button
             type="button"
             className="icon-btn sidebar-collapse"
-            aria-label={mobileOpen ? '收起侧边栏' : collapsed ? '展开侧边栏' : '收起侧边栏'}
-            title={mobileOpen ? '收起侧边栏' : collapsed ? '展开侧边栏' : '收起侧边栏'}
-            aria-expanded={mobileOpen || !collapsed}
-            onClick={toggleSidebar}
+            aria-label="关闭导航"
+            title="关闭导航"
+            onClick={() => setMobileOpenPath(null)}
           >
             <Icon name="panel-left" size={18} />
           </button>
@@ -428,7 +466,40 @@ export function AppShell({
         <div className="fg-sb-scrim" aria-hidden="true" onClick={() => setMobileOpenPath(null)} />
       ) : null}
 
-      <main id="main-content" className={`main${isChatSurface ? ' chat-main' : ''}`}>
+      <main
+        id="main-content"
+        className={`main${isChatSurface ? ' chat-main' : ''}`}
+        aria-hidden={mobileOpen ? true : undefined}
+      >
+        <div className="page-topbar">
+          <button
+            ref={sbToggleRef}
+            type="button"
+            className="sb-toggle"
+            aria-label={
+              isNarrow
+                ? mobileOpen
+                  ? '关闭导航'
+                  : '打开导航'
+                : collapsed
+                  ? '显示侧边栏'
+                  : '隐藏侧边栏'
+            }
+            title={
+              isNarrow
+                ? mobileOpen
+                  ? '关闭导航'
+                  : '打开导航'
+                : collapsed
+                  ? '显示侧边栏'
+                  : '隐藏侧边栏'
+            }
+            aria-expanded={mobileOpen || !collapsed}
+            onClick={toggleSidebar}
+          >
+            <Icon name="menu" size={20} />
+          </button>
+        </div>
         <ErrorBoundary>{children}</ErrorBoundary>
       </main>
       <ConfirmDialog

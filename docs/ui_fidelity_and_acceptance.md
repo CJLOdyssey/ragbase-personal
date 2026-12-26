@@ -597,3 +597,78 @@
 - 决策：本日发布采用 A 路径——在生产主机上从 `develop` 的 `ea89800` 出包，不经 `main` 合并。理由：`main` 仍停在初始提交（`43716b1`），`develop` 已领先 119 个提交，走 B 路径等于一次性把 119 个提交合进 `main`，与本仓库实际发布惯例不符。
 - 发布摘要与执行/冒烟/回滚清单见 `docs/release_20261226.md`。
 - 执行主体：AI 只做本地 `--dry-run` 与摘要，生产执行由项目负责人在 `/opt/ragbase` 主机完成（`docs/ci_cd_and_release_standard.md` 第 3 条、`scripts/deploy_release.sh` usage 的同一条约束）。当前执行机是沙箱，无 `/opt/ragbase`、无 systemd，无法切链或重启服务。
+
+## 6.44 侧栏折叠按钮与移动端抽屉定案（方案 1，2026-12-26）
+
+- 实测基准（1920×993 现网）：豆包折叠按钮在**主内容区左上角**（约 x=29 / y=22），折叠后侧栏宽度归零、不留图标轨，aria 在「收起侧栏 / 显示侧栏」间翻转；Kimi 折叠按钮在**侧栏内品牌行右端**（侧栏 240，按钮约 x=208），折叠后侧栏同样归零、按钮跳到窗口左上（约 x=18）；Qwen 未登录首页不渲染侧栏（仅新建对话 / Select Model / 登录 / 注册），登录态形态与 Kimi 同型（公开截图佐证）。
+- 定案（方案 1，混合路线）：按钮位置学 Kimi / Qwen（侧栏品牌行右端），折叠结果学 Ant / Carbon（64px 常驻图标轨，导航不失效），配 `Ctrl/⌘+B`；折叠前后使用同一枚 `#i-panel-left` 图标，不换图形，双态只靠 `aria-label` / `title` 表达。
+- 两版原型同步：`docs/prototype/home_replica.html` 补 `Ctrl/⌘+B`、折叠状态持久化（与优化版共用 `ragbase.home.prototype.v2`）、按钮 `title` 提示，图标不变；`docs/prototype/home_replica_optimized.html` 折叠逻辑不变，移动端唤出按钮从 fixed 悬浮卡片改为主区 `.mobile-head` 内的静态图标按钮（44×44、无边框无阴影、hover 淡底），对齐 Qwen「对话面板头部菜单按钮」形态。
+- 定向验证（Playwright，`tmp/verify_collapse.mjs`）：初版 260→64、图标仍 `#i-panel-left`、`aria-label=展开侧边栏`、按钮在轨内 (16,54) 可见、`localStorage={"collapsed":true}`、刷新后仍 64；优化版 260→64、按钮 (16,88)、记忆含 `siderWidth/reasoning`；390 视口 `.mobile-head` display:flex 高 52、按钮 static / 无边框 / 无阴影且位于 main 内 (8,8)，点击抽屉 280（x=0）、遮罩 `rgba(15,20,30,0.45)`，点遮罩后 x=-280 且遮罩消失；两版 pageerror 均为 0。
+- 发布：初版 `app_17mqzd91fcp`、优化版 `app_17mqwfdfpc7`，两个 release 均 `finished`。
+
+## 6.45 侧栏按生产实现还原（作废 6.44 的移动端抽屉方案，2026-12-26）
+
+- 触发：用户判定「仔细还原 HTML，目前左侧侧边栏功能和图标都不对」——上一轮按「企业常规」加的增强恰是线上没有的。基准改回唯一来源：`src/components/shell/app_shell.tsx` + `src/app/globals.css`（225–789）+ `src/components/icons.tsx`。
+- 删除（线上不存在）：侧栏搜索框与其 `T` 快捷键、`/` 聚焦搜索、置顶分组、会话行 hover 更多菜单、侧栏宽度拖拽 resizer 与 `--sb-w-min/--sb-w-max`、`≤720px` 抽屉与 `.mobile-head` 唤出按钮、三档断点（721–980 / ≤720）改为生产的单一 `@media (max-width:980px)`。
+- 功能项回到两项：知识库 `/knowledge-bases`（`book-open`）、模型服务 `/ai-services`（`key`）；账户菜单七项照 `menuItems`：通用设置 / 用量统计 / 长期记忆 / 数据与备份 / 关于 / 退出全部设备 / 退出登录（admin 的「站点配置」不渲染）。
+- 图标修正：`i-book-open` 原用 lucide `brain` 双瓣路径（错误来源），改为生产 `book-open` 翻书两段 path；`Icon` 规格统一 viewBox 24 / `stroke-width 1.8` / round cap·join，尺寸由调用点给（导航 16、折叠 18、会话行 24）。
+- 几何实测（1440×900，Playwright `tmp/verify_sidebar_restore.mjs`）：侧栏 260 / padding `4 16 16`；`.sidebar-top` 56 / gap 14 / padding `8 0 0`；logo 32 圆角 8；brand 18px/700；折叠按钮 32×32 圆角 8 描边 1；新建对话高 40 圆角 10 / 13.5px；导航项高 40 圆角 8 / 14px / 图标 16；`.recent-wrap` 上距 27；会话行高 32 圆角 7 / 12.5px、图标槽 28 内 svg 24；账户卡 54 圆角 10 / padding `0 12 0 20` / gap 15 / 头像 36。
+- 窄屏：`≤980px` 常驻 64 图标轨（`.recent-wrap` 隐藏、`.rail-logout` 40×40 圆角 11 danger 出现），点折叠按钮 `.mobile-expanded` 覆盖 260 + `.scrim.is-on` 遮罩；390 视口同为 64 轨。三档视口 pageerror 均为 0。
+- 修复两处自查缺陷：删除 `<main>` 内残留 `.mobile-head`（含已失效 `#mobileToggle`）；补回 `.scrim` 基础样式（随旧 CSS 段被误删）与 `.recent-empty[hidden]{display:none}`（空态与列表同时在渲染）。
+- 发布：优化版 `app_17mqwfdfpc7`（release `7723549717723909114`）、初版 `app_17mqzd91fcp`（release `7723549661327543257`，同步 `book-open` 图标），均 `finished`。
+
+## 6.46 侧栏改为 Kimi 式「宽度归零隐藏」多端形态（2026-12-26）
+
+- 决策变更：6.45 的「折叠为 64px 图标轨」到此作废。依据 `docs/mobile_ia_evidence_20261226.md` 的第 7、8 节实测——Kimi 桌面侧栏 240px，收起后宽度归零、不留图标轨，折叠键从侧栏右上角落回窗口左上；手机端导航默认不占布局，左上角触发覆盖抽屉 + 全屏遮罩，抽屉内右上角保留收起键。RagBase 采用同一套形态，侧栏宽度沿用设计令牌 260px。
+- 桌面（>980px）：展开 260 / 主区 1180；点品牌行右端的折叠键后 `.sidebar.is-hidden` 生效，宽度、`min-width`、`padding`、右边框全部归零，主区铺满 1440；`.sb-reveal` 在 (16,20) 出现 32×32 还原键（同图标 `#i-panel-left`，`aria-label=展开侧边栏`）。
+- 窄屏（≤980px）：`.sidebar` 改 `position: fixed` + `translateX(-100%)`，默认 `x=-260` 不占布局（主区 900 全宽），`.sb-reveal` 常驻 (16,10)；点开后 `x=0`、`.scrim.is-on` 全屏遮罩、还原键隐藏，抽屉内品牌行右端按钮转为「收起导航」；四个出口全部可用——收起键、遮罩、ESC、点导航/新建/会话项自动收起。
+- 状态与记忆：`localStorage['ragbase.home.prototype.v2'].collapsed` 只记桌面隐藏态，刷新保持；窄屏抽屉是临时态，跨断点切换时归零；`Ctrl/⌘+B` 桌面切隐藏、窄屏切抽屉。
+- 实测（Playwright `tmp/verify_kimi_hide.mjs`）：桌面 260→0（主区 260→0 起点、宽 1180→1440）、还原键 (16,20,32,32)、刷新仍隐藏、Ctrl+B 双态往返正确；900 视口默认 `x=-260` / 还原键 (16,10) / 主区 900，开抽屉 `x=0` + 遮罩，收起键 / 导航项 / 遮罩三种关闭均复位；390 视口同型，抽屉 260 覆盖、右缘余 130 可点遮罩；三档 pageerror 均为 0。
+- 实现改写：`tmp/apply_kimi_hide.py`（锚点唯一性断言 + 区间替换）删掉整段 64 轨 CSS 与 `--sb-rail-w`，新增 `.sidebar.is-hidden` / `.sb-reveal` / 窄屏抽屉段，新增 `#revealBtn` 与 `appEl`、`revealBtn` 引用；顺带修掉 `</script>    </script>` 双闭合与重复的「＋ 面板」注释。抽屉展开类挂到 `.app`（`.app.mobile-expanded`），避免只挂 `.sidebar` 时 `transform` 不生效。
+- 发布：`docs/prototype/home_replica_optimized.html` → `app_17mqwfdfpc7`（release `7723557021300149426`，`finished`）。生产代码 `src/components/shell/app_shell.tsx` 仍是 6.45 的 64 轨实现，本次只改原型，未动仓库代码。
+
+## 6.47 折叠键从侧栏迁到主内容区、改三条横线（2026-12-26）
+
+- 用户定案：侧栏内不承载折叠键；主内容区左上角常驻一颗**三条横线**按钮，桌面与移动端同一颗；形态参考用户提供的 `cloud.fastgpt.cn` 手机截图（左上角无边框汉堡图标）。
+- 桌面（>980px）：按钮放在 `<main>` 内的 `.page-topbar`（absolute，`left:16px / top:20px`），随主区移动——侧栏展开时落在主区左上 (276,20)，收起后随主区回到窗口左上 (16,20)；`.sidebar-top` 因按钮移除不再有 `margin-left:auto` 的尾巴，品牌行缩到 logo + 名称。
+- 窄屏（≤980px）：按钮贴顶 (12,8) 常驻，导航默认归零；点按钮开覆盖抽屉 260 + 全屏遮罩，抽屉打开期间按钮 `visibility:hidden`（遮罩与抽屉同层覆盖，收起出口为遮罩、ESC、点导航项）——与 6.46 的四个出口相比少了「抽屉内收起键」，这是本次要求的直接结果。
+- 图标：生产 `src/components/icons.tsx` 无 `menu`，按同一规格新增 symbol `i-menu`（viewBox 24 / `stroke-width 1.8` / round cap·join，三段 `M4 6h16`、`M4 12h16`、`M4 18h16`），渲染 20×20；按钮命中区 32×32、透明底、无边框、hover 淡底，文本色随主题。
+- 实测（Playwright `tmp/verify_main_toggle.mjs`）：桌面展开 sb=260 / 按钮 (276,20) / 主区起点 260；收起 sb=0 / 按钮 (16,20) / 主区 1440；再点恢复 260；`.sidebar-collapse` 与 `#collapseBtn` 节点数为 0；900 与 390 视口按钮 (12,8)、抽屉开时按钮 hidden、点遮罩复位；三档 pageerror 均为 0。
+- 改写脚本：`tmp/apply_main_toggle.py`（锚点唯一性断言）；发布 `app_17mqwfdfpc7`。生产代码未同步，仓库侧仍是 6.45 的 64 轨 + 侧栏内折叠键。
+
+## 6.48 主内容区底色改为纯白（与原型的线上同款灰底分叉，2026-12-26）
+
+- 起因：用户反馈「主区域颜色怎么变灰了，之前是白色」。实测为令牌既定值而非回归——`--color-bg: #eef1f5`，`before_sidebar_restore` / `before_kimi_hide` / `before_main_toggle` 三份备份同值，与生产 `src/app/globals.css:26`、`.chat-page`（第 2019 行）一致；观感变化来自侧栏收起后灰底面积扩大、白只剩输入卡。
+- 用户据此要求改白，执行：`.chat-page { background: var(--color-surface) }`（原 `transparent`，即吃 `body` 的 `--color-bg`）。`body` 仍为 `--color-bg`，供侧栏外的滚动溢出区使用。
+- 实测（Playwright `tmp/verify_white_main.mjs`）：1440 展开 / 1440 收起 / 390 三态 `main` 计算色均为 `rgb(255,255,255)`；侧栏 `rgb(255,255,255)`，两者靠 `.sidebar` 的 1px `rgba(24,33,50,.13)` 描边区分；输入卡另靠描边与阴影浮起；三态 pageerror 均为 0。
+- 与线上差异（明确记录）：生产 `.chat-page` 仍取 `--color-bg` 灰底，本次只改原型。若要线上一致，需同步 `globals.css` 的 `.chat-page` 背景。
+- 发布：`app_17mqwfdfpc7`。
+
+## 6.49 灰色背景语义收敛：灰只给禁用态（2026-12-26）
+
+- 扫描口径：解析 `src/app/globals.css`（20,325 行）中所有 `background` / `background-color` 引用灰令牌的规则，按选择器归类。结果：`--color-surface-low #f6f8fb` 155 处、`--color-bg #eef1f5` 100 处、`--color-surface-high rgba(24,33,50,.055)` 16 处、`--color-surface-control #f1f3f5` 7 处、`--color-surface-pressed` 1 处、`--color-disabled-bg #f2f4f7` 7 处。
+- 分类结论：① 页面级大面（body/.main/.chat-page/.auth-page 等 100 处中的绝大多数）→ 保留为页面底色，原型主区已按 6.48 改白；② hover/pressed 反馈（surface-low/high 的多数，如 `.nav-item:hover`、`.chat-tool:hover`、`.recent-item:hover`）→ 属于交互反馈，保留但统一到最浅一档；③ **常态可交互控件的灰底 → 必须改白 + 描边**；④ 禁用态 → 唯一允许灰底的位置。
+- 本轮改到的「③ 常态控件」：`.chat-model-pill`（模型胶囊，原 `--color-surface-high` 灰底）→ `--color-surface` 白底 + 1px `--color-border`，hover 走 `--color-surface-low`，`.is-empty` 同步改白；`.chat-send`（发送按钮，原 `--color-bg` 页面灰）→ 未就绪态显式取 `--color-disabled-bg` / `--color-disabled-text` / `--color-disabled-border`，`.ready` 品牌蓝 + 透明描边；`.control`（表单控件，原 `--color-surface-control` 灰底）→ `--color-surface`，保留既有 1px 描边。
+- 令牌缺失修正：原型 `:root` 早前未复制 `--color-disabled-*` 三枚令牌，导致改后发送按钮取到 currentColor 与透明底；已补 `#f2f4f7` / `#e4e7ec` / `#667085`（与生产浅色同值）。
+- 实测（Playwright `tmp/verify_grey.mjs`，1440×900）：禁用态发送按钮 `rgb(242,244,247)` + 文字 `rgb(102,112,133)` + 描边 `rgb(228,231,236)`；输入文字后转 `rgb(28,79,194)` + 白字 + 无描边；模型胶囊常态 `rgb(255,255,255)` + 描边 `rgba(24,33,50,0.13)`，打开态 `rgb(246,248,251)`；主区 `rgb(255,255,255)`；pageerror 0。
+- 生产 CSS：`npx next build` 通过（NODE_OPTIONS=--max-old-space-size=2048，路由表正常产出）。改动已落本地 `src/app/globals.css`，**未提交、未推送**。
+- 脚本：`tmp/apply_grey_semantics.py`（锚点唯一性断言，同时改 CSS 与原型）；备份 `tmp/globals.before_grey_semantics.css`、`tmp/home_replica_optimized.before_grey_semantics.html`。
+
+## 6.50 输入区模型选择框去边框（裸文字 + 箭头，2026-12-26）
+
+- 用户要求：输入框内的模型选择框不要方框边框。承接 6.49（该控件已由灰底改白底 + 描边），本轮进一步去掉描边与底色。
+- 落改：生产 `src/app/globals.css` 的 `.chat-model-pill` → `border: 0` + `background: transparent`，`.chat-model-pill.is-empty` 同步透明；hover 仅保留 `--color-surface-low` 淡底作为反馈（唯一残留灰度，且只在指针悬停时出现）；原型 `docs/prototype/home_replica_optimized.html` 同改，`.chat-model-pill.is-open` 去掉 `border-color`。
+- 实测（Playwright，1440×900）：胶囊计算样式 `background rgba(0,0,0,0)` / `border-width 0px`，展开态 `rgb(246,248,251)`；发送按钮禁用 `rgb(242,244,247)`、可用 `rgb(28,79,194)` 未受影响；主区 `rgb(255,255,255)`；pageerror 0。
+- 发布：`app_17mqwfdfpc7`。生产 CSS 仍未提交、未推送。
+
+## 6.51 侧栏收起形态落到生产：宽度归零 + 主区常驻折叠键（2026-12-26）
+
+- 范围：把 6.45–6.50 在原型上验收过的形态同步进生产代码（`src/app/globals.css`、`src/components/shell/app_shell.tsx`、`src/components/icons.tsx`），并同步守卫测试与基线脚本。
+- 收起语义（桌面）：删除原 `.sidebar.collapsed` 的 64px 图标轨整段，改为 `.sidebar.is-hidden` 宽度/内边距/右边框全部归零，子元素 `min-width: calc(var(--da-sidebar-width) - 32px)` 防挤压；aside 的类名由 `collapsed` 改为 `is-hidden`。
+- 收起语义（≤980px）：删除 `:not(.mobile-expanded)` 的 64 轨整段，改为 `transform: translateX(-100%)` + `pointer-events: none`（不占布局）；`.main` 撤掉 `max-width: calc(100% - 64px) / margin-left: 64px` 的留位。窄屏块内再把 `.sidebar.is-hidden` 中和回 260，避免「桌面收起后进窄屏开抽屉」时抽屉宽度被压成 0。
+- 折叠键位置：主区新增 `.page-topbar`（absolute，桌面 `left:16px / top:20px`，窄屏 `12px / 8px`）与 `.sb-toggle`（32×32、透明、无边框、hover 淡底），图标换三条横线；`icons.tsx` 新增 `menu: ['M4 6h16','M4 12h16','M4 18h16']`。
+- 抽屉内收起键：`.sidebar-collapse` 基础 `display: none`（桌面不渲染），仅 `.sidebar.mobile-expanded` 下 `display: inline-flex`（34×34），图标保持 `panel-left`——按用户定案「还原之前那颗面板图标」，不与主区三横线重复语义。
+- 可访问性与交互：抽屉打开时 aside 取 `role="dialog" aria-modal="true" tabindex={-1}` 并接收焦点，`main` 置 `aria-hidden`，关闭后焦点还给 `.sb-toggle`；新增 `Escape` 关闭与 `Ctrl/⌘+B` 切换（**生产原本两者都没有**，属本轮新增，已在代码注释标注）。
+- 实测（`tmp/verify_sidebar_hidden_prod.mjs` + `tmp/verify_narrow_both_state.mjs`，用生产 `globals.css` 直渲染 `.app/.sidebar/.main/.page-topbar` 结构）：1440 展开侧栏 260 / 主区 x=260 w=1180 / 按钮 (276,20) / 侧栏收起键 `display:none`；1440 收起侧栏 0 / 主区 w=1440 / 按钮 (16,20)；900 默认侧栏 x=-260 / 主区 w=900 / 按钮 (12,8) / 收起键不显示，开抽屉侧栏 x=0 w=260 / 收起键可见；390 同型且主区 w=390 无横向溢出；桌面收起态 + 抽屉共存时抽屉仍 260。`#chatPage` 计算色全程 `rgb(255,255,255)`。
+- 守卫：`tests/unit/ui_feedback_contract.test.ts` 断言 `.sidebar.is-hidden`/`.page-topbar`/`.sb-toggle` 存在、`.sidebar.collapsed` 不存在、`.sidebar-collapse` 基础 `display:none` 且抽屉内 `inline-flex`、shell 含 `page-topbar`/`is-hidden`/`aria-modal`；`scripts/capture_ui_baseline.ts` 的场景 `shared_sidebar_collapsed` 语义改为归零隐藏，setup 改为点击 `.sb-toggle`。
+- 验证：`npx tsc --noEmit`、`npx eslint`（改动文件，零 warning）、`prettier --check`、`vitest run tests/unit/ui_feedback_contract.test.ts`（16/16）、`npx next build` 全部通过。真实登录态截图未跑：本机无 `config/.env.local`、PostgreSQL 与 Redis 均不可用，`next start` 因环境变量校验退出；视觉证据取自生产 CSS 直渲染探针（`output/prod_hidden_*.png`）。
