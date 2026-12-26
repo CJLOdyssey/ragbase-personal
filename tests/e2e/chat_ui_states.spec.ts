@@ -87,8 +87,13 @@ test('输入区只保留 ＋ / 模型 / 发送，且模型显示真实模型名'
   await page.click('.chat-toolbar .chat-plus');
   const plus = await page.evaluate(() => {
     const pop = document.querySelector('.cmp-pop');
+    const trigger = document.querySelector('.chat-toolbar .chat-plus');
     if (!pop) return null;
+    const popRect = pop.getBoundingClientRect();
+    const triggerRect = trigger?.getBoundingClientRect();
     return {
+      leftGap: triggerRect ? Math.round(Math.abs(popRect.left - triggerRect.left)) : null,
+      bottomGap: triggerRect ? Math.round(triggerRect.top - popRect.bottom) : null,
       items: [...pop.querySelectorAll('.cmp-item')].map((node) =>
         (node.textContent ?? '').replace(/\s+/g, ' ').trim(),
       ),
@@ -103,6 +108,9 @@ test('输入区只保留 ＋ / 模型 / 发送，且模型显示真实模型名'
   expect(plus?.hasCaption, '＋ 面板不应有分组标题').toBe(false);
   expect(plus?.hasDividerText, '＋ 面板不应残留「关联已索引资料」').toBe(false);
   expect(plus?.width ?? 0, '＋ 面板宽度应贴合内容').toBeLessThanOrEqual(240);
+  // 浮窗锚点是 ＋ 按钮本身，不是输入卡：左缘对齐，底部紧贴按钮上方。
+  expect(plus?.leftGap ?? 999, '＋ 面板左缘应与 ＋ 按钮对齐').toBeLessThanOrEqual(2);
+  expect(plus?.bottomGap ?? 999, '＋ 面板应紧贴 ＋ 按钮上方').toBeLessThanOrEqual(12);
 
   // 二级：知识库用面板内替换 + 复选，不再右浮出另一个面板。
   await page.click('.cmp-pop .cmp-item:nth-child(2)');
@@ -125,13 +133,19 @@ test('输入区只保留 ＋ / 模型 / 发送，且模型显示真实模型名'
   await page.click('.chat-toolbar .chat-model-pill');
   const modelPop = await page.evaluate(() => {
     const pop = document.querySelector('.cmp-pop.is-model');
+    const trigger = document.querySelector('.chat-toolbar .chat-model-pill');
+    const send = document.querySelector('.chat-toolbar .chat-send');
     if (!pop) return null;
+    const popRect = pop.getBoundingClientRect();
+    const triggerRect = trigger?.getBoundingClientRect();
+    const sendRect = send?.getBoundingClientRect();
     return {
+      rightGap: sendRect ? Math.round(Math.abs(popRect.right - sendRect.right)) : null,
+      bottomGap: triggerRect ? Math.round(triggerRect.top - popRect.bottom) : null,
       hasAdd: (pop.textContent ?? '').includes('添加模型'),
       addHref: pop.querySelector('a[href="/ai-services"]')?.getAttribute('href') ?? '',
       hasEmpty: pop.querySelector('.cmp-empty') !== null,
       items: pop.querySelectorAll('[role="menuitemradio"]').length,
-      right: window.innerWidth - pop.getBoundingClientRect().right,
     };
   });
   expect(modelPop, '模型面板未展开').toBeTruthy();
@@ -142,5 +156,8 @@ test('输入区只保留 ＋ / 模型 / 发送，且模型显示真实模型名'
     (modelPop?.items ?? 0) > 0 || modelPop?.hasEmpty,
     '模型面板既没有模型也没有空态',
   ).toBe(true);
-  expect(modelPop?.right ?? 999, '模型面板应贴输入区右侧').toBeLessThanOrEqual(16);
+  // 位置：右缘与发送按钮（= 模型胶囊右邻）对齐，底部紧贴模型胶囊上沿，不悬在输入卡顶部。
+  expect(modelPop?.rightGap ?? 999, '模型面板右缘应与发送按钮右缘对齐').toBeLessThanOrEqual(2);
+  expect(modelPop?.bottomGap ?? 999, '模型面板应紧贴模型控件上方').toBeLessThanOrEqual(12);
+  expect(modelPop?.bottomGap ?? -999, '模型面板不得压住模型控件').toBeGreaterThanOrEqual(-1);
 });

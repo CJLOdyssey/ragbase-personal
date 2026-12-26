@@ -1270,42 +1270,42 @@ export function ChatClient({
                   <span>发送</span>
                 </button>
               )}
+              {popover === 'plus' ? (
+                <ComposerPlusMenu
+                  id="chatPlusPopover"
+                  knowledgeBases={knowledgeBases}
+                  selectedKbIds={selectedKbIds}
+                  kbLabel={kbLabel}
+                  uploadBusy={uploading}
+                  onToggleKb={toggleKb}
+                  onSelectAllKb={() => setSelectedKbIds(allKbIds)}
+                  onClearKb={() => setSelectedKbIds([])}
+                  onUpload={() => {
+                    if (knowledgeBases.length === 0) {
+                      setComposerError('还没有知识库，请先创建知识库再上传文件');
+                      return;
+                    }
+                    fileInputRef.current?.click();
+                  }}
+                  memoryCount={memoryContents.length}
+                  onOpenMemory={() => {
+                    closePopover();
+                    setMemoryModalOpen(true);
+                  }}
+                />
+              ) : null}
+
+              {popover === 'model' ? (
+                <ComposerModelMenu
+                  id="chatModelPopover"
+                  models={chatModels}
+                  activeModelId={activeModelId}
+                  pendingModelId={pendingModelId}
+                  onPick={(modelId) => void pickModel(modelId)}
+                />
+              ) : null}
             </div>
 
-            {popover === 'plus' ? (
-              <ComposerPlusMenu
-                id="chatPlusPopover"
-                knowledgeBases={knowledgeBases}
-                selectedKbIds={selectedKbIds}
-                kbLabel={kbLabel}
-                uploadBusy={uploading}
-                onToggleKb={toggleKb}
-                onSelectAllKb={() => setSelectedKbIds(allKbIds)}
-                onClearKb={() => setSelectedKbIds([])}
-                onUpload={() => {
-                  if (knowledgeBases.length === 0) {
-                    setComposerError('还没有知识库，请先创建知识库再上传文件');
-                    return;
-                  }
-                  fileInputRef.current?.click();
-                }}
-                memoryCount={memoryContents.length}
-                onOpenMemory={() => {
-                  closePopover();
-                  setMemoryModalOpen(true);
-                }}
-              />
-            ) : null}
-
-            {popover === 'model' ? (
-              <ComposerModelMenu
-                id="chatModelPopover"
-                models={chatModels}
-                activeModelId={activeModelId}
-                pendingModelId={pendingModelId}
-                onPick={(modelId) => void pickModel(modelId)}
-              />
-            ) : null}
           </div>
         </div>
       </div>

@@ -2134,6 +2134,10 @@
     flex-wrap: wrap;
     gap: 6px;
     height: auto;
+    /* 浮窗锚点是工具行本身：＋ 面板贴 ＋ 左缘，模型面板贴发送按钮右缘 */
+    position: relative;
+    /* 浮窗右缘/左缘与工具行内缘对齐：面板的 left/right 直接吃这个变量 */
+    --cmp-pad-x: 16px;
     padding: 12px 16px 14px;
     border-top: 0;
     box-shadow: none;
@@ -2209,14 +2213,7 @@
   .chat-send[aria-disabled='true'] {
     cursor: default;
   }
-  /* 会话页浮窗挂在输入卡（.composer-float）上，左右内缘与工具行内边距对齐 */
-  .composer-float .cmp-pop {
-    left: 12px;
-  }
-  .composer-float .cmp-pop.is-model {
-    left: auto;
-    right: 12px;
-  }
+  /* 会话页浮窗同样挂在工具行上，内缘由 --cmp-pad-x 决定 */
   .chat-model-pill.is-empty {
     color: var(--color-text-variant);
     background: var(--color-surface-low);
@@ -2224,12 +2221,12 @@
   .chat-model-pill.is-empty .pill-name {
     font-style: normal;
   }
-  /* ===== 输入区浮动面板（＋ / 模型）：宽度按最长内容反推，贴输入卡上沿 8px ===== */
+  /* ===== 输入区浮动面板（＋ / 模型）：宽度按最长内容反推，底部紧贴触发控件上沿 ===== */
   .cmp-pop {
     position: absolute;
-    left: 0;
+    left: var(--cmp-pad-x, 0);
     right: auto;
-    bottom: calc(100% + 8px);
+    bottom: calc(100% - 4px);
     z-index: 78;
     width: 208px;
     box-sizing: border-box;
@@ -2241,7 +2238,7 @@
   }
   .cmp-pop.is-model {
     left: auto;
-    right: 0;
+    right: var(--cmp-pad-x, 0);
     width: 286px;
   }
   .cmp-pop-caption {
@@ -2631,6 +2628,7 @@
     .home-wrap .chat-toolbar {
       min-height: 50px;
       height: auto;
+      --cmp-pad-x: 8px;
       padding: 8px 8px 10px;
       gap: 4px 2px;
       flex-wrap: nowrap;
@@ -3119,6 +3117,7 @@
     flex: 1;
     height: 64px;
     box-sizing: border-box;
+    --cmp-pad-x: 23px;
     padding: 12px 23px 16px 20px;
     display: flex;
     align-items: center;
@@ -3422,6 +3421,7 @@
     .composer-float .chat-toolbar {
       height: auto;
       min-height: 52px;
+      --cmp-pad-x: 8px;
       padding: 7px 8px 9px;
       flex-wrap: wrap;
       gap: 4px 2px;
