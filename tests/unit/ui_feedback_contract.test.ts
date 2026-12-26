@@ -87,6 +87,43 @@ describe('提示与反馈实现契约', () => {
     expect(icons).toContain("'M15 4v16'");
   });
 
+  it('浅色表面体系：静态分区白或近白，灰只留描边、文字与瞬时反馈', async () => {
+    const css = await read('src/app/globals.css');
+    // 令牌：页面外壳与静态分区都抬到近白，旧灰 #eef1f5 不得回到浅色主题
+    expect(css).toContain('--color-surface: #fff');
+    expect(css).toContain('--color-bg: #f8fafc');
+    expect(css).toContain('--color-surface-low: #ffffff');
+    expect(css).not.toContain('#eef1f5');
+    // 设置页分段控件：白/透明轨道 + 描边选中项，不再用灰轨道托白块
+    expect(css).toMatch(/\.rag-settings-nav \{[^}]*background: var\(--color-surface\)/);
+    expect(css).toMatch(/\.rag-settings-seg \{[^}]*background: transparent/);
+    expect(css).toMatch(/\.rag-settings-seg button\.on \{[^}]*border-color: var\(--color-border-strong\)/);
+    expect(css).toMatch(
+      /\.rag-settings-navitem\.on \{[^}]*box-shadow: inset 0 0 0 1px var\(--color-border-strong\)/,
+    );
+    // 禁用底令牌只服务 :disabled，选中态不得复用
+    expect(css).not.toMatch(/\.fg-cs-workspace \.fg-cs-navitem\.active \{[^}]*--color-disabled-bg/);
+    // 无状态规则不得拿页面底色或半透明灰当背景（页面外壳与深色覆盖除外）
+    const shellAllowed = new Set([
+      'body',
+      '.public-page',
+      '.auth-page',
+      '.auth-gate',
+      '.public-doc-page',
+    ]);
+    const offenders: string[] = [];
+    const cssNoComment = css.replace(/\/\*[\s\S]*?\*\//g, '');
+    for (const m of cssNoComment.matchAll(/([^{}]*)\{([^{}]*)\}/g)) {
+      const selector = ((m[1] ?? '').split('{').pop() ?? '').trim();
+      const decls = m[2] ?? '';
+      if (!/background(-color)?\s*:\s*var\(--color-(bg|surface-high)\)/.test(decls)) continue;
+      if (/data-theme|:hover|:active|:focus|:disabled|\[data-|\.is-|\.on\b/.test(selector)) continue;
+      if (shellAllowed.has(selector)) continue;
+      offenders.push(selector);
+    }
+    expect(offenders, `静态区块仍在用灰面：${offenders.join(' | ')}`).toEqual([]);
+  });
+
   it('页面错误态统一为“重试”并接入统一组件', async () => {
     const pageDir = 'src/app/(app)';
     const files = await collectTsx(pageDir);

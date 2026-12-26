@@ -714,3 +714,22 @@
 - 守卫：`tests/unit/ui_feedback_contract.test.ts` 新增 1 条（顶栏相对定位 / 无 `border-bottom` / 两键均 32×32 / 抽屉键 `border:0` / 四处 52px 已撤 / 图标按 `sidebarVisible` 翻转 / 壳层不再用 `menu`），17/17 通过；`tsc --noEmit` 通过。
 - 发布：`a5f10e8` 推 `develop` → bundle 同步 → 本地 `next build`（`BUILD_ID=cK-mvKg0ZYcxvmoz-njT_`）→ `releases/20261226T221800Z` + `npm ci --omit=dev`（303 包）→ 库内迁移 16 条、本次无 schema 变更跳过 `db:migrate` → `backup_database.sh`（`database_20261226T141828Z.dump`，`pg_restore --list` 通过）→ `mkdir tmp` + `chown` → 原子切 `current` → 重启四 unit 全 `active` → `/api/v1/health` `{"status":"ok","version":"0.1.0"}`。
 - 产物级验证：生产 `.next/static/chunks/2iytueyfx7f0i.css` 含 `.page-topbar{z-index:40;background:var(--color-surface);flex:none;align-items:center;height:48px;padding:0 16px 0 12px;display:flex;position:relative}`、窄屏 `{height:44px;padding:0 12px}`、`.sidebar-collapse{width:32px;height:32px;…background:0 0;border:0}`，`padding:16px 52px` 计数 0；`.next/static/chunks/1dacsrwm3mlwt.js` 含 `M15 4v16`。
+
+## 6.56 清除浮层折叠键的左侧让位残留（7a60ef7 上线，2026-12-26）
+
+- 触发：用户「设置页面左侧顶部有空白，是之前强制放折叠按钮导致，修复相关漏洞」。`tmp/probe_left_edges.mjs` 复测桌面内容左边界（settings 330 / kb 260 / ai 269 / items 269）、手机 14 / 0 / 12 / 0，定位到四处仍按 50–60px 让位排版。
+- 修复：`.fg-kb-head` 桌面 `22px 28px 12px 60px`→`22px 28px 12px`；`.fg-cs-nav` 窄屏 `8px 8px 8px 54px`→`8px`、`≤760` 的 `padding-left:50px` 删除；`.rag-settings-top` `≤360` 的 `padding:10px 12px 10px 50px`→`10px 12px`。
+- 守卫：补 4 条 `not.toContain`；实测 360 视口设置页页头左边界 62→12、390 视口 14，`output/fix_settings_360.png` / `fix_settings_390.png`。
+- 发布：`releases/20261226T224500Z`，`BUILD_ID=3D4dT7JkfXruZ5t8-h2H7`，备份 `database_20261226T143634Z.dump`，四 unit `active`、health `ok`。
+- 已知未收口：桌面设置页左上仍空 61px，来自 `.rag-settings-topin` / `.rag-settings-wrap` 的 `max-width:1040px;margin:0 auto` 居中列宽，非折叠键补丁；用户尚未表态是否收。
+
+## 6.57 颜色体系：灰退到禁用态与状态，静态分区全白（2026-12-26）
+
+- 触发：用户连续两轮指出「通用设置 / 长期记忆 / 回收站的背景颜色还没有改」，要求「颜色体系修复并健全，请尽量用白色，浅色体系下尽量不要用灰色」。
+- 口径（沿用既有经验 `neutral-gray-states-only` / `grey-background-only-for-disabled`）：灰只允许出现在①禁用态（如发送按钮未就绪）、②文字层级与描边、③hover/active 等瞬时反馈、④进度与热力图的空槽、⑤遮罩。静态分区一律白或近白，靠 1px 描边分层。
+- 令牌：`--color-bg` `#eef1f5`→`#f8fafc`（页面外壳近白）、`--color-surface-low` `#f8fafc`→`#ffffff`（静态分区纯白）、新增 `--color-track: rgba(24,33,50,.08)`（浅色）/ `rgba(255,255,255,.12)`（深色），专供进度条与热力图空槽。
+- 批量归一：85 处组件级 `background: var(--color-bg)`→`var(--color-surface-low)`；63 处状态态（`:hover/:active/:focus/[aria-expanded]/.on/.is-*`）的静态底改回 `var(--color-surface-high)`，保住瞬时反馈不被"白化"抹平；页面外壳 `body/.public-page/.auth-page/.auth-gate/.public-doc-page` 与深色覆盖保留 `--color-bg`（6 处，白名单）。`.account-avatar`、`.cmp-file-bar` 两处静态半透明灰改 `--color-surface-low`。
+- 分段控件：窄屏 `.rag-settings-nav` 的 `background: var(--color-bg)`（用户投诉的灰轨）改白底 + `--color-border` 描边，选中项 `.on` 由外阴影改 `box-shadow: inset 0 0 0 1px var(--color-border-strong)`；正文 `.rag-settings-seg` 去灰轨道（`transparent`）→ 按钮 `border:1px solid transparent`、`.on` 用描边 + 字重；用量页 `.fg-usage-ranges/.fg-usage-toggle/.fg-usage-charttabs` 同语言处理（`.is-active` 去 `box-shadow` 改描边）。
+- 语义纠正：`.fg-cs-workspace .fg-cs-navitem.active` 原用 `var(--color-disabled-bg)`（`#f2f4f7`）当选中底——把"选中"误当"禁用"，改为 `var(--color-accent-container)` + `--color-accent-text` + 600。
+- 实测（本地真实登录态，`tmp/probe_gray_surfaces.mjs` 逐元素取 `getComputedStyle` 背景，滤掉亮度 ≥0.93 的近白）：8 页（`/`、`/knowledge-bases`、`/knowledge-items`、`/ai-services`、`/usage`、`/settings/{general,memory,data}`）非近白背景只剩品牌蓝按钮/头像/标签、`.rag-settings-switch` 关闭态 `#cdd6e3`、`.chat-send` 未就绪态 `#f2f4f7`——即"灰只给禁用态"。截图：`output/colors_settings_{general,memory,data}_mobile.png`、`colors_settings_general_desktop.png`、`colors_home_mobile.png`、`colors_kb_mobile.png`、`colors_usage_mobile.png`、`colors_services_mobile.png`、`colors_items_mobile.png`、`colors_settings_dark_mobile.png`、`colors_drawer_dark_mobile.png`。
+- 守卫：`tests/unit/ui_feedback_contract.test.ts` 新增「浅色表面体系」1 条（令牌值、`#eef1f5` 不再出现、两处分段控件白/透明轨道、禁用底不复用于选中、无状态规则不得用 `--color-bg`/`--color-surface-high` 作背景，外壳与深色白名单除外），18/18 通过；`tsc --noEmit` 通过。
