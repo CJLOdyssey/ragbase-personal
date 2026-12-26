@@ -2236,10 +2236,24 @@
     background: var(--color-surface);
     box-shadow: var(--shadow-elevated);
   }
+  /* 选择模型面板：几何按已验收原型 docs/prototype/mobile_composer/composer_attachment_cards.html
+     （padding 6 / radius 12 / 条目 36 高 9 圆角 13 号字 / cap 11.5 号），不是豆包实拍那套 40 高 */
   .cmp-pop.is-model {
     left: auto;
     right: var(--cmp-pad-x, 0);
     width: 286px;
+    padding: 6px;
+    border-radius: 12px;
+    box-shadow: 0 18px 44px rgba(23, 32, 51, 0.16), 0 2px 6px rgba(23, 32, 51, 0.06);
+  }
+  .cmp-pop.is-model .cmp-pop-caption {
+    padding: 4px 8px 6px;
+    font-size: 11.5px;
+  }
+  .cmp-pop.is-model .cmp-item {
+    height: 36px;
+    border-radius: 9px;
+    font-size: 13px;
   }
   .cmp-pop-caption {
     padding: 2px 8px 6px;
@@ -2336,40 +2350,40 @@
   .cmp-effort-wrap {
     position: relative;
   }
+  /* 推理强度浮层：尺寸与原型 docs/prototype/mobile_composer/composer_attachment_cards.html 一致
+     （136 宽 / padding 4 / 行高 40 / 字号 15 / 圆角 12 / 无描边 + 双层阴影），左对齐面板左缘。 */
   .cmp-effort-pop {
     position: absolute;
-    /* 贴着「推理强度」行往上展开：这一行保持可见，档位对照不受遮挡。
-       宽度铺满面板内容区，避免盖住一半时右侧图标露在浮层外。 */
     left: 0;
-    right: 0;
-    width: auto;
     bottom: calc(100% + 4px);
+    width: 136px;
     max-height: min(228px, 46vh);
     overflow-y: auto;
-    z-index: 2;
-    padding: 6px;
-    border: 1px solid var(--color-border);
+    z-index: 3;
+    padding: 4px;
     border-radius: 12px;
     background: var(--color-surface);
-    box-shadow: var(--shadow-elevated);
+    box-shadow: 0 10px 32px rgba(20, 24, 35, 0.18), 0 2px 8px rgba(20, 24, 35, 0.06);
   }
   .cmp-effort-pop .cmp-item {
-    height: 38px;
+    height: 40px;
     padding: 0 10px;
-    font-size: 13.5px;
-    color: var(--color-text-muted);
+    border-radius: 8px;
+    font-size: 15px;
+    color: var(--color-text);
   }
   .cmp-effort-pop .cmp-item > svg:last-child {
     margin-left: auto;
     opacity: 0;
   }
-  .cmp-effort-pop .cmp-item.is-checked {
-    color: var(--color-text);
-    font-weight: 600;
+  /* 深色下浮层与面板同色，无描边会糊在一起：补一道描边做分界（浅色仍按原型无描边） */
+  :root[data-theme='dark'] .cmp-effort-pop {
+    border: 1px solid var(--color-border);
   }
+  /* 选中态只靠末尾勾表达，不改字重与字色（原型如此） */
   .cmp-effort-pop .cmp-item.is-checked > svg:last-child {
     opacity: 1;
-    color: var(--color-accent);
+    color: var(--color-text);
   }
   .cmp-model-busy {
     flex: 0 0 auto;

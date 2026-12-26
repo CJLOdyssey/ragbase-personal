@@ -551,3 +551,13 @@
 - 浮层几何随之调整：仍以「推理强度」行为锚点向上展开（`bottom: calc(100% + 4px)`），宽度改为铺满面板内容区（`left:0; right:0`）。此前窄卡（152px）只盖住左半边，右侧的「添加模型」↗ 图标会露在浮层外，形成半个孤零零的图标；铺满后浮层下的内容被完整遮住，没有残影。
 - 验收台修正：`tmp/build_home_harness.py` 的 `model_pop()` 之前把推理强度拼在添加模型之前，与组件顺序相反，截图因此误导。已按组件顺序重拼并重出全部状态图（29 张）。
 - 验证：`tsc` 通过、`npm run build` 通过、定向 Vitest 12 项通过；`st12_model` / `st12b_model_effort` / `st24b_dark_model_effort` 三张确认顺序与遮挡均符合预期。
+
+## 6.41 选择模型浮窗以已验收原型为唯一基准（2026-12-26）
+
+- 基准变更：`docs/prototype/mobile_composer/composer_attachment_cards.html`（第 114–153 行样式、第 476–512 行结构）是这一处**唯一基准**。此前 6.35–6.40 按豆包截图临时推断参数，导致同一处被反复修正（顺序、宽度、行高各返工一次），本节起一律照原型取值，不再凭截图重推。
+- 结构（照原型）：`选择模型` 说明 → 模型条目 → **添加模型 ↗** → 分割线 → **推理强度 {档} ›**。撤销 6.40 里「分割线放在模型列表之后」的排法。
+- 面板几何（照原型 `.pop.right` / `.menu-item` / `.pop-cap`）：宽 286、`padding: 6px`、`border-radius: 12px`、阴影 `0 18px 44px rgba(23,32,51,.16), 0 2px 6px rgba(23,32,51,.06)`；条目 `height: 36px`、`border-radius: 9px`、`font-size: 13px`、`padding: 0 8px`、图标 15、勾 13 且只在选中时出现；说明行 `font-size: 11.5px / 600 / padding 4px 8px 6px`；分割线 `margin: 5px 4px`。
+- 推理强度浮层（照原型 `.effort-pop` / `.effort-item`）：宽 **136**、`padding: 4px`、`border-radius: 12px`、**无描边** + 双层阴影、左对齐面板左缘、底边贴在推理强度行上方；档位行高 **40**、字号 **15**、选中只显示末尾勾（不改字重字色）。
+- 深色适配（原型只有浅色）：`[data-theme='dark'] .cmp-effort-pop` 补 1px 描边，否则浮层与面板同色糊成一片。浅色仍按原型无描边。
+- 保留的偏差（待定）：＋ 面板条目仍是 40 高 / 13.5 号字（6.37 按豆包实拍调的），与本节模型面板的 36 / 13 相差 4px；原型里两面板同为 36。是否把 ＋ 面板一并回落到 36，等用户确认，未擅自改。
+- 验证：`tsc` 通过、`npm run build` 通过；定向 Vitest 52 项（`ui_chat_home` / `ui_chat_page` / `theme_token_guard` / `ui_feedback_contract`）+ 12 项（`ui_reasoning` / `chat_client`）通过；截图 `st12_model`（顺序与 36 高条目）、`st12b_model_effort`（136 宽五档浮层）、`st24b_dark_model_effort`（深色描边）。
