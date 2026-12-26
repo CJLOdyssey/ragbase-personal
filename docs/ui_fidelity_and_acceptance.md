@@ -672,3 +672,12 @@
 - 实测（`tmp/verify_sidebar_hidden_prod.mjs` + `tmp/verify_narrow_both_state.mjs`，用生产 `globals.css` 直渲染 `.app/.sidebar/.main/.page-topbar` 结构）：1440 展开侧栏 260 / 主区 x=260 w=1180 / 按钮 (276,20) / 侧栏收起键 `display:none`；1440 收起侧栏 0 / 主区 w=1440 / 按钮 (16,20)；900 默认侧栏 x=-260 / 主区 w=900 / 按钮 (12,8) / 收起键不显示，开抽屉侧栏 x=0 w=260 / 收起键可见；390 同型且主区 w=390 无横向溢出；桌面收起态 + 抽屉共存时抽屉仍 260。`#chatPage` 计算色全程 `rgb(255,255,255)`。
 - 守卫：`tests/unit/ui_feedback_contract.test.ts` 断言 `.sidebar.is-hidden`/`.page-topbar`/`.sb-toggle` 存在、`.sidebar.collapsed` 不存在、`.sidebar-collapse` 基础 `display:none` 且抽屉内 `inline-flex`、shell 含 `page-topbar`/`is-hidden`/`aria-modal`；`scripts/capture_ui_baseline.ts` 的场景 `shared_sidebar_collapsed` 语义改为归零隐藏，setup 改为点击 `.sb-toggle`。
 - 验证：`npx tsc --noEmit`、`npx eslint`（改动文件，零 warning）、`prettier --check`、`vitest run tests/unit/ui_feedback_contract.test.ts`（16/16）、`npx next build` 全部通过。真实登录态截图未跑：本机无 `config/.env.local`、PostgreSQL 与 Redis 均不可用，`next start` 因环境变量校验退出；视觉证据取自生产 CSS 直渲染探针（`output/prod_hidden_*.png`）。
+
+## 6.52 本地整站跑通后的真实验收：主区灰底根因与折叠键让位（2026-12-26）
+
+- 本地启动链路：`embedded-postgres`（临时装，`--no-save`，端口 55432）+ 去 pgvector 的迁移副本（`tmp/migrations_novector`，`halfvec(2048)`→`jsonb`、跳过 HNSW 索引）+ `config/.env.local` 指向本地库 + `NODE_ENV=development npx next start -p 3121`。账号经 `auth.api.signUpEmail/signInEmail` 直接生成（`tmp/seed_user.ts`），绕过 SMTP 与 Redis；`session` cookie 由 Playwright 注入，真实登录态访问 `/`、`/knowledge-bases`。
+- 发现的真实缺陷（2 个，均由整站截图暴露、CSS 探针无法发现）：
+  1. **主区灰底根因不在 `.chat-page`**：`.main`（774 行）、`.page-shell`（785 行）、`.fg-kb-page`（3367 行）、`.fg-ai-page-shell`（16208 行）各自带 `background: var(--color-bg)`，聊天页因 `.main.chat-main` 被覆盖才显白，业务页全部吃 `#eef1f5`。已统一改为 `var(--color-surface)`；`body`、`.public-page`、`.auth-page` 保持页面级灰。
+  2. **折叠键与业务页标题重叠**：`.fg-kb-head` 原 `padding: 22px 28px 12px`，标题从 x=28 起，与 `left:16/32×32` 的折叠键区域重叠。已改 `padding-left: 60px`（16 + 32 + 12），折叠键与「我的知识库」标题同行且不重叠；`.page-header`（`padding: 16px 52px`）本身就避开该区域，未动。
+- 实测（Playwright `tmp/shot_real_shell2.mjs`，真实登录态）：1440 首页/知识库页 侧栏 260 / 主区 x=260 w=1180 / 折叠键 (276,20) / `.sidebar-collapse` `display:none`；收起后侧栏 0 / 主区 1440 / 键 (16,20)；900 默认侧栏 x=-260 / 主区 900 / 键 (12,8) / aria-label「打开导航」，抽屉侧栏 x=0 / 键 aria「关闭导航」/ 抽屉内收起键 `display:flex`，`Escape` 关闭后回 x=-260；390 主区 390 无溢出；四组 `main` 计算色全部 `rgb(255,255,255)`；pageerror 全 0。
+- 本地环境说明：`config/.env.local` 被改为 `DATABASE_URL=…:55432` 与 `PUBLIC_BASE_URL=http://127.0.0.1:3121`（原文件备份 `tmp/env.local.backup`）；`embedded-postgres` 用 `--no-save` 临时安装，不进入依赖与 lockfile。
