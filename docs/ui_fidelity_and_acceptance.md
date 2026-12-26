@@ -752,3 +752,15 @@
 - 产物校验（生产 `.next/static/chunks/0thyi5rxdiylo.css`）：`--color-bg:#fff`、`--color-surface-low:#fff`、`--color-track:#18213214`、`.rag-settings-topin{margin:0}`、`.rag-settings-top{padding:20px 28px 12px}` 全部命中。
 - 线上实测：`https://ragbase.odopen.top/login` 手机 390×844 首屏 `body background-color = rgb(255,255,255)`、`pageerror 0`，截图 `output/prod_final_login_mobile.png`。
 - 回滚点：`releases/20261226T230500Z`（`xoDjyu0kVlSzmNhAgGjCgv2`）、`20261226T224500Z`、`20261226T221800Z`。
+
+## 6.60 知识库范围显式化：默认不使用知识库、去掉空即全选、回答头显示检索范围（2026-12-27）
+
+- 触发：线上实测发现「未选知识库」与「选中知识库」回答完全一致——根因是前端两处兜底把空选择展开成全部知识库。用户确认执行第 1、2、4 条。
+- 1 显式选项：`ComposerPlusMenu` 二级面板新增「不使用知识库」条目（`aria-checked={pickedCount === 0}`），位置在「全部知识库」之上；底部文案由「未选择 · 将不使用知识库」改为「已关闭检索 · 本次回答不会引用资料」，选中全部时显示「已选全部 N 个知识库」。`resolveKbLabel` 空选择文案 `未选择` → `不使用知识库`。
+- 2 去掉兜底：`home_client.tsx` 的 `selectedKbIds` 初值由 `knowledgeBases.map(...)` 改为 `[]`；`chat_client.tsx` 由 `bound.length > 0 ? bound : knowledgeBases.map(...)` 改为只保留 `session.kb_ids` 的真实绑定。空选择即空范围（后端 `resolveOwnedKbs([])` 原本就返回空，无需改动）。
+- 4 范围可见：`chat_page.ts` 新增 `resolveRetrievalScope(citations)` → `{ kbCount, chunkCount, label }`（按 `kb_id` 去重计数，无引用返回 `null`）；`chat_client.tsx` 在「回答依据」标题行渲染 `.thinking-scope` 徽标；`.thinking-head .thinking-scope` 用 11px 文字 + `--color-border` 描边胶囊，不占灰底。
+- 布局修正：面板底部说明变长后「完成」按钮被挤成两行，`.cmp-sub-foot .cmp-sub-done` 加 `flex: 0 0 auto; white-space: nowrap`，`.cmp-sub-count` 加 `min-width: 0; flex: 1 1 auto`。
+- 守卫：新增 `tests/unit/chat_kb_scope.test.ts` 7 条（默认空选择、空即空范围、两处兜底不得回归、面板条目与文案、范围计数与徽标挂载），与 `chat_client.test.ts` 合并 13/13 通过；`tsc --noEmit` 通过。
+- 提交与发布：`220685e` → `origin/develop`；release `releases/20261227T003000Z`，`BUILD_ID=k_jWyvYnpVaSv1GHjsvyA`；`ragbase-web / import-worker / cleanup-worker` 全 `active`，`/api/v1/health` 200。
+- 线上实测（`tmp/prod_verify_scope_badge.mjs`，390×844，真实登录态）：首页 ＋ → 选择知识库面板 `[不使用知识库 true, 全部知识库 false, 模型链路验证（临时） false]`；有知识库会话问「这份测试文档里，对话模式是怎么工作的？」→ Qwen3.8-Flash-Next 命中 1 条分块、匹配度 40%，标题行徽标 `1 个知识库 · 1 条分块`。截图 `output/prod_kb_scope_menu_mobile.png`、`prod_scope_badge_mobile.png`、`kb_scope_menu_desktop.png`。
+- 待定项：未命中策略（默认拒答 vs 回退通用回答）尚未落地，等用户定口径；当前行为仍是拒答，文案已按此写实。
