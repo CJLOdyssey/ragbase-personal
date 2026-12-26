@@ -591,3 +591,9 @@
 - 验证：`tsc` / `eslint` / `npm run build` 通过；定向 Vitest 34 项（`model_validation` / `chat_validation` / `ui_chat_home` / `ui_chat_page` / `ui_reasoning` / `chat_client` / `db_migration_order`）+ 48 项（主题令牌、品牌文案、提示契约、安全回归、迁移顺序）全绿。e2e 需真实实例，本轮未跑，交 CI。
 
 - 条目高度定案（6.42 待决项）：采纳「抬到 40」，删除 `.cmp-pop.is-model .cmp-item` 的 36/9/13 覆盖，整族条目回落 `.cmp-item` 基础值（40 高 / 10 圆角 / 13.5 号字 / 8 内边距），与 ＋ 面板一致；原型里的 36 是单面板原型值，不适用于同组件族的两个面板。面板级几何（286 宽 / padding 6 / 圆角 12 / 说明行 11.5）与推理强度浮层（136 / 40 行高 / 15 号字 / 无描边 + 令牌阴影）保持 6.41 取值。
+
+## 6.43 发布基准决策：A 路径（develop 直接出包）（2026-12-26）
+
+- 决策：本日发布采用 A 路径——在生产主机上从 `develop` 的 `ea89800` 出包，不经 `main` 合并。理由：`main` 仍停在初始提交（`43716b1`），`develop` 已领先 119 个提交，走 B 路径等于一次性把 119 个提交合进 `main`，与本仓库实际发布惯例不符。
+- 发布摘要与执行/冒烟/回滚清单见 `docs/release_20261226.md`。
+- 执行主体：AI 只做本地 `--dry-run` 与摘要，生产执行由项目负责人在 `/opt/ragbase` 主机完成（`docs/ci_cd_and_release_standard.md` 第 3 条、`scripts/deploy_release.sh` usage 的同一条约束）。当前执行机是沙箱，无 `/opt/ragbase`、无 systemd，无法切链或重启服务。
