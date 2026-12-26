@@ -1,90 +1,103 @@
 'use client';
 
 import Image from 'next/image';
-import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BrandLogo, Icon } from '@/components/icons';
-import { apiRequest, buildQuery, getApiErrorMessage } from '@/lib/ui/api_client';
 import {
-  type HomeDocumentOption,
+  ComposerAttachmentTrack,
+  ComposerModelMenu,
+  ComposerPlusMenu,
+} from '@/components/composer/composer_parts';
+import { BrandLogo, Icon } from '@/components/icons';
+import { apiRequest, getApiErrorMessage } from '@/lib/ui/api_client';
+import {
+  type ComposerAttachment,
   type HomeKnowledgeBase,
+  type HomeModelOption,
   type HomePopover,
   type HomeSendMode,
+  MAX_HOME_ATTACHMENTS,
   buildChatHandoffPath,
-  isAttachableDocument,
+  fileExtension,
   normalizeHomeDraft,
+  readyAttachmentIds,
   resolveKbLabel,
   resolveSelectedKbIds,
   shouldSendOnComposerKey,
-  toggleAttachmentSelection,
+  toggleKnowledgeBase,
 } from '@/lib/ui/chat_home';
 
 const DEFAULT_SITE_LOGO_URL = '/assets/logo/default_logo.svg';
 const SEND_PLACEHOLDER = '问点什么吧，我会从你的资料里找答案…';
+const PARSE_POLL_INTERVAL_MS = 2000;
+const PARSE_POLL_ATTEMPTS = 20;
 
-interface DocumentPageResponse {
-  items: HomeDocumentOption[];
-  pagination: {
-    page: number;
-    page_size: number;
-    total: number;
-    has_more: boolean;
-  };
+interface UploadResponse {
+  jobs: { document_id: string | null }[];
+  skipped: { existing_document_ids: string[] }[];
 }
 
-interface DocPickerState {
-  status: 'idle' | 'loading' | 'ready' | 'error';
-  items: HomeDocumentOption[];
-  message: string | null;
-}
-
-interface SelectedAttachment {
+interface DocumentDetailResponse {
   id: string;
-  name: string;
+  status: string;
 }
 
 export interface HomeClientProps {
   knowledgeBases: HomeKnowledgeBase[];
+  chatModels: HomeModelOption[];
+  chatModelId: string | null;
   chatModelName: string | null;
+  embeddingModelId: string | null;
+  fallbackChatModelId: string | null;
   sendMode: HomeSendMode;
   logoUrl: string;
 }
 
 /** Home / new-chat composer wired to real knowledge bases, model bindings and sessions. */
-export function HomeClient({ knowledgeBases, chatModelName, sendMode, logoUrl }: HomeClientProps) {
+export function HomeClient({
+  knowledgeBases,
+  chatModels,
+  chatModelId,
+  chatModelName,
+  embeddingModelId,
+  fallbackChatModelId,
+  sendMode,
+  logoUrl,
+}: HomeClientProps) {
   const router = useRouter();
   const [draft, setDraft] = useState('');
   const [composerError, setComposerError] = useState<string | null>(null);
-  const [selectedKbId, setSelectedKbId] = useState('all');
+  const [selectedKbIds, setSelectedKbIds] = useState<string[]>(() =>
+    knowledgeBases.map((item) => item.id),
+  );
   const [popover, setPopover] = useState<HomePopover>(null);
-  const [attachments, setAttachments] = useState<SelectedAttachment[]>([]);
-  const [docPicker, setDocPicker] = useState<DocPickerState>({
-    status: 'idle',
-    items: [],
-    message: null,
-  });
+  const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
+  const [uploading, setUploading] = useState(false);
+  const [activeModelId, setActiveModelId] = useState<string | null>(chatModelId);
+  const [activeModelName, setActiveModelName] = useState<string | null>(chatModelName);
+  const [pendingModelId, setPendingModelId] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
 
   const composerRef = useRef<HTMLDivElement | null>(null);
-  const kbTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const plusTriggerRef = useRef<HTMLButtonElement | null>(null);
   const modelTriggerRef = useRef<HTMLButtonElement | null>(null);
-  const attachTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const pendingRef = useRef(false);
   const mountedRef = useRef(true);
-  const docsAbortRef = useRef<AbortController | null>(null);
-  const docsRequestRef = useRef(0);
+  const liveUploadsRef = useRef(new Set<string>());
 
   const allKbIds = useMemo(() => knowledgeBases.map((item) => item.id), [knowledgeBases]);
-  const kbLabel = resolveKbLabel(selectedKbId, knowledgeBases);
-  const modelConfigured = Boolean(chatModelName);
-  const ready = Boolean(draft.trim()) && !pending;
+  const kbLabel = resolveKbLabel(selectedKbIds, knowledgeBases);
+  const modelConfigured = Boolean(activeModelName);
+  const busyAttachments = attachments.filter((item) => item.status === 'uploading' || item.status === 'parsing');
+  const ready = Boolean(draft.trim()) && !pending && busyAttachments.length === 0;
 
   useEffect(() => {
     mountedRef.current = true;
+    const liveUploads = liveUploadsRef.current;
     return () => {
       mountedRef.current = false;
-      docsAbortRef.current?.abort();
+      liveUploads.clear();
     };
   }, []);
 
@@ -100,12 +113,7 @@ export function HomeClient({ knowledgeBases, chatModelName, sendMode, logoUrl }:
     const handleKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.key === 'Escape') {
         setPopover(null);
-        const trigger =
-          popover === 'kb'
-            ? kbTriggerRef.current
-            : popover === 'model'
-              ? modelTriggerRef.current
-              : attachTriggerRef.current;
+        const trigger = popover === 'model' ? modelTriggerRef.current : plusTriggerRef.current;
         trigger?.focus();
       }
     };
@@ -117,66 +125,202 @@ export function HomeClient({ knowledgeBases, chatModelName, sendMode, logoUrl }:
     };
   }, [popover]);
 
-  const loadDocuments = useCallback(async () => {
-    docsAbortRef.current?.abort();
-    const controller = new AbortController();
-    docsAbortRef.current = controller;
-    const requestId = docsRequestRef.current + 1;
-    docsRequestRef.current = requestId;
-    setDocPicker({ status: 'loading', items: [], message: null });
-    try {
-      const query = buildQuery({ page: 1, page_size: 100, status: 'indexed' });
-      const page = await apiRequest<DocumentPageResponse>(`/api/v1/documents${query}`, {
-        signal: controller.signal,
-      });
-      if (controller.signal.aborted || docsRequestRef.current !== requestId) {
-        return;
-      }
-      setDocPicker({
-        status: 'ready',
-        items: page.items.filter(isAttachableDocument),
-        message: null,
-      });
-    } catch (error) {
-      if (controller.signal.aborted || docsRequestRef.current !== requestId) {
-        return;
-      }
-      setDocPicker({
-        status: 'error',
-        items: [],
-        message: getApiErrorMessage(error, '加载资料失败，请稍后重试'),
-      });
+  const patchAttachment = useCallback((key: string, patch: Partial<ComposerAttachment>) => {
+    if (!mountedRef.current) {
+      return;
     }
+    setAttachments((items) =>
+      items.map((item) => (item.key === key ? { ...item, ...patch } : item)),
+    );
   }, []);
 
-  const togglePopover = (next: Exclude<HomePopover, null>) => {
-    const opening = popover !== next;
-    setPopover(opening ? next : null);
-    if (opening && next === 'attach' && docPicker.status === 'idle') {
-      void loadDocuments();
-    }
+  /** Polls one document until it becomes indexed, so the card can say "已就绪". */
+  const watchDocument = useCallback(
+    async (documentId: string, key: string) => {
+      for (let attempt = 0; attempt < PARSE_POLL_ATTEMPTS; attempt += 1) {
+        await new Promise((resolve) => setTimeout(resolve, PARSE_POLL_INTERVAL_MS));
+        if (!mountedRef.current || !liveUploadsRef.current.has(key)) {
+          return;
+        }
+        try {
+          const detail = await apiRequest<DocumentDetailResponse>(`/api/v1/documents/${documentId}`);
+          if (detail.status === 'indexed') {
+            patchAttachment(key, { status: 'ready', progress: 100, message: null });
+            return;
+          }
+          if (detail.status === 'failed') {
+            patchAttachment(key, { status: 'failed', message: '解析失败，请重新上传' });
+            return;
+          }
+        } catch {
+          return;
+        }
+      }
+      patchAttachment(key, { status: 'parsing', message: null });
+    },
+    [patchAttachment],
+  );
+
+  const uploadOne = useCallback(
+    async (file: File, key: string, kbId: string) => {
+      const form = new FormData();
+      form.append('files', file, file.name);
+      try {
+        const result = await apiRequest<UploadResponse>(
+          `/api/v1/knowledge-bases/${kbId}/documents/upload`,
+          {
+            method: 'POST',
+            body: form,
+            headers: { 'Idempotency-Key': `composer-${key}` },
+          },
+        );
+        const documentId =
+          result.jobs.find((job) => job.document_id)?.document_id ??
+          result.skipped[0]?.existing_document_ids[0] ??
+          null;
+        if (!documentId) {
+          patchAttachment(key, { status: 'failed', message: '上传失败 · 点此重试' });
+          return;
+        }
+        patchAttachment(key, { status: 'parsing', documentId, progress: 100 });
+        await watchDocument(documentId, key);
+      } catch (error) {
+        patchAttachment(key, {
+          status: 'failed',
+          message: getApiErrorMessage(error, '上传失败 · 点此重试'),
+        });
+      }
+    },
+    [patchAttachment, watchDocument],
+  );
+
+  const handleFiles = useCallback(
+    async (fileList: FileList | null) => {
+      const files = Array.from(fileList ?? []);
+      if (files.length === 0) {
+        return;
+      }
+      const targetKb =
+        knowledgeBases.find((item) => selectedKbIds.includes(item.id)) ?? knowledgeBases[0];
+      if (!targetKb) {
+        setComposerError('还没有知识库，请先创建知识库再上传文件');
+        return;
+      }
+      const room = MAX_HOME_ATTACHMENTS - attachments.length;
+      if (room <= 0) {
+        setComposerError(`最多同时关联 ${MAX_HOME_ATTACHMENTS} 个文件`);
+        return;
+      }
+      const accepted = files.slice(0, room);
+      if (accepted.length < files.length) {
+        setComposerError(`最多同时关联 ${MAX_HOME_ATTACHMENTS} 个文件，多余的已忽略`);
+      } else {
+        setComposerError(null);
+      }
+      const created = accepted.map((file, index) => {
+        const key = `upload-${Date.now().toString(36)}-${index}`;
+        liveUploadsRef.current.add(key);
+        return {
+          key,
+          name: file.name,
+          status: 'uploading' as const,
+          documentId: null,
+          kbId: targetKb.id,
+          kbName: targetKb.name,
+          ext: fileExtension(file.name),
+          progress: 0,
+          message: null,
+        };
+      });
+      setAttachments((items) => [...items, ...created]);
+      setUploading(true);
+      setPopover(null);
+      try {
+        for (let index = 0; index < created.length; index += 1) {
+          const entry = created[index];
+          const file = accepted[index];
+          if (entry && file) {
+            await uploadOne(file, entry.key, targetKb.id);
+          }
+        }
+      } finally {
+        if (mountedRef.current) {
+          setUploading(false);
+        }
+      }
+    },
+    [attachments.length, knowledgeBases, selectedKbIds, uploadOne],
+  );
+
+  const removeAttachment = useCallback((key: string) => {
+    liveUploadsRef.current.delete(key);
+    setAttachments((items) => items.filter((item) => item.key !== key));
+  }, []);
+
+  const retryAttachment = useCallback(
+    (key: string) => {
+      const item = attachments.find((entry) => entry.key === key);
+      if (!item || !item.kbId) {
+        return;
+      }
+      liveUploadsRef.current.add(key);
+      patchAttachment(key, { status: 'uploading', progress: 0, message: null });
+      setUploading(true);
+      void (async () => {
+        try {
+          if (item.documentId) {
+            patchAttachment(key, { status: 'parsing', progress: 100 });
+            await watchDocument(item.documentId, key);
+            return;
+          }
+          setComposerError('请重新选择该文件上传');
+          patchAttachment(key, { status: 'failed', message: '请重新选择该文件上传' });
+        } finally {
+          if (mountedRef.current) {
+            setUploading(false);
+          }
+        }
+      })();
+    },
+    [attachments, patchAttachment, watchDocument],
+  );
+
+  const toggleKb = (kbId: string) => {
+    setSelectedKbIds((current) => toggleKnowledgeBase(current, kbId, allKbIds));
   };
 
-  const selectKb = (kbId: string) => {
-    setSelectedKbId(kbId);
-    setPopover(null);
-    kbTriggerRef.current?.focus();
-  };
-
-  const toggleAttachment = (doc: HomeDocumentOption) => {
-    const result = toggleAttachmentSelection(
-      attachments.map((item) => item.id),
-      doc.id,
-    );
-    if (result.reason === 'limit') {
-      setComposerError('最多关联 5 个附件');
+  const pickModel = async (modelId: string) => {
+    if (modelId === activeModelId) {
+      setPopover(null);
       return;
     }
-    if (result.reason === 'removed') {
-      setAttachments((items) => items.filter((item) => item.id !== doc.id));
-      return;
+    setPendingModelId(modelId);
+    try {
+      // The bindings endpoint replaces all keys, so the untouched ones must be resent.
+      await apiRequest('/api/v1/model-bindings', {
+        method: 'PUT',
+        body: {
+          chat: modelId,
+          embedding: embeddingModelId,
+          fallback_chat: fallbackChatModelId,
+        },
+      });
+      const picked = chatModels.find((model) => model.id === modelId);
+      if (mountedRef.current) {
+        setActiveModelId(modelId);
+        setActiveModelName(picked?.name ?? activeModelName);
+        setPopover(null);
+      }
+      router.refresh();
+    } catch (error) {
+      if (mountedRef.current) {
+        setComposerError(getApiErrorMessage(error, '切换模型失败，请稍后重试'));
+      }
+    } finally {
+      if (mountedRef.current) {
+        setPendingModelId(null);
+      }
     }
-    setAttachments((items) => [...items, { id: doc.id, name: doc.name }]);
   };
 
   const handleSend = async () => {
@@ -191,6 +335,10 @@ export function HomeClient({ knowledgeBases, chatModelName, sendMode, logoUrl }:
     if (!normalized.text) {
       return;
     }
+    if (busyAttachments.length > 0) {
+      setComposerError('还有文件在上传或解析中，请等待完成后再发送');
+      return;
+    }
     pendingRef.current = true;
     if (mountedRef.current) {
       setPending(true);
@@ -199,13 +347,9 @@ export function HomeClient({ knowledgeBases, chatModelName, sendMode, logoUrl }:
     try {
       const session = await apiRequest<{ id: string }>('/api/v1/chat/sessions', {
         method: 'POST',
-        body: { kb_ids: resolveSelectedKbIds(selectedKbId, allKbIds) },
+        body: { kb_ids: resolveSelectedKbIds(selectedKbIds, allKbIds) },
       });
-      const handoff = buildChatHandoffPath(
-        session.id,
-        normalized.text,
-        attachments.map((item) => item.id),
-      );
+      const handoff = buildChatHandoffPath(session.id, normalized.text, readyAttachmentIds(attachments));
       router.push(handoff);
       router.refresh();
     } catch (error) {
@@ -251,210 +395,116 @@ export function HomeClient({ knowledgeBases, chatModelName, sendMode, logoUrl }:
           <div className="home-logo-tile">{logo}</div>
           <h1 className="home-title">你好，有什么可以帮你？</h1>
           <p className="home-sub">问问你的知识库，答案有据可查</p>
-          <div className="chat-input-card" ref={composerRef}>
-            <textarea
-              id="chatInput"
-              value={draft}
-              rows={2}
-              placeholder={SEND_PLACEHOLDER}
-              aria-label="输入问题"
-              aria-invalid={Boolean(composerError)}
-              aria-describedby={composerError ? 'homeComposerError' : undefined}
-              onChange={(event) => {
-                setDraft(event.target.value);
-                setComposerError(null);
-              }}
-              onKeyDown={handleKeyDown}
+          <div className="composer-stack" ref={composerRef}>
+            <ComposerAttachmentTrack
+              items={attachments}
+              onRemove={removeAttachment}
+              onRetry={retryAttachment}
             />
-            {composerError ? (
-              <div id="homeComposerError" className="chat-composer-error" role="alert">
-                {composerError}
-              </div>
-            ) : null}
-            {attachments.length > 0 ? (
-              <div className="chat-attach-list" aria-label="已关联附件">
-                {attachments.map((item) => (
-                  <div className="chat-attach-chip" key={item.id}>
-                    <Icon name="paperclip" size={13} />
-                    <span className="chat-attach-name">{item.name}</span>
-                    <button
-                      type="button"
-                      aria-label={`移除附件 ${item.name}`}
-                      onClick={() =>
-                        setAttachments((items) => items.filter((entry) => entry.id !== item.id))
-                      }
-                    >
-                      <Icon name="x" size={12} />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            ) : null}
-            <div className="chat-toolbar">
-              <button
-                type="button"
-                className={`chat-tool${kbLabel !== '全部知识库' ? ' is-active' : ''}`}
-                ref={kbTriggerRef}
-                aria-haspopup="menu"
-                aria-expanded={popover === 'kb'}
-                aria-controls="home-kb-popover"
-                aria-label={`选择知识库，当前：${kbLabel}`}
-                onClick={() => togglePopover('kb')}
-              >
-                <Icon name="book-open" size={14} />
-                <span>{kbLabel}</span>
-                <Icon name="chevron-down" size={12} />
-              </button>
-              <button
-                type="button"
-                className={`chat-tool${modelConfigured ? ' is-active' : ''}`}
-                ref={modelTriggerRef}
-                title={modelConfigured ? '当前回答方式' : '未配置模型服务，点击前往配置'}
-                aria-haspopup="menu"
-                aria-expanded={popover === 'model'}
-                aria-controls="home-model-popover"
-                aria-label={`当前回答方式：${modelConfigured ? 'AI 回答' : '未配置模型'}`}
-                onClick={() => togglePopover('model')}
-              >
-                <Icon name="box" size={14} />
-                <span>{modelConfigured ? 'AI 回答' : '未配置模型'}</span>
-              </button>
-              <button
-                type="button"
-                className="chat-tool chat-attach-btn"
-                ref={attachTriggerRef}
-                title="选择附件（已索引文本资料，最多 5 个）"
-                aria-label="选择附件"
-                aria-haspopup="dialog"
-                aria-expanded={popover === 'attach'}
-                aria-controls="home-attach-popover"
-                onClick={() => togglePopover('attach')}
-              >
-                <Icon name="paperclip" size={14} />
-              </button>
-              <button
-                type="button"
-                className={`chat-send${ready ? ' ready' : ''}`}
-                aria-disabled={!ready}
-                disabled={pending}
-                aria-label="发送问题"
-                onClick={() => void handleSend()}
-              >
-                <Icon name="send" size={14} />
-                <span>{pending ? '创建中' : '发送'}</span>
-              </button>
-            </div>
-            {popover === 'kb' ? (
-              <div
-                id="home-kb-popover"
-                className="context-menu chat-pop"
-                role="menu"
-                aria-label="选择知识库"
-              >
+
+            <div className="chat-input-card">
+              <textarea
+                id="chatInput"
+                value={draft}
+                rows={2}
+                placeholder={SEND_PLACEHOLDER}
+                aria-label="输入问题"
+                aria-invalid={Boolean(composerError)}
+                aria-describedby={composerError ? 'homeComposerError' : undefined}
+                onChange={(event) => {
+                  setDraft(event.target.value);
+                  setComposerError(null);
+                }}
+                onKeyDown={handleKeyDown}
+              />
+              {composerError ? (
+                <div id="homeComposerError" className="chat-composer-error" role="alert">
+                  {composerError}
+                </div>
+              ) : null}
+              <div className="chat-toolbar">
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  multiple
+                  hidden
+                  aria-hidden="true"
+                  tabIndex={-1}
+                  onChange={(event) => {
+                    void handleFiles(event.target.files);
+                    event.target.value = '';
+                  }}
+                />
                 <button
                   type="button"
-                  role="menuitemradio"
-                  aria-checked={selectedKbId === 'all'}
-                  className={`menu-item${selectedKbId === 'all' ? ' sel' : ''}`}
-                  onClick={() => selectKb('all')}
+                  className="chat-tool chat-plus"
+                  ref={plusTriggerRef}
+                  title="添加文件或选择知识库"
+                  aria-haspopup="menu"
+                  aria-expanded={popover === 'plus'}
+                  aria-controls="home-plus-popover"
+                  aria-label={`添加文件或选择知识库，当前知识库：${kbLabel}`}
+                  onClick={() => setPopover((current) => (current === 'plus' ? null : 'plus'))}
                 >
-                  <Icon name="globe" size={14} />
-                  <span>全部知识库</span>
+                  <Icon name="plus" size={16} />
                 </button>
-                {knowledgeBases.map((item) => (
-                  <button
-                    type="button"
-                    role="menuitemradio"
-                    aria-checked={selectedKbId === item.id}
-                    className={`menu-item${selectedKbId === item.id ? ' sel' : ''}`}
-                    key={item.id}
-                    onClick={() => selectKb(item.id)}
-                  >
-                    <Icon name="book-open" size={14} />
-                    <span>{item.name}</span>
-                  </button>
-                ))}
+                <button
+                  type="button"
+                  className={`chat-model-pill${modelConfigured ? '' : ' is-empty'}`}
+                  ref={modelTriggerRef}
+                  title={modelConfigured ? `当前模型：${activeModelName}` : '还没有可用模型'}
+                  aria-haspopup="menu"
+                  aria-expanded={popover === 'model'}
+                  aria-controls="home-model-popover"
+                  aria-label={`当前模型：${modelConfigured ? activeModelName : '未配置模型'}`}
+                  onClick={() => setPopover((current) => (current === 'model' ? null : 'model'))}
+                >
+                  <span className="pill-name">{modelConfigured ? activeModelName : '未配置模型'}</span>
+                  <Icon name="chevron-down" size={12} />
+                </button>
+                <button
+                  type="button"
+                  className={`chat-send${ready ? ' ready' : ''}`}
+                  aria-disabled={!ready}
+                  disabled={pending || busyAttachments.length > 0}
+                  aria-label="发送问题"
+                  onClick={() => void handleSend()}
+                >
+                  <Icon name="send" size={14} />
+                  <span>{pending ? '创建中' : '发送'}</span>
+                </button>
               </div>
-            ) : null}
-            {popover === 'model' ? (
-              <div
-                id="home-model-popover"
-                className="context-menu chat-pop"
-                role="menu"
-                aria-label="当前回答方式"
-              >
-                <div className="chat-pop-caption">当前回答方式</div>
-                <div className="menu-item chat-mode-row">
-                  <Icon name="sparkle" size={14} />
-                  <span>{modelConfigured ? `AI 生成回答（${chatModelName}）` : '智能问答'}</span>
-                </div>
-                <div className="chat-pop-tip">
-                  {modelConfigured
-                    ? '回答会基于检索到的资料生成，并标注参考资料编号。'
-                    : '基于检索到的资料整理回答，并标注参考资料编号。'}
-                </div>
-                <div className="menu-divider" />
-                <Link href="/ai-services" className="menu-item" role="menuitem">
-                  <Icon name="settings" size={14} />
-                  <span>前往模型服务</span>
-                </Link>
-              </div>
-            ) : null}
-            {popover === 'attach' ? (
-              <div
-                id="home-attach-popover"
-                className="context-menu chat-pop chat-attach-pop"
-                role="dialog"
-                aria-label="选择附件"
-              >
-                <div className="chat-pop-caption">关联已索引文本资料（最多 5 个）</div>
-                {docPicker.status === 'loading' ? (
-                  <div className="chat-pop-status">加载资料中…</div>
-                ) : null}
-                {docPicker.status === 'error' ? (
-                  <div className="chat-pop-status chat-pop-error" role="alert">
-                    <span>{docPicker.message ?? '加载资料失败，请稍后重试'}</span>
-                    <button
-                      type="button"
-                      className="chat-pop-retry"
-                      onClick={() => void loadDocuments()}
-                    >
-                      重试
-                    </button>
-                  </div>
-                ) : null}
-                {docPicker.status === 'ready' && docPicker.items.length === 0 ? (
-                  <div className="chat-pop-status">
-                    暂无可关联的已索引文本资料，请先前往知识库导入资料。
-                  </div>
-                ) : null}
-                {docPicker.status === 'ready' && docPicker.items.length > 0 ? (
-                  <div className="chat-attach-options">
-                    {docPicker.items.map((doc) => {
-                      const selected = attachments.some((item) => item.id === doc.id);
-                      return (
-                        <button
-                          type="button"
-                          className={`menu-item${selected ? ' sel' : ''}`}
-                          key={doc.id}
-                          aria-pressed={selected}
-                          onClick={() => toggleAttachment(doc)}
-                        >
-                          <Icon name="file-text" size={14} />
-                          <span className="chat-attach-option-name">{doc.name}</span>
-                          {selected ? <Icon name="check" size={14} /> : null}
-                        </button>
-                      );
-                    })}
-                  </div>
-                ) : null}
-                <div className="menu-divider" />
-                <Link href="/knowledge-items" className="menu-item" role="menuitem">
-                  <Icon name="database" size={14} />
-                  <span>前往资料管理</span>
-                </Link>
-              </div>
-            ) : null}
+
+              {popover === 'plus' ? (
+                <ComposerPlusMenu
+                  id="home-plus-popover"
+                  knowledgeBases={knowledgeBases}
+                  selectedKbIds={selectedKbIds}
+                  kbLabel={kbLabel}
+                  uploadBusy={uploading}
+                  onToggleKb={toggleKb}
+                  onSelectAllKb={() => setSelectedKbIds(allKbIds)}
+                  onClearKb={() => setSelectedKbIds([])}
+                  onUpload={() => {
+                    if (knowledgeBases.length === 0) {
+                      setComposerError('还没有知识库，请先创建知识库再上传文件');
+                      return;
+                    }
+                    fileInputRef.current?.click();
+                  }}
+                />
+              ) : null}
+
+              {popover === 'model' ? (
+                <ComposerModelMenu
+                  id="home-model-popover"
+                  models={chatModels}
+                  activeModelId={activeModelId}
+                  pendingModelId={pendingModelId}
+                  onPick={(modelId) => void pickModel(modelId)}
+                />
+              ) : null}
+            </div>
           </div>
         </div>
       </div>

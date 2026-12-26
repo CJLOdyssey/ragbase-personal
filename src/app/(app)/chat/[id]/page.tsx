@@ -9,7 +9,7 @@ import { getModelBindings, listModels } from '@/lib/model/service';
 import { getGeneralSettings } from '@/lib/settings/general';
 import { AppError } from '@/lib/errors/app_error';
 import type { ChatRunItem, ChatSessionItem } from '@/lib/ui/chat_page';
-import type { HomeSendMode } from '@/lib/ui/chat_home';
+import type { HomeModelOption, HomeSendMode } from '@/lib/ui/chat_home';
 
 export const dynamic = 'force-dynamic';
 
@@ -57,11 +57,10 @@ export default async function ChatPage({ params, searchParams }: ChatPageProps) 
   ]);
 
   const knowledgeBases = kbPage.items.map((item) => ({ id: item.id, name: item.name }));
-  const boundChatModel = bindings.chat
-    ? models.find(
-        (model) => model.id === bindings.chat && model.enabled && model.model_type === 'chat',
-      )
-    : undefined;
+  const chatModels: HomeModelOption[] = models
+    .filter((model) => model.enabled && model.model_type === 'chat')
+    .map((model) => ({ id: model.id, name: model.name }));
+  const boundChatModel = chatModels.find((model) => model.id === bindings.chat);
   const enabledMemories = memorySettings.enabled
     ? memories.filter((memory) => memory.enabled).map((memory) => memory.content)
     : [];
@@ -76,7 +75,11 @@ export default async function ChatPage({ params, searchParams }: ChatPageProps) 
       session={detail.session as ChatSessionItem}
       initialRuns={detail.runs as ChatRunItem[]}
       knowledgeBases={knowledgeBases}
+      chatModels={chatModels}
+      chatModelId={boundChatModel?.id ?? null}
       chatModelName={boundChatModel?.name ?? null}
+      embeddingModelId={bindings.embedding}
+      fallbackChatModelId={bindings.fallback_chat}
       sendMode={(settings.send_mode === 'ctrl_enter' ? 'ctrl_enter' : 'enter') as HomeSendMode}
       memoryContents={enabledMemories}
       initialAsk={initialAsk}

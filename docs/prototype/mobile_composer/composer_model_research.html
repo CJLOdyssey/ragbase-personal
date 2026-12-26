@@ -1,0 +1,465 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>手机输入框｜模型选择（按豆包工作实测）</title>
+  <style>
+    :root {
+      --bg: #f2f3f5;
+      --text: #000;
+      --sub: rgba(0, 0, 0, .55);
+      --hint: rgba(0, 0, 0, .35);
+      --line: rgba(0, 0, 0, .08);
+      --hover: rgba(0, 0, 0, .04);
+      --accent: #2f6fed;
+      --green: #1ba133;
+      --green-line: #a4d8ac;
+      --blue: #0065fd;
+      --blue-line: rgba(0, 101, 253, .35);
+      --safe: env(safe-area-inset-bottom, 0px);
+    }
+
+    * { box-sizing: border-box; }
+    html, body { margin: 0; background: var(--bg); color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", "Microsoft YaHei", sans-serif;
+      -webkit-font-smoothing: antialiased; }
+    button, textarea { font: inherit; }
+    button { color: inherit; }
+
+    .stage { min-height: 100dvh; display: grid; justify-items: center; padding: 18px 14px 32px; }
+
+    .phone {
+      position: relative; width: min(390px, 100%); height: min(812px, calc(100dvh - 70px)); min-height: 600px;
+      border-radius: 30px; overflow: hidden; background: #fbfbfc;
+      border: 1px solid #dfe2e7; box-shadow: 0 18px 46px rgba(20, 24, 35, .12);
+      display: flex; flex-direction: column;
+    }
+
+    .topbar { display: flex; align-items: center; justify-content: space-between; padding: 14px 16px 8px; }
+    .topbar .clock { font-size: 13px; font-weight: 600; }
+    .topbar .links { display: flex; align-items: center; gap: 10px; font-size: 12px; color: var(--sub); }
+    .topbar .login { padding: 5px 12px; border-radius: 999px; background: #17181a; color: #fff; font-size: 12px; font-weight: 600; }
+
+    .hero { padding: 10px 16px 0; text-align: center; }
+    .avatar { width: 52px; height: 52px; margin: 0 auto 10px; border-radius: 50%;
+      background: radial-gradient(circle at 32% 26%, #ffd9e2, #c9b7ff 62%, #9fb8ff);
+      display: grid; place-items: center; font-size: 20px; }
+    .hero h1 { margin: 0 0 10px; font-size: 21px; letter-spacing: -.02em; }
+    .hero h1 em { font-style: normal; color: var(--sub); font-weight: 600; }
+
+    .tabs { display: inline-flex; gap: 2px; padding: 3px; border-radius: 999px; background: #ebedf0; }
+    .tab { padding: 7px 26px; border: 0; border-radius: 999px; background: transparent; color: var(--sub); font-size: 14px; cursor: pointer; }
+    .tab.on { background: #fff; color: #000; font-weight: 600; box-shadow: 0 1px 3px rgba(0, 0, 0, .10); }
+
+    .recs { margin-top: auto; padding: 16px 18px 8px; }
+    .recs p { margin: 0 0 10px; font-size: 12px; color: var(--hint); }
+    .rec { display: flex; align-items: center; gap: 8px; padding: 9px 0; font-size: 13.5px; color: #2b2f36; }
+    .rec svg { width: 15px; height: 15px; flex: 0 0 auto; stroke: #4f6cff; fill: none; stroke-width: 1.7; }
+
+    /* ===== 输入框 ===== */
+    .composer-stack { position: relative; margin: 6px 12px calc(10px + var(--safe)); }
+    .composer { position: relative; background: #fff;
+      border: 1px solid rgba(0, 0, 0, .06); border-radius: 22px;
+      box-shadow: 0 6px 20px rgba(20, 24, 35, .07); }
+    /* 已选资料：独立一行，浮在输入框卡片之外的上方 */
+    .context { display: none; gap: 8px; padding: 0 2px 8px; overflow-x: auto; scrollbar-width: none; }
+    .context.on { display: flex; }
+    .context::-webkit-scrollbar { display: none; }
+    .chip { flex: 0 0 auto; max-width: 190px; display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 6px 0 8px;
+      border: 1px solid rgba(0, 0, 0, .07); border-radius: 10px; background: #fff;
+      box-shadow: 0 1px 2px rgba(20, 24, 35, .06); font-size: 12.5px; color: #303540; white-space: nowrap; }
+    .chip .cicon { width: 15px; height: 15px; flex: 0 0 auto; stroke: #5a6472; fill: none; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+    .chip .cname { overflow: hidden; text-overflow: ellipsis; }
+    .chip button { width: 16px; height: 16px; flex: 0 0 auto; padding: 0; border: 0; border-radius: 50%;
+      background: rgba(0, 0, 0, .06); color: #6b7280; font-size: 9px; line-height: 1; cursor: pointer; }
+
+    .composer-body { padding: 12px 12px 6px; }
+    textarea { display: block; width: 100%; min-width: 0; max-height: 108px; padding: 0; border: 0; outline: 0; resize: none;
+      background: transparent; font-size: 15px; line-height: 1.5; }
+    textarea::placeholder { color: rgba(0, 0, 0, .30); }
+
+    .composer-tools { display: flex; align-items: center; gap: 8px; padding: 0 8px 8px; }
+    .plus { flex: 0 0 auto; width: 30px; height: 30px; border: 0; border-radius: 50%; background: transparent;
+      display: grid; place-items: center; cursor: pointer; }
+    .plus:active { background: var(--hover); }
+    .plus svg { width: 19px; height: 19px; stroke: #17181a; fill: none; stroke-width: 2; stroke-linecap: round; }
+    .spacer { flex: 1; }
+
+    .composer-right { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; }
+
+    /* 模型胶囊：模型名 + 推理强度 + › */
+    .model-pill { display: inline-flex; align-items: center; gap: 3px; height: 32px; max-width: 190px;
+      padding: 7px 4px 7px 8px; border: 0; border-radius: 12px; background: var(--hover);
+      font-size: 14px; cursor: pointer; }
+    .model-pill:active { background: rgba(0, 0, 0, .07); }
+    .model-pill .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .model-pill .effort { color: var(--hint); font-size: 12.5px; flex: 0 0 auto; }
+    .model-pill .caret { width: 12px; height: 12px; flex: 0 0 auto; stroke: var(--hint); fill: none; stroke-width: 2; }
+
+    .send { flex: 0 0 auto; width: 32px; height: 32px; border: 0; border-radius: 50%; background: #dcdee2; color: #fff;
+      display: grid; place-items: center; cursor: not-allowed; }
+    .send.ready { background: #17181a; cursor: pointer; }
+    .send svg { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+
+    /* ===== 模型面板（实测：283 宽 / 圆角 10 / 内边距 4 / 行 36） ===== */
+    .panel { position: absolute; right: 6px; bottom: calc(100% + 8px); z-index: 30; width: 283px;
+      padding: 4px; border-radius: 10px; background: #fff;
+      box-shadow: 0 2px 4px rgba(0, 0, 0, .02), 0 4px 10px rgba(0, 0, 0, .03), 0 4px 16px rgba(0, 0, 0, .03), 0 0 1px rgba(0, 0, 0, .10);
+      opacity: 0; transform: translateY(6px) scale(.985); transform-origin: bottom right; pointer-events: none;
+      transition: opacity .15s ease, transform .15s ease; }
+    .panel.open { opacity: 1; transform: none; pointer-events: auto; }
+
+    .panel-scroll { max-height: 330px; overflow-y: auto; overscroll-behavior: contain; }
+    .panel-scroll::-webkit-scrollbar { width: 3px; }
+    .panel-scroll::-webkit-scrollbar-thumb { border-radius: 3px; background: rgba(0, 0, 0, .14); }
+
+    .row { width: 100%; height: 36px; display: flex; align-items: center; gap: 6px;
+      padding: 4px 6px 4px 4px; border: 0; border-radius: 6px; background: transparent;
+      font-size: 14px; text-align: left; cursor: pointer; }
+    .row:hover, .row:active { background: var(--hover); }
+    .row .tick { flex: 0 0 12px; width: 12px; height: 12px; margin-right: -6px; opacity: 0; stroke: #17181a; fill: none; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
+    .row.sel .tick { opacity: 1; }
+    .row .glyph { flex: 0 0 16px; width: 16px; height: 16px; stroke: #17181a; fill: none; stroke-width: 1.5; }
+    .row .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .row .tag { flex: 0 0 auto; padding: 1px 3px; border-radius: 5px; border: 1px solid transparent; font-size: 10.5px; line-height: 1.35; white-space: nowrap; }
+    .tag.green { color: var(--green); border-color: var(--green-line); }
+    .tag.blue { color: var(--blue); border-color: var(--blue-line); }
+    .tag.gray { color: var(--hint); border-color: rgba(0, 0, 0, .14); }
+    .row .price { flex: 0 0 auto; padding-right: 2px; color: var(--hint); font-size: 10px; }
+
+    /* 底部「推理强度」行 → 二级面板 */
+    .panel-foot { width: 100%; height: 40px; margin-top: 2px; display: flex; align-items: center; gap: 8px;
+      padding: 0 8px; border: 0; border-top: 1px solid var(--line); border-radius: 0 0 8px 8px;
+      background: transparent; font-size: 14px; cursor: pointer; }
+    .panel-foot:hover { background: var(--hover); }
+    .panel-foot .glyph { flex: 0 0 16px; width: 16px; height: 16px; stroke: #17181a; fill: none; stroke-width: 1.5; }
+    .panel-foot .label { flex: 1; text-align: left; }
+    .panel-foot .value { color: var(--hint); font-size: 12.5px; }
+    .panel-foot .caret { width: 12px; height: 12px; stroke: var(--hint); fill: none; stroke-width: 2; }
+
+    .effort { position: absolute; right: calc(100% - 32px); bottom: 44px; z-index: 2; width: 100px; padding: 4px;
+      border-radius: 10px; background: #fff;
+      box-shadow: 0 2px 4px rgba(0, 0, 0, .03), 0 6px 18px rgba(0, 0, 0, .10), 0 0 1px rgba(0, 0, 0, .12);
+      opacity: 0; transform: translateX(4px); pointer-events: none; transition: opacity .14s ease, transform .14s ease; }
+    .effort.open { opacity: 1; transform: none; pointer-events: auto; }
+    .effort button { width: 100%; height: 30px; display: flex; align-items: center; gap: 6px; padding: 0 6px;
+      border: 0; border-radius: 6px; background: transparent; font-size: 13.5px; text-align: left; cursor: pointer; }
+    .effort button:hover { background: var(--hover); }
+    .effort button .tick { flex: 0 0 auto; width: 12px; height: 12px; margin-left: auto; opacity: 0; stroke: #17181a; fill: none; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
+    .effort button.sel .tick { opacity: 1; }
+
+    /* ===== ＋ 面板 ===== */
+    .mask { position: absolute; inset: 0; z-index: 40; background: rgba(15, 18, 25, .28); opacity: 0; pointer-events: none; transition: opacity .18s; }
+    .mask.open { opacity: 1; pointer-events: auto; }
+    .sheet { position: absolute; left: 0; right: 0; bottom: 0; z-index: 41; max-height: 72%; overflow-y: auto;
+      padding: 10px 16px calc(18px + var(--safe)); border-radius: 22px 22px 0 0; background: #fff;
+      box-shadow: 0 -10px 34px rgba(15, 18, 25, .16); transform: translateY(104%); transition: transform .22s ease; }
+    .sheet.open { transform: none; }
+    .sheet .bar { width: 36px; height: 4px; margin: 2px auto 12px; border-radius: 999px; background: #dcdee2; }
+    .sheet h3 { margin: 0 0 12px; font-size: 15px; }
+    .group-t { margin: 14px 2px 8px; color: var(--hint); font-size: 12px; font-weight: 600; }
+    .group-t:first-of-type { margin-top: 0; }
+    .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .cell { display: flex; align-items: center; gap: 9px; padding: 10px 12px; border: 1px solid var(--line);
+      border-radius: 12px; background: #fff; font-size: 13.5px; text-align: left; cursor: pointer; }
+    .cell:active { background: #f8f9fb; }
+    .cell svg { width: 17px; height: 17px; flex: 0 0 auto; stroke: #4b515b; fill: none; stroke-width: 1.7; }
+    .kb { display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px 12px; margin-bottom: 8px;
+      border: 1px solid var(--line); border-radius: 12px; background: #fff; text-align: left; cursor: pointer; }
+    .kb.on { border-color: rgba(0, 101, 253, .35); background: #f7faff; }
+    .kb svg { width: 17px; height: 17px; flex: 0 0 auto; stroke: #4b515b; fill: none; stroke-width: 1.7; }
+    .kb .copy { flex: 1; min-width: 0; }
+    .kb .copy b { display: block; font-size: 13.5px; font-weight: 550; }
+    .kb .copy small { color: var(--hint); font-size: 11.5px; }
+    .kb .ok { width: 16px; height: 16px; opacity: 0; stroke: var(--blue); fill: none; stroke-width: 2.4; }
+    .kb.on .ok { opacity: 1; }
+  </style>
+</head>
+<body>
+  <div class="stage">
+    <div class="phone">
+      <div class="topbar">
+        <span class="clock">10:08</span>
+        <div class="links"><span>下载豆包电脑版</span><span class="login">登录</span></div>
+      </div>
+
+      <div class="hero">
+        <div class="avatar" aria-hidden="true">🐣</div>
+        <h1>豆包工作，<em>让 AI 帮你干活</em></h1>
+        <div class="tabs" role="tablist">
+          <button class="tab" type="button" role="tab" aria-selected="false">对话</button>
+          <button class="tab on" type="button" role="tab" aria-selected="true">工作</button>
+        </div>
+      </div>
+
+      <div class="recs">
+        <p>为你推荐</p>
+        <div class="rec"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="m10 9 5 3-5 3V9Z"/></svg>创意视频 上传设计稿，制作动态展示</div>
+        <div class="rec"><svg viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z"/><path d="M14 3v5h5M9 13h6M9 17h4"/></svg>云文档 帮我写一份工作总结</div>
+        <div class="rec"><svg viewBox="0 0 24 24"><path d="M4 20h16M6 16l9-9 3 3-9 9H6v-3Z"/></svg>创意设计 上传线框图，做高保真 UI 设计图</div>
+      </div>
+
+      <!-- ===== 输入框 ===== -->
+      <div class="composer-stack" id="stack">
+        <!-- 已选资料：卡片之外，浮在输入框上方 -->
+        <div class="context" id="chips" aria-label="本次已选资料"></div>
+
+        <div class="composer" id="composer">
+          <div class="composer-body">
+            <textarea id="input" rows="1" placeholder="把任务交给豆包工作，/ 使用技能或 @ 添加资料"></textarea>
+          </div>
+          <div class="composer-tools">
+            <button class="plus" id="plusBtn" type="button" aria-label="添加资料">
+              <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+            </button>
+            <span class="spacer"></span>
+            <div class="composer-right">
+              <button class="model-pill" id="modelPill" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="选择模型与推理强度">
+                <span class="name" id="pillName">DeepSeek V4.1 Flash</span>
+                <span class="effort" id="pillEffort">高</span>
+                <svg class="caret" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>
+              </button>
+              <button class="send" id="sendBtn" type="button" aria-label="发送">
+                <svg viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 模型面板（实测结构：模型列表 + 底部推理强度入口） -->
+        <div class="panel" id="panel" role="menu" aria-label="选择模型">
+          <div class="panel-scroll" id="modelList"></div>
+          <button class="panel-foot" id="effortEntry" type="button" aria-expanded="false">
+            <svg class="glyph" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6 7.8 7.8M16.2 16.2l2.2 2.2M18.4 5.6 16.2 7.8M7.8 16.2 5.6 18.4"/></svg>
+            <span class="label">推理强度</span>
+            <span class="value" id="effortValue">高</span>
+            <svg class="caret" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>
+          </button>
+          <div class="effort" id="effortPanel" role="menu" aria-label="推理强度档位"></div>
+        </div>
+      </div>
+
+      <!-- ===== ＋ 面板 ===== -->
+      <div class="mask" id="mask"></div>
+      <section class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
+        <div class="bar"></div>
+        <h3 id="sheetTitle">添加资料</h3>
+        <p class="group-t">文件上传</p>
+        <div class="grid2">
+          <button class="cell" type="button" data-file="pdf">
+            <svg viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z"/><path d="M14 3v5h5"/></svg>本地文件
+          </button>
+          <button class="cell" type="button" data-file="png">
+            <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="8.5" cy="9.5" r="1.6"/><path d="m4 17 5-4.5 4 3.5 3-2.5 4 3.5"/></svg>图片
+          </button>
+        </div>
+        <p class="group-t">知识库</p>
+        <div id="kbList"></div>
+      </section>
+    </div>
+  </div>
+
+  <script>
+    // 模型清单：顺序、标签、单价系数均按线上实测抄录
+    const MODELS = [
+      { id: 'auto', name: '自动', tag: { text: '小额免费', tone: 'blue' }, price: '' },
+      { id: 'db22t', name: '豆包 2.2 Turbo', tag: { text: '限时优惠', tone: 'green' }, price: '0.05x' },
+      { id: 'ds41f', name: 'DeepSeek V4.1 Flash', tag: { text: '1214 更新', tone: 'blue' }, price: '0.01x' },
+      { id: 'db21l', name: '豆包 2.1 Lite', tag: { text: '限时优惠', tone: 'green' }, price: '0.01x' },
+      { id: 'db21p', name: '豆包 2.1 Pro', tag: { text: '即将下线', tone: 'gray' }, price: '0.65x' },
+      { id: 'kimi32f', name: 'Kimi K3.2 Flash', tag: { text: '新上线', tone: 'blue' }, price: '0.08x' },
+      { id: 'kimi31h', name: 'Kimi K3.1 Pro 高速', price: '1.44x' },
+      { id: 'kimi31', name: 'Kimi K3.1 Pro', price: '0.95x' },
+      { id: 'qwen4m', name: 'Qwen 4 Max', price: '0.47x' },
+      { id: 'glm54', name: 'GLM 5.4', price: '0.80x' },
+      { id: 'ds4p', name: 'DeepSeek V4 Pro', price: '0.46x' },
+      { id: 'kimi3', name: 'Kimi K3', tag: { text: '即将下线', tone: 'gray' }, price: '1.48x' },
+      { id: 'glm53f', name: 'GLM 5.3 Flash', price: '0.08x' },
+      { id: 'mm4', name: 'MiniMax M4', price: '0.38x' },
+      { id: 'step5', name: 'Step 5', price: '0.38x' }
+    ];
+
+    const EFFORTS = ['低', '中', '高', '极高', '最高'];
+
+    const KBS = [
+      { id: 'kb1', name: '产品资料库', desc: '132 个文件' },
+      { id: 'kb2', name: '调研资料库', desc: '48 个文件' },
+      { id: 'kb3', name: '团队共享知识', desc: '需要企业权限' }
+    ];
+
+    const state = { model: 'ds41f', effort: '高', files: [], kbs: [] };
+
+    const $ = (s) => document.querySelector(s);
+    const panel = $('#panel');
+    const pill = $('#modelPill');
+    const pillName = $('#pillName');
+    const pillEffort = $('#pillEffort');
+    const modelList = $('#modelList');
+    const effortPanel = $('#effortPanel');
+    const effortEntry = $('#effortEntry');
+    const effortValue = $('#effortValue');
+    const input = $('#input');
+    const sendBtn = $('#sendBtn');
+    const chips = $('#chips');
+    const sheet = $('#sheet');
+    const mask = $('#mask');
+    const kbList = $('#kbList');
+
+    const GLYPH = '<circle cx="12" cy="12" r="2.2"/><path d="M12 3.5c2.6 2.4 2.6 6.6 0 8.5-2.6-1.9-2.6-6.1 0-8.5ZM12 20.5c-2.6-2.4-2.6-6.6 0-8.5 2.6 1.9 2.6 6.1 0 8.5ZM3.5 12c2.4-2.6 6.6-2.6 8.5 0-1.9 2.6-6.1 2.6-8.5 0ZM20.5 12c-2.4 2.6-6.6 2.6-8.5 0 1.9-2.6 6.1-2.6 8.5 0Z"/>';
+    const TICK = '<path d="m5 12.5 4.5 4.5L19 7"/>';
+
+    function renderPill() {
+      const m = MODELS.find(x => x.id === state.model);
+      pillName.textContent = m.name;
+      pillEffort.textContent = state.effort;
+      effortValue.textContent = state.effort;
+    }
+
+    function renderModels() {
+      modelList.innerHTML = MODELS.map(m => `
+        <button class="row ${m.id === state.model ? 'sel' : ''}" type="button" role="menuitem" data-model="${m.id}">
+          <svg class="tick" viewBox="0 0 24 24">${TICK}</svg>
+          <svg class="glyph" viewBox="0 0 24 24">${GLYPH}</svg>
+          <span class="name">${m.name}</span>
+          ${m.tag ? `<span class="tag ${m.tag.tone}">${m.tag.text}</span>` : ''}
+          <span class="price">${m.price}</span>
+        </button>
+      `).join('');
+    }
+
+    function renderEffort() {
+      effortPanel.innerHTML = EFFORTS.map(e => `
+        <button type="button" role="menuitem" data-effort="${e}" class="${e === state.effort ? 'sel' : ''}">
+          <span>${e}</span>
+          <svg class="tick" viewBox="0 0 24 24">${TICK}</svg>
+        </button>
+      `).join('');
+    }
+
+    function renderChips() {
+      const items = [
+        ...state.kbs.map(id => ({ id, kb: true, label: (KBS.find(k => k.id === id) || {}).name })),
+        ...state.files.map(f => ({ id: f.id, label: f.name }))
+      ];
+      const ICON_DOC = '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z"/><path d="M14 3v5h5"/>';
+      const ICON_KB = '<path d="M5 5.5A2.5 2.5 0 0 1 7.5 3H19v15H7.5A2.5 2.5 0 0 0 5 20.5V5.5Z"/><path d="M19 18v3H7.5"/>';
+      chips.innerHTML = items.map(i => `<span class="chip"><svg class="cicon" viewBox="0 0 24 24">${i.kb ? ICON_KB : ICON_DOC}</svg><span class="cname">${i.label}</span><button type="button" data-x="${i.id}" aria-label="移除">✕</button></span>`).join('');
+      chips.classList.toggle('on', items.length > 0);
+    }
+
+    function renderKb() {
+      kbList.innerHTML = KBS.map(k => `
+        <button class="kb ${state.kbs.includes(k.id) ? 'on' : ''}" type="button" data-kb="${k.id}">
+          <svg viewBox="0 0 24 24"><path d="M5 5.5A2.5 2.5 0 0 1 7.5 3H19v15H7.5A2.5 2.5 0 0 0 5 20.5V5.5Z"/><path d="M19 18v3H7.5"/></svg>
+          <span class="copy"><b>${k.name}</b><small>${k.desc}</small></span>
+          <svg class="ok" viewBox="0 0 24 24">${TICK}</svg>
+        </button>
+      `).join('');
+    }
+
+    function togglePanel(open) {
+      const next = open === undefined ? !panel.classList.contains('open') : open;
+      panel.classList.toggle('open', next);
+      pill.setAttribute('aria-expanded', String(next));
+      if (!next) {
+        effortPanel.classList.remove('open');
+        effortEntry.setAttribute('aria-expanded', 'false');
+      }
+    }
+
+    function autoGrow() {
+      input.style.height = 'auto';
+      input.style.height = Math.min(input.scrollHeight, 108) + 'px';
+    }
+
+    pill.addEventListener('click', (e) => { e.stopPropagation(); togglePanel(); });
+
+    modelList.addEventListener('click', (e) => {
+      const row = e.target.closest('[data-model]');
+      if (!row) return;
+      state.model = row.dataset.model;
+      renderModels();
+      renderPill();
+      togglePanel(false);
+    });
+
+    effortEntry.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const open = !effortPanel.classList.contains('open');
+      effortPanel.classList.toggle('open', open);
+      effortEntry.setAttribute('aria-expanded', String(open));
+    });
+
+    effortPanel.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-effort]');
+      if (!btn) return;
+      state.effort = btn.dataset.effort;
+      const nodes = effortPanel.querySelectorAll('[data-effort]');
+      nodes.forEach(n => n.classList.toggle('sel', n.dataset.effort === state.effort));
+      renderPill();
+      togglePanel(false);
+    });
+
+    document.addEventListener('click', (e) => {
+      if (!panel.contains(e.target) && !pill.contains(e.target)) togglePanel(false);
+    });
+
+    $('#plusBtn').addEventListener('click', () => {
+      togglePanel(false);
+      sheet.classList.add('open');
+      mask.classList.add('open');
+      renderKb();
+    });
+    mask.addEventListener('click', () => { sheet.classList.remove('open'); mask.classList.remove('open'); });
+
+    sheet.addEventListener('click', (e) => {
+      const f = e.target.closest('[data-file]');
+      if (f) {
+        state.files.push({ id: 'f' + Date.now(), name: f.dataset.file === 'png' ? '截图.png' : '文档.pdf' });
+        renderChips();
+        sheet.classList.remove('open');
+        mask.classList.remove('open');
+        return;
+      }
+      const k = e.target.closest('[data-kb]');
+      if (k) {
+        const id = k.dataset.kb;
+        state.kbs = state.kbs.includes(id) ? state.kbs.filter(x => x !== id) : state.kbs.concat(id);
+        renderKb();
+        renderChips();
+      }
+    });
+
+    chips.addEventListener('click', (e) => {
+      const x = e.target.closest('[data-x]');
+      if (!x) return;
+      const id = x.dataset.x;
+      state.kbs = state.kbs.filter(k => k !== id);
+      state.files = state.files.filter(f => f.id !== id);
+      renderChips();
+      renderKb();
+    });
+
+    input.addEventListener('input', () => {
+      autoGrow();
+      sendBtn.classList.toggle('ready', input.value.trim().length > 0);
+      sendBtn.disabled = !input.value.trim();
+    });
+
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+        e.preventDefault();
+        if (input.value.trim()) { input.value = ''; autoGrow(); sendBtn.classList.remove('ready'); sendBtn.disabled = true; }
+      }
+    });
+
+    renderModels();
+    renderEffort();
+    renderPill();
+    renderChips();
+    renderKb();
+    autoGrow();
+  </script>
+</body>
+</html>

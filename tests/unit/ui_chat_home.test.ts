@@ -5,6 +5,7 @@ import {
   MAX_HOME_ATTACHMENTS,
   normalizeHomeDraft,
   resolveKbLabel,
+  toggleKnowledgeBase,
   resolveSelectedKbIds,
   shouldSendOnComposerKey,
   toggleAttachmentSelection,
@@ -24,14 +25,31 @@ function doc(overrides: Partial<HomeDocumentOption> = {}): HomeDocumentOption {
 }
 
 describe('home composer helpers', () => {
-  it('maps the all scope to deduplicated real KB ids and keeps one selection', () => {
-    expect(resolveSelectedKbIds('all', ['kb-1', 'kb-2', 'kb-1'])).toEqual(['kb-1', 'kb-2']);
-    expect(resolveSelectedKbIds('kb-2', ['kb-1', 'kb-2'])).toEqual(['kb-2']);
-    expect(resolveSelectedKbIds('missing', ['kb-1'])).toEqual([]);
-    expect(resolveSelectedKbIds('all', [])).toEqual([]);
-    expect(resolveKbLabel('all', [{ id: 'kb-1', name: '产品手册' }])).toBe('全部知识库');
-    expect(resolveKbLabel('kb-1', [{ id: 'kb-1', name: '产品手册' }])).toBe('产品手册');
-    expect(resolveKbLabel('gone', [{ id: 'kb-1', name: '产品手册' }])).toBe('全部知识库');
+  it('keeps the multi-select scope in catalogue order and labels it', () => {
+    expect(resolveSelectedKbIds(['kb-2', 'kb-1'], ['kb-1', 'kb-2', 'kb-1'])).toEqual([
+      'kb-1',
+      'kb-2',
+    ]);
+    expect(resolveSelectedKbIds(['kb-2'], ['kb-1', 'kb-2'])).toEqual(['kb-2']);
+    expect(resolveSelectedKbIds(['missing'], ['kb-1'])).toEqual([]);
+    expect(resolveSelectedKbIds([], ['kb-1'])).toEqual([]);
+    expect(resolveKbLabel(['kb-1'], [{ id: 'kb-1', name: '产品手册' }])).toBe('产品手册');
+    expect(
+      resolveKbLabel(
+        ['kb-1', 'kb-2'],
+        [
+          { id: 'kb-1', name: '产品手册' },
+          { id: 'kb-2', name: '合同' },
+        ],
+      ),
+    ).toBe('全部知识库');
+    expect(resolveKbLabel([], [{ id: 'kb-1', name: '产品手册' }])).toBe('未选择');
+    expect(resolveKbLabel([], [])).toBe('无知识库');
+  });
+
+  it('toggles one knowledge base without dropping the others', () => {
+    expect(toggleKnowledgeBase(['kb-1'], 'kb-2', ['kb-1', 'kb-2'])).toEqual(['kb-1', 'kb-2']);
+    expect(toggleKnowledgeBase(['kb-1', 'kb-2'], 'kb-1', ['kb-1', 'kb-2'])).toEqual(['kb-2']);
   });
 
   it('accepts only indexed enabled non-image documents', () => {
