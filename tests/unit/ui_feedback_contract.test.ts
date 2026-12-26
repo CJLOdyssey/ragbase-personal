@@ -55,6 +55,33 @@ describe('提示与反馈实现契约', () => {
     );
   });
 
+  it('顶栏是内容区布局行、只留一颗折叠键，图标随状态镜像翻转', async () => {
+    const css = await read('src/app/globals.css');
+    // 顶栏不再是 absolute 浮层：内容区第一条布局行，且不画下分界线
+    expect(css).toMatch(/\.page-topbar \{[^}]*position: relative/);
+    expect(css).not.toMatch(/\.page-topbar \{[^}]*position: absolute/);
+    expect(css).not.toMatch(/\.page-topbar \{[^}]*border-bottom/);
+    // 顶栏键与抽屉内出口键同尺寸，抽屉键不描边
+    expect(css).toMatch(/\.sb-toggle \{[^}]*width: 32px[^}]*height: 32px/);
+    expect(css).toMatch(/\.sidebar-collapse \{[^}]*width: 32px[^}]*height: 32px/);
+    expect(css).toMatch(/\.sidebar-collapse \{[^}]*border: 0/);
+    // 抽屉展开时顶栏隐去，抽屉内那颗键成为唯一出口
+    expect(css).toContain('.sidebar.mobile-expanded ~ .main .page-topbar');
+    // 业务页头不再为浮层折叠键让出 52px
+    expect(css).not.toContain('padding: 16px 52px');
+    expect(css).not.toContain('padding: 14px 14px 8px 52px');
+    expect(css).not.toContain('padding: 16px 16px 12px 52px');
+    expect(css).not.toContain('padding: 12px 14px 12px 52px');
+    // 图标按侧栏可见性在 panel-left / panel-right 之间翻转，壳层不再用三条横线
+    const shell = await read('src/components/shell/app_shell.tsx');
+    expect(shell).toContain("sidebarVisible ? 'panel-left' : 'panel-right'");
+    expect(shell).not.toContain('<Icon name="menu"');
+    const icons = await read('src/components/icons.tsx');
+    expect(icons).toContain("'panel-right'");
+    expect(icons).toContain("'M9 4v16'");
+    expect(icons).toContain("'M15 4v16'");
+  });
+
   it('页面错误态统一为“重试”并接入统一组件', async () => {
     const pageDir = 'src/app/(app)';
     const files = await collectTsx(pageDir);

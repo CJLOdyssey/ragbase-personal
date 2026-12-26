@@ -30,6 +30,7 @@ export type IconName =
   | 'message-dots'
   | 'more-horizontal'
   | 'panel-left'
+  | 'panel-right'
   | 'paperclip'
   | 'plus'
   | 'refresh-cw'
@@ -146,7 +147,9 @@ const ICON_PATHS: Record<IconName, readonly string[]> = {
   ],
   'more-horizontal': ['M12 12h.01', 'M19 12h.01', 'M5 12h.01'],
   menu: ['M4 6h16', 'M4 12h16', 'M4 18h16'],
-  'panel-left': ['M3 4h18v16H3z', 'M9 4v16'],
+  // 侧栏折叠态配对图标：同一圆角面板 + 单条分界线，分界线分别为 9 / 15（关于 12 严格镜像）
+  'panel-left': ['M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z', 'M9 4v16'],
+  'panel-right': ['M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z', 'M15 4v16'],
   paperclip: [
     'm21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48',
   ],

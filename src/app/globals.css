@@ -296,20 +296,22 @@
   .icon-btn:disabled {
     opacity: 0.45;
   }
+  /* 抽屉内的出口键：与内容区顶栏那颗同尺寸同基线，不加边框不加底色 */
   .sidebar-collapse {
     display: none;
     width: 32px;
     height: 32px;
     margin-left: auto;
-    background: var(--color-surface);
-    border: 1px solid var(--color-border-strong);
+    background: transparent;
+    border: 0;
     border-radius: 8px;
     color: var(--color-text);
   }
-  .sidebar-collapse:hover {
-    background: var(--color-surface-low);
-    border-color: var(--color-border-strong);
-    color: var(--color-text);
+  @media (hover: hover) {
+    .sidebar-collapse:hover {
+      background: var(--color-surface-high);
+      color: var(--color-text);
+    }
   }
   .new-chat-row {
     display: flex;
@@ -573,13 +575,17 @@
     min-width: calc(var(--da-sidebar-width) - 32px);
   }
 
-  /* 主内容区常驻折叠键：三条横线，位置随主区移动 */
+  /* 主内容区顶栏：内容区的第一条布局行，只承载折叠键。
+     不再用 absolute 浮层，也不铺满窗口——业务页头无需再补左内边距让位。 */
   .page-topbar {
-    position: absolute;
-    left: 16px;
-    top: 20px;
+    position: relative;
     z-index: 40;
+    flex: 0 0 auto;
+    height: 48px;
     display: flex;
+    align-items: center;
+    padding: 0 16px 0 12px;
+    background: var(--color-surface);
   }
   .sb-toggle {
     display: inline-flex;
@@ -597,8 +603,11 @@
       background 0.16s ease,
       color 0.16s ease;
   }
-  .sb-toggle:hover {
-    background: var(--color-surface-low);
+  /* 触屏不保留 hover 底色，避免轻触后留一块灰 */
+  @media (hover: hover) {
+    .sb-toggle:hover {
+      background: var(--color-surface-low);
+    }
   }
   .sb-toggle:focus-visible {
     outline: 2px solid var(--color-accent);
@@ -617,10 +626,14 @@
       overflow: visible;
     }
 
-    /* 窄屏折叠键收进安全边距 */
+    /* 窄屏顶栏仍是内容区内的布局行（不铺满窗口、不压抽屉），高度收到 44；键与抽屉内那颗同基线 */
     .page-topbar {
-      left: 12px;
-      top: 8px;
+      height: 44px;
+      padding: 0 12px;
+    }
+    /* 抽屉展开时顶栏已被遮罩盖住且不可点，隐去避免内容透过遮罩显脏 */
+    .sidebar.mobile-expanded ~ .main .page-topbar {
+      visibility: hidden;
     }
 
     /* 导航默认归零：不占布局，靠覆盖抽屉打开 */
@@ -646,12 +659,14 @@
       width: 260px;
       min-width: 260px;
       max-width: 260px;
-      padding: 16px 14px calc(14px + env(safe-area-inset-bottom, 0px));
+      /* 顶部不留内边距：品牌行与内容区顶栏同高，抽屉内收起键与顶栏键落同一条水平线 */
+      padding: 0 14px calc(14px + env(safe-area-inset-bottom, 0px));
       box-shadow: 12px 0 36px rgba(15, 23, 42, 0.22);
     }
     .sidebar.mobile-expanded .sidebar-top {
-      height: 40px;
-      padding: 0 2px 0 4px;
+      /* 44 = 窄屏顶栏高度；键 32 居中 → 中心 y=22，与顶栏折叠键逐像素同线 */
+      height: 44px;
+      padding: 0;
       display: flex;
       flex-direction: row;
       flex-wrap: nowrap;
@@ -676,9 +691,11 @@
     .sidebar.mobile-expanded .sidebar-collapse {
       display: inline-flex;
       margin-left: auto;
-      width: 34px;
-      height: 34px;
-      flex: 0 0 34px;
+      /* -3 抵消侧栏 14px 内边距 + 1px 右边框：键到窗口右缘 12，与顶栏键到左缘 12 镜像 */
+      margin-right: -3px;
+      width: 32px;
+      height: 32px;
+      flex: 0 0 32px;
     }
     .sidebar.mobile-expanded .new-chat-btn {
       width: 100%;
@@ -849,7 +866,8 @@
     overflow-wrap: anywhere;
   }
   .page-header {
-    padding: 16px 52px;
+    /* 顶栏已是布局行，页头不再为浮层折叠键让出 52px */
+    padding: 16px 24px;
     border-bottom: 1px solid var(--color-border);
     flex-shrink: 0;
   }
@@ -4071,8 +4089,8 @@
       height: 12px;
     }
     .fg-kb-head {
-      /* 左上折叠键占位 12+32，页头左让 52 避免与标题重叠 */
-      padding: 14px 14px 8px 52px;
+      /* 折叠键已收进顶栏布局行，页头不再左让 52 */
+      padding: 14px 14px 8px;
       gap: 8px;
     }
     .fg-kb-head .fg-btn-outline {
@@ -9056,8 +9074,8 @@
       border-radius: 0;
     }
     .fg-v9-items-header {
-      /* 左上折叠键占位 12+32 */
-      padding: 16px 16px 12px 52px;
+      /* 折叠键已收进顶栏布局行，页头不再左让 52 */
+      padding: 16px 16px 12px;
       align-items: flex-start;
     }
     .fg-v9-items-header .page-title {
@@ -16953,8 +16971,8 @@
   }
   @media (max-width: 820px) {
     .rag-settings-top {
-      /* 左上折叠键占位 12+32，顶部左让 52 避免压住齿轮与标题 */
-      padding: 12px 14px 12px 52px;
+      /* 折叠键已收进顶栏布局行，页头不再左让 52 */
+      padding: 12px 14px;
     }
     .rag-settings-avatar {
       width: 34px;

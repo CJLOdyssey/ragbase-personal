@@ -148,6 +148,8 @@ export function AppShell({
   const sbToggleRef = useRef<HTMLButtonElement>(null);
   const mobileOpen = mobileOpenPath === pathname;
   const userMenuOpen = userMenuOpenPath === pathname;
+  /** 侧栏当前是否可见：窄屏看抽屉，桌面看收起状态。折叠键图标据此在 panel-left / panel-right 间翻转 */
+  const sidebarVisible = isNarrow ? mobileOpen : !collapsed;
 
   const canonicalPath = useMemo(() => resolveAppLocation(pathname, '').path, [pathname]);
   const isChatSurface =
@@ -497,7 +499,7 @@ export function AppShell({
             aria-expanded={mobileOpen || !collapsed}
             onClick={toggleSidebar}
           >
-            <Icon name="menu" size={20} />
+            <Icon name={sidebarVisible ? 'panel-left' : 'panel-right'} size={18} />
           </button>
         </div>
         <ErrorBoundary>{children}</ErrorBoundary>
