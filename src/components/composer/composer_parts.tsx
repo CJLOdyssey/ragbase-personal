@@ -336,7 +336,7 @@ export function ComposerModelMenu({
               aria-expanded={effortOpen}
               onClick={() => setEffortOpen((current) => !current)}
             >
-              <Icon name="brain" size={15} />
+              <Icon name="sun-burst" size={15} />
               <span className="cmp-item-label">推理强度</span>
               <span className="cmp-item-tail">{reasoningEffortLabel(reasoningEffort)}</span>
               <Icon name="chevron-right" size={12} />

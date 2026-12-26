@@ -72,6 +72,7 @@ export type IconName =
   | 'message-square'
   | 'bar-chart-2'
   | 'sun'
+  | 'sun-burst'
   | 'moon'
   | 'download'
   | 'eye-off';
@@ -293,6 +294,19 @@ const ICON_PATHS: Record<IconName, readonly string[]> = {
     'm19.07 4.93-1.41 1.42',
   ],
   moon: ['M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79Z'],
+  // 推理强度行专用：取自已验收原型 .effort-entry 的图标（小圆心 + 八向光芒），
+  // 与主题切换用的 sun 区分开，避免同形不同义。
+  'sun-burst': [
+    'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6Z',
+    'M12 2.5v3',
+    'M12 18.5v3',
+    'M2.5 12h3',
+    'M18.5 12h3',
+    'M5 5l2 2',
+    'M17 17l2 2',
+    'M19 5l-2 2',
+    'M7 17l-2 2',
+  ],
 };
 
 export interface IconProps extends Omit<SVGProps<SVGSVGElement>, 'name'> {
