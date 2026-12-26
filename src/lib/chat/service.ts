@@ -1440,11 +1440,16 @@ export async function startPreparedRun(input: {
   }
 
   const citations = retrieval.citations.map(snapshotCitation);
-  const answerType: 'rag' | 'no_hit' = retrieval.answer_type === 'no_hit' ? 'no_hit' : 'rag';
 
   // 没有检索范围时，检索层同样会返回 no_hit（它没查任何表）。
   // 这不是“没找到资料”，而是“这次不需要资料”，必须继续走通用生成。
   const hasScope = hasRetrievalScope(run.kbIds, run.attachmentDocumentIds);
+
+  // 无范围时不存在“未命中”这一事实：回答由模型生成。
+  // 若沿用检索层的 no_hit，UI 会提示“未在已选知识库中检索到相关资料”，与实际不符。
+  const retrievalAnswerType: 'rag' | 'no_hit' = retrieval.answer_type === 'no_hit' ? 'no_hit' : 'rag';
+  const answerType: 'rag' | 'no_hit' = hasScope ? retrievalAnswerType : 'rag';
+
   if (!hasScope) {
     getLogger().info({
       event: 'chat.direct_reply',
@@ -1573,6 +1578,7 @@ export async function startPreparedRun(input: {
     history,
     attachments: attachmentExcerpts,
     memories,
+    direct: !hasScope,
   });
   if (prompt.memoriesIncluded > 0) {
     getLogger().info({
@@ -1609,7 +1615,7 @@ export async function startPreparedRun(input: {
           providerFallback: false,
         }),
       );
-      send('retrieval', buildRetrievalPayload(run.id, { ...retrieval, citations }));
+      send('retrieval', buildRetrievalPayload(run.id, { ...retrieval, answer_type: answerType, citations }));
 
       const phaseController = new AbortController();
       let clientCancelled = false;

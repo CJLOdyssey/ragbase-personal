@@ -64,4 +64,14 @@ describe('调用点不得回退到「只看命中不看范围」', () => {
     expect(source).toContain('prefilterMaxScore');
     expect(source).toContain('belowThresholdCount');
   });
+
+  it('没有检索范围时切换为通用对话人格，避免模型自我审查成拒答', async () => {
+    const prompts = await read('src/lib/chat/prompts.ts');
+    expect(prompts).toContain('DIRECT_SYSTEM_PROMPT');
+    expect(prompts).toContain('input.direct === true ? DIRECT_SYSTEM_PROMPT : CHAT_SYSTEM_PROMPT');
+    const service = await read('src/lib/chat/service.ts');
+    expect(service).toContain('direct: !hasScope');
+    // 无范围时 retrieval 帧也必须报告 rag，否则界面会提示“未在已选知识库中检索到相关资料”
+    expect(service).toContain('answer_type: answerType, citations');
+  });
 });
