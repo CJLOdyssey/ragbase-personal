@@ -1,0 +1,604 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>手机输入框｜豆包工作式模型选择</title>
+  <style>
+    :root {
+      --bg: #f5f6f8;
+      --text: #17181a;
+      --muted: #747880;
+      --faint: #9aa0aa;
+      --line: #e9eaee;
+      --soft: #f4f5f7;
+      --accent: #2f6fed;
+      --accent-soft: #edf3ff;
+      --shadow: 0 12px 34px rgba(20, 24, 35, .10);
+      --safe-bottom: env(safe-area-inset-bottom, 0px);
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      min-height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    button, textarea { font: inherit; }
+    button { color: inherit; }
+
+    .page { min-height: 100dvh; display: grid; justify-items: center; padding: 20px 16px 36px; }
+    .intro { width: min(390px, 100%); margin: 8px 0 16px; }
+    .intro h1 { margin: 0 0 8px; font-size: 22px; line-height: 1.3; letter-spacing: -.02em; }
+    .intro p { margin: 0; color: var(--muted); font-size: 14px; line-height: 1.7; }
+
+    .phone {
+      position: relative;
+      width: min(390px, 100%);
+      height: min(780px, calc(100dvh - 120px));
+      min-height: 620px;
+      overflow: hidden;
+      border: 1px solid #dfe2e7;
+      border-radius: 34px;
+      background: #fbfbfc;
+      box-shadow: var(--shadow);
+    }
+
+    .status-bar {
+      height: 44px; display: flex; align-items: center; justify-content: space-between;
+      padding: 0 24px; font-size: 13px; font-weight: 650;
+      background: rgba(251,251,252,.94); backdrop-filter: blur(12px);
+    }
+    .status-icons { display: flex; gap: 6px; align-items: center; color: #222; }
+    .signal { display: inline-flex; align-items: flex-end; gap: 2px; height: 12px; }
+    .signal i { width: 3px; border-radius: 2px; background: currentColor; display: block; }
+    .signal i:nth-child(1) { height: 4px; }
+    .signal i:nth-child(2) { height: 7px; }
+    .signal i:nth-child(3) { height: 10px; }
+    .signal i:nth-child(4) { height: 12px; }
+    .battery { width: 24px; height: 12px; border: 1.5px solid currentColor; border-radius: 4px; position: relative; padding: 2px; }
+    .battery::after { content: ""; position: absolute; right: -4px; top: 3px; width: 2px; height: 5px; border-radius: 0 2px 2px 0; background: currentColor; }
+    .battery::before { content: ""; display: block; width: 75%; height: 100%; border-radius: 2px; background: currentColor; }
+
+    .app-header {
+      height: 52px; display: flex; align-items: center; justify-content: space-between;
+      padding: 0 16px; border-bottom: 1px solid rgba(231,232,235,.8);
+      background: rgba(251,251,252,.96); backdrop-filter: blur(12px);
+    }
+    .header-title { display: flex; align-items: center; gap: 9px; min-width: 0; }
+    .header-mark { width: 28px; height: 28px; border-radius: 9px; background: linear-gradient(135deg, #4f83ff, #79a8ff); box-shadow: 0 5px 14px rgba(47,111,237,.28); }
+    .header-title strong { font-size: 15px; letter-spacing: -.01em; white-space: nowrap; }
+    .header-title span { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .icon-btn { width: 36px; height: 36px; border: 0; border-radius: 12px; background: transparent; display: grid; place-items: center; cursor: pointer; }
+    .icon-btn:active { background: var(--soft); }
+    .icon-btn svg { width: 20px; height: 20px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+
+    .chat-area { position: absolute; inset: 96px 0 118px; overflow-y: auto; padding: 22px 18px 18px; scrollbar-width: none; }
+    .chat-area::-webkit-scrollbar { display: none; }
+
+    .empty-state { max-width: 300px; margin: 32px auto 0; text-align: center; }
+    .empty-badge { width: 54px; height: 54px; margin: 0 auto 16px; display: grid; place-items: center; border-radius: 18px; background: var(--accent-soft); color: var(--accent); }
+    .empty-badge svg { width: 27px; height: 27px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+    .empty-state h2 { margin: 0 0 8px; font-size: 20px; line-height: 1.35; letter-spacing: -.02em; }
+    .empty-state p { margin: 0; color: var(--muted); font-size: 14px; line-height: 1.7; }
+
+    .message { display: flex; gap: 10px; margin: 18px 0; animation: rise .18s ease-out; }
+    .message.user { justify-content: flex-end; }
+    .avatar { flex: 0 0 auto; width: 30px; height: 30px; border-radius: 10px; background: #e9edf5; display: grid; place-items: center; color: #536174; font-size: 12px; font-weight: 700; }
+    .message.user .avatar { display: none; }
+    .bubble { max-width: 78%; padding: 11px 13px; border-radius: 16px; font-size: 14px; line-height: 1.65; white-space: pre-wrap; word-break: break-word; }
+    .message.assistant .bubble { background: #fff; border: 1px solid var(--line); border-top-left-radius: 6px; }
+    .message.user .bubble { background: var(--accent); color: #fff; border-top-right-radius: 6px; }
+    @keyframes rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
+
+    .composer-shell {
+      position: absolute; left: 12px; right: 12px; bottom: calc(10px + var(--safe-bottom));
+      background: #fff; border: 1px solid #e2e5ea; border-radius: 24px;
+      box-shadow: 0 10px 30px rgba(25,31,44,.12); overflow: visible;
+      transition: border-color .18s ease, box-shadow .18s ease;
+    }
+    .composer-shell:focus-within { border-color: rgba(47,111,237,.40); box-shadow: 0 12px 34px rgba(47,111,237,.12); }
+
+    .context-zone {
+      display: none; gap: 8px; padding: 12px 12px 0;
+      overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch;
+      border-radius: 24px 24px 0 0;
+    }
+    .context-zone::-webkit-scrollbar { display: none; }
+    .context-zone.visible { display: flex; }
+
+    .context-chip {
+      flex: 0 0 auto; min-height: 30px; display: inline-flex; align-items: center; gap: 6px;
+      padding: 0 7px 0 9px; border: 1px solid #e3e6eb; border-radius: 999px;
+      background: var(--soft); color: #4b515b; font-size: 12.5px; font-weight: 550;
+      cursor: pointer; white-space: nowrap;
+    }
+    .context-chip svg { width: 13px; height: 13px; stroke: currentColor; fill: none; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+    .context-chip .chip-text { max-width: 150px; overflow: hidden; text-overflow: ellipsis; }
+    .chip-close { width: 16px; height: 16px; border: 0; border-radius: 50%; background: rgba(23,24,26,.07); color: #6b7280; display: grid; place-items: center; padding: 0; cursor: pointer; }
+    .chip-close svg { width: 10px; height: 10px; stroke-width: 2.4; }
+
+    .input-row { display: flex; align-items: flex-end; gap: 6px; padding: 9px 9px 9px 10px; }
+    .input-row.with-context { padding-top: 8px; }
+
+    .attach-button {
+      flex: 0 0 auto; width: 32px; height: 32px; border: 0; border-radius: 50%;
+      background: transparent; display: grid; place-items: center; cursor: pointer;
+    }
+    .attach-button:active { background: var(--soft); }
+    .attach-button svg { width: 19px; height: 19px; stroke: #2a2d33; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+    textarea {
+      flex: 1; min-width: 0; max-height: 116px; margin: 0; padding: 6px 2px 5px;
+      border: 0; outline: 0; resize: none; background: transparent; color: var(--text);
+      font-size: 15.5px; line-height: 1.55;
+    }
+    textarea::placeholder { color: var(--faint); }
+
+    .composer-actions { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; }
+
+    /* 豆包工作式：图标 + 当前模型 + 下拉箭头，浅底胶囊 */
+    .model-button {
+      max-width: 118px; min-height: 32px; display: inline-flex; align-items: center; gap: 4px;
+      padding: 0 8px 0 9px; border: 1px solid #eceef1; border-radius: 999px;
+      background: #f7f8f9; color: #2a2d33; font-size: 13px; font-weight: 600;
+      cursor: pointer; white-space: nowrap;
+    }
+    .model-button:active { background: #eff1f3; }
+    .model-button .model-icon { width: 14px; height: 14px; flex: 0 0 auto; stroke: currentColor; fill: none; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+    .model-button .model-label { overflow: hidden; text-overflow: ellipsis; }
+    .model-button .chevron { width: 11px; height: 11px; flex: 0 0 auto; opacity: .42; stroke: currentColor; fill: none; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+
+    .send-button {
+      flex: 0 0 auto; width: 34px; height: 34px; border: 0; border-radius: 50%;
+      display: grid; place-items: center; background: #dcdee2; color: #fff;
+      cursor: not-allowed; transition: background .15s ease, transform .15s ease;
+    }
+    .send-button.ready { background: var(--accent); cursor: pointer; }
+    .send-button.ready:active { transform: scale(.95); }
+    .send-button svg { width: 17px; height: 17px; stroke: currentColor; fill: none; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+    .send-button .stop-icon { display: none; width: 10px; height: 10px; border-radius: 3px; background: currentColor; stroke: none; }
+    .send-button.generating .arrow-icon { display: none; }
+    .send-button.generating .stop-icon { display: block; }
+
+    /* 模型弹层：贴着输入框右上方浮出，不是底部抽屉 */
+    .model-popover {
+      position: absolute; right: 4px; bottom: calc(100% + 8px);
+      z-index: 26; width: 208px; padding: 6px;
+      border: 1px solid #edeef1; border-radius: 14px; background: #fff;
+      box-shadow: 0 10px 32px rgba(20,24,35,.16);
+      opacity: 0; transform: translateY(6px) scale(.98); transform-origin: bottom right;
+      pointer-events: none; transition: opacity .16s ease, transform .16s ease;
+    }
+    .model-popover.open { opacity: 1; transform: translateY(0) scale(1); pointer-events: auto; }
+    .model-popover-title { padding: 4px 8px 6px; color: var(--faint); font-size: 11.5px; font-weight: 600; letter-spacing: .02em; }
+
+    .model-item {
+      width: 100%; min-height: 36px; display: flex; align-items: center; gap: 8px;
+      padding: 0 8px; border: 0; border-radius: 9px; background: transparent;
+      color: #2a2d33; font-size: 13.5px; font-weight: 550; text-align: left; cursor: pointer;
+    }
+    .model-item:active { background: #f6f7f9; }
+    .model-item .check { width: 13px; height: 13px; flex: 0 0 auto; opacity: 0; stroke: currentColor; fill: none; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+    .model-item.selected .check { opacity: 1; }
+    .model-item .item-icon { width: 15px; height: 15px; flex: 0 0 auto; stroke: currentColor; fill: none; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+    .model-item .item-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .model-item .item-tag {
+      flex: 0 0 auto; padding: 1px 5px; border-radius: 5px; background: #f3f4f6;
+      color: #a2a7b0; font-size: 10.5px; font-weight: 500; white-space: nowrap;
+    }
+
+    .sheet-mask {
+      position: absolute; inset: 0; z-index: 20; background: rgba(15,18,25,.32);
+      opacity: 0; pointer-events: none; transition: opacity .18s ease;
+    }
+    .sheet-mask.open { opacity: 1; pointer-events: auto; }
+
+    .bottom-sheet {
+      position: absolute; left: 0; right: 0; bottom: 0; z-index: 21;
+      max-height: 74%; overflow-y: auto;
+      padding: 10px 16px calc(18px + var(--safe-bottom));
+      border-radius: 26px 26px 0 0; background: #fff;
+      box-shadow: 0 -12px 38px rgba(15,18,25,.16);
+      transform: translateY(105%); transition: transform .22s ease;
+    }
+    .bottom-sheet.open { transform: translateY(0); }
+    .sheet-handle { width: 38px; height: 4px; margin: 2px auto 14px; border-radius: 999px; background: #dcdee2; }
+    .sheet-title { margin: 0 0 14px; font-size: 16px; font-weight: 700; }
+    .sheet-group-title { margin: 16px 2px 8px; color: var(--faint); font-size: 12px; font-weight: 650; }
+    .sheet-group-title:first-of-type { margin-top: 0; }
+
+    .grid-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+    .grid-action {
+      display: flex; align-items: center; gap: 9px; padding: 11px 12px;
+      border: 1px solid var(--line); border-radius: 14px; background: #fff;
+      text-align: left; cursor: pointer;
+    }
+    .grid-action:active { background: #f8f9fb; }
+    .grid-action .ga-icon { width: 30px; height: 30px; flex: 0 0 auto; border-radius: 9px; background: var(--soft); display: grid; place-items: center; color: #4b515b; }
+    .grid-action .ga-icon svg { width: 17px; height: 17px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+    .grid-action span.ga-label { font-size: 13.5px; font-weight: 550; }
+
+    .kb-list { display: grid; gap: 8px; }
+    .kb-item {
+      display: flex; align-items: center; gap: 10px; padding: 11px 12px;
+      border: 1px solid var(--line); border-radius: 14px; background: #fff;
+      text-align: left; cursor: pointer;
+    }
+    .kb-item:active { background: #f8f9fb; }
+    .kb-item.selected { border-color: #cfe0ff; background: #f7faff; }
+    .kb-icon { width: 30px; height: 30px; flex: 0 0 auto; border-radius: 9px; background: var(--soft); display: grid; place-items: center; color: #4b515b; }
+    .kb-icon svg { width: 17px; height: 17px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+    .kb-copy { flex: 1; min-width: 0; }
+    .kb-copy strong { display: block; font-size: 13.5px; line-height: 1.35; }
+    .kb-copy small { display: block; margin-top: 2px; color: var(--muted); font-size: 11.5px; }
+    .kb-check { width: 17px; height: 17px; flex: 0 0 auto; color: var(--accent); opacity: 0; }
+    .kb-item.selected .kb-check { opacity: 1; }
+
+    .toast {
+      position: absolute; left: 50%; bottom: 118px; z-index: 30;
+      transform: translate(-50%, 8px); max-width: calc(100% - 48px);
+      padding: 9px 13px; border-radius: 999px; background: rgba(22,25,32,.88);
+      color: #fff; font-size: 12.5px; text-align: center;
+      opacity: 0; pointer-events: none; transition: opacity .18s ease, transform .18s ease;
+    }
+    .toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+    @media (min-width: 720px) {
+      .page { padding-top: 34px; }
+      .phone { height: 780px; }
+    }
+
+    @media (max-width: 360px) {
+      .page { padding-left: 10px; padding-right: 10px; }
+      .composer-shell { left: 8px; right: 8px; }
+      .model-button { max-width: 92px; padding: 0 7px 0 8px; font-size: 12.5px; }
+      .input-row { gap: 4px; padding: 9px 8px; }
+    }
+  </style>
+</head>
+<body>
+  <main class="page">
+    <section class="intro">
+      <h1>模型选择按豆包工作做</h1>
+      <p>输入框内部仍是 ＋ / 模型 / 发送。模型改成豆包工作那样的「图标 + 当前模型 + 箭头」胶囊，点开是贴着输入框浮出的小面板，带勾选与标签，不是底部抽屉。</p>
+    </section>
+
+    <section class="phone" aria-label="手机端输入框高保真原型">
+      <div class="status-bar">
+        <span>9:41</span>
+        <div class="status-icons" aria-hidden="true">
+          <span class="signal"><i></i><i></i><i></i><i></i></span>
+          <span>5G</span>
+          <span class="battery"></span>
+        </div>
+      </div>
+
+      <header class="app-header">
+        <div class="header-title">
+          <span class="header-mark" aria-hidden="true"></span>
+          <strong>通用对话</strong>
+          <span>示例原型</span>
+        </div>
+        <button class="icon-btn" id="moreHeader" type="button" aria-label="更多页面操作">
+          <svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg>
+        </button>
+      </header>
+
+      <div class="chat-area" id="chatArea">
+        <div class="empty-state" id="emptyState">
+          <div class="empty-badge">
+            <svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 0 1-11.6 7.1L4 20l.9-4.4A8 8 0 1 1 20 12Z"/><path d="M8.5 11.5h7M8.5 15h4.5"/></svg>
+          </div>
+          <h2>选资料、选模型，再发问题</h2>
+          <p>＋ 里放文件上传与知识库；模型在发送按钮左侧，点开是浮层选择。已选内容回到输入框上方。</p>
+        </div>
+      </div>
+
+      <div class="composer-shell" id="composerShell">
+        <div class="context-zone" id="contextZone" aria-label="本次上下文"></div>
+
+        <div class="input-row" id="inputRow">
+          <button class="attach-button" id="attachButton" type="button" aria-label="添加资料">
+            <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+          </button>
+          <textarea id="promptInput" rows="1" placeholder="发消息…" aria-label="输入问题"></textarea>
+          <div class="composer-actions">
+            <button class="model-button" id="modelButton" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="选择模型">
+              <svg class="model-icon" id="modelIcon" viewBox="0 0 24 24"><path d="M13 2 4.5 13H11l-1 9 8.5-11H12l1-9Z"/></svg>
+              <span class="model-label" id="modelLabel">快速</span>
+              <svg class="chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+            <button class="send-button" id="sendButton" type="button" aria-label="发送">
+              <svg class="arrow-icon" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
+              <span class="stop-icon" aria-hidden="true"></span>
+            </button>
+          </div>
+        </div>
+
+        <div class="model-popover" id="modelPopover" role="menu" aria-label="选择模型">
+          <div class="model-popover-title">选择模型</div>
+          <div id="modelList"></div>
+        </div>
+      </div>
+
+      <div class="sheet-mask" id="sheetMask"></div>
+      <section class="bottom-sheet" id="bottomSheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
+        <div class="sheet-handle"></div>
+        <h3 class="sheet-title" id="sheetTitle">添加资料</h3>
+
+        <p class="sheet-group-title">文件上传</p>
+        <div class="grid-actions">
+          <button class="grid-action" type="button" data-add="file">
+            <span class="ga-icon">
+              <svg viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z"/><path d="M14 3v5h5"/></svg>
+            </span>
+            <span class="ga-label">本地文件</span>
+          </button>
+          <button class="grid-action" type="button" data-add="image">
+            <span class="ga-icon">
+              <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="8.5" cy="9.5" r="1.6"/><path d="m4 17 5-4.5 4 3.5 3-2.5 4 3.5"/></svg>
+            </span>
+            <span class="ga-label">图片</span>
+          </button>
+        </div>
+
+        <p class="sheet-group-title">知识库</p>
+        <div class="kb-list" id="kbList"></div>
+      </section>
+
+      <div class="toast" id="toast" role="status" aria-live="polite"></div>
+    </section>
+  </main>
+
+  <script>
+    const modelOptions = [
+      { id: 'fast', title: '快速', icon: 'bolt', desc: '日常问答与轻量任务' },
+      { id: 'expert', title: '专家', icon: 'expert', tag: '即将升级到工作模式', desc: '复杂任务与多步执行' }
+    ];
+
+    const kbOptions = [
+      { id: 'kb_product', title: '产品资料库', count: '132 个文件' },
+      { id: 'kb_research', title: '调研资料库', count: '48 个文件' },
+      { id: 'kb_team', title: '团队共享知识', count: '需要企业权限' }
+    ];
+
+    const state = {
+      model: 'fast',
+      files: [],
+      kbs: [],
+      sending: false
+    };
+
+    const $ = (s) => document.querySelector(s);
+    const composerShell = $('#composerShell');
+    const contextZone = $('#contextZone');
+    const inputRow = $('#inputRow');
+    const promptInput = $('#promptInput');
+    const sendButton = $('#sendButton');
+    const modelButton = $('#modelButton');
+    const modelLabel = $('#modelLabel');
+    const modelIcon = $('#modelIcon');
+    const modelPopover = $('#modelPopover');
+    const modelList = $('#modelList');
+    const sheet = $('#bottomSheet');
+    const sheetMask = $('#sheetMask');
+    const kbList = $('#kbList');
+    const toast = $('#toast');
+    const chatArea = $('#chatArea');
+    const emptyState = $('#emptyState');
+
+    let toastTimer = null;
+
+    const ICONS = {
+      bolt: '<path d="M13 2 4.5 13H11l-1 9 8.5-11H12l1-9Z"/>',
+      expert: '<rect x="4" y="4" width="6" height="6" rx="1.6"/><rect x="14" y="4" width="6" height="6" rx="1.6"/><rect x="4" y="14" width="6" height="6" rx="1.6"/><rect x="14" y="14" width="6" height="6" rx="1.6"/>',
+      kb: '<path d="M5 5.5A2.5 2.5 0 0 1 7.5 3H19v15H7.5A2.5 2.5 0 0 0 5 20.5V5.5Z"/><path d="M19 18v3H7.5"/>',
+      file: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z"/><path d="M14 3v5h5"/>'
+    };
+
+    function svg(path, cls) {
+      return `<svg class="${cls || ''}" viewBox="0 0 24 24">${path}</svg>`;
+    }
+
+    function showToast(msg) {
+      toast.textContent = msg;
+      toast.classList.add('show');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => toast.classList.remove('show'), 1800);
+    }
+
+    function renderModel() {
+      const current = modelOptions.find(m => m.id === state.model);
+      modelLabel.textContent = current.title;
+      modelIcon.innerHTML = ICONS[current.icon];
+
+      modelList.innerHTML = modelOptions.map(m => `
+        <button class="model-item ${m.id === state.model ? 'selected' : ''}" type="button" role="menuitem" data-model="${m.id}">
+          ${svg('<path d="m5 12 4.5 4.5L19 7"/>', 'check')}
+          ${svg(ICONS[m.icon], 'item-icon')}
+          <span class="item-label">${m.title}</span>
+          ${m.tag ? `<span class="item-tag">${m.tag}</span>` : ''}
+        </button>
+      `).join('');
+    }
+
+    function renderContext() {
+      const chips = [];
+      state.kbs.forEach(id => {
+        const kb = kbOptions.find(k => k.id === id);
+        if (kb) chips.push({ id, label: kb.title, icon: 'kb' });
+      });
+      state.files.forEach(f => chips.push({ id: f.id, label: f.name, icon: 'file' }));
+
+      contextZone.innerHTML = chips.map(c => `
+        <button class="context-chip" type="button" data-remove="${c.id}" aria-label="移除${c.label}">
+          ${svg(ICONS[c.icon])}
+          <span class="chip-text">${c.label}</span>
+          <span class="chip-close" aria-hidden="true">${svg('<path d="M6 6l12 12M18 6 6 18"/>')}</span>
+        </button>
+      `).join('');
+
+      contextZone.classList.toggle('visible', chips.length > 0);
+      inputRow.classList.toggle('with-context', chips.length > 0);
+
+      kbList.innerHTML = kbOptions.map(kb => `
+        <button class="kb-item ${state.kbs.includes(kb.id) ? 'selected' : ''}" type="button" data-kb="${kb.id}">
+          <span class="kb-icon">${svg(ICONS.kb)}</span>
+          <span class="kb-copy"><strong>${kb.title}</strong><small>${kb.count}</small></span>
+          ${svg('<path d="m5 12 4.5 4.5L19 7"/>', 'kb-check')}
+        </button>
+      `).join('');
+    }
+
+    function renderSendState() {
+      const hasText = promptInput.value.trim().length > 0;
+      sendButton.classList.toggle('ready', hasText && !state.sending);
+      sendButton.classList.toggle('generating', state.sending);
+      sendButton.disabled = !hasText && !state.sending;
+      sendButton.setAttribute('aria-label', state.sending ? '停止生成' : '发送');
+    }
+
+    function autoResize() {
+      promptInput.style.height = 'auto';
+      promptInput.style.height = `${Math.min(promptInput.scrollHeight, 116)}px`;
+    }
+
+    function toggleModelPopover(open) {
+      const next = open !== undefined ? open : !modelPopover.classList.contains('open');
+      modelPopover.classList.toggle('open', next);
+      modelButton.setAttribute('aria-expanded', String(next));
+    }
+
+    function openSheet() {
+      sheet.classList.add('open');
+      sheetMask.classList.add('open');
+      toggleModelPopover(false);
+    }
+
+    function closeSheet() {
+      sheet.classList.remove('open');
+      sheetMask.classList.remove('open');
+    }
+
+    function addMessage(role, text) {
+      emptyState.style.display = 'none';
+      const el = document.createElement('div');
+      el.className = `message ${role}`;
+      el.innerHTML = role === 'assistant'
+        ? `<div class="avatar">AI</div><div class="bubble"></div>`
+        : `<div class="bubble"></div>`;
+      el.querySelector('.bubble').textContent = text;
+      chatArea.appendChild(el);
+      chatArea.scrollTop = chatArea.scrollHeight;
+    }
+
+    function sendOrStop() {
+      if (state.sending) {
+        state.sending = false;
+        renderSendState();
+        showToast('已停止生成');
+        return;
+      }
+      const text = promptInput.value.trim();
+      if (!text) return;
+
+      addMessage('user', text);
+      promptInput.value = '';
+      autoResize();
+      state.sending = true;
+      renderSendState();
+
+      setTimeout(() => {
+        const model = modelOptions.find(m => m.id === state.model);
+        const parts = [`模型：${model.title}`];
+        if (state.kbs.length) parts.push(`知识库：${state.kbs.map(id => (kbOptions.find(k => k.id === id) || {}).title).join('、')}`);
+        if (state.files.length) parts.push(`文件：${state.files.map(f => f.name).join('、')}`);
+        addMessage('assistant', `这是示例回复。本次配置为：${parts.join('；')}。`);
+        state.sending = false;
+        renderSendState();
+      }, 900);
+    }
+
+    modelButton.addEventListener('click', (event) => {
+      event.stopPropagation();
+      toggleModelPopover();
+    });
+
+    modelList.addEventListener('click', (event) => {
+      const item = event.target.closest('[data-model]');
+      if (!item) return;
+      state.model = item.dataset.model;
+      renderModel();
+      toggleModelPopover(false);
+      showToast(`已切换到${modelOptions.find(m => m.id === state.model).title}模型`);
+    });
+
+    document.addEventListener('click', (event) => {
+      if (!modelPopover.contains(event.target) && !modelButton.contains(event.target)) {
+        toggleModelPopover(false);
+      }
+    });
+
+    $('#attachButton').addEventListener('click', openSheet);
+    sheetMask.addEventListener('click', closeSheet);
+    sendButton.addEventListener('click', sendOrStop);
+
+    sheet.addEventListener('click', (event) => {
+      const add = event.target.closest('[data-add]');
+      if (add) {
+        const kind = add.dataset.add;
+        const name = kind === 'image' ? `截图_${state.files.length + 1}.png` : `文档_${state.files.length + 1}.pdf`;
+        state.files.push({ id: `f${Date.now()}`, name });
+        renderContext();
+        closeSheet();
+        showToast('已添加，可在输入框上方删除');
+        return;
+      }
+
+      const kb = event.target.closest('[data-kb]');
+      if (kb) {
+        const id = kb.dataset.kb;
+        state.kbs = state.kbs.includes(id) ? state.kbs.filter(x => x !== id) : state.kbs.concat(id);
+        renderContext();
+        const picked = kbOptions.find(k => k.id === id);
+        showToast(state.kbs.includes(id) ? `已启用${picked.title}` : `已取消${picked.title}`);
+      }
+    });
+
+    contextZone.addEventListener('click', (event) => {
+      const btn = event.target.closest('[data-remove]');
+      if (!btn) return;
+      const id = btn.dataset.remove;
+      state.kbs = state.kbs.filter(x => x !== id);
+      state.files = state.files.filter(f => f.id !== id);
+      renderContext();
+      showToast('已移除');
+    });
+
+    promptInput.addEventListener('input', () => {
+      autoResize();
+      renderSendState();
+    });
+
+    promptInput.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+        event.preventDefault();
+        sendOrStop();
+      }
+    });
+
+    $('#moreHeader').addEventListener('click', () => showToast('页面级入口放在顶栏，不占输入框'));
+
+    renderModel();
+    renderContext();
+    renderSendState();
+    autoResize();
+  </script>
+</body>
+</html>

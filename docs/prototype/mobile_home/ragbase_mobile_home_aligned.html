@@ -1,0 +1,852 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#ffffff" />
+    <title>RagBase · 手机端首页（对齐豆包/Kimi/千问）</title>
+    <style>
+      /* ===== 令牌：沿用项目 globals.css 浅色主题，仅布局结构向三家对齐 ===== */
+      :root {
+        --color-accent: #1c4fc2;
+        --color-accent-text: #1c4fc2;
+        --color-accent-container: color-mix(in srgb, #1c4fc2 16%, transparent);
+        --color-accent-solid: #2f65d9;
+        --color-bg: #eef1f5;
+        --color-border: rgba(24, 33, 50, 0.13);
+        --color-border-strong: #cfd5df;
+        --color-border-subtle: rgba(24, 33, 50, 0.075);
+        --color-surface: #ffffff;
+        --color-surface-low: #f6f8fb;
+        --color-surface-high: rgba(24, 33, 50, 0.055);
+        --color-text: #182132;
+        --color-text-muted: #5d6b82;
+        --color-text-variant: #46546a;
+        --color-text-subtle: #6b7789;
+        --color-text-on-accent: #ffffff;
+        --color-danger: #b42318;
+        --color-scrim: rgba(15, 23, 42, 0.38);
+        --font-sans: 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei', -apple-system,
+          BlinkMacSystemFont, 'Segoe UI', sans-serif;
+        --shadow-elevated: 0 18px 50px rgba(18, 32, 58, 0.18);
+        --shadow-drawer: 12px 0 36px rgba(15, 23, 42, 0.22);
+        --tap: 44px;
+        --drawer-w: 260px;
+      }
+
+      * {
+        box-sizing: border-box;
+        -webkit-tap-highlight-color: transparent;
+      }
+
+      html,
+      body {
+        height: 100%;
+        margin: 0;
+      }
+
+      body {
+        font-family: var(--font-sans);
+        color: var(--color-text);
+        background: var(--color-bg);
+        font-size: 14px;
+        line-height: 1.5;
+        overflow: hidden;
+      }
+
+      button,
+      textarea {
+        font: inherit;
+        color: inherit;
+      }
+
+      button {
+        cursor: pointer;
+        background: none;
+        border: 0;
+        padding: 0;
+      }
+
+      .device {
+        height: 100dvh;
+        width: 100%;
+        max-width: 420px;
+        margin: 0 auto;
+        background: var(--color-surface);
+        display: flex;
+        flex-direction: column;
+        position: relative;
+        overflow: hidden;
+      }
+
+      @media (min-width: 480px) {
+        body {
+          display: grid;
+          place-items: center;
+          background: #e7ebf1;
+        }
+        .device {
+          height: min(880px, 100dvh);
+          border-radius: 24px;
+          box-shadow: 0 24px 60px rgba(18, 32, 58, 0.18);
+          border: 1px solid rgba(24, 33, 50, 0.08);
+        }
+      }
+
+      /* ===== 顶栏：三家共同形态，左上角单一菜单入口 ===== */
+      .topbar {
+        flex-shrink: 0;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        height: 52px;
+        padding: 0 8px;
+        padding-top: env(safe-area-inset-top, 0px);
+        box-sizing: content-box;
+        background: var(--color-surface);
+      }
+
+      .topbar__btn {
+        width: var(--tap);
+        height: var(--tap);
+        flex: 0 0 var(--tap);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        border-radius: 11px;
+        color: var(--color-text);
+      }
+
+      .topbar__btn:active {
+        background: var(--color-surface-high);
+      }
+
+      .topbar__title {
+        flex: 1;
+        min-width: 0;
+        text-align: center;
+        font-size: 15px;
+        font-weight: 600;
+        letter-spacing: -0.01em;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .avatar {
+        width: 28px;
+        height: 28px;
+        border-radius: 50%;
+        display: grid;
+        place-items: center;
+        background: var(--color-surface-high);
+        color: var(--color-text-muted);
+        font-size: 12px;
+        font-weight: 600;
+      }
+
+      /* ===== 主区 ===== */
+      .stage {
+        flex: 1;
+        min-height: 0;
+        display: flex;
+        flex-direction: column;
+      }
+
+      .hero {
+        flex: 1;
+        min-height: 0;
+        overflow-y: auto;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        padding: 12px 24px 0;
+        text-align: center;
+      }
+
+      .brand-logo {
+        width: 62px;
+        height: 62px;
+        border-radius: 16px;
+        display: grid;
+        place-items: center;
+        flex-shrink: 0;
+      }
+
+      .brand-logo svg {
+        width: 62px;
+        height: 62px;
+        border-radius: 16px;
+        filter: drop-shadow(0 10px 18px rgba(20, 43, 80, 0.14));
+      }
+
+      .hero h1 {
+        margin: 10px 0 0;
+        font-size: 28px;
+        font-weight: 700;
+        letter-spacing: -0.025em;
+        line-height: 1.3;
+      }
+
+      .hero p {
+        margin: 10px 0 0;
+        font-size: 14.5px;
+        line-height: 1.6;
+        color: var(--color-text-variant);
+      }
+
+      /* ===== 输入区：贴底 + 满宽 + 安全区 ===== */
+      .composer {
+        flex-shrink: 0;
+        /* 28px 侧距：对齐三家实测的 79%–85% 输入区宽度占比 */
+        padding: 8px 28px calc(12px + env(safe-area-inset-bottom, 0px));
+        background: var(--color-surface);
+      }
+
+      .composer-card {
+        border: 1px solid var(--color-border-strong);
+        border-radius: 18px;
+        background: var(--color-surface);
+        box-shadow:
+          0 14px 40px rgba(27, 50, 96, 0.08),
+          0 1px 2px rgba(20, 32, 60, 0.04);
+        overflow: hidden;
+      }
+
+      .composer-card:focus-within {
+        border-color: #a8c4ff;
+      }
+
+      .composer textarea {
+        display: block;
+        width: 100%;
+        height: 72px;
+        min-height: 72px;
+        padding: 13px 18px 4px;
+        font-size: 15px;
+        line-height: 1.65;
+        border: 0;
+        outline: none;
+        background: transparent;
+        resize: none;
+        color: var(--color-text);
+      }
+
+      .composer textarea::placeholder {
+        color: var(--color-text-variant);
+      }
+
+      .toolbar {
+        display: flex;
+        align-items: center;
+        gap: 2px;
+        padding: 4px 8px 8px 6px;
+      }
+
+      .tool {
+        min-height: var(--tap);
+        min-width: var(--tap);
+        padding: 0 10px;
+        border-radius: 10px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 5px;
+        font-size: 13px;
+        color: var(--color-text-variant);
+        white-space: nowrap;
+        flex: 0 0 auto;
+      }
+
+      .tool:active {
+        background: var(--color-surface-low);
+      }
+
+      .tool .label {
+        max-width: 150px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .tool svg {
+        flex-shrink: 0;
+      }
+
+      .tool.is-active {
+        color: var(--color-accent-text);
+        background: var(--color-accent-container);
+      }
+
+      .spacer {
+        flex: 1;
+      }
+
+      .send {
+        min-height: var(--tap);
+        min-width: 86px;
+        padding: 0 15px;
+        border-radius: 12px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 5px;
+        font-size: 14px;
+        font-weight: 600;
+        background: var(--color-bg);
+        flex: 0 0 auto;
+        color: var(--color-text-variant);
+        transition:
+          background 0.15s ease,
+          color 0.15s ease;
+      }
+
+      .send.ready {
+        background: var(--color-accent-solid);
+        color: var(--color-text-on-accent);
+        box-shadow: 0 1px 2px rgba(43, 95, 217, 0.2);
+      }
+
+      /* ===== 遮罩与抽屉：与三家一致，遮罩层级低于抽屉 ===== */
+      .scrim {
+        position: absolute;
+        inset: 0;
+        background: var(--color-scrim);
+        opacity: 0;
+        pointer-events: none;
+        transition: opacity 0.18s ease;
+        z-index: 110;
+      }
+
+      .scrim[data-open='true'] {
+        opacity: 1;
+        pointer-events: auto;
+      }
+
+      .drawer {
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        left: 0;
+        width: var(--drawer-w);
+        z-index: 120;
+        display: flex;
+        flex-direction: column;
+        padding: 14px 12px calc(12px + env(safe-area-inset-bottom, 0px));
+        padding-top: calc(14px + env(safe-area-inset-top, 0px));
+        background: var(--color-surface);
+        border-right: 1px solid var(--color-border-strong);
+        box-shadow: none;
+        transform: translateX(-100%);
+        visibility: hidden;
+        transition:
+          transform 0.22s ease,
+          visibility 0.22s;
+      }
+
+      .drawer[data-open='true'] {
+        transform: translateX(0);
+        visibility: visible;
+        box-shadow: var(--shadow-drawer);
+      }
+
+      .drawer-top {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 2px 4px 0;
+      }
+
+      .drawer-top .brand-logo {
+        width: 32px;
+        height: 32px;
+        border-radius: 9px;
+      }
+
+      .drawer-top .brand-logo svg {
+        width: 32px;
+        height: 32px;
+        border-radius: 9px;
+        filter: none;
+      }
+
+      .drawer-brand {
+        font-size: 15px;
+        font-weight: 700;
+        letter-spacing: -0.01em;
+        flex: 1;
+      }
+
+      .new-chat {
+        margin: 14px 0 0;
+        height: var(--tap);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 7px;
+        border-radius: 11px;
+        background: var(--color-accent-solid);
+        color: var(--color-text-on-accent);
+        font-size: 14px;
+        font-weight: 600;
+      }
+
+      .drawer-nav {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        margin: 14px 0 0;
+      }
+
+      .nav-item {
+        height: var(--tap);
+        padding: 0 10px;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        border-radius: 10px;
+        font-size: 14px;
+        color: var(--color-text-variant);
+      }
+
+      .nav-item svg {
+        flex: 0 0 19px;
+      }
+
+      .nav-item.active {
+        background: var(--color-accent-container);
+        color: var(--color-accent-text);
+        font-weight: 600;
+      }
+
+      .nav-item:active {
+        background: var(--color-surface-high);
+      }
+
+      .drawer-recent {
+        margin: 18px 0 0;
+        min-height: 0;
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+      }
+
+      .drawer-recent__label {
+        padding: 0 10px 6px;
+        font-size: 12px;
+        color: var(--color-text-subtle);
+      }
+
+      .recent-scroll {
+        overflow-y: auto;
+        min-height: 0;
+      }
+
+      .recent-item {
+        width: 100%;
+        height: 38px;
+        padding: 0 10px;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        border-radius: 9px;
+        font-size: 13.5px;
+        color: var(--color-text-muted);
+        text-align: left;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .recent-item:active {
+        background: var(--color-surface-high);
+      }
+
+      .drawer-foot {
+        flex-shrink: 0;
+        margin-top: 10px;
+        padding-top: 10px;
+        border-top: 1px solid var(--color-border-subtle);
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+
+      .drawer-foot .avatar {
+        width: 32px;
+        height: 32px;
+        flex: 0 0 32px;
+      }
+
+      .drawer-foot .who {
+        flex: 1;
+        min-width: 0;
+        font-size: 12.5px;
+        color: var(--color-text-muted);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .logout {
+        width: 38px;
+        height: 38px;
+        flex: 0 0 38px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        border-radius: 10px;
+        color: var(--color-danger);
+      }
+
+      .logout:active {
+        background: color-mix(in srgb, var(--color-danger) 12%, transparent);
+      }
+
+      /* 知识库浮层 */
+      .pop {
+        position: absolute;
+        left: 28px;
+        bottom: calc(var(--pop-bottom, 150px));
+        width: 232px;
+        padding: 5px;
+        border-radius: 12px;
+        border: 1px solid var(--color-border);
+        background: var(--color-surface);
+        box-shadow: var(--shadow-elevated);
+        z-index: 40;
+        display: none;
+      }
+
+      .pop[data-open='true'] {
+        display: block;
+      }
+
+      .pop button {
+        width: 100%;
+        height: var(--tap);
+        padding: 0 12px;
+        border-radius: 8px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        font-size: 13.5px;
+        color: var(--color-text);
+      }
+
+      .pop button[aria-checked='true'] {
+        color: var(--color-accent-text);
+        background: var(--color-accent-container);
+      }
+
+      .pop .meta {
+        font-size: 12px;
+        color: var(--color-text-subtle);
+      }
+
+      .sr-only {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip: rect(0 0 0 0);
+        white-space: nowrap;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="device">
+      <!-- ===== 顶栏 ===== -->
+      <header class="topbar">
+        <button
+          type="button"
+          class="topbar__btn"
+          id="menuBtn"
+          aria-label="打开导航"
+          aria-controls="drawer"
+          aria-expanded="false"
+        >
+          <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+            <path d="M4 6h16M4 12h16M4 18h16" />
+          </svg>
+        </button>
+        <span class="topbar__title">对话</span>
+        <button type="button" class="topbar__btn" id="accountBtn" aria-label="账号与设置">
+          <span class="avatar" aria-hidden="true">M</span>
+        </button>
+      </header>
+
+      <div class="stage">
+        <!-- ===== 首页空态 ===== -->
+        <section class="hero" aria-labelledby="homeTitle">
+          <div class="brand-logo" aria-hidden="true">
+            <svg viewBox="0 0 64 64" role="img" aria-label="RagBase">
+              <defs>
+                <linearGradient id="rb-a" x1="8" y1="22" x2="56" y2="26" gradientUnits="userSpaceOnUse">
+                  <stop offset="0" stop-color="#10c8ff" />
+                  <stop offset=".48" stop-color="#3f8cff" />
+                  <stop offset="1" stop-color="#9a6bff" />
+                </linearGradient>
+                <linearGradient id="rb-b" x1="30" y1="50" x2="54" y2="50" gradientUnits="userSpaceOnUse">
+                  <stop offset="0" stop-color="#4b8dff" />
+                  <stop offset="1" stop-color="#9a6bff" />
+                </linearGradient>
+              </defs>
+              <path fill="url(#rb-a)" d="M13 8H35C43 8 49 13 52.5 20.2C53 21.2 52.3 21.8 51.2 21.8H14.5C10.9 21.8 8.3 19.3 8.3 15.8V12.3C8.3 9.9 10.4 8 13 8Z" />
+              <path fill="url(#rb-a)" d="M22.4 55.9C17.6 51.7 13.8 45.4 13.8 39.4C13.8 32.2 20.2 27 29.8 27H50.4C53 27 55.2 29.2 55.2 31.8V32.2C55.2 34.8 53 36.9 50.4 36.9H30.4C26.2 36.9 24 39.7 24 43.9V54.3C24 56.4 23.3 56.9 22.4 55.9Z" />
+              <path fill="url(#rb-b)" d="M33.6 43.8H48.2C51.1 43.8 52.9 45.2 52.9 47.4C52.9 53.9 45.8 57.6 33.6 57.6C31.2 57.6 29.8 56.2 29.8 53.8V47.8C29.8 45.5 31.3 43.8 33.6 43.8Z" />
+            </svg>
+          </div>
+          <h1 id="homeTitle">你好，有什么可以帮你？</h1>
+          <p>问问你的知识库，答案有据可查</p>
+        </section>
+
+        <!-- ===== 输入区（贴底） ===== -->
+        <form class="composer" id="composer" autocomplete="off">
+          <div class="composer-card" id="composerCard">
+            <label class="sr-only" for="question">输入问题</label>
+            <textarea id="question" rows="2" placeholder="问点什么吧，我会从你的资料里找答案…"></textarea>
+            <div class="toolbar">
+              <button type="button" class="tool is-active" id="kbTrigger" aria-haspopup="menu" aria-expanded="false" aria-controls="kbPop">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z" />
+                </svg>
+                <span class="label" id="kbLabel">全部知识库</span>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="m6 9 6 6 6-6" />
+                </svg>
+              </button>
+
+              <button type="button" class="tool" title="当前回答方式：默认模型" aria-label="当前回答方式：默认模型">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z" />
+                  <path d="m3.3 7 8.7 5 8.7-5" />
+                  <path d="M12 22V12" />
+                </svg>
+              </button>
+
+              <span class="spacer"></span>
+
+              <button type="button" class="tool" aria-label="选择附件" title="选择附件">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48" />
+                </svg>
+              </button>
+
+              <button type="submit" class="send" id="sendBtn" aria-disabled="true">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="m22 2-7 20-4-9-9-4Z" />
+                  <path d="M22 2 11 13" />
+                </svg>
+                发送
+              </button>
+            </div>
+          </div>
+        </form>
+
+        <!-- 知识库浮层 -->
+        <div class="pop" id="kbPop" role="menu" aria-label="选择知识库">
+          <button type="button" role="menuitemradio" aria-checked="true" data-kb="全部知识库">
+            <span>全部知识库</span><span class="meta">默认</span>
+          </button>
+          <button type="button" role="menuitemradio" aria-checked="false" data-kb="产品文档">
+            <span>产品文档</span><span class="meta">12 篇</span>
+          </button>
+          <button type="button" role="menuitemradio" aria-checked="false" data-kb="会议纪要">
+            <span>会议纪要</span><span class="meta">36 篇</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- ===== 遮罩 + 抽屉 ===== -->
+      <div class="scrim" id="scrim" data-open="false"></div>
+      <aside class="drawer" id="drawer" data-open="false" role="dialog" aria-modal="true" aria-label="主导航">
+        <div class="drawer-top">
+          <div class="brand-logo" aria-hidden="true">
+            <svg viewBox="0 0 64 64" role="img" aria-label="RagBase">
+              <defs>
+                <linearGradient id="rb-c" x1="8" y1="22" x2="56" y2="26" gradientUnits="userSpaceOnUse">
+                  <stop offset="0" stop-color="#10c8ff" />
+                  <stop offset=".48" stop-color="#3f8cff" />
+                  <stop offset="1" stop-color="#9a6bff" />
+                </linearGradient>
+                <linearGradient id="rb-d" x1="30" y1="50" x2="54" y2="50" gradientUnits="userSpaceOnUse">
+                  <stop offset="0" stop-color="#4b8dff" />
+                  <stop offset="1" stop-color="#9a6bff" />
+                </linearGradient>
+              </defs>
+              <path fill="url(#rb-c)" d="M13 8H35C43 8 49 13 52.5 20.2C53 21.2 52.3 21.8 51.2 21.8H14.5C10.9 21.8 8.3 19.3 8.3 15.8V12.3C8.3 9.9 10.4 8 13 8Z" />
+              <path fill="url(#rb-c)" d="M22.4 55.9C17.6 51.7 13.8 45.4 13.8 39.4C13.8 32.2 20.2 27 29.8 27H50.4C53 27 55.2 29.2 55.2 31.8V32.2C55.2 34.8 53 36.9 50.4 36.9H30.4C26.2 36.9 24 39.7 24 43.9V54.3C24 56.4 23.3 56.9 22.4 55.9Z" />
+              <path fill="url(#rb-d)" d="M33.6 43.8H48.2C51.1 43.8 52.9 45.2 52.9 47.4C52.9 53.9 45.8 57.6 33.6 57.6C31.2 57.6 29.8 56.2 29.8 53.8V47.8C29.8 45.5 31.3 43.8 33.6 43.8Z" />
+            </svg>
+          </div>
+          <span class="drawer-brand">RagBase</span>
+        </div>
+
+        <button type="button" class="new-chat" id="newChatBtn">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 5v14M5 12h14" />
+          </svg>
+          新建对话
+        </button>
+
+        <nav class="drawer-nav" aria-label="功能">
+          <button type="button" class="nav-item active">
+            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z" />
+            </svg>
+            对话
+          </button>
+          <button type="button" class="nav-item">
+            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z" />
+            </svg>
+            知识库
+          </button>
+          <button type="button" class="nav-item">
+            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z" />
+              <path d="M16.5 7.5h.01" />
+            </svg>
+            模型服务
+          </button>
+          <button type="button" class="nav-item">
+            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M3 3v16a2 2 0 0 0 2 2h16" />
+              <path d="M7 15v-4M12 15V8M17 15v-6" />
+            </svg>
+            用量统计
+          </button>
+          <button type="button" class="nav-item">
+            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" />
+              <path d="M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z" />
+            </svg>
+            设置
+          </button>
+        </nav>
+
+        <div class="drawer-recent">
+          <div class="drawer-recent__label">最近对话</div>
+          <div class="recent-scroll">
+            <button type="button" class="recent-item">报销流程有哪些步骤</button>
+            <button type="button" class="recent-item">产品定价页怎么改</button>
+            <button type="button" class="recent-item">会议纪要里的待办</button>
+            <button type="button" class="recent-item">Q3 目标与关键结果</button>
+            <button type="button" class="recent-item">接口鉴权说明</button>
+          </div>
+        </div>
+
+        <div class="drawer-foot">
+          <span class="avatar" aria-hidden="true">M</span>
+          <span class="who">mobile.audit@local.test</span>
+          <button type="button" class="logout" aria-label="退出登录" title="退出登录">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+              <path d="m16 17 5-5-5-5" />
+              <path d="M21 12H9" />
+            </svg>
+          </button>
+        </div>
+      </aside>
+    </div>
+
+    <script>
+      (function () {
+        var textarea = document.getElementById('question');
+        var sendBtn = document.getElementById('sendBtn');
+        var menuBtn = document.getElementById('menuBtn');
+        var accountBtn = document.getElementById('accountBtn');
+        var drawer = document.getElementById('drawer');
+        var drawerClose = document.getElementById('drawerClose');
+        var scrim = document.getElementById('scrim');
+        var kbTrigger = document.getElementById('kbTrigger');
+        var kbLabel = document.getElementById('kbLabel');
+        var kbPop = document.getElementById('kbPop');
+        var composer = document.getElementById('composer');
+
+        function syncSend() {
+          var ready = textarea.value.trim().length > 0;
+          sendBtn.classList.toggle('ready', ready);
+          sendBtn.setAttribute('aria-disabled', String(!ready));
+        }
+        textarea.addEventListener('input', syncSend);
+        composer.addEventListener('submit', function (event) {
+          event.preventDefault();
+          if (!textarea.value.trim()) return;
+          textarea.value = '';
+          syncSend();
+        });
+
+        // 抽屉：ESC 关闭、焦点回到触发按钮、滚动锁
+        var lastFocus = null;
+        var newChatBtn = document.getElementById('newChatBtn');
+        function setDrawer(open) {
+          drawer.dataset.open = String(open);
+          scrim.dataset.open = String(open);
+          menuBtn.setAttribute('aria-expanded', String(open));
+          menuBtn.setAttribute('aria-label', open ? '收起导航' : '打开导航');
+          if (open) {
+            lastFocus = document.activeElement;
+            // 触摸合成 click 的默认聚焦晚于动画帧，延后落焦点避免被覆盖
+            window.setTimeout(function () {
+              newChatBtn.focus();
+            }, 80);
+          } else if (lastFocus && lastFocus.focus) {
+            lastFocus.focus();
+          }
+        }
+        menuBtn.addEventListener('click', function () {
+          setDrawer(drawer.dataset.open !== 'true');
+        });
+        accountBtn.addEventListener('click', function () {
+          setDrawer(true);
+        });
+        scrim.addEventListener('click', function () {
+          setDrawer(false);
+        });
+        document.addEventListener('keydown', function (event) {
+          if (event.key === 'Escape' && drawer.dataset.open === 'true') setDrawer(false);
+        });
+
+        // 知识库浮层
+        function positionPop() {
+          var rect = document.getElementById('composerCard').getBoundingClientRect();
+          var device = document.querySelector('.device').getBoundingClientRect();
+          kbPop.style.setProperty('--pop-bottom', Math.round(device.bottom - rect.top + 8) + 'px');
+        }
+        kbTrigger.addEventListener('click', function () {
+          var open = kbPop.dataset.open === 'true';
+          positionPop();
+          kbPop.dataset.open = String(!open);
+          kbTrigger.setAttribute('aria-expanded', String(!open));
+        });
+        kbPop.addEventListener('click', function (event) {
+          var item = event.target.closest('button[data-kb]');
+          if (!item) return;
+          kbPop.querySelectorAll('button[data-kb]').forEach(function (btn) {
+            btn.setAttribute('aria-checked', String(btn === item));
+          });
+          kbLabel.textContent = item.dataset.kb;
+          kbPop.dataset.open = 'false';
+          kbTrigger.setAttribute('aria-expanded', 'false');
+        });
+
+        // 抽屉内导航选中态：选中后即收起抽屉（顶栏为唯一开关，抽屉内不设收起键）
+        document.querySelectorAll('.drawer-nav .nav-item').forEach(function (item) {
+          item.addEventListener('click', function () {
+            document.querySelectorAll('.drawer-nav .nav-item').forEach(function (other) {
+              other.classList.remove('active');
+            });
+            item.classList.add('active');
+            setDrawer(false);
+          });
+        });
+
+        syncSend();
+      })();
+    </script>
+  </body>
+</html>

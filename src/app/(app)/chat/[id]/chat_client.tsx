@@ -4,16 +4,26 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
+import {
+  ComposerAttachmentTrack,
+  ComposerModelMenu,
+  ComposerPlusMenu,
+} from '@/components/composer/composer_parts';
 import { Icon } from '@/components/icons';
 import { useToast } from '@/components/ui/toast';
 import { ApiError, apiRequest, buildQuery, getApiErrorMessage } from '@/lib/ui/api_client';
 import {
-  isAttachableDocument,
+  MAX_HOME_ATTACHMENTS,
+  fileExtension,
   normalizeHomeDraft,
+  readyAttachmentIds,
+  resolveKbLabel,
   resolveSelectedKbIds,
   shouldSendOnComposerKey,
-  toggleAttachmentSelection,
+  toggleKnowledgeBase,
+  type ComposerAttachment,
   type HomeDocumentOption,
+  type HomeModelOption,
   type HomePopover,
   type HomeSendMode,
 } from '@/lib/ui/chat_home';
@@ -27,7 +37,6 @@ import {
   isActiveRunStatus,
   parseChatHandoff,
   resolveChatErrorText,
-  resolveChatKbLabel,
   resolveChatRunThinking,
   splitAnswerParagraphs,
   tokenizeCitations,
@@ -40,12 +49,19 @@ interface ChatClientProps {
   session: ChatSessionItem;
   initialRuns: ChatRunItem[];
   knowledgeBases: Array<{ id: string; name: string }>;
+  chatModels: HomeModelOption[];
+  chatModelId: string | null;
   chatModelName: string | null;
+  embeddingModelId: string | null;
+  fallbackChatModelId: string | null;
   sendMode: HomeSendMode;
   memoryContents: string[];
   initialAsk: string | null;
   initialAttachments: string | null;
 }
+
+const PARSE_POLL_INTERVAL_MS = 2000;
+const PARSE_POLL_ATTEMPTS = 20;
 
 interface FeedbackResponse {
   run_id: string | null;
@@ -83,7 +99,11 @@ export function ChatClient({
   session,
   initialRuns,
   knowledgeBases,
+  chatModels,
+  chatModelId,
   chatModelName,
+  embeddingModelId,
+  fallbackChatModelId,
   sendMode,
   memoryContents,
   initialAsk,
@@ -97,26 +117,15 @@ export function ChatClient({
   const [composerError, setComposerError] = useState<string | null>(null);
   const [streamingRunId, setStreamingRunId] = useState<string | null>(null);
   const [popover, setPopover] = useState<HomePopover>(null);
-  const [selectedKbId, setSelectedKbId] = useState<string>(() => {
-    const initial = session.kb_ids;
-    const only = initial[0];
-    if (initial.length === 1 && only && knowledgeBases.some((kb) => kb.id === only)) {
-      return only;
-    }
-    return 'all';
+  const [selectedKbIds, setSelectedKbIds] = useState<string[]>(() => {
+    const bound = session.kb_ids.filter((id) => knowledgeBases.some((kb) => kb.id === id));
+    return bound.length > 0 ? bound : knowledgeBases.map((kb) => kb.id);
   });
-  const [attachmentOptions, setAttachmentOptions] = useState<HomeDocumentOption[]>([]);
-  const [attachmentStatus, setAttachmentStatus] = useState<'idle' | 'loading' | 'ready' | 'error'>(
-    'idle',
-  );
-  const [attachmentError, setAttachmentError] = useState('');
-  const [selectedAttachments, setSelectedAttachments] = useState<string[]>(
-    () =>
-      parseChatHandoff({
-        ask: initialAsk ?? undefined,
-        attachments: initialAttachments ?? undefined,
-      }).attachmentIds,
-  );
+  const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
+  const [uploading, setUploading] = useState(false);
+  const [activeModelId, setActiveModelId] = useState<string | null>(chatModelId);
+  const [activeModelName, setActiveModelName] = useState<string | null>(chatModelName);
+  const [pendingModelId, setPendingModelId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<Record<string, 'good' | 'bad'>>({});
   const [feedbackError, setFeedbackError] = useState<Record<string, string>>({});
   const [collapsedThinking, setCollapsedThinking] = useState<Record<string, boolean>>({});
@@ -130,11 +139,13 @@ export function ChatClient({
   const activeStreamRef = useRef<{ runId: string; controller: AbortController } | null>(null);
   const mountedRef = useRef(true);
   const handoffConsumedRef = useRef(false);
-  const popoverTriggerRef = useRef<HTMLElement | null>(null);
   const modalTriggerRef = useRef<HTMLElement | null>(null);
   const feedbackBusyRef = useRef(new Set<string>());
   const refreshSequenceRef = useRef(0);
-  const documentsLoadedRef = useRef(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const plusTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const modelTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const liveUploadsRef = useRef(new Set<string>());
   const initialScrollSkippedRef = useRef(false);
 
   const activeRuns = runs.filter((run) => isActiveRunStatus(run.status));
@@ -144,17 +155,17 @@ export function ChatClient({
   const slowHintMs = Number(process.env.NEXT_PUBLIC_CHAT_SLOW_HINT_MS ?? 12000) || 12000;
   const hasActiveRun = activeRuns.length > 0 || streamingRunId !== null;
 
-  const selectedKbIds = useMemo(
-    () =>
-      resolveSelectedKbIds(
-        selectedKbId,
-        knowledgeBases.map((kb) => kb.id),
-      ),
-    [knowledgeBases, selectedKbId],
+  const allKbIds = useMemo(() => knowledgeBases.map((kb) => kb.id), [knowledgeBases]);
+  const effectiveKbIds = useMemo(
+    () => resolveSelectedKbIds(selectedKbIds, allKbIds),
+    [selectedKbIds, allKbIds],
   );
   const kbLabel = useMemo(
-    () => resolveChatKbLabel(selectedKbIds, knowledgeBases),
-    [knowledgeBases, selectedKbIds],
+    () => resolveKbLabel(selectedKbIds, knowledgeBases),
+    [selectedKbIds, knowledgeBases],
+  );
+  const busyAttachments = attachments.filter(
+    (item) => item.status === 'uploading' || item.status === 'parsing',
   );
 
   useEffect(() => {
@@ -273,50 +284,243 @@ export function ChatClient({
     };
   }, [hasActiveRun, session.id, streamingRunId]);
 
-  const loadDocuments = useCallback(async () => {
-    setAttachmentStatus('loading');
-    try {
-      const payload = await apiRequest<{ items: HomeDocumentOption[] }>(
-        `/api/v1/documents${buildQuery({ page: 1, page_size: 100, status: 'indexed' })}`,
-      );
-      if (!mountedRef.current) {
-        return;
-      }
-      setAttachmentOptions(payload.items.filter(isAttachableDocument));
-      setAttachmentStatus('ready');
-      setAttachmentError('');
-      documentsLoadedRef.current = true;
-    } catch (error) {
-      if (!mountedRef.current) {
-        return;
-      }
-      setAttachmentStatus('error');
-      setAttachmentError(getApiErrorMessage(error, '加载资料失败，请稍后重试'));
+  const patchAttachment = useCallback((key: string, patch: Partial<ComposerAttachment>) => {
+    if (!mountedRef.current) {
+      return;
     }
+    setAttachments((items) =>
+      items.map((item) => (item.key === key ? { ...item, ...patch } : item)),
+    );
   }, []);
 
-  const closePopover = useCallback((restoreFocus = false) => {
-    setPopover(null);
-    if (restoreFocus) {
-      popoverTriggerRef.current?.focus();
-    }
+  /** Resolves names/status of attachments handed over from the home composer. */
+  const hydrateHandoffAttachments = useCallback(
+    async (ids: string[]) => {
+      if (ids.length === 0) {
+        return;
+      }
+      let lookup = new Map<string, HomeDocumentOption>();
+      try {
+        const payload = await apiRequest<{ items: HomeDocumentOption[] }>(
+          `/api/v1/documents${buildQuery({ page: 1, page_size: 100 })}`,
+        );
+        lookup = new Map(payload.items.map((item) => [item.id, item]));
+      } catch {
+        // 名称解析失败不影响提问，卡片退化为「附件 N」。
+      }
+      if (!mountedRef.current) {
+        return;
+      }
+      const kbNames = new Map(knowledgeBases.map((kb) => [kb.id, kb.name]));
+      setAttachments(
+        ids.map((id, index) => {
+          const doc = lookup.get(id);
+          return {
+            key: id,
+            name: doc?.name ?? `附件 ${index + 1}`,
+            status: doc && doc.status === 'indexed' ? 'ready' : 'parsing',
+            documentId: id,
+            kbId: doc?.kb_id ?? null,
+            kbName: doc ? kbNames.get(doc.kb_id) ?? null : null,
+            ext: fileExtension(doc?.name ?? ''),
+            progress: 100,
+            message: null,
+          };
+        }),
+      );
+    },
+    [knowledgeBases],
+  );
+
+  const watchDocument = useCallback(
+    async (documentId: string, key: string) => {
+      for (let attempt = 0; attempt < PARSE_POLL_ATTEMPTS; attempt += 1) {
+        await new Promise((resolve) => setTimeout(resolve, PARSE_POLL_INTERVAL_MS));
+        if (!mountedRef.current || !liveUploadsRef.current.has(key)) {
+          return;
+        }
+        try {
+          const detail = await apiRequest<{ id: string; status: string }>(
+            `/api/v1/documents/${documentId}`,
+          );
+          if (detail.status === 'indexed') {
+            patchAttachment(key, { status: 'ready', progress: 100, message: null });
+            return;
+          }
+          if (detail.status === 'failed') {
+            patchAttachment(key, { status: 'failed', message: '解析失败，请重新上传' });
+            return;
+          }
+        } catch {
+          return;
+        }
+      }
+    },
+    [patchAttachment],
+  );
+
+  const uploadOne = useCallback(
+    async (file: File, key: string, kbId: string) => {
+      const form = new FormData();
+      form.append('files', file, file.name);
+      try {
+        const result = await apiRequest<{
+          jobs: { document_id: string | null }[];
+          skipped: { existing_document_ids: string[] }[];
+        }>(`/api/v1/knowledge-bases/${kbId}/documents/upload`, {
+          method: 'POST',
+          body: form,
+          headers: { 'Idempotency-Key': `chat-${key}` },
+        });
+        const documentId =
+          result.jobs.find((job) => job.document_id)?.document_id ??
+          result.skipped[0]?.existing_document_ids[0] ??
+          null;
+        if (!documentId) {
+          patchAttachment(key, { status: 'failed', message: '上传失败 · 点此重试' });
+          return;
+        }
+        patchAttachment(key, { status: 'parsing', documentId, progress: 100 });
+        await watchDocument(documentId, key);
+      } catch (error) {
+        patchAttachment(key, {
+          status: 'failed',
+          message: getApiErrorMessage(error, '上传失败 · 点此重试'),
+        });
+      }
+    },
+    [patchAttachment, watchDocument],
+  );
+
+  const handleFiles = useCallback(
+    async (fileList: FileList | null) => {
+      const files = Array.from(fileList ?? []);
+      if (files.length === 0) {
+        return;
+      }
+      const targetKb =
+        knowledgeBases.find((kb) => selectedKbIds.includes(kb.id)) ?? knowledgeBases[0];
+      if (!targetKb) {
+        setComposerError('还没有知识库，请先创建知识库再上传文件');
+        return;
+      }
+      const room = MAX_HOME_ATTACHMENTS - attachments.length;
+      if (room <= 0) {
+        setComposerError(`最多同时关联 ${MAX_HOME_ATTACHMENTS} 个文件`);
+        return;
+      }
+      const accepted = files.slice(0, room);
+      setComposerError(accepted.length < files.length ? `最多同时关联 ${MAX_HOME_ATTACHMENTS} 个文件` : null);
+      const created = accepted.map((file, index) => {
+        const key = `upload-${Date.now().toString(36)}-${index}`;
+        liveUploadsRef.current.add(key);
+        return {
+          key,
+          name: file.name,
+          status: 'uploading' as const,
+          documentId: null,
+          kbId: targetKb.id,
+          kbName: targetKb.name,
+          ext: fileExtension(file.name),
+          progress: 0,
+          message: null,
+        };
+      });
+      setAttachments((items) => [...items, ...created]);
+      setUploading(true);
+      setPopover(null);
+      try {
+        for (let index = 0; index < created.length; index += 1) {
+          const entry = created[index];
+          const file = accepted[index];
+          if (entry && file) {
+            await uploadOne(file, entry.key, targetKb.id);
+          }
+        }
+      } finally {
+        if (mountedRef.current) {
+          setUploading(false);
+        }
+      }
+    },
+    [attachments.length, knowledgeBases, selectedKbIds, uploadOne],
+  );
+
+  const removeAttachment = useCallback((key: string) => {
+    liveUploadsRef.current.delete(key);
+    setAttachments((items) => items.filter((item) => item.key !== key));
   }, []);
+
+  const retryAttachment = useCallback(
+    (key: string) => {
+      const item = attachments.find((entry) => entry.key === key);
+      if (!item?.documentId) {
+        setComposerError('请重新选择该文件上传');
+        return;
+      }
+      liveUploadsRef.current.add(key);
+      patchAttachment(key, { status: 'parsing', progress: 100, message: null });
+      void watchDocument(item.documentId, key);
+    },
+    [attachments, patchAttachment, watchDocument],
+  );
+
+  const closePopover = useCallback(
+    (restoreFocus = false) => {
+      setPopover(null);
+      if (restoreFocus) {
+        const trigger = popover === 'model' ? modelTriggerRef.current : plusTriggerRef.current;
+        trigger?.focus();
+      }
+    },
+    [popover],
+  );
 
   const togglePopover = useCallback(
-    (next: Exclude<HomePopover, null>, trigger: HTMLElement) => {
-      popoverTriggerRef.current = trigger;
-      setPopover((current) => {
-        if (current === next) {
-          return null;
-        }
-        if (next === 'attach' && !documentsLoadedRef.current && attachmentStatus !== 'loading') {
-          void loadDocuments();
-        }
-        return next;
-      });
+    (next: Exclude<HomePopover, null>) => {
+      setPopover((current) => (current === next ? null : next));
     },
-    [attachmentStatus, loadDocuments],
+    [],
   );
+
+  const toggleKb = (kbId: string) => {
+    setSelectedKbIds((current) => toggleKnowledgeBase(current, kbId, allKbIds));
+  };
+
+  const pickModel = async (modelId: string) => {
+    if (modelId === activeModelId) {
+      closePopover();
+      return;
+    }
+    setPendingModelId(modelId);
+    try {
+      // 绑定接口是整体替换，未改动的键必须原样带回。
+      await apiRequest('/api/v1/model-bindings', {
+        method: 'PUT',
+        body: {
+          chat: modelId,
+          embedding: embeddingModelId,
+          fallback_chat: fallbackChatModelId,
+        },
+      });
+      const picked = chatModels.find((model) => model.id === modelId);
+      if (mountedRef.current) {
+        setActiveModelId(modelId);
+        setActiveModelName(picked?.name ?? activeModelName);
+        closePopover();
+        showToast('已切换模型', 'success');
+      }
+      router.refresh();
+    } catch (error) {
+      if (mountedRef.current) {
+        showToast(getApiErrorMessage(error, '切换模型失败，请稍后重试'), 'error');
+      }
+    } finally {
+      if (mountedRef.current) {
+        setPendingModelId(null);
+      }
+    }
+  };
 
   const streamRun = useCallback(
     async (input: { question: string; endpoint: string; body?: unknown }) => {
@@ -556,7 +760,7 @@ export function ChatClient({
       if (!normalized.text) {
         return;
       }
-      const attachmentIds = explicitAttachmentIds ?? selectedAttachments;
+      const attachmentIds = explicitAttachmentIds ?? readyAttachmentIds(attachments);
       setComposerError(null);
       setDraft('');
       void streamRun({
@@ -564,12 +768,12 @@ export function ChatClient({
         endpoint: `/api/v1/chat/sessions/${session.id}/runs`,
         body: {
           question: normalized.text,
-          kb_ids: selectedKbIds,
+          kb_ids: effectiveKbIds,
           attachments: attachmentIds.map((documentId) => ({ document_id: documentId })),
         },
       });
     },
-    [selectedAttachments, selectedKbIds, session.id, streamRun],
+    [attachments, effectiveKbIds, session.id, streamRun],
   );
 
   // Consume the one-time handoff produced by the home composer and clean the URL.
@@ -586,16 +790,21 @@ export function ChatClient({
       return;
     }
     router.replace(`/chat/${session.id}`, { scroll: false });
-    if (parsed.attachmentIds.length > 0 && !documentsLoadedRef.current) {
-      queueMicrotask(() => {
-        void loadDocuments();
-      });
+    if (parsed.attachmentIds.length > 0) {
+      void hydrateHandoffAttachments(parsed.attachmentIds);
     }
     const question = parsed.question;
     queueMicrotask(() => {
       void submitQuestion(question, parsed.attachmentIds);
     });
-  }, [initialAsk, initialAttachments, loadDocuments, router, session.id, submitQuestion]);
+  }, [
+    hydrateHandoffAttachments,
+    initialAsk,
+    initialAttachments,
+    router,
+    session.id,
+    submitQuestion,
+  ]);
 
   const stopGeneration = useCallback(() => {
     const active = activeStreamRef.current;
@@ -968,243 +1177,136 @@ export function ChatClient({
       </div>
 
       <div className="chat-composer-bottom">
-        <div className="composer-float">
-          <textarea
-            ref={composerRef}
-            id="chatComposerInput"
-            value={draft}
-            placeholder="问点什么吧，我会从你的资料里找答案…"
-            aria-label="输入问题"
-            aria-invalid={Boolean(composerError)}
-            aria-describedby={composerError ? 'chatComposerError' : undefined}
-            onChange={(event) => {
-              setDraft(event.target.value);
-              setComposerError(null);
-            }}
-            onKeyDown={handleComposerKeyDown}
-            disabled={streamingRunId !== null}
+        <div className="composer-stack">
+          <ComposerAttachmentTrack
+            items={attachments}
+            onRemove={removeAttachment}
+            onRetry={retryAttachment}
           />
-          {composerError ? (
-            <div id="chatComposerError" className="chat-composer-error" role="alert">
-              {composerError}
-            </div>
-          ) : null}
-          {selectedAttachments.length > 0 ? (
-            <div className="chat-attach-list chat-composer-attachments">
-              {selectedAttachments.map((id, index) => {
-                const doc = attachmentOptions.find((item) => item.id === id);
-                return (
-                  <span className="chat-attach-chip" key={id}>
-                    <Icon name="file-text" size={12} />
-                    <span>{doc?.name ?? `附件 ${index + 1}`}</span>
-                    <button
-                      type="button"
-                      aria-label={`移除附件 ${doc?.name ?? index + 1}`}
-                      onClick={() =>
-                        setSelectedAttachments((current) => current.filter((item) => item !== id))
-                      }
-                    >
-                      <Icon name="x" size={11} />
-                    </button>
-                  </span>
-                );
-              })}
-            </div>
-          ) : null}
-          <div className="chat-toolbar">
-            <button
-              type="button"
-              className={`chat-tool${memoryContents.length > 0 ? ' is-active' : ''}`}
-              title="查看长期记忆"
-              aria-label={`查看长期记忆，共 ${memoryContents.length} 条`}
-              data-pop-trigger="memory"
-              onClick={(event) => {
-                modalTriggerRef.current = event.currentTarget;
-                setMemoryModalOpen(true);
+
+          <div className="composer-float">
+            <textarea
+              ref={composerRef}
+              id="chatComposerInput"
+              value={draft}
+              placeholder="问点什么吧，我会从你的资料里找答案…"
+              aria-label="输入问题"
+              aria-invalid={Boolean(composerError)}
+              aria-describedby={composerError ? 'chatComposerError' : undefined}
+              onChange={(event) => {
+                setDraft(event.target.value);
+                setComposerError(null);
               }}
-            >
-              <Icon name="brain" size={14} />
-              <span>记忆{memoryContents.length > 0 ? ` ${memoryContents.length}` : ''}</span>
-            </button>
-            <button
-              type="button"
-              className={`chat-tool${selectedKbId !== 'all' ? ' is-active' : ''}`}
-              title="选择知识库范围"
-              aria-label={`知识库范围：${kbLabel}`}
-              aria-haspopup="menu"
-              aria-expanded={popover === 'kb'}
-              data-pop-trigger="kb"
-              onClick={(event) => togglePopover('kb', event.currentTarget)}
-            >
-              <Icon name="book-open" size={14} />
-              <span className="trunc">{kbLabel}</span>
-              <Icon name="chevron-down" size={12} />
-            </button>
-            <button
-              type="button"
-              className={`chat-tool${Boolean(chatModelName) ? ' is-active' : ''}`}
-              title="当前回答方式"
-              aria-label={`当前回答方式：${chatModelName ? `AI 回答，${chatModelName}` : '未配置模型'}`}
-              aria-haspopup="menu"
-              aria-expanded={popover === 'model'}
-              data-pop-trigger="model"
-              onClick={(event) => togglePopover('model', event.currentTarget)}
-            >
-              <Icon name="box" size={14} />
-              <span>{chatModelName ? 'AI 回答' : '未配置模型'}</span>
-            </button>
-            <button
-              type="button"
-              className="chat-tool chat-attach-btn"
-              title="选择附件"
-              aria-label="选择附件"
-              aria-haspopup="menu"
-              aria-expanded={popover === 'attach'}
-              data-pop-trigger="attach"
-              onClick={(event) => togglePopover('attach', event.currentTarget)}
-            >
-              <Icon name="paperclip" size={14} />
-            </button>
-            {streamingRunId ? (
-              <button
-                type="button"
-                className="chat-send stop"
-                aria-label="停止生成"
-                onClick={stopGeneration}
-              >
-                <Icon name="square" size={13} />
-                <span>停止</span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                className={`chat-send${draft.trim() && !hasActiveRun ? ' ready' : ''}`}
-                aria-label="发送"
-                aria-disabled={!draft.trim() || hasActiveRun}
-                disabled={!draft.trim() || hasActiveRun}
-                onClick={() => submitQuestion(draft)}
-              >
-                <Icon name="send" size={14} />
-                <span>发送</span>
-              </button>
-            )}
-          </div>
-          {popover === 'kb' ? (
-            <div className="context-menu chat-pop" role="menu" aria-label="知识库范围">
-              <div className="chat-pop-caption">回答时检索的知识库</div>
-              <button
-                type="button"
-                className="menu-item"
-                role="menuitemradio"
-                aria-checked={selectedKbId === 'all'}
-                onClick={() => {
-                  setSelectedKbId('all');
-                  closePopover(true);
+              onKeyDown={handleComposerKeyDown}
+              disabled={streamingRunId !== null}
+            />
+            {composerError ? (
+              <div id="chatComposerError" className="chat-composer-error" role="alert">
+                {composerError}
+              </div>
+            ) : null}
+            <div className="chat-toolbar">
+              <input
+                ref={fileInputRef}
+                type="file"
+                multiple
+                hidden
+                aria-hidden="true"
+                tabIndex={-1}
+                onChange={(event) => {
+                  void handleFiles(event.target.files);
+                  event.target.value = '';
                 }}
+              />
+              <button
+                type="button"
+                className="chat-tool chat-plus"
+                ref={plusTriggerRef}
+                title="添加文件或选择知识库"
+                aria-label={`添加文件或选择知识库，当前知识库：${kbLabel}`}
+                aria-haspopup="menu"
+                aria-expanded={popover === 'plus'}
+                aria-controls="chatPlusPopover"
+                onClick={() => togglePopover('plus')}
               >
-                <Icon name="book-open" size={14} />
-                <span>全部知识库</span>
-                {selectedKbId === 'all' ? <Icon name="check" size={13} /> : null}
+                <Icon name="plus" size={16} />
               </button>
-              {knowledgeBases.length === 0 ? (
-                <div className="chat-pop-status">暂无知识库，请先创建并导入资料。</div>
+              <button
+                type="button"
+                className={`chat-model-pill${activeModelName ? ' is-active' : ' is-empty'}`}
+                ref={modelTriggerRef}
+                title={activeModelName ? `当前模型：${activeModelName}` : '还没有可用模型'}
+                aria-label={`当前模型：${activeModelName ?? '未配置模型'}`}
+                aria-haspopup="menu"
+                aria-expanded={popover === 'model'}
+                aria-controls="chatModelPopover"
+                onClick={() => togglePopover('model')}
+              >
+                <span className="pill-name">{activeModelName ?? '未配置模型'}</span>
+                <Icon name="chevron-down" size={12} />
+              </button>
+              {streamingRunId ? (
+                <button
+                  type="button"
+                  className="chat-send stop"
+                  aria-label="停止生成"
+                  onClick={stopGeneration}
+                >
+                  <Icon name="square" size={13} />
+                  <span>停止</span>
+                </button>
               ) : (
-                knowledgeBases.map((kb) => (
-                  <button
-                    key={kb.id}
-                    type="button"
-                    className="menu-item"
-                    role="menuitemradio"
-                    aria-checked={selectedKbId === kb.id}
-                    onClick={() => {
-                      setSelectedKbId(kb.id);
-                      closePopover(true);
-                    }}
-                  >
-                    <Icon name="book-open" size={14} />
-                    <span className="trunc">{kb.name}</span>
-                    {selectedKbId === kb.id ? <Icon name="check" size={13} /> : null}
-                  </button>
-                ))
+                <button
+                  type="button"
+                  className={`chat-send${
+                    draft.trim() && !hasActiveRun && busyAttachments.length === 0 ? ' ready' : ''
+                  }`}
+                  aria-label="发送"
+                  aria-disabled={!draft.trim() || hasActiveRun || busyAttachments.length > 0}
+                  disabled={!draft.trim() || hasActiveRun || busyAttachments.length > 0}
+                  onClick={() => submitQuestion(draft)}
+                >
+                  <Icon name="send" size={14} />
+                  <span>发送</span>
+                </button>
               )}
             </div>
-          ) : null}
-          {popover === 'model' ? (
-            <div className="context-menu chat-pop" role="menu" aria-label="当前回答方式">
-              <div className="chat-pop-caption">当前回答方式</div>
-              <div className="menu-item chat-mode-row" role="menuitem" aria-disabled="true">
-                <Icon name="box" size={14} />
-                <span className="trunc">
-                  {chatModelName ? `AI 回答 · ${chatModelName}` : '未配置模型'}
-                </span>
-              </div>
-              <div className="chat-pop-tip">
-                {chatModelName
-                  ? '使用「模型服务」中绑定的默认对话模型生成回答。'
-                  : '请先在「模型服务」中配置并绑定默认对话模型。'}
-              </div>
-              <div className="menu-divider" />
-              <Link className="menu-item" href="/ai-services" onClick={() => closePopover(false)}>
-                <Icon name="key" size={14} />
-                <span>前往模型服务</span>
-              </Link>
-            </div>
-          ) : null}
-          {popover === 'attach' ? (
-            <div
-              className="context-menu chat-pop chat-attach-pop"
-              role="menu"
-              aria-label="选择已索引资料作为附件"
-            >
-              <div className="chat-pop-caption">选择已索引资料（最多 5 个）</div>
-              {attachmentStatus === 'loading' ? (
-                <div className="chat-pop-status">正在加载资料…</div>
-              ) : null}
-              {attachmentStatus === 'error' ? (
-                <div className="chat-pop-status chat-pop-error" role="alert">
-                  <span>{attachmentError || '资料加载失败'}</span>
-                  <button
-                    type="button"
-                    className="chat-pop-retry"
-                    onClick={() => void loadDocuments()}
-                  >
-                    重试
-                  </button>
-                </div>
-              ) : null}
-              {attachmentStatus === 'ready' && attachmentOptions.length === 0 ? (
-                <div className="chat-pop-status">暂无已索引的文本资料。</div>
-              ) : null}
-              {attachmentStatus === 'ready' && attachmentOptions.length > 0 ? (
-                <div className="chat-attach-options">
-                  {attachmentOptions.map((doc) => {
-                    const pressed = selectedAttachments.includes(doc.id);
-                    return (
-                      <button
-                        key={doc.id}
-                        type="button"
-                        className="menu-item"
-                        role="menuitemcheckbox"
-                        aria-checked={pressed}
-                        onClick={() => {
-                          const result = toggleAttachmentSelection(selectedAttachments, doc.id);
-                          if (result.reason === 'limit') {
-                            setComposerError('最多选择 5 个附件');
-                            return;
-                          }
-                          setSelectedAttachments(result.ids);
-                        }}
-                      >
-                        <Icon name="file-text" size={14} />
-                        <span className="chat-attach-option-name">{doc.name}</span>
-                        {pressed ? <Icon name="check" size={13} /> : null}
-                      </button>
-                    );
-                  })}
-                </div>
-              ) : null}
-            </div>
-          ) : null}
+
+            {popover === 'plus' ? (
+              <ComposerPlusMenu
+                id="chatPlusPopover"
+                knowledgeBases={knowledgeBases}
+                selectedKbIds={selectedKbIds}
+                kbLabel={kbLabel}
+                uploadBusy={uploading}
+                onToggleKb={toggleKb}
+                onSelectAllKb={() => setSelectedKbIds(allKbIds)}
+                onClearKb={() => setSelectedKbIds([])}
+                onUpload={() => {
+                  if (knowledgeBases.length === 0) {
+                    setComposerError('还没有知识库，请先创建知识库再上传文件');
+                    return;
+                  }
+                  fileInputRef.current?.click();
+                }}
+                memoryCount={memoryContents.length}
+                onOpenMemory={() => {
+                  closePopover();
+                  setMemoryModalOpen(true);
+                }}
+              />
+            ) : null}
+
+            {popover === 'model' ? (
+              <ComposerModelMenu
+                id="chatModelPopover"
+                models={chatModels}
+                activeModelId={activeModelId}
+                pendingModelId={pendingModelId}
+                onPick={(modelId) => void pickModel(modelId)}
+              />
+            ) : null}
+          </div>
         </div>
       </div>
 

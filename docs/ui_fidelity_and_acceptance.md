@@ -469,3 +469,34 @@
 - 第三个真实缺陷（已修，本轮早前提交于工作区）：认证表单缺 `method`，JS 未水合时以 GET 原生提交会把密码写进 URL。三个认证页所有 `<form>` 补 `method="post"`，并新增 `tests/unit/ui_auth_form_markup.test.ts` 断言兜底。
 - 验证链：`npx tsc --noEmit`、改动文件 `eslint --max-warnings=0`、`prettier --check`、`npm run build` 全通过；定向 Vitest **11 文件 84 项全绿**（原 8 文件 76 项 + 新增主题守卫 4 项 + 认证表单守卫 4 项）。
 - 遗留与待确认：`DEF-2026-12-25-03`（重建索引页固定深色画布）仍待产品确认是否跟随主题；真机 Safari/Firefox 与深色系统偏好下的实机验证未执行（本机仅有 Chromium headless）；改动仍在本机工作区，**未 commit / 未 push / 未部署**，线上仍为 `20261224T113649Z`。
+
+## 6.34 输入区信息架构收敛（＋ / 模型 / 发送，资料行移出输入卡，2026-12-26）
+
+- 变更范围：首页 `src/app/(app)/home_client.tsx` 与会话页 `src/app/(app)/chat/[id]/chat_client.tsx` 的输入区，`src/lib/ui/chat_home.ts` 的 `HomePopover`，样式 `src/app/globals.css`，断言 `tests/e2e/chat_ui_states.spec.ts`。
+- 结构（两页一致）：`.composer-stack` 为定位容器，内部自上而下为「卡外资料行 `.chat-attach-row`」→「输入卡（`.chat-input-card` / `.composer-float`）」→「浮层面板」。卡内工具行只保留三个控件：`＋`（`.chat-plus`，资料与知识库范围）、模型胶囊（`.chat-model-pill`，显示真实模型名）、发送（`.chat-send`）。
+- 收进 `＋` 面板的能力：知识库范围单选、关联已索引资料多选（上限 5）、会话页另含长期记忆入口；模型面板只显示当前绑定模型名与跳转「模型服务」，不引入无数据支撑的推理强度档位。
+- 原因：输入卡内堆叠知识库、模型、附件、语音等多个同类入口会让主操作（输入 + 发送）失焦；平台惯例是把低频的资料范围选择收进单一 `＋` 入口，已选资料以 chip 形式贴在卡外上方，卡片内只留模型与发送。
+- 验证（本机，2026-12-26）：
+  1. `npx tsc --noEmit` 通过；改动文件 `eslint` 无告警；`npm run build` 通过。
+  2. 定向 Vitest `tests/unit/ui_chat_home.test.ts` 6 项通过。
+  3. 结构级视觉验收：以生产构建产物 CSS + 新结构 DOM 在 390×844 与 1440×900 两个视口渲染（`tmp/harness_m_home.html`、`tmp/harness_d_chat.html`，截图在 `output/composer_ia_20261226/`）。实测：资料行高 30、位于卡片上方 8px；`＋` 32×32 触控块；模型胶囊高 32、圆角 12、底色为 5.5% 中性色（深色主题为 7% 白）；发送按钮靠右；`＋` 面板锚定在栈容器上方 8px，不遮挡资料行。
+  4. 深色主题：胶囊/资料 chip/面板均走语义令牌，深色下分别为 7% 白、`#24252d`、`#24252d`，无白色残留。
+- 未执行（如实记录）：本机无 Docker/PostgreSQL/Redis，无法起完整登录态实例，因此**未做登录后真机 E2E 截图**；`tests/e2e/chat_ui_states.spec.ts` 的输入区断言已按新 IA 改写但未在本机执行，留给具备数据库环境的 CI 跑。
+- 已知取舍：桌面端会话输入卡高度仍为 158px（沿用既有版式），工具行贴底；移动端卡片高度由内容决定，资料行横向可滚动，超过 5 个不换行。
+
+## 6.35 输入区第二轮落地（共享组件、真实上传、模型切换、空态，2026-12-26）
+
+- 变更范围：新增共享组件 `src/components/composer/composer_parts.tsx`（`ComposerAttachmentTrack` / `ComposerPlusMenu` / `ComposerModelMenu`），重写 `src/lib/ui/chat_home.ts` 的知识库多选与附件模型，两页 `page.tsx` 注入模型列表与三个绑定 ID，`home_client.tsx` / `chat_client.tsx` 接入真实上传、解析轮询与模型切换，`globals.css` 清理旧 `.chat-attach-*` / `.chat-pop*` 面板样式并补 `.cmp-*`。
+- 结构（两页一致，组件共享）：`.composer-stack` → 「卡外附件轨道 `.cmp-files`（`232×56` 卡，类型块 + 文件名 + 副行 + 圆形移除，横向滑动不折叠）」→「输入卡」→「浮窗」。卡内工具行只有 `＋`（`.chat-plus`）、模型胶囊（`.chat-model-pill`）、发送。
+- `＋` 面板：主级只有两项「上传文件或图片」「选择知识库（tail 显示范围）」，会话页另有第三项「长期记忆（N 条）」（原入口只存在于旧面板，删面板会丢功能，故保留为第三行并在此记录）。知识库用面板内二级替换 + 16×16 复选（含「全部知识库」全选行、底部「已选 N 个 · 可多选 / 完成」），不右浮第二个面板。
+- 模型面板：标题「选择模型」+ 模型单选（`role=menuitemradio`，选中显示 ✓）+ 分割线 + 「添加模型 ↗」→ `/ai-services`。切换模型即 `PUT /api/v1/model-bindings`，并且**必须整体回传** `embedding` / `fallback_chat`，否则绑定接口会按省略即清空的语义把向量模型解绑。
+- 空态：无知识库 → 「还没有知识库 + 去创建知识库」，主行 tail 显示「无知识库」；无模型 → 胶囊显示「未配置模型」，面板显示「还没有可用模型 + 去添加模型」，不阻断发送；无附件 → 不渲染轨道行。
+- 上传链路：`POST /api/v1/knowledge-bases/{kbId}/documents/upload`（multipart `files` + `Idempotency-Key`）→ 取 `jobs[].document_id`（或被 `skipped` 的既有文档 id）→ 轮询 `GET /api/v1/documents/{id}`，`indexed` 转「已就绪」，`failed` 转失败态可重试。上传目标知识库取当前选中集合里的第一个库，未选中则用目录第一个库。
+- 发送约束：附件仍有 5 个上限（后端单次运行上限），卡片全量渲染不折叠；有上传中/解析中的文件时阻止发送并提示，避免静默丢附件。
+- 推理强度：本项目**没有** reasoning effort 概念（只有 `reasoning_tokens` 计量），因此输入区不做五档推理强度；原型里的那一行仅为对齐豆包工作外观，不进入实现。
+- 验证（本机，2026-12-26）：
+  1. `npx tsc --noEmit` 通过；改动文件 `eslint` 0 error 0 warning；`npm run build` 通过。
+  2. 定向 Vitest `tests/unit/ui_chat_home.test.ts` 7 项通过（多选范围顺序、标签四态、切换不丢其它库）。
+  3. 结构级视觉验收：生产构建 CSS + 新结构 DOM，390×844 手机与 1280×900 桌面截图（`tmp/hx_*.html`，`output/composer_ia_20261226/hx_*.png`）。实测：首页卡片 366 宽、附件卡 232×56、`＋` 面板 208 宽（主级高 86，二级高 231）、模型面板 286 宽且右缘贴输入区、手机无横向溢出（`overflowX=0`）；未选中复选框不再显示灰勾（`.cmp-check svg{color:inherit}`）。
+  4. `tests/e2e/chat_ui_states.spec.ts` 已按新 IA 重写（工具行 3 控件、附件轨道在卡外、`＋` 面板两项无分组标题、二级为面板内替换且只存在一个浮窗、模型面板含「添加模型」且跳 `/ai-services`、右缘贴边），需真实实例，留给 CI。
+- 未执行 / 已知限制：本机无 DB/Redis，无法起登录态实例，上传、解析轮询、模型切换三条真实链路**未在浏览器里跑通**，只做了契约对接与类型/构建验证；桌面会话输入卡仍固定 158px 高。

@@ -6,7 +6,7 @@ import { listKnowledgeBases } from '@/lib/knowledge/service';
 import { getModelBindings, listModels } from '@/lib/model/service';
 import { getGeneralSettings } from '@/lib/settings/general';
 import { getPublicSiteConfig } from '@/lib/site_config/service';
-import type { HomeKnowledgeBase, HomeSendMode } from '@/lib/ui/chat_home';
+import type { HomeKnowledgeBase, HomeModelOption, HomeSendMode } from '@/lib/ui/chat_home';
 
 export const dynamic = 'force-dynamic';
 
@@ -32,16 +32,19 @@ export default async function HomePage() {
     id: item.id,
     name: item.name,
   }));
-  const boundChatModel = bindings.chat
-    ? models.find(
-        (model) => model.id === bindings.chat && model.enabled && model.model_type === 'chat',
-      )
-    : undefined;
+  const chatModels: HomeModelOption[] = models
+    .filter((model) => model.enabled && model.model_type === 'chat')
+    .map((model) => ({ id: model.id, name: model.name }));
+  const boundChatModel = chatModels.find((model) => model.id === bindings.chat);
 
   return (
     <HomeClient
       knowledgeBases={knowledgeBases}
+      chatModels={chatModels}
+      chatModelId={boundChatModel?.id ?? null}
       chatModelName={boundChatModel?.name ?? null}
+      embeddingModelId={bindings.embedding}
+      fallbackChatModelId={bindings.fallback_chat}
       sendMode={(settings.send_mode === 'ctrl_enter' ? 'ctrl_enter' : 'enter') as HomeSendMode}
       logoUrl={siteConfig.logo_url}
     />
