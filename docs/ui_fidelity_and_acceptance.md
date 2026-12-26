@@ -502,6 +502,6 @@
 - 回归与收敛（同轮补做）：
   1. 文件类型块最初直写色值（`#d5342b` / `#1c4fc2` / `#16794a` / `#c25e12` / `#fff`），被既有 `tests/unit/theme_token_guard.test.ts`「color 声明不得直接写色值」拦下——这正是新组件触碰既有令牌体系的典型位置，已全部改为 `--color-text-danger / -info / -success / -warning / --color-text-on-accent`，守卫 24 项转绿。
   2. 会话页原 `resolveChatKbLabel`（`chat_page.ts`）与新 `resolveKbLabel`（`chat_home.ts`）是同一件事的两套实现，前者已无调用点，删除并同步精简 `ui_chat_page.test.ts`，避免标签语义双份漂移。
-  3. 仍留在 `chat_home.ts`、暂无页面调用点（仅为能力保留）：`isAttachableDocument`、`toggleAttachmentSelection`——对应「挑历史已索引资料」入口随旧面板删除，若后续恢复该入口可直接复用。
+  3. 两个已无调用点的能力函数 `isAttachableDocument`、`toggleAttachmentSelection`（对应「挑历史已索引资料」入口）按用户要求删除，连同其单测；`HomeDocumentOption`、`MAX_HOME_ATTACHMENTS` 仍被页面与 handoff 回填使用，保留。当前附件唯一来源是本次上传。
   4. 定向回归全绿：`theme_token_guard`(24) / `ui_theme_tokens`(4) / `security_regression_scan` / `brand_copy_guard` / `ui_feedback_contract`(16) / `chat_client`(4) / `ui_chat_page`(7) / `ui_chat_home`(7)；`tsc`、`eslint`、`npm run build` 通过。
 - 未执行 / 已知限制：本机无 DB/Redis，无法起登录态实例，上传、解析轮询、模型切换三条真实链路**未在浏览器里跑通**，只做了契约对接与类型/构建验证；桌面会话输入卡仍固定 158px 高。

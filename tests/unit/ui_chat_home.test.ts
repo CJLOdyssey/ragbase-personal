@@ -1,28 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildChatHandoffPath,
-  isAttachableDocument,
-  MAX_HOME_ATTACHMENTS,
   normalizeHomeDraft,
   resolveKbLabel,
   toggleKnowledgeBase,
   resolveSelectedKbIds,
   shouldSendOnComposerKey,
-  toggleAttachmentSelection,
-  type HomeDocumentOption,
 } from '@/lib/ui/chat_home';
-
-function doc(overrides: Partial<HomeDocumentOption> = {}): HomeDocumentOption {
-  return {
-    id: 'doc-1',
-    name: '产品手册.pdf',
-    kb_id: 'kb-1',
-    doc_type: 'document',
-    status: 'indexed',
-    is_disabled: false,
-    ...overrides,
-  };
-}
 
 describe('home composer helpers', () => {
   it('keeps the multi-select scope in catalogue order and labels it', () => {
@@ -50,25 +34,6 @@ describe('home composer helpers', () => {
   it('toggles one knowledge base without dropping the others', () => {
     expect(toggleKnowledgeBase(['kb-1'], 'kb-2', ['kb-1', 'kb-2'])).toEqual(['kb-1', 'kb-2']);
     expect(toggleKnowledgeBase(['kb-1', 'kb-2'], 'kb-1', ['kb-1', 'kb-2'])).toEqual(['kb-2']);
-  });
-
-  it('accepts only indexed enabled non-image documents', () => {
-    expect(isAttachableDocument(doc())).toBe(true);
-    expect(isAttachableDocument(doc({ status: 'processing' }))).toBe(false);
-    expect(isAttachableDocument(doc({ is_disabled: true }))).toBe(false);
-    expect(isAttachableDocument(doc({ doc_type: 'image' }))).toBe(false);
-  });
-
-  it('toggles attachments without duplicates and reports the five-item limit', () => {
-    expect(toggleAttachmentSelection([], 'a')).toEqual({ ids: ['a'], reason: 'added' });
-    expect(toggleAttachmentSelection(['a', 'b'], 'a')).toEqual({ ids: ['b'], reason: 'removed' });
-    const full = ['1', '2', '3', '4', '5'];
-    expect(full).toHaveLength(MAX_HOME_ATTACHMENTS);
-    expect(toggleAttachmentSelection(full, '6')).toEqual({ ids: full, reason: 'limit' });
-    expect(toggleAttachmentSelection(full, '3')).toEqual({
-      ids: ['1', '2', '4', '5'],
-      reason: 'removed',
-    });
   });
 
   it('honors enter and ctrl+enter send modes across composition and modifiers', () => {
