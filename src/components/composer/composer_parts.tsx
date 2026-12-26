@@ -215,6 +215,7 @@ export function ComposerPlusMenu({
         </div>
       ) : (
         <>
+          <div className="cmp-pop-caption">添加</div>
           <button
             type="button"
             role="menuitem"

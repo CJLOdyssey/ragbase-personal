@@ -515,3 +515,11 @@
 - 模型名数据源：验收台与实现均不得写死模型名。输入区只渲染 `GET /api/v1/models` 里 `model_type==='chat'` 的启用项，当前账号没有任何 chat 模型时，胶囊显示「未配置模型」、面板显示「还没有可用模型 + 去添加模型」。截图数据源改为 `tmp/harness_models.json`（由真实接口导出；文件缺失或为空即空态），此前截图里的「豆包 2.2 Turbo」等名称属**渲染脚本编造，不是项目数据**，已删除。生产站点 `GET /api/v1/models` 需要登录态（未登录 401），本次未能取到该账号的真实模型列表，故本轮所有截图均为**空态**，不做任何虚构列表。
 - 品牌标识：验收台此前自绘的蓝色方块 R 已替换为项目真实 `BrandLogo`（`src/components/icons.tsx`，三段 path + 两条渐变），侧栏 28px、首页 62px 与实现同源；站点配置 `GET /api/v1/site-config` 返回 `logo_url = /assets/logo/default_logo.svg` 即走该组件，故默认视觉就是这枚渐变标 + 站名。
 - 验证：`tsc` / `eslint` 通过、`npm run build` 通过；定向 Vitest `ui_chat_home` / `theme_token_guard` / `ui_chat_page` 共 36 项通过；`npm run build` 产物 CSS 重出验收台后 22 张逐状态截图（`output/composer_states_20261226/`），面板位置为构建后实测值。
+
+## 6.37 ＋ 面板对齐豆包样式、保留「添加模型」入口（2026-12-26）
+
+- ＋ 主级面板按豆包实拍对齐：顶部新增一行说明「添加」（`.cmp-pop-caption`，12px、文字次要色、与条目左文对齐）；面板内边距 6→8、圆角 12→14、条目高 36→40、条目内边距 8→10、字号 13→13.5、图标与文字间距 8→10。知识库列表（二级）内部不加分组标题与分割线，保持既有口径。
+- 豆包面板里的「我的作品库」与底部「搜索…」两项**没有实现**：项目没有作品库概念，也没有在 ＋ 面板内检索资料的能力，按「没有就没有」不铺空壳控件。
+- 模型面板底部「添加模型 ↗ → /ai-services」与空态「去添加模型」入口**保留**（本轮曾一度删除，用户明确要求恢复：模型列表态需要这个出口，与豆包面板底部出入口的位置一致）。
+- 截图数据源说明：`tmp/harness_models.json` 中的三条名称由脚本从 `src/lib/ui/ai_services.ts` 的**服务商预设** `{ type: 'chat', name }` 提取（deepseek-flash / qwen4-max / qwen3.7-plus），仅用于验证列表布局；实际显示以 `GET /api/v1/models` 返回为准，代码与组件内不写死任何模型名。
+- 验证：`tsc` / `eslint` 通过、`npm run build` 通过；定向 Vitest `ui_chat_home` / `theme_token_guard` / `ui_feedback_contract` 45 项通过；e2e 断言同步（＋ 面板顶部说明等于「添加」、模型面板「添加模型」跳 `/ai-services`、面板右缘对齐发送按钮、底部贴胶囊上沿）。
