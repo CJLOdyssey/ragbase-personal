@@ -561,3 +561,5 @@
 - 深色适配（原型只有浅色）：`[data-theme='dark'] .cmp-effort-pop` 补 1px 描边，否则浮层与面板同色糊成一片。浅色仍按原型无描边。
 - 保留的偏差（待定）：＋ 面板条目仍是 40 高 / 13.5 号字（6.37 按豆包实拍调的），与本节模型面板的 36 / 13 相差 4px；原型里两面板同为 36。是否把 ＋ 面板一并回落到 36，等用户确认，未擅自改。
 - 验证：`tsc` 通过、`npm run build` 通过；定向 Vitest 52 项（`ui_chat_home` / `ui_chat_page` / `theme_token_guard` / `ui_feedback_contract`）+ 12 项（`ui_reasoning` / `chat_client`）通过；截图 `st12_model`（顺序与 36 高条目）、`st12b_model_effort`（136 宽五档浮层）、`st24b_dark_model_effort`（深色描边）。
+
+- 图标更正（6.41 补）：推理强度行此前用的是 `brain`，原型 `.effort-entry` 用的是小圆心 + 八向光芒的图标。已在 `src/components/icons.tsx` 新增 `sun-burst`（路径照原型，1.8 描边沿用 Icon 组件默认），替换推理强度行；不与主题切换的 `sun` 共用一个名字（同形不同义）。
