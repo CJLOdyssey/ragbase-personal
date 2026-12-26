@@ -44,6 +44,7 @@ import {
   parseChatHandoff,
   resolveChatErrorText,
   resolveChatRunThinking,
+  resolveRetrievalScope,
   splitAnswerParagraphs,
   tokenizeCitations,
   type ChatCitationItem,
@@ -127,10 +128,10 @@ export function ChatClient({
   const [reasoningEffort, setReasoningEffort] = useState<ReasoningEffort>(
     DEFAULT_REASONING_EFFORT,
   );
-  const [selectedKbIds, setSelectedKbIds] = useState<string[]>(() => {
-    const bound = session.kb_ids.filter((id) => knowledgeBases.some((kb) => kb.id === id));
-    return bound.length > 0 ? bound : knowledgeBases.map((kb) => kb.id);
-  });
+  // 会话没绑库就是没绑：不再回退成「全部知识库」，否则用户点没点库效果一样。
+  const [selectedKbIds, setSelectedKbIds] = useState<string[]>(() =>
+    session.kb_ids.filter((id) => knowledgeBases.some((kb) => kb.id === id)),
+  );
   const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
   const [uploading, setUploading] = useState(false);
   const [activeModelId, setActiveModelId] = useState<string | null>(chatModelId);
@@ -937,6 +938,7 @@ export function ChatClient({
               ? run.thinking?.trim() || '正在查找相关资料…'
               : resolveChatRunThinking(run);
             const thinkingCollapsed = collapsedThinking[run.id] === true;
+            const scope = resolveRetrievalScope(run.citations);
             const time = formatChatTime(run.created_at);
             const terminal = !active && canRegenerateRun(run);
             const rated = feedback[run.id];
@@ -986,6 +988,9 @@ export function ChatClient({
                         >
                           <Icon name="sparkle" size={13} />
                           <span>回答依据</span>
+                          {scope ? (
+                            <span className="thinking-scope">{scope.label}</span>
+                          ) : null}
                           <span className="think-toggle">
                             {thinkingCollapsed ? '展开' : '收起'}
                           </span>

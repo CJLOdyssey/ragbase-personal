@@ -74,7 +74,8 @@ export function resolveKbLabel(
   }
   const picked = kbs.filter((item) => selectedKbIds.includes(item.id));
   if (picked.length === 0) {
-    return '未选择';
+    // 不选=明确不使用资料，而不是"全部知识库"：范围要能被用户看见。
+    return '不使用知识库';
   }
   // 只有一个库时不写「全部知识库」，否则用户看不出到底选中了哪个库。
   const only = picked.length === 1 ? picked[0] : undefined;

@@ -73,9 +73,8 @@ export function HomeClient({
   const router = useRouter();
   const [draft, setDraft] = useState('');
   const [composerError, setComposerError] = useState<string | null>(null);
-  const [selectedKbIds, setSelectedKbIds] = useState<string[]>(() =>
-    knowledgeBases.map((item) => item.id),
-  );
+  // 默认不勾选任何知识库：范围必须由用户显式选择，不做「空即全选」。
+  const [selectedKbIds, setSelectedKbIds] = useState<string[]>([]);
   const [popover, setPopover] = useState<HomePopover>(null);
   // 推理强度是全局偏好：首页先选好，进入会话后沿用同一档位。
   const [reasoningEffort, setReasoningEffort] = useState<ReasoningEffort>(

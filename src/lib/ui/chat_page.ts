@@ -211,6 +211,32 @@ export function buildRetrievalSummary(input: { hitCount: number; selectedCount: 
   return `检索到 ${input.hitCount} 个相关分块，按相关度排序后选取 ${input.selectedCount} 条作为回答依据。`;
 }
 
+export interface RetrievalScope {
+  /** Distinct knowledge bases the cited chunks came from. */
+  kbCount: number;
+  /** Number of cited chunks. */
+  chunkCount: number;
+  /** Ready-to-render label, e.g. `2 个知识库 · 3 条分块`. */
+  label: string;
+}
+
+/**
+ * Scope badge for the answer header: which knowledge bases were actually used.
+ * Renders nothing when the answer cites no chunk, so "无依据" stays silent.
+ */
+export function resolveRetrievalScope(
+  citations: readonly Pick<ChatCitationItem, 'kb_id'>[],
+): RetrievalScope | null {
+  if (citations.length === 0) {
+    return null;
+  }
+  const kbCount = new Set(citations.map((item) => item.kb_id).filter(Boolean)).size;
+  const chunkCount = citations.length;
+  const label =
+    kbCount > 0 ? `${kbCount} 个知识库 · ${chunkCount} 条分块` : `${chunkCount} 条分块`;
+  return { kbCount, chunkCount, label };
+}
+
 export function resolveChatRunThinking(
   run: Pick<ChatRunItem, 'thinking' | 'citations' | 'answer_type' | 'status'>,
 ): string | null {
