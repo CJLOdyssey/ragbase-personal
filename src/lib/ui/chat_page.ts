@@ -263,28 +263,6 @@ export function formatChatTime(iso: string): string {
   });
 }
 
-/** Resolves the knowledge-base scope label for the session composer. */
-export function resolveChatKbLabel(
-  kbIds: readonly string[],
-  kbs: readonly { id: string; name: string }[],
-): string {
-  const uniqueIds = Array.from(new Set(kbIds));
-  if (uniqueIds.length === 0) {
-    return '未选择知识库';
-  }
-  if (uniqueIds.length === 1) {
-    return kbs.find((kb) => kb.id === uniqueIds[0])?.name ?? '知识库';
-  }
-  if (
-    kbs.length > 0 &&
-    uniqueIds.length >= kbs.length &&
-    kbs.every((kb) => uniqueIds.includes(kb.id))
-  ) {
-    return '全部知识库';
-  }
-  return `已选 ${uniqueIds.length} 个知识库`;
-}
-
 /** Only terminal runs with an answer can be regenerated. */
 export function canRegenerateRun(run: Pick<ChatRunItem, 'status'>): boolean {
   return isTerminalRunStatus(run.status);

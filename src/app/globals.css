@@ -2453,19 +2453,19 @@
   }
   .cmp-file-type.t-pdf {
     background: #fdecee;
-    color: #d5342b;
+    color: var(--color-text-danger);
   }
   .cmp-file-type.t-doc {
     background: #eaf0fd;
-    color: #1c4fc2;
+    color: var(--color-text-info);
   }
   .cmp-file-type.t-xls {
     background: #e8f6ec;
-    color: #16794a;
+    color: var(--color-text-success);
   }
   .cmp-file-type.t-ppt {
     background: #fff1e6;
-    color: #c25e12;
+    color: var(--color-text-warning);
   }
   .cmp-file-type.t-txt {
     background: var(--color-surface-low);
@@ -2473,7 +2473,7 @@
   }
   .cmp-file-type.t-img {
     background: linear-gradient(135deg, #cfe0ff, #8fb0f6 55%, #5d86ea);
-    color: #fff;
+    color: var(--color-text-on-accent);
   }
   .cmp-file-main {
     flex: 1 1 auto;
