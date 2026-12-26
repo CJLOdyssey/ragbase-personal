@@ -733,3 +733,14 @@
 - 语义纠正：`.fg-cs-workspace .fg-cs-navitem.active` 原用 `var(--color-disabled-bg)`（`#f2f4f7`）当选中底——把"选中"误当"禁用"，改为 `var(--color-accent-container)` + `--color-accent-text` + 600。
 - 实测（本地真实登录态，`tmp/probe_gray_surfaces.mjs` 逐元素取 `getComputedStyle` 背景，滤掉亮度 ≥0.93 的近白）：8 页（`/`、`/knowledge-bases`、`/knowledge-items`、`/ai-services`、`/usage`、`/settings/{general,memory,data}`）非近白背景只剩品牌蓝按钮/头像/标签、`.rag-settings-switch` 关闭态 `#cdd6e3`、`.chat-send` 未就绪态 `#f2f4f7`——即"灰只给禁用态"。截图：`output/colors_settings_{general,memory,data}_mobile.png`、`colors_settings_general_desktop.png`、`colors_home_mobile.png`、`colors_kb_mobile.png`、`colors_usage_mobile.png`、`colors_services_mobile.png`、`colors_items_mobile.png`、`colors_settings_dark_mobile.png`、`colors_drawer_dark_mobile.png`。
 - 守卫：`tests/unit/ui_feedback_contract.test.ts` 新增「浅色表面体系」1 条（令牌值、`#eef1f5` 不再出现、两处分段控件白/透明轨道、禁用底不复用于选中、无状态规则不得用 `--color-bg`/`--color-surface-high` 作背景，外壳与深色白名单除外），18/18 通过；`tsc --noEmit` 通过。
+
+## 6.58 颜色体系收尾：外壳纯白、页头左对齐、双主题零灰块（2026-12-26）
+
+- 触发：用户看完 6.57 后回「全部修复」，范围按 `full-project-scan-not-minimal-patch` 经验理解为——把同类残留一次扫干净，不留待定项。
+- 外壳：`--color-bg` `#f8fafc`→`#ffffff`，浅色下页面外壳与卡片同为纯白，只靠 1px 描边与侧栏右边框分层；深色 `--color-bg` 仍为 `#0f1117`。
+- 页头左对齐：`.rag-settings-topin` / `.rag-settings-wrap` / `.rag-settings-savebar` 的 `margin: 0 auto` 全部改 `margin: 0`，`.rag-settings-top` 内边距 `18px 32px`→`20px 28px 12px` 并与 `.fg-kb-head` 同节奏，下边框由 `--color-border-strong` 降为 `--color-border`。实测 1440 下：面板 269 → 页头内容 297、左导航 301、正文卡 533、保存条 301 且其内操作区 533，居中造成的 29px 偏移消失（此前页头内容 330、内容卡 561）。
+- 残留灰面清零：`.fg-usage-placeholder` 由 `--color-surface-control` 改为白底 + `--color-border` 描边；`.fg-usage-legendsel:hover` 改用 `--color-surface-high`。`--color-surface-control` 只剩骨架 `.fg-usage-skeleton span` 使用（骨架属允许的灰）。
+- 双主题实测（`tmp/probe_final_scan2.mjs`，逐元素 `getComputedStyle`，彩度 >14 的品牌色与近白/深底阈值过滤；切换主题后等 700ms 规避 `background-color .2s` 过渡读值）：浅色 8 页（`/`、`/knowledge-bases`、`/knowledge-items`、`/ai-services`、`/usage`、`/settings/{general,memory,data}`）唯一非白实心灰是首页 `.chat-send`（未就绪禁用态 `#f2f4f7`）；深色 8 页全部 clean。
+- 守卫：新增「设置页宽容器左对齐」断言（三个 `.rag-settings-*` 容器不得 `margin: 0 auto`），连同 6.57 的浅色表面体系条目，18/18 通过；`tsc --noEmit` 通过。
+- 截图：`output/colors_settings_desktop_full.png`（1440 全屏，页头/左导航/正文/保存条对齐）、`colors_final_settings_mobile.png`、`colors_final_usage_mobile.png`、`colors_final_home_mobile.png`。
+- 发布：见 6.59。

@@ -91,7 +91,7 @@ describe('提示与反馈实现契约', () => {
     const css = await read('src/app/globals.css');
     // 令牌：页面外壳与静态分区都抬到近白，旧灰 #eef1f5 不得回到浅色主题
     expect(css).toContain('--color-surface: #fff');
-    expect(css).toContain('--color-bg: #f8fafc');
+    expect(css).toContain('--color-bg: #ffffff');
     expect(css).toContain('--color-surface-low: #ffffff');
     expect(css).not.toContain('#eef1f5');
     // 设置页分段控件：白/透明轨道 + 描边选中项，不再用灰轨道托白块
@@ -101,6 +101,8 @@ describe('提示与反馈实现契约', () => {
     expect(css).toMatch(
       /\.rag-settings-navitem\.on \{[^}]*box-shadow: inset 0 0 0 1px var\(--color-border-strong\)/,
     );
+    // 设置页宽容器左对齐，不再用 margin:0 auto 把内容推到中间留白
+    expect(css).not.toMatch(/\.rag-settings-(topin|wrap|savebar) \{[^}]*margin: 0 auto/);
     // 禁用底令牌只服务 :disabled，选中态不得复用
     expect(css).not.toMatch(/\.fg-cs-workspace \.fg-cs-navitem\.active \{[^}]*--color-disabled-bg/);
     // 无状态规则不得拿页面底色或半透明灰当背景（页面外壳与深色覆盖除外）

@@ -24,7 +24,7 @@
     --color-accent-solid: #2f65d9;
     --color-accent-soft: color-mix(in srgb, #1c4fc2 70%, #fff);
     /* 页面外壳：浅色下也保持近白，灰不再承担静态分区职责 */
-    --color-bg: #f8fafc;
+    --color-bg: #ffffff;
     --color-border: rgba(24, 33, 50, 0.13);
     --color-border-strong: #cfd5df;
     --color-border-subtle: rgba(24, 33, 50, 0.075);
@@ -16616,13 +16616,14 @@
   }
   .rag-settings-top {
     flex-shrink: 0;
-    padding: 18px 32px;
+    /* 与知识库等页头同一左边界（28）：页头不居中、不额外左空 */
+    padding: 20px 28px 12px;
     background: var(--color-surface);
-    border-bottom: 1px solid var(--color-border-strong);
+    border-bottom: 1px solid var(--color-border);
   }
   .rag-settings-topin {
     max-width: 1040px;
-    margin: 0 auto;
+    margin: 0;
     display: flex;
     align-items: center;
     gap: 12px;
@@ -16693,7 +16694,7 @@
     flex: 1;
     width: 100%;
     max-width: 1040px;
-    margin: 0 auto;
+    margin: 0;
   }
   .rag-settings-layout {
     display: grid;
@@ -16928,7 +16929,7 @@
     z-index: 6;
     width: 100%;
     max-width: 1040px;
-    margin: 0 auto;
+    margin: 0;
     padding-left: 232px;
   }
   .rag-settings-savein {
@@ -19557,8 +19558,9 @@
   align-items: center;
   height: 34px;
   padding: 0 14px;
+  border: 1px solid var(--color-border);
   border-radius: 8px;
-  background: var(--color-surface-control);
+  background: var(--color-surface);
   color: var(--color-text-muted);
   font-size: 15px;
   font-weight: 500;
@@ -19837,7 +19839,7 @@
   cursor: pointer;
 }
 .fg-usage-legendsel:hover {
-  background: var(--color-surface-control);
+  background: var(--color-surface-high);
 }
 .fg-usage-legendsel.is-active {
   border-color: var(--color-accent-muted);
