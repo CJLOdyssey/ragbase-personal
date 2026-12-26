@@ -107,11 +107,6 @@ export function isAllKnowledgeBaseSelected(
   return allKbIds.length > 0 && allKbIds.every((id) => selectedKbIds.includes(id));
 }
 
-/** Only indexed, enabled, non-image documents can be attached to a run. */
-export function isAttachableDocument(doc: HomeDocumentOption): boolean {
-  return doc.status === 'indexed' && !doc.is_disabled && doc.doc_type !== 'image';
-}
-
 /** Upper-case extension used by the file card's type block. */
 export function fileExtension(name: string): string {
   const dot = name.lastIndexOf('.');
@@ -119,26 +114,6 @@ export function fileExtension(name: string): string {
     return 'FILE';
   }
   return name.slice(dot + 1).toUpperCase().slice(0, 4);
-}
-
-export interface AttachmentToggleResult {
-  ids: string[];
-  reason: 'added' | 'removed' | 'limit' | 'noop';
-}
-
-/** Toggles one attachment ID while enforcing the backend's five-item limit. */
-export function toggleAttachmentSelection(
-  selectedIds: readonly string[],
-  documentId: string,
-  max = MAX_HOME_ATTACHMENTS,
-): AttachmentToggleResult {
-  if (selectedIds.includes(documentId)) {
-    return { ids: selectedIds.filter((id) => id !== documentId), reason: 'removed' };
-  }
-  if (selectedIds.length >= max) {
-    return { ids: [...selectedIds], reason: 'limit' };
-  }
-  return { ids: [...selectedIds, documentId], reason: 'added' };
 }
 
 /** Document ids ready to be sent with the run (parsed + indexed only). */
