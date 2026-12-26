@@ -2252,11 +2252,8 @@
     padding: 4px 8px 6px;
     font-size: 11.5px;
   }
-  .cmp-pop.is-model .cmp-item {
-    height: 36px;
-    border-radius: 9px;
-    font-size: 13px;
-  }
+  /* 条目尺寸统一到 .cmp-item 基础（40 高 / 10 圆角 / 13.5 号字），与 ＋ 面板一致；
+     原型里的 36 / 9 / 13 是单面板原型值，落到同一个组件族会与 ＋ 面板两套高度。 */
   .cmp-pop-caption {
     padding: 2px 8px 6px;
     font-size: 12px;

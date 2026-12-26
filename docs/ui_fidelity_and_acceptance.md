@@ -589,3 +589,5 @@
 - API 契约：`reasoning_effort` 为可选字段，不选时请求体完全不含该键（单测断言）；400/422 去字段重试一次。
 - 前端状态：首页与会话页共用同一 localStorage key，会话页 `useCallback` 依赖已含档位。
 - 验证：`tsc` / `eslint` / `npm run build` 通过；定向 Vitest 34 项（`model_validation` / `chat_validation` / `ui_chat_home` / `ui_chat_page` / `ui_reasoning` / `chat_client` / `db_migration_order`）+ 48 项（主题令牌、品牌文案、提示契约、安全回归、迁移顺序）全绿。e2e 需真实实例，本轮未跑，交 CI。
+
+- 条目高度定案（6.42 待决项）：采纳「抬到 40」，删除 `.cmp-pop.is-model .cmp-item` 的 36/9/13 覆盖，整族条目回落 `.cmp-item` 基础值（40 高 / 10 圆角 / 13.5 号字 / 8 内边距），与 ＋ 面板一致；原型里的 36 是单面板原型值，不适用于同组件族的两个面板。面板级几何（286 宽 / padding 6 / 圆角 12 / 说明行 11.5）与推理强度浮层（136 / 40 行高 / 15 号字 / 无描边 + 令牌阴影）保持 6.41 取值。
