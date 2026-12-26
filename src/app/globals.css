@@ -2338,10 +2338,12 @@
   }
   .cmp-effort-pop {
     position: absolute;
-    /* 贴着「推理强度」行往上展开：这一行保持可见，档位对照不受遮挡 */
+    /* 贴着「推理强度」行往上展开：这一行保持可见，档位对照不受遮挡。
+       宽度铺满面板内容区，避免盖住一半时右侧图标露在浮层外。 */
     left: 0;
+    right: 0;
+    width: auto;
     bottom: calc(100% + 4px);
-    width: 152px;
     max-height: min(228px, 46vh);
     overflow-y: auto;
     z-index: 2;

@@ -321,6 +321,11 @@ export function ComposerModelMenu({
             );
           })}
           <div className="cmp-divider" />
+          <Link className="cmp-item" href="/ai-services" role="menuitem">
+            <Icon name="plus" size={15} />
+            <span className="cmp-item-label">添加模型</span>
+            <Icon name="external-link" size={12} />
+          </Link>
           {/* 推理强度：五档随请求下发；极高/最高 在 OpenAI 兼容通道上按 high 发送 */}
           <div className="cmp-effort-wrap">
             <button
@@ -360,11 +365,6 @@ export function ComposerModelMenu({
               </div>
             ) : null}
           </div>
-          <Link className="cmp-item" href="/ai-services" role="menuitem">
-            <Icon name="plus" size={15} />
-            <span className="cmp-item-label">添加模型</span>
-            <Icon name="external-link" size={12} />
-          </Link>
         </>
       )}
     </div>
