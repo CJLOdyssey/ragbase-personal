@@ -692,3 +692,14 @@
 - 结果：`/opt/ragbase/current` → `releases/20261226T124800Z`；`ragbase-web`/`-import-worker`/`-cleanup-worker`/`-backup-worker` 全 `active`；`https://ragbase.odopen.top/api/v1/health` → `{"status":"ok","version":"0.1.0"}`。
 - 产物级验证（绕过登录态）：生产 `.next/static/chunks/1sgtq1-d6v2gk.css` 含 `.sidebar.is-hidden`；`.page-topbar{z-index:40;display:flex;position:absolute;top:20px;left:16px}` 与窄屏 `{top:8px;left:12px}`；`.fg-kb-head{padding:22px 28px 12px 60px}`；`.main{background:var(--color-surface)}`。
 - 待办提示：`/opt` 已用 85%（5.9G 可用），现存 4 个 release 各约 1.1–1.3G（`20261225T173705Z`、`20261225T231309Z`、`20261226T090301Z`、`20261226T124800Z`）。建议保留最近 2 个用于回滚，其余可清理，待用户确认后执行。
+
+## 6.54 移动端首屏验收与 88fc02d 上线（2026-12-26）
+
+- 触发：按 390×844 截主要页面首屏时，暴露出两个只在真机视口出现的缺陷，先修再截，避免把带 bug 的画面当交付物。
+- 缺陷 1「三横线被页头压住」：窄屏媒体块把页头左内边距写回 14–16px，覆盖了桌面为折叠键留的 60px。`.fg-kb-head`（≤600px）在 390 视口标题起点 x=14，与 (12,8,32,32) 的按钮完全叠印；`.rag-settings-top`（≤820px）同样压住齿轮图标；`.fg-v9-items-header`（≤760px）压住「资料管理」。修法定为统一左让 52px（12+32+8）：`.fg-kb-head` → `14px 14px 8px 52px`、`.rag-settings-top` → `12px 14px 12px 52px`（≤360px 为 `10px 12px 10px 50px`）、`.fg-v9-items-header` → `16px 16px 12px 52px`。模型服务/用量页无需处理，其首行是均分的分段控件，左侧天然留白。
+- 缺陷 2「模型服务/用量页仍有灰容器底」：`.fg-cs-page` 与 `.fg-st-scroll` 用的 `--cs-bg` 仍指向 `--color-bg`（#eef1f5），`.fg-cs-usagepage .fg-st-scroll` 另写死 `--color-surface-low`。三处统一收敛到 `--color-surface`，灰只剩分段控件、描边与禁用态。
+- 验证：9 个页面（首页、知识库、模型服务、用量、资料管理、设置三页、抽屉态）`overflowX` 全 false、主区 `rgb(255,255,255)`、折叠键盒 (12,8,32,32) 且 `elementFromPoint` 命中自身、`pageerror` 0；`tests/unit/ui_feedback_contract.test.ts` 16/16 通过。
+- 发布：`88fc02d` 推 `develop` → bundle 同步 → 本地 `next build`（`BUILD_ID=rKsZId3XWX1mktLUVHKQH`，与生产解压一致）→ `releases/20261226T210000Z` + `npm ci --omit=dev`（303 包）→ 迁移 16 = 16 跳过 `db:migrate` → `backup_database.sh`（`database_20261226T130833Z.dump`，`pg_restore --list` 通过）→ 原子切 `current` → 重启四 unit。
+- **新坑（可复用）**：切完 `current` 后四个 unit 全部 `status=226/NAMESPACE`，`journalctl` 给出真因 `Failed to set up mount namespacing: /opt/ragbase/releases/<新>/tmp: No such file or directory`。unit 的 `ReadWritePaths` 硬编码了 `/opt/ragbase/current/.next` 与 `/opt/ragbase/current/tmp`，而手工建的 release 目录没有 `tmp/`。补 `mkdir -p <release>/tmp` + `chown ragbase:ragbase` 后重启即 `active`。用 `deploy_release.sh` 走完整流程时该目录由脚本创建，所以历史上没暴露过。
+- 顺带清理：删掉最旧两个 release（`20261225T173705Z`、`20261225T231309Z`），`/opt` 由 85%（5.7G 可用）降到 81%（7.2G 可用），保留 `20261226T090301Z` 与 `20261226T124800Z` 作回滚点。
+- 产物级验证：生产 `.next/static/chunks/0j26r4tf-3hx5.css` 含 `padding:14px 14px 8px 52px` 与 `--cs-bg:var(--color-surface)`。线上 `/` → 307 → `/login` 200，`/api/health` → 200。
