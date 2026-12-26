@@ -854,3 +854,17 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 - 附带发现（正向）：生产存在第二个账号 `cjlodyssey@outlook.com`，其名下也有一条 `amd` 服务；我尝试按「重复服务商」删除该 id 时接口返回 404 `MODEL_SERVICE_NOT_FOUND`——越权隔离按预期生效，两条服务并非重复数据。
 - 样例清理：`DELETE /api/v1/knowledge-bases/{id}` 204 删除「验收示例（可删除）」；会话「验收：项目代号」「用一句话说明你能做什么」各 204 删除；剩余知识库 0、剩余会话仅用户原有的「你是什么模型」。
 - 证据：`output/prod_verify_20261226/{desktop_usage_free_price.png,desktop_providers_dedup.png,desktop_after_cleanup.png}`。
+
+## 2026-12-26（2）生产部署：develop 50319b0 上线
+
+- 结果：done（代码发布、迁移、服务重启与线上冒烟完成；登录后 UI 冒烟仍需人类账号）
+- 发布基准：`develop` 提交 `50319b0`（代码基准 `ea89800`，其后仅发布文档追加），A 路径直接从 develop 出包，未经 `main`。
+- 生产发布：`/opt/ragbase/current` → `/opt/ragbase/releases/20261226T090301Z`，BUILD_ID `CFDJee4gcar_-5xSLosM2`；执行 `scripts/deploy_release.sh --config /opt/ragbase/shared/config.env`（未加 `--reload-nginx`，本次无 Nginx 配置变更）。
+- 迁移：`database migrations complete: 16/16 applied`。实测 `chat_runs.reasoning_effort varchar(12)` 可空列存在，约束 `chat_runs_reasoning_effort_check` 为五值 `low/medium/high/xhigh/max`（`0014` 建列 + `0015` 重建约束均生效）。
+- 备份：`/opt/ragbase/shared/backups/database_20261226T090303Z.dump`（`pg_restore --list` 校验通过）与 `config_20261226T090303Z.env`；回滚目标 `20261225T231309Z`（上一版）与 `20261225T173705Z` 保留。
+- 环境事实：源码目录 `/opt/ragbase/source.tmp` 的 `git fetch origin` 失败（`GnuTLS recv error (-110)`，服务器到 GitHub 的 TLS 不可用），改用本地 `git bundle create 30f8210..50319b0` 上传后 `git fetch <bundle> develop` + `git reset --hard 50319b0` 完成对齐。1.6G 内存下仍按上次经验 `NODE_OPTIONS=--max-old-space-size=2048` 执行，TypeScript 检查阶段通过，无 OOM；`next build` 全程约 6 分钟。
+- 磁盘治理：部署前删除 `releases/20261224T104423Z`（1.2G）与 `20261224T113649Z`（198M），可用空间 6.9G → 8.3G（78%）；部署完成后 7.1G（82%）。
+- 线上冒烟（公网）：`GET /api/v1/health` 200 `{"status":"ok","version":"0.1.0"}`；`/api/v1/site-config` 200（`site_name=RagBase`、ICP 湘ICP备2026028528号-1、协议链接正确）；`/` 307 跳登录，`/login`、`/register`、`/privacy` 均 200；登录页引用的 `/_next/static/chunks/283cedc7_4xja.css` 含 `.cmp-effort-pop`、`.is-effort`、`.cmp-pop.is-model` 规则，确认本轮模型面板与推理强度浮层样式已进入线上产物。
+- 服务状态：`ragbase-web`、`ragbase-import-worker`、`ragbase-cleanup-worker`、`ragbase-backup-worker`、`nginx` 全部 active；四个 systemd 单元 `-p err` 最近日志为空。健康检查在重启窗口出现两次 502 后转为 200（与上次一致）。
+- 阻塞或人类动作：① 登录后 UI 冒烟（模型胶囊 → 面板顺序 → 推理强度五档 → 发问带档位）需可用账号，本次未执行，避免触发真实登录验证码邮件；② 本次为便于接管使用 root 账号密码 SSH，建议重置该口令并改为公钥登录；③ 站点名当前为 `RagBase`（数据现状，非本次代码改动）。
+- 下一步：人类登录后按发布摘要第 5 节完成 UI 冒烟，结果回填 `docs/release_20261226.md` 第 5 节。
