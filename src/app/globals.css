@@ -238,7 +238,8 @@
     transition:
       width 0.2s ease,
       min-width 0.2s ease,
-      padding 0.2s ease;
+      padding 0.2s ease,
+      transform 0.22s ease;
   }
   .sidebar-top {
     height: 56px;
@@ -296,6 +297,7 @@
     opacity: 0.45;
   }
   .sidebar-collapse {
+    display: none;
     width: 32px;
     height: 32px;
     margin-left: auto;
@@ -557,236 +559,76 @@
     letter-spacing: 0.02em;
   }
 
-  /* Collapsed desktop rail and narrow-screen icon rail */
-  .sidebar.collapsed {
-    width: 64px;
-    min-width: 64px;
-    max-width: 64px;
-    padding: 10px 10px 12px;
-    overflow: visible;
-    align-items: stretch;
-  }
-  .sidebar.collapsed .sidebar-top {
-    height: auto;
+  /* 隐藏态：宽度归零、不占布局（替代原 64px 图标轨） */
+  .sidebar.is-hidden {
+    width: 0;
+    min-width: 0;
+    max-width: 0;
     padding: 0;
-    margin: 0;
+    border-right-width: 0;
+    border-right-color: transparent;
+    overflow: hidden;
+  }
+  .sidebar.is-hidden > * {
+    min-width: calc(var(--da-sidebar-width) - 32px);
+  }
+
+  /* 主内容区常驻折叠键：三条横线，位置随主区移动 */
+  .page-topbar {
+    position: absolute;
+    left: 16px;
+    top: 20px;
+    z-index: 40;
     display: flex;
-    flex-direction: column;
+  }
+  .sb-toggle {
+    display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: 4px;
-    flex-wrap: nowrap;
-  }
-  .sidebar.collapsed .brand-logo {
-    width: 40px;
-    height: 40px;
-    flex: 0 0 40px;
-    margin: 0 auto;
-    border-radius: 11px;
-  }
-  .sidebar.collapsed .brand-logo svg {
     width: 32px;
     height: 32px;
-  }
-  .sidebar.collapsed .user-menu-wrap {
-    margin-top: auto;
-  }
-  .sidebar.collapsed .brand-name,
-  .sidebar.collapsed .recent-wrap {
-    display: none;
-  }
-  .sidebar.collapsed .version-pill {
-    display: none;
-  }
-  .sidebar.collapsed .sidebar-collapse {
-    width: 32px;
-    height: 26px;
-    flex: 0 0 26px;
-    margin: 0 auto;
     padding: 0;
+    border: 0;
     border-radius: 8px;
-    color: var(--color-text-variant);
+    background: transparent;
+    color: var(--color-text);
+    cursor: pointer;
+    transition:
+      background 0.16s ease,
+      color 0.16s ease;
   }
-  .sidebar.collapsed .new-chat-btn {
-    width: 44px;
-    min-width: 44px;
-    height: 44px;
-    min-height: 44px;
-    margin: 8px auto 0;
-    padding: 0;
-    border-radius: 12px;
-    flex: 0 0 44px;
-    gap: 0;
+  .sb-toggle:hover {
+    background: var(--color-surface-low);
   }
-  .sidebar.collapsed .new-chat-btn span {
-    display: none;
-  }
-  .sidebar.collapsed .sidebar-nav {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 4px;
-    margin: 8px 0 0;
-    padding: 0;
-    width: 100%;
-  }
-  .sidebar.collapsed .sidebar-nav .nav-item {
-    width: 44px;
-    min-width: 44px;
-    height: 44px;
-    padding: 0;
-    margin: 0;
-    gap: 0;
-    border-radius: 11px;
-    flex: 0 0 44px;
-    justify-content: center;
-  }
-  .sidebar.collapsed .sidebar-nav .nav-item span {
-    display: none;
-  }
-  .sidebar.collapsed .sidebar-nav .nav-item svg {
-    width: 19px;
-    height: 19px;
-  }
-  .sidebar.collapsed .sidebar-account {
-    width: 44px;
-    height: 44px;
-    min-height: 44px;
-    margin: auto auto 0;
-    padding: 0;
-    gap: 0;
-    border-radius: 12px;
-    justify-content: center;
-  }
-  .sidebar.collapsed .sidebar-account .account-avatar {
-    width: 32px;
-    height: 32px;
-    flex: 0 0 32px;
-  }
-  .sidebar.collapsed .sidebar-account .account-email {
-    display: none;
+  .sb-toggle:focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 1px;
   }
 
   @media (max-width: 980px) {
-    .sidebar:not(.mobile-expanded) {
-      width: 64px;
-      min-width: 64px;
-      max-width: 64px;
-      padding: 10px 10px 12px;
+    /* 窄屏改由覆盖抽屉接管，桌面收起状态在此不生效（否则抽屉宽度会被压成 0） */
+    .sidebar.is-hidden {
+      width: var(--da-sidebar-width);
+      min-width: 0;
+      max-width: none;
+      padding: 4px 16px 16px;
+      border-right-width: 1px;
+      border-right-color: var(--color-border);
       overflow: visible;
-      align-items: stretch;
-    }
-    .sidebar:not(.mobile-expanded) .sidebar-top {
-      height: auto;
-      padding: 0;
-      margin: 0;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      gap: 4px;
-    }
-    .sidebar:not(.mobile-expanded) .brand-logo {
-      width: 40px;
-      height: 40px;
-      flex: 0 0 40px;
-      margin: 0 auto;
-      border-radius: 11px;
-    }
-    .sidebar:not(.mobile-expanded) .brand-logo svg {
-      width: 32px;
-      height: 32px;
-    }
-    .sidebar:not(.mobile-expanded) .user-menu-wrap {
-      margin-top: auto;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      gap: 6px;
-    }
-    .sidebar:not(.mobile-expanded) .rail-logout {
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      width: 40px;
-      height: 40px;
-      flex: 0 0 40px;
-      border: 0;
-      border-radius: 11px;
-      background: transparent;
-      color: var(--color-danger);
-      cursor: pointer;
-    }
-    .sidebar:not(.mobile-expanded) .rail-logout:hover {
-      background: var(--color-danger-tint);
-    }
-    .sidebar:not(.mobile-expanded) .brand-name,
-    .sidebar:not(.mobile-expanded) .recent-wrap,
-    .sidebar:not(.mobile-expanded) .version-pill {
-      display: none;
-    }
-    .sidebar:not(.mobile-expanded) .sidebar-collapse {
-      width: 32px;
-      height: 26px;
-      flex: 0 0 26px;
-      margin: 0 auto;
-      padding: 0;
-      border-radius: 8px;
-      color: var(--color-text-variant);
-    }
-    .sidebar:not(.mobile-expanded) .new-chat-btn {
-      width: 44px;
-      min-width: 44px;
-      height: 44px;
-      margin: 8px auto 0;
-      padding: 0;
-      border-radius: 12px;
-      flex: 0 0 44px;
-      gap: 0;
-    }
-    .sidebar:not(.mobile-expanded) .new-chat-btn span,
-    .sidebar:not(.mobile-expanded) .nav-item span,
-    .sidebar:not(.mobile-expanded) .account-email {
-      display: none;
-    }
-    .sidebar:not(.mobile-expanded) .sidebar-nav {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      gap: 4px;
-      margin: 8px 0 0;
-      padding: 0;
-      width: 100%;
-    }
-    .sidebar:not(.mobile-expanded) .sidebar-nav .nav-item {
-      width: 44px;
-      min-width: 44px;
-      height: 44px;
-      padding: 0;
-      gap: 0;
-      border-radius: 11px;
-      flex: 0 0 44px;
-      justify-content: center;
-    }
-    .sidebar:not(.mobile-expanded) .sidebar-nav .nav-item svg {
-      width: 19px;
-      height: 19px;
-    }
-    .sidebar:not(.mobile-expanded) .sidebar-account {
-      width: 44px;
-      height: 44px;
-      margin: 0;
-      padding: 0;
-      gap: 0;
-      border-radius: 12px;
-      justify-content: center;
-    }
-    .sidebar:not(.mobile-expanded) .sidebar-account .account-avatar {
-      width: 32px;
-      height: 32px;
-      flex: 0 0 32px;
     }
 
+    /* 窄屏折叠键收进安全边距 */
+    .page-topbar {
+      left: 12px;
+      top: 8px;
+    }
+
+    /* 导航默认归零：不占布局，靠覆盖抽屉打开 */
+    .sidebar:not(.mobile-expanded) {
+      transform: translateX(-100%);
+      box-shadow: none;
+      pointer-events: none;
+    }
     .sidebar {
       position: fixed;
       left: 0;
@@ -832,6 +674,7 @@
       display: inline;
     }
     .sidebar.mobile-expanded .sidebar-collapse {
+      display: inline-flex;
       margin-left: auto;
       width: 34px;
       height: 34px;
@@ -900,8 +743,8 @@
       flex: 1 1 auto;
       width: auto;
       min-width: 0;
-      max-width: calc(100% - 64px);
-      margin-left: 64px;
+      max-width: 100%;
+      margin-left: 0;
       height: 100dvh;
     }
     .page-shell {
@@ -1112,7 +955,7 @@
     height: 36px;
     border-radius: 9px;
     border: 1px solid var(--color-border);
-    background: var(--color-surface-control);
+    background: var(--color-surface);
     color: var(--color-text);
     padding: 0 10px;
     font-size: 12.5px;
@@ -2017,7 +1860,7 @@
     background: var(--color-surface);
   }
   .chat-page {
-    background: var(--color-bg);
+    background: var(--color-surface);
     flex: 1;
     min-height: 0;
     display: flex;
@@ -2191,13 +2034,13 @@
     border-radius: 10px;
     font-size: 13.5px;
     font-weight: 600;
-    background: var(--color-bg);
-    color: var(--color-text-variant);
+    background: var(--color-disabled-bg);
+    color: var(--color-disabled-text);
     gap: 6px;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    border: 0;
+    border: 1px solid var(--color-disabled-border);
     cursor: pointer;
     flex-shrink: 0;
     white-space: nowrap;
@@ -2205,6 +2048,7 @@
   .chat-send.ready {
     background: var(--color-accent);
     color: var(--color-text-on-accent);
+    border-color: transparent;
     box-shadow: 0 1px 2px rgba(43, 95, 217, 0.2);
   }
   .chat-send.ready:hover {
@@ -2216,7 +2060,7 @@
   /* 会话页浮窗同样挂在工具行上，内缘由 --cmp-pad-x 决定 */
   .chat-model-pill.is-empty {
     color: var(--color-text-variant);
-    background: var(--color-surface-low);
+    background: transparent;
   }
   .chat-model-pill.is-empty .pill-name {
     font-style: normal;
@@ -3270,14 +3114,14 @@
     padding: 0 6px 0 9px;
     border: 0;
     border-radius: 12px;
-    background: var(--color-surface-high);
+    background: transparent;
     color: var(--color-text);
     font-size: 13px;
     line-height: 1.4;
     cursor: pointer;
   }
   .chat-model-pill:hover {
-    background: var(--color-surface-pressed);
+    background: var(--color-surface-low);
   }
   .chat-model-pill .pill-name {
     min-width: 0;
