@@ -17,8 +17,8 @@ const kbs = [
 ];
 
 describe('知识库范围显式化', () => {
-  it('不选知识库时文案明确为「不使用知识库」，不再暗示全部', () => {
-    expect(resolveKbLabel([], kbs)).toBe('不使用知识库');
+  it('不选知识库时文案只说「未选择」，不新增解释性选项', () => {
+    expect(resolveKbLabel([], kbs)).toBe('未选择');
     expect(resolveKbLabel([], [])).toBe('无知识库');
     expect(resolveKbLabel(['kb-a'], kbs)).toBe('产品手册');
     expect(resolveKbLabel(['kb-a', 'kb-b'], kbs)).toBe('全部知识库');
@@ -41,11 +41,12 @@ describe('知识库范围显式化', () => {
     expect(chat).toMatch(/session\.kb_ids\.filter\(/);
   });
 
-  it('知识库面板提供显式的「不使用知识库」条目', async () => {
+  it('知识库面板不新增解释性条目与说明文案', async () => {
     const parts = await read('src/components/composer/composer_parts.tsx');
-    expect(parts).toContain('不使用知识库');
-    expect(parts).toMatch(/aria-checked=\{pickedCount === 0\}/);
-    expect(parts).toContain('已关闭检索 · 本次回答不会引用资料');
+    expect(parts).not.toContain('不使用知识库');
+    expect(parts).not.toContain('已关闭检索');
+    expect(parts).toContain('全部知识库');
+    expect(parts).toContain("pickedCount === 0 ? '未选择'");
   });
 });
 

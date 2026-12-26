@@ -181,18 +181,6 @@ export function ComposerPlusMenu({
               <button
                 type="button"
                 role="menuitemcheckbox"
-                aria-checked={pickedCount === 0}
-                className={`cmp-item${pickedCount === 0 ? ' is-checked' : ''}`}
-                onClick={onClearKb}
-              >
-                <span className="cmp-check" aria-hidden="true">
-                  <Icon name="check" size={11} />
-                </span>
-                <span className="cmp-item-label">不使用知识库</span>
-              </button>
-              <button
-                type="button"
-                role="menuitemcheckbox"
                 aria-checked={allSelected}
                 className={`cmp-item${allSelected ? ' is-checked' : ''}`}
                 onClick={() => (allSelected ? onClearKb() : onSelectAllKb())}
@@ -222,11 +210,7 @@ export function ComposerPlusMenu({
               })}
               <div className="cmp-sub-foot">
                 <span className="cmp-sub-count">
-                  {pickedCount === 0
-                    ? '已关闭检索 · 本次回答不会引用资料'
-                    : allSelected
-                      ? `已选全部 ${pickedCount} 个知识库`
-                      : `已选 ${pickedCount} 个 · 可多选`}
+                  {pickedCount === 0 ? '未选择' : `已选 ${pickedCount} 个`}
                 </span>
                 <button type="button" className="cmp-sub-done" onClick={() => setSub(false)}>
                   完成

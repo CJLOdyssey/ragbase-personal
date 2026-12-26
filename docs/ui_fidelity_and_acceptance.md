@@ -756,7 +756,7 @@
 ## 6.60 知识库范围显式化：默认不使用知识库、去掉空即全选、回答头显示检索范围（2026-12-27）
 
 - 触发：线上实测发现「未选知识库」与「选中知识库」回答完全一致——根因是前端两处兜底把空选择展开成全部知识库。用户确认执行第 1、2、4 条。
-- 1 显式选项：`ComposerPlusMenu` 二级面板新增「不使用知识库」条目（`aria-checked={pickedCount === 0}`），位置在「全部知识库」之上；底部文案由「未选择 · 将不使用知识库」改为「已关闭检索 · 本次回答不会引用资料」，选中全部时显示「已选全部 N 个知识库」。`resolveKbLabel` 空选择文案 `未选择` → `不使用知识库`。
+- 修正（同日回滚该条）：用户要求不新增「不使用知识库」条目、也不要在输入区新增解释文案，故面板条目与底部说明均回到原形态——只有「全部知识库」+ 各库列表，未选时底部只写「未选择」；`resolveKbLabel` 空选择文案回到 `未选择`。
 - 2 去掉兜底：`home_client.tsx` 的 `selectedKbIds` 初值由 `knowledgeBases.map(...)` 改为 `[]`；`chat_client.tsx` 由 `bound.length > 0 ? bound : knowledgeBases.map(...)` 改为只保留 `session.kb_ids` 的真实绑定。空选择即空范围（后端 `resolveOwnedKbs([])` 原本就返回空，无需改动）。
 - 4 范围可见：`chat_page.ts` 新增 `resolveRetrievalScope(citations)` → `{ kbCount, chunkCount, label }`（按 `kb_id` 去重计数，无引用返回 `null`）；`chat_client.tsx` 在「回答依据」标题行渲染 `.thinking-scope` 徽标；`.thinking-head .thinking-scope` 用 11px 文字 + `--color-border` 描边胶囊，不占灰底。
 - 布局修正：面板底部说明变长后「完成」按钮被挤成两行，`.cmp-sub-foot .cmp-sub-done` 加 `flex: 0 0 auto; white-space: nowrap`，`.cmp-sub-count` 加 `min-width: 0; flex: 1 1 auto`。
