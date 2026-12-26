@@ -505,3 +505,13 @@
   3. 两个已无调用点的能力函数 `isAttachableDocument`、`toggleAttachmentSelection`（对应「挑历史已索引资料」入口）按用户要求删除，连同其单测；`HomeDocumentOption`、`MAX_HOME_ATTACHMENTS` 仍被页面与 handoff 回填使用，保留。当前附件唯一来源是本次上传。
   4. 定向回归全绿：`theme_token_guard`(24) / `ui_theme_tokens`(4) / `security_regression_scan` / `brand_copy_guard` / `ui_feedback_contract`(16) / `chat_client`(4) / `ui_chat_page`(7) / `ui_chat_home`(7)；`tsc`、`eslint`、`npm run build` 通过。
 - 未执行 / 已知限制：本机无 DB/Redis，无法起登录态实例，上传、解析轮询、模型切换三条真实链路**未在浏览器里跑通**，只做了契约对接与类型/构建验证；桌面会话输入卡仍固定 158px 高。
+
+## 6.36 浮窗定位修正与「模型名只认接口数据」（2026-12-26）
+
+- 问题（用户三次就同一处提意见）：浮窗此前以输入卡为定位容器（`bottom: calc(100% + 8px)` + `left/right: 12px`），结果面板悬在输入卡顶边之上、离触发控件 30–68px，右缘也只能靠固定数值近似，桌面/会话页两套内边距下各差 8–23px。
+- 修正：把两个浮窗的 DOM 从「输入卡直接子节点」移入 `.chat-toolbar` 内部（`home_client.tsx` / `chat_client.tsx`），`.chat-toolbar` 置 `position: relative`，成为唯一锚点；`.cmp-pop { left: var(--cmp-pad-x); bottom: calc(100% - 4px) }`、`.cmp-pop.is-model { right: var(--cmp-pad-x) }`。四套工具行内边距各自声明 `--cmp-pad-x`（首页桌面 16 / 首页手机 8 / 会话页桌面 23 / 会话页手机 8），删除会话页旧覆盖 `.composer-float .cmp-pop{left:0}`。
+- 实测（390×844 / 1280×860）：模型面板右缘与发送按钮右缘**完全对齐（差 0px）**，底部距模型胶囊上沿 6px（手机）/ 11px（桌面）；`＋` 面板左缘对齐 `＋` 按钮，底部同距。此前为 8px 横向偏差 + 33px 纵向悬空。
+- e2e 断言同步改写口径：不再用「距视口右缘 ≤16」（该口径在桌面居中布局下必然失败），改为「面板右缘 − 发送按钮右缘 ≤2」「面板底 − 胶囊顶 ∈ [−1, 12]」，`＋` 面板对齐 `＋` 按钮左缘。
+- 模型名数据源：验收台与实现均不得写死模型名。输入区只渲染 `GET /api/v1/models` 里 `model_type==='chat'` 的启用项，当前账号没有任何 chat 模型时，胶囊显示「未配置模型」、面板显示「还没有可用模型 + 去添加模型」。截图数据源改为 `tmp/harness_models.json`（由真实接口导出；文件缺失或为空即空态），此前截图里的「豆包 2.2 Turbo」等名称属**渲染脚本编造，不是项目数据**，已删除。生产站点 `GET /api/v1/models` 需要登录态（未登录 401），本次未能取到该账号的真实模型列表，故本轮所有截图均为**空态**，不做任何虚构列表。
+- 品牌标识：验收台此前自绘的蓝色方块 R 已替换为项目真实 `BrandLogo`（`src/components/icons.tsx`，三段 path + 两条渐变），侧栏 28px、首页 62px 与实现同源；站点配置 `GET /api/v1/site-config` 返回 `logo_url = /assets/logo/default_logo.svg` 即走该组件，故默认视觉就是这枚渐变标 + 站名。
+- 验证：`tsc` / `eslint` 通过、`npm run build` 通过；定向 Vitest `ui_chat_home` / `theme_token_guard` / `ui_chat_page` 共 36 项通过；`npm run build` 产物 CSS 重出验收台后 22 张逐状态截图（`output/composer_states_20261226/`），面板位置为构建后实测值。
