@@ -681,3 +681,14 @@
   2. **折叠键与业务页标题重叠**：`.fg-kb-head` 原 `padding: 22px 28px 12px`，标题从 x=28 起，与 `left:16/32×32` 的折叠键区域重叠。已改 `padding-left: 60px`（16 + 32 + 12），折叠键与「我的知识库」标题同行且不重叠；`.page-header`（`padding: 16px 52px`）本身就避开该区域，未动。
 - 实测（Playwright `tmp/shot_real_shell2.mjs`，真实登录态）：1440 首页/知识库页 侧栏 260 / 主区 x=260 w=1180 / 折叠键 (276,20) / `.sidebar-collapse` `display:none`；收起后侧栏 0 / 主区 1440 / 键 (16,20)；900 默认侧栏 x=-260 / 主区 900 / 键 (12,8) / aria-label「打开导航」，抽屉侧栏 x=0 / 键 aria「关闭导航」/ 抽屉内收起键 `display:flex`，`Escape` 关闭后回 x=-260；390 主区 390 无溢出；四组 `main` 计算色全部 `rgb(255,255,255)`；pageerror 全 0。
 - 本地环境说明：`config/.env.local` 被改为 `DATABASE_URL=…:55432` 与 `PUBLIC_BASE_URL=http://127.0.0.1:3121`（原文件备份 `tmp/env.local.backup`）；`embedded-postgres` 用 `--no-save` 临时安装，不进入依赖与 lockfile。
+
+## 6.53 生产发布：95f0e7c 上线（2026-12-26）
+
+- 发布内容：6.51（侧栏归零 + 主区折叠键）、6.52（主区统一白底 + 知识库页头让位）全部随 `95f0e7c` 上线。
+- 代码同步：本地 `git bundle create develop` → `scp` 到 `/root/ragbase-develop.bundle` → 生产 `/root/ragbase-personal` `git fetch origin` → `git reset --hard origin/develop`（生产 origin 指向该 bundle，非 GitHub）。同步前 HEAD 为 `98e05bc`、落后 45 个提交。
+- **生产全量构建在本机不可行（已验证两次）**：`deploy_release.sh` 的 `next build` 在 1.6GB 内存机器上于 TypeScript 类型检查阶段 `FATAL ERROR: Reached heap limit` → `Failed to type check.`（进程被 apport 记录 SIGABRT）。与历史记录「1.6GB 上全量 build 可能中断，曾用本地构建 `.next` 安装」一致。
+- 实际执行路径（等价于脚本 `--skip-build`）：生产 `git archive HEAD` 导出干净树到 `releases/20261226T124800Z` → 上传本地干净构建的 `.next`（`BUILD_ID=X-cv_1-zJEkC5KlOv16ol`，与生产解压后一致）→ `npm ci --omit=dev`（303 包，1m）→ `chown ragbase` → **跳过 `db:migrate`**（生产库 `drizzle.__drizzle_migrations` 已 16 条，与代码 16 个迁移文件一致，本次无 schema 变更）→ 先跑 `backup_database.sh`（`database_20261226T124821Z.dump`，`pg_restore --list` 校验通过）→ 原子切 `current` → 重启 web/import/cleanup/backup 四个 unit → 健康检查。
+- 另外记录一处操作坑：`npm ci` 首次失败为 `EBADENGINE`（系统 `node v24.19.0 / npm 11.17.0`），项目要求 `node 22.24.0 / npm 10.9.9`；必须 `export PATH=/opt/ragbase-node/bin:$PATH`（systemd 单元里也是该 PATH）后再执行，失败的半成品 release 目录已清理。
+- 结果：`/opt/ragbase/current` → `releases/20261226T124800Z`；`ragbase-web`/`-import-worker`/`-cleanup-worker`/`-backup-worker` 全 `active`；`https://ragbase.odopen.top/api/v1/health` → `{"status":"ok","version":"0.1.0"}`。
+- 产物级验证（绕过登录态）：生产 `.next/static/chunks/1sgtq1-d6v2gk.css` 含 `.sidebar.is-hidden`；`.page-topbar{z-index:40;display:flex;position:absolute;top:20px;left:16px}` 与窄屏 `{top:8px;left:12px}`；`.fg-kb-head{padding:22px 28px 12px 60px}`；`.main{background:var(--color-surface)}`。
+- 待办提示：`/opt` 已用 85%（5.9G 可用），现存 4 个 release 各约 1.1–1.3G（`20261225T173705Z`、`20261225T231309Z`、`20261226T090301Z`、`20261226T124800Z`）。建议保留最近 2 个用于回滚，其余可清理，待用户确认后执行。
