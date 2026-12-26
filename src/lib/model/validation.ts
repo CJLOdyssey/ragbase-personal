@@ -8,13 +8,27 @@ export type ModelBindingKey = 'chat' | 'embedding' | 'fallback_chat';
 export type ModelCapabilities = Record<string, boolean | string | number | null>;
 
 /**
- * Reasoning effort forwarded to OpenAI-compatible providers as `reasoning_effort`.
- * Providers accept low / medium / high; anything finer has no wire representation,
- * so the product exposes exactly these three instead of inventing extra tiers.
+ * Reasoning effort tiers the UI offers: 低 / 中 / 高 / 极高 / 最高.
+ *
+ * The full five-tier scale is kept so a pick is never thrown away — the chosen tier
+ * is what gets stored on the run. The OpenAI-compatible wire field only knows
+ * low / medium / high, so xhigh and max are sent as `high` (see
+ * `toWireReasoningEffort`); the mapping is explicit rather than silently dropping
+ * the field, which keeps the request valid and still receives a streamed answer.
  */
-export const REASONING_EFFORTS = ['low', 'medium', 'high'] as const;
+export const REASONING_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
 export type ReasoningEffort = (typeof REASONING_EFFORTS)[number];
 export const reasoningEffortSchema = z.enum(REASONING_EFFORTS);
+export type WireReasoningEffort = 'low' | 'medium' | 'high';
+
+/**
+ * Collapses the five UI tiers onto the three values the wire field accepts.
+ * xhigh / max stay in storage, but the provider is asked for the strongest tier
+ * it actually understands instead of receiving a value it would reject.
+ */
+export function toWireReasoningEffort(value: ReasoningEffort): WireReasoningEffort {
+  return value === 'xhigh' || value === 'max' ? 'high' : value;
+}
 
 export interface ModelServiceDto {
   id: string;

@@ -97,7 +97,7 @@ export const chatRuns = pgTable(
     ),
     check(
       'chat_runs_reasoning_effort_check',
-      sql`${table.reasoningEffort} IS NULL OR ${table.reasoningEffort} IN ('low', 'medium', 'high')`,
+      sql`${table.reasoningEffort} IS NULL OR ${table.reasoningEffort} IN ('low', 'medium', 'high', 'xhigh', 'max')`,
     ),
     check('chat_runs_latency_ms_check', sql`${table.latencyMs} IS NULL OR ${table.latencyMs} >= 0`),
     check('chat_runs_prompt_tokens_check', sql`${table.promptTokens} >= 0`),
