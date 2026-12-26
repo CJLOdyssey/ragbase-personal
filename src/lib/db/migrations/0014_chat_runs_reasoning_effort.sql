@@ -5,4 +5,4 @@
 -- Rollback / roll-forward: column can stay in place for an app rollback; forward-fix preferred.
 -- Verification: SELECT reasoning_effort, count(*) FROM chat_runs GROUP BY 1;
 ALTER TABLE "chat_runs" ADD COLUMN "reasoning_effort" varchar(12);--> statement-breakpoint
-ALTER TABLE "chat_runs" ADD CONSTRAINT "chat_runs_reasoning_effort_check" CHECK ("chat_runs"."reasoning_effort" IS NULL OR "chat_runs"."reasoning_effort" IN ('low', 'medium', 'high'));
+ALTER TABLE "chat_runs" ADD CONSTRAINT "chat_runs_reasoning_effort_check" CHECK ("chat_runs"."reasoning_effort" IS NULL OR "chat_runs"."reasoning_effort" IN ('low', 'medium', 'high', 'xhigh', 'max'));

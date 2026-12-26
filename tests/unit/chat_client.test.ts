@@ -107,6 +107,18 @@ describe('streaming chat client', () => {
     });
     expect(server.requests[0]?.body).toMatchObject({ reasoning_effort: 'medium' });
 
+    // 极高 / 最高 在 OpenAI 兼容通道上收敛为 high，而不是发一个上游不认的值
+    server.reset();
+    server.setHandler(() => ({ deltas: ['好'] }));
+    await collect({
+      baseUrl: server.baseUrl,
+      apiKey: 'key',
+      modelName: 'm',
+      providerKey: 'amd',
+      reasoningEffort: 'xhigh',
+    });
+    expect(server.requests[0]?.body).toMatchObject({ reasoning_effort: 'high' });
+
     server.reset();
     server.setHandler(() => ({ deltas: ['好'] }));
     await collect({

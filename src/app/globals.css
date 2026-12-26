@@ -2326,20 +2326,24 @@
     opacity: 1;
     color: var(--color-accent);
   }
-  /* 推理强度：底部一行 + 面板内浮出的三档选择 */
+  /* 推理强度：底部一行 + 该行上方浮出的五档选择（豆包同款层级） */
   .cmp-item.is-effort .cmp-item-tail {
     margin-left: auto;
   }
   .cmp-item.is-effort.is-open {
     background: var(--color-surface-low);
   }
+  .cmp-effort-wrap {
+    position: relative;
+  }
   .cmp-effort-pop {
     position: absolute;
-    left: auto;
-    right: 8px;
-    width: 148px;
-    /* 底边停在「推理强度」行上方：展开时这一行仍然可见，便于看清当前档位 */
-    bottom: 96px;
+    /* 贴着「推理强度」行往上展开：这一行保持可见，档位对照不受遮挡 */
+    left: 0;
+    bottom: calc(100% + 4px);
+    width: 152px;
+    max-height: min(228px, 46vh);
+    overflow-y: auto;
     z-index: 2;
     padding: 6px;
     border: 1px solid var(--color-border);
@@ -2348,8 +2352,9 @@
     box-shadow: var(--shadow-elevated);
   }
   .cmp-effort-pop .cmp-item {
-    height: 36px;
-    font-size: 13px;
+    height: 38px;
+    padding: 0 10px;
+    font-size: 13.5px;
     color: var(--color-text-muted);
   }
   .cmp-effort-pop .cmp-item > svg:last-child {

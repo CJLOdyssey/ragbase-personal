@@ -1,12 +1,14 @@
-import type { ReasoningEffort } from '@/lib/model/validation';
+import { toWireReasoningEffort, type ReasoningEffort } from '@/lib/model/validation';
+
+export { toWireReasoningEffort };
 
 /**
- * Reasoning effort exposed in the composer.
+ * Reasoning effort exposed in the composer: the five-tier scale users already know
+ * from 豆包 (低 / 中 / 高 / 极高 / 最高).
  *
- * Providers receive this as the OpenAI-compatible `reasoning_effort` field, whose
- * wire domain is low / medium / high. The UI shows exactly those three so every
- * option a user can pick has a real effect; extra tiers with no wire representation
- * are deliberately not displayed.
+ * The chosen tier is persisted as-is; when the request goes out,
+ * `toWireReasoningEffort` maps the two extended tiers onto `high`, because the
+ * OpenAI-compatible wire field only accepts low / medium / high.
  */
 export const REASONING_EFFORT_OPTIONS: ReadonlyArray<{
   value: ReasoningEffort;
@@ -16,6 +18,8 @@ export const REASONING_EFFORT_OPTIONS: ReadonlyArray<{
   { value: 'low', label: '低', hint: '更快，思考更少' },
   { value: 'medium', label: '中', hint: '速度与深度均衡' },
   { value: 'high', label: '高', hint: '更慢，思考更充分' },
+  { value: 'xhigh', label: '极高', hint: '当前服务商按「高」发送' },
+  { value: 'max', label: '最高', hint: '当前服务商按「高」发送' },
 ];
 
 /** Default tier before the user picks anything; matches the provider default. */

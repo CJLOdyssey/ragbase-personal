@@ -1,5 +1,5 @@
 import 'server-only';
-import type { ReasoningEffort } from '@/lib/model/validation';
+import { toWireReasoningEffort, type ReasoningEffort } from '@/lib/model/validation';
 import { AppError } from '@/lib/errors/app_error';
 
 export const CHAT_FIRST_CHUNK_TIMEOUT_MS = 15_000;
@@ -144,7 +144,9 @@ function buildStreamingRequestBody(input: {
     stream: true,
     stream_options: { include_usage: true },
     [tokenLimitField]: input.maxTokens,
-    ...(input.reasoningEffort ? { reasoning_effort: input.reasoningEffort } : {}),
+    ...(input.reasoningEffort
+      ? { reasoning_effort: toWireReasoningEffort(input.reasoningEffort) }
+      : {}),
   };
 }
 

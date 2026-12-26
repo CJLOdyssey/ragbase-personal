@@ -10,10 +10,7 @@ import {
   fileExtension,
   isAllKnowledgeBaseSelected,
 } from '@/lib/ui/chat_home';
-import {
-  REASONING_EFFORT_OPTIONS,
-  reasoningEffortLabel,
-} from '@/lib/ui/reasoning';
+import { REASONING_EFFORT_OPTIONS, reasoningEffortLabel } from '@/lib/ui/reasoning';
 import type { ReasoningEffort } from '@/lib/model/validation';
 
 /** Type block colour + icon per extension; falls back to a neutral file block. */
@@ -65,7 +62,11 @@ export interface ComposerAttachmentTrackProps {
 }
 
 /** Selected files above the input card: one horizontally scrollable row, never folded. */
-export function ComposerAttachmentTrack({ items, onRemove, onRetry }: ComposerAttachmentTrackProps) {
+export function ComposerAttachmentTrack({
+  items,
+  onRemove,
+  onRetry,
+}: ComposerAttachmentTrackProps) {
   if (items.length === 0) {
     return null;
   }
@@ -209,7 +210,9 @@ export function ComposerPlusMenu({
               })}
               <div className="cmp-sub-foot">
                 <span className="cmp-sub-count">
-                  {pickedCount === 0 ? '未选择 · 将不使用知识库' : `已选 ${pickedCount} 个 · 可多选`}
+                  {pickedCount === 0
+                    ? '未选择 · 将不使用知识库'
+                    : `已选 ${pickedCount} 个 · 可多选`}
                 </span>
                 <button type="button" className="cmp-sub-done" onClick={() => setSub(false)}>
                   完成
@@ -318,43 +321,45 @@ export function ComposerModelMenu({
             );
           })}
           <div className="cmp-divider" />
-          {/* 推理强度：档位真实随请求下发，只列上游认得的 low / medium / high */}
-          <button
-            type="button"
-            className={`cmp-item is-effort${effortOpen ? ' is-open' : ''}`}
-            aria-haspopup="menu"
-            aria-expanded={effortOpen}
-            onClick={() => setEffortOpen((current) => !current)}
-          >
-            <Icon name="brain" size={15} />
-            <span className="cmp-item-label">推理强度</span>
-            <span className="cmp-item-tail">{reasoningEffortLabel(reasoningEffort)}</span>
-            <Icon name="chevron-right" size={12} />
-          </button>
-          {effortOpen ? (
-            <div className="cmp-effort-pop" role="menu" aria-label="推理强度">
-              {REASONING_EFFORT_OPTIONS.map((option) => {
-                const active = option.value === reasoningEffort;
-                return (
-                  <button
-                    type="button"
-                    role="menuitemradio"
-                    aria-checked={active}
-                    className={`cmp-item${active ? ' is-checked' : ''}`}
-                    key={option.value}
-                    title={option.hint}
-                    onClick={() => {
-                      onPickReasoningEffort(option.value);
-                      setEffortOpen(false);
-                    }}
-                  >
-                    <span className="cmp-item-label">{option.label}</span>
-                    <Icon name="check" size={13} />
-                  </button>
-                );
-              })}
-            </div>
-          ) : null}
+          {/* 推理强度：五档随请求下发；极高/最高 在 OpenAI 兼容通道上按 high 发送 */}
+          <div className="cmp-effort-wrap">
+            <button
+              type="button"
+              className={`cmp-item is-effort${effortOpen ? ' is-open' : ''}`}
+              aria-haspopup="menu"
+              aria-expanded={effortOpen}
+              onClick={() => setEffortOpen((current) => !current)}
+            >
+              <Icon name="brain" size={15} />
+              <span className="cmp-item-label">推理强度</span>
+              <span className="cmp-item-tail">{reasoningEffortLabel(reasoningEffort)}</span>
+              <Icon name="chevron-right" size={12} />
+            </button>
+            {effortOpen ? (
+              <div className="cmp-effort-pop" role="menu" aria-label="推理强度">
+                {REASONING_EFFORT_OPTIONS.map((option) => {
+                  const active = option.value === reasoningEffort;
+                  return (
+                    <button
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={active}
+                      className={`cmp-item${active ? ' is-checked' : ''}`}
+                      key={option.value}
+                      title={option.hint}
+                      onClick={() => {
+                        onPickReasoningEffort(option.value);
+                        setEffortOpen(false);
+                      }}
+                    >
+                      <span className="cmp-item-label">{option.label}</span>
+                      <Icon name="check" size={13} />
+                    </button>
+                  );
+                })}
+              </div>
+            ) : null}
+          </div>
           <Link className="cmp-item" href="/ai-services" role="menuitem">
             <Icon name="plus" size={15} />
             <span className="cmp-item-label">添加模型</span>

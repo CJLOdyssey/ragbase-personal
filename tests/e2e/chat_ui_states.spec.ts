@@ -157,6 +157,30 @@ test('输入区只保留 ＋ / 模型 / 发送，且模型显示真实模型名'
     (modelPop?.items ?? 0) > 0 || modelPop?.hasEmpty,
     '模型面板既没有模型也没有空态',
   ).toBe(true);
+  // 推理强度：有模型时底部必须有一行「推理强度」，展开是豆包同款五档，浮层贴该行上方。
+  if ((modelPop?.items ?? 0) > 0) {
+    const effortRow = page.locator('.cmp-pop.is-model .cmp-item.is-effort');
+    await expect(effortRow).toHaveCount(1);
+    await expect(effortRow).toContainText('推理强度');
+    await effortRow.click();
+    const effortPop = await page.evaluate(() => {
+      const pop = document.querySelector('.cmp-pop.is-model .cmp-effort-pop');
+      const row = document.querySelector('.cmp-pop.is-model .cmp-item.is-effort');
+      if (!pop || !row) return null;
+      const labels = [...pop.querySelectorAll('[role="menuitemradio"]')].map((el) =>
+        (el.textContent ?? '').trim(),
+      );
+      return {
+        labels,
+        gap: Math.round(row.getBoundingClientRect().top - pop.getBoundingClientRect().bottom),
+      };
+    });
+    expect(effortPop, '推理强度浮层未展开').toBeTruthy();
+    expect(effortPop?.labels, '推理强度应为五档').toEqual(['低', '中', '高', '极高', '最高']);
+    expect(effortPop?.gap ?? 99, '推理强度浮层应贴在该行上方').toBeLessThanOrEqual(6);
+    await page.keyboard.press('Escape');
+  }
+
   // 位置：右缘与发送按钮（= 模型胶囊右邻）对齐，底部紧贴模型胶囊上沿，不悬在输入卡顶部。
   expect(modelPop?.rightGap ?? 999, '模型面板右缘应与发送按钮右缘对齐').toBeLessThanOrEqual(2);
   expect(modelPop?.bottomGap ?? 999, '模型面板应紧贴模型控件上方').toBeLessThanOrEqual(12);
