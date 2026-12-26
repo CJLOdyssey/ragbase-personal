@@ -72,6 +72,11 @@ describe('提示与反馈实现契约', () => {
     expect(css).not.toContain('padding: 14px 14px 8px 52px');
     expect(css).not.toContain('padding: 16px 16px 12px 52px');
     expect(css).not.toContain('padding: 12px 14px 12px 52px');
+    // 同类"为浮层折叠键让位"的历史补丁一并清除（知识库页头 60、模型服务导航 54/50、设置页 ≤360 50）
+    expect(css).not.toContain('padding: 22px 28px 12px 60px');
+    expect(css).not.toContain('padding: 8px 8px 8px 54px');
+    expect(css).not.toContain('padding-left: 50px');
+    expect(css).not.toContain('padding: 10px 12px 10px 50px');
     // 图标按侧栏可见性在 panel-left / panel-right 之间翻转，壳层不再用三条横线
     const shell = await read('src/components/shell/app_shell.tsx');
     expect(shell).toContain("sidebarVisible ? 'panel-left' : 'panel-right'");

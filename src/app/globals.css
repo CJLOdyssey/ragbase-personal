@@ -3391,7 +3391,8 @@
     background: var(--color-surface);
   }
   .fg-kb-head {
-    padding: 22px 28px 12px 60px;
+    /* 折叠键已收进顶栏布局行：页头不再左让 60（原 16+32+12） */
+    padding: 22px 28px 12px;
     display: flex;
     align-items: center;
     gap: 12px;
@@ -13681,7 +13682,7 @@
       align-items: center;
       gap: 2px;
       width: 100%;
-      padding: 8px 8px 8px 54px;
+      padding: 8px;
       border-right: 0;
       border-bottom: 1px solid var(--cs-border);
       overflow-x: auto;
@@ -15381,9 +15382,6 @@
     }
   }
   @media (max-width: 760px) {
-    .fg-cs-nav {
-      padding-left: 50px;
-    }
     .fg-cs-nav .fg-cs-navitem svg {
       display: none;
     }
@@ -17101,7 +17099,7 @@
   }
   @media (max-width: 360px) {
     .rag-settings-top {
-      padding: 10px 12px 10px 50px;
+      padding: 10px 12px;
     }
     .rag-settings-avatar {
       width: 32px;
