@@ -7,7 +7,6 @@ import {
   formatCitationPercentPrecise,
   parseChatHandoff,
   resolveChatErrorText,
-  resolveChatKbLabel,
   resolveChatRunThinking,
   splitAnswerParagraphs,
   tokenizeCitations,
@@ -123,16 +122,7 @@ describe('chat page helpers', () => {
     expect(formatCitationPercentPrecise(Number.NaN)).toBe('0.0');
   });
 
-  it('resolves session knowledge-base labels and terminal regeneration eligibility', () => {
-    const kbs = [
-      { id: 'kb-1', name: '产品手册' },
-      { id: 'kb-2', name: '客服问答库' },
-    ];
-    expect(resolveChatKbLabel([], kbs)).toBe('未选择知识库');
-    expect(resolveChatKbLabel(['kb-1'], kbs)).toBe('产品手册');
-    expect(resolveChatKbLabel(['kb-1', 'kb-2'], kbs)).toBe('全部知识库');
-    expect(resolveChatKbLabel(['kb-1', 'missing'], kbs)).toBe('已选 2 个知识库');
-    expect(resolveChatKbLabel(['gone'], kbs)).toBe('知识库');
+  it('resolves terminal regeneration eligibility', () => {
     expect(canRegenerateRun({ status: 'completed' })).toBe(true);
     expect(canRegenerateRun({ status: 'failed' })).toBe(true);
     expect(canRegenerateRun({ status: 'cancelled' })).toBe(true);

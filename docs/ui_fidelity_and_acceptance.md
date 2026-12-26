@@ -499,4 +499,9 @@
   2. 定向 Vitest `tests/unit/ui_chat_home.test.ts` 7 项通过（多选范围顺序、标签四态、切换不丢其它库）。
   3. 结构级视觉验收：生产构建 CSS + 新结构 DOM，390×844 手机与 1280×900 桌面截图（`tmp/hx_*.html`，`output/composer_ia_20261226/hx_*.png`）。实测：首页卡片 366 宽、附件卡 232×56、`＋` 面板 208 宽（主级高 86，二级高 231）、模型面板 286 宽且右缘贴输入区、手机无横向溢出（`overflowX=0`）；未选中复选框不再显示灰勾（`.cmp-check svg{color:inherit}`）。
   4. `tests/e2e/chat_ui_states.spec.ts` 已按新 IA 重写（工具行 3 控件、附件轨道在卡外、`＋` 面板两项无分组标题、二级为面板内替换且只存在一个浮窗、模型面板含「添加模型」且跳 `/ai-services`、右缘贴边），需真实实例，留给 CI。
+- 回归与收敛（同轮补做）：
+  1. 文件类型块最初直写色值（`#d5342b` / `#1c4fc2` / `#16794a` / `#c25e12` / `#fff`），被既有 `tests/unit/theme_token_guard.test.ts`「color 声明不得直接写色值」拦下——这正是新组件触碰既有令牌体系的典型位置，已全部改为 `--color-text-danger / -info / -success / -warning / --color-text-on-accent`，守卫 24 项转绿。
+  2. 会话页原 `resolveChatKbLabel`（`chat_page.ts`）与新 `resolveKbLabel`（`chat_home.ts`）是同一件事的两套实现，前者已无调用点，删除并同步精简 `ui_chat_page.test.ts`，避免标签语义双份漂移。
+  3. 仍留在 `chat_home.ts`、暂无页面调用点（仅为能力保留）：`isAttachableDocument`、`toggleAttachmentSelection`——对应「挑历史已索引资料」入口随旧面板删除，若后续恢复该入口可直接复用。
+  4. 定向回归全绿：`theme_token_guard`(24) / `ui_theme_tokens`(4) / `security_regression_scan` / `brand_copy_guard` / `ui_feedback_contract`(16) / `chat_client`(4) / `ui_chat_page`(7) / `ui_chat_home`(7)；`tsc`、`eslint`、`npm run build` 通过。
 - 未执行 / 已知限制：本机无 DB/Redis，无法起登录态实例，上传、解析轮询、模型切换三条真实链路**未在浏览器里跑通**，只做了契约对接与类型/构建验证；桌面会话输入卡仍固定 158px 高。
