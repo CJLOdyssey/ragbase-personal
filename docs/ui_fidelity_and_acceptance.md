@@ -563,3 +563,29 @@
 - 验证：`tsc` 通过、`npm run build` 通过；定向 Vitest 52 项（`ui_chat_home` / `ui_chat_page` / `theme_token_guard` / `ui_feedback_contract`）+ 12 项（`ui_reasoning` / `chat_client`）通过；截图 `st12_model`（顺序与 36 高条目）、`st12b_model_effort`（136 宽五档浮层）、`st24b_dark_model_effort`（深色描边）。
 
 - 图标更正（6.41 补）：推理强度行此前用的是 `brain`，原型 `.effort-entry` 用的是小圆心 + 八向光芒的图标。已在 `src/components/icons.tsx` 新增 `sun-burst`（路径照原型，1.8 描边沿用 Icon 组件默认），替换推理强度行；不与主题切换的 `sun` 共用一个名字（同形不同义）。
+
+## 6.42 体系复查：推理强度这一轮改动的破坏面（2026-12-26）
+
+按体系逐层核对 6.38–6.41 的改动，结论是**两处真实破坏（已修）+ 一处体系分裂（待决策）**，其余为纯增量。
+
+### 已修的破坏
+
+1. **数据库迁移体系（致命，会被静默跳过）**：0014 在 `meta/_journal.json` 里的 `when` 是 `1798264651935`，比 0013 的 `1798310400000` 小 12.7 小时。Drizzle 的 migrator 只执行 `created_at` 大于库中最后一条记录的迁移，而 0013 早已应用 —— 于是 0014 会被判为"过期条目"**直接跳过**，`reasoning_effort` 列根本不会建出来；而新代码的 `INSERT ... reasoning_effort` 会报 `column does not exist`，对话功能整体 500。
+   - 修复：0014 的 `when` 改为 `1798310400001`；0014 的 SQL 改为幂等（`ADD COLUMN IF NOT EXISTS` + `DO $$ ... pg_constraint ... $$`），这样已经跑过旧版 0014 的库重跑不会因重复列/重复约束失败。
+   - 补 `0015_reasoning_effort_five_tiers.sql`：`DROP CONSTRAINT IF EXISTS` + 重建为五值，兜住"已应用三值约束"的库（Drizzle 不会因为改了 0014 文件内容而重跑它）。
+   - 加守卫 `tests/unit/db_migration_order.test.ts`（3 项）：`when` 严格递增、`idx` 连续、journal 条目与 `.sql` 文件一一对应。这条守卫就是为防这类倒挂再次发生。
+
+2. **设计令牌体系（视觉，深色主题）**：`6.41` 把原型里的字面阴影 `0 18px 44px rgba(23,32,51,.16), 0 2px 6px rgba(23,32,51,.06)` 直接写进 `.cmp-pop.is-model` 和 `.cmp-effort-pop`，绕过了 `--shadow-elevated`。该令牌在 `:root[data-theme='dark']` 下被重定义为 `0 8px 32px rgba(0,0,0,.4)`，字面值不会跟着换 —— 深色主题下这两个浮层会挂着浅色阴影。
+   - 修复：两处都改用 `var(--shadow-elevated)`。与原型视觉差是 6px 模糊、0.02 透明度，肉眼不可分；原型本身是单主题静态页才写字面色值，多主题项目必须走令牌。
+
+### 待决策的体系分裂
+
+- `.cmp-item` 基础行高 40，`.cmp-pop.is-model .cmp-item` 覆盖成 36（照原型），而 ＋ 面板仍吃基础的 40（6.37 按豆包实拍调的）。同一组件族出现两套条目高度；原型里两个面板同为 36。未擅自统一，等用户定：把 ＋ 面板回落到 36（全站一致），还是把模型面板抬到 40（跟豆包实拍）。
+
+### 核对过、未受影响的体系
+
+- 图标体系：新增 `sun-burst` 符合 `Icon` 约定（24 viewBox / `currentColor` / 1.8 描边 / 路径数组），只被推理强度行引用。
+- 领域枚举与下发出口：`REASONING_EFFORTS` 五值，`toWireReasoningEffort` 是唯一收敛点；全仓 grep 确认 `reasoning_effort` 只在 `chat_client.ts` 拼接一次，没有第二处把界面档位直接下发给服务商。
+- API 契约：`reasoning_effort` 为可选字段，不选时请求体完全不含该键（单测断言）；400/422 去字段重试一次。
+- 前端状态：首页与会话页共用同一 localStorage key，会话页 `useCallback` 依赖已含档位。
+- 验证：`tsc` / `eslint` / `npm run build` 通过；定向 Vitest 34 项（`model_validation` / `chat_validation` / `ui_chat_home` / `ui_chat_page` / `ui_reasoning` / `chat_client` / `db_migration_order`）+ 48 项（主题令牌、品牌文案、提示契约、安全回归、迁移顺序）全绿。e2e 需真实实例，本轮未跑，交 CI。

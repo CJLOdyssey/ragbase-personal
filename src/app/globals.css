@@ -2244,7 +2244,9 @@
     width: 286px;
     padding: 6px;
     border-radius: 12px;
-    box-shadow: 0 18px 44px rgba(23, 32, 51, 0.16), 0 2px 6px rgba(23, 32, 51, 0.06);
+    /* 阴影走令牌而不是原型里的字面色值：原型是单主题静态页，项目有深色主题，
+       字面 rgba 会让深色下的浮层沿用浅色阴影。视觉差 6px 模糊、0.02 透明度。 */
+    box-shadow: var(--shadow-elevated);
   }
   .cmp-pop.is-model .cmp-pop-caption {
     padding: 4px 8px 6px;
@@ -2363,7 +2365,8 @@
     padding: 4px;
     border-radius: 12px;
     background: var(--color-surface);
-    box-shadow: 0 10px 32px rgba(20, 24, 35, 0.18), 0 2px 8px rgba(20, 24, 35, 0.06);
+    /* 同上：阴影取令牌，深色主题下自动换成深色阴影 */
+    box-shadow: var(--shadow-elevated);
   }
   .cmp-effort-pop .cmp-item {
     height: 40px;
