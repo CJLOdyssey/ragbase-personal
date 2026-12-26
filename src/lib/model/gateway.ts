@@ -1,4 +1,5 @@
 import 'server-only';
+import type { ReasoningEffort } from '@/lib/model/validation';
 import { getServerConfig } from '@/lib/config/server';
 import { AppError } from '@/lib/errors/app_error';
 import { streamChatCompletion, type ChatMessage, type ChatStreamEvent } from './chat_client';
@@ -158,6 +159,8 @@ export interface ChatStreamOptions {
   signal?: AbortSignal;
   maxTokens?: number;
   firstChunkTimeoutMs?: number;
+  /** Forwarded to the provider as `reasoning_effort`; omitted keeps provider default. */
+  reasoningEffort?: ReasoningEffort;
 }
 
 /** Resolves a chat binding's safe metadata without exposing its credential. */
@@ -211,6 +214,7 @@ export async function* streamChat(
       ...(options.firstChunkTimeoutMs !== undefined
         ? { firstChunkTimeoutMs: options.firstChunkTimeoutMs }
         : {}),
+      ...(options.reasoningEffort ? { reasoningEffort: options.reasoningEffort } : {}),
     },
     messages,
   );

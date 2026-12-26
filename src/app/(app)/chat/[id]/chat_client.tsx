@@ -9,6 +9,12 @@ import {
   ComposerModelMenu,
   ComposerPlusMenu,
 } from '@/components/composer/composer_parts';
+import {
+  DEFAULT_REASONING_EFFORT,
+  readStoredReasoningEffort,
+  storeReasoningEffort,
+} from '@/lib/ui/reasoning';
+import type { ReasoningEffort } from '@/lib/model/validation';
 import { Icon } from '@/components/icons';
 import { useToast } from '@/components/ui/toast';
 import { ApiError, apiRequest, buildQuery, getApiErrorMessage } from '@/lib/ui/api_client';
@@ -117,6 +123,10 @@ export function ChatClient({
   const [composerError, setComposerError] = useState<string | null>(null);
   const [streamingRunId, setStreamingRunId] = useState<string | null>(null);
   const [popover, setPopover] = useState<HomePopover>(null);
+  // 推理强度只在本机记住：选完立即写 localStorage，发问时随请求下发。
+  const [reasoningEffort, setReasoningEffort] = useState<ReasoningEffort>(
+    DEFAULT_REASONING_EFFORT,
+  );
   const [selectedKbIds, setSelectedKbIds] = useState<string[]>(() => {
     const bound = session.kb_ids.filter((id) => knowledgeBases.some((kb) => kb.id === id));
     return bound.length > 0 ? bound : knowledgeBases.map((kb) => kb.id);
@@ -770,10 +780,11 @@ export function ChatClient({
           question: normalized.text,
           kb_ids: effectiveKbIds,
           attachments: attachmentIds.map((documentId) => ({ document_id: documentId })),
+          reasoning_effort: reasoningEffort,
         },
       });
     },
-    [attachments, effectiveKbIds, session.id, streamRun],
+    [attachments, effectiveKbIds, reasoningEffort, session.id, streamRun],
   );
 
   // Consume the one-time handoff produced by the home composer and clean the URL.
@@ -1302,6 +1313,11 @@ export function ChatClient({
                   activeModelId={activeModelId}
                   pendingModelId={pendingModelId}
                   onPick={(modelId) => void pickModel(modelId)}
+                  reasoningEffort={reasoningEffort}
+                  onPickReasoningEffort={(value) => {
+                    setReasoningEffort(value);
+                    storeReasoningEffort(value);
+                  }}
                 />
               ) : null}
             </div>

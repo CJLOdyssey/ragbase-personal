@@ -1,5 +1,9 @@
 import { z } from 'zod';
 import { AppError } from '@/lib/errors/app_error';
+import {
+  reasoningEffortSchema,
+  type ReasoningEffort,
+} from '@/lib/model/validation';
 
 export const MAX_CHAT_TITLE_LENGTH = 200;
 export const MAX_CHAT_QUESTION_LENGTH = 4000;
@@ -27,6 +31,8 @@ export interface CreateRunInput {
   question: string;
   kb_ids?: string[];
   attachment_document_ids: string[];
+  /** Optional per-question reasoning effort; omitted means provider default. */
+  reasoning_effort?: ReasoningEffort;
 }
 
 interface ValidationIssue {
@@ -95,6 +101,7 @@ const createRunSchema = z
       .array(attachmentSchema)
       .max(MAX_RUN_ATTACHMENTS, `附件数量不能超过 ${MAX_RUN_ATTACHMENTS} 个`)
       .optional(),
+    reasoning_effort: reasoningEffortSchema.optional(),
   })
   .strict();
 
@@ -172,6 +179,9 @@ export function parseCreateRunBody(raw: unknown): CreateRunInput {
     question: result.data.question,
     ...(result.data.kb_ids !== undefined ? { kb_ids: result.data.kb_ids } : {}),
     attachment_document_ids: Array.from(new Set(attachmentIds)),
+    ...(result.data.reasoning_effort !== undefined
+      ? { reasoning_effort: result.data.reasoning_effort }
+      : {}),
   };
 }
 

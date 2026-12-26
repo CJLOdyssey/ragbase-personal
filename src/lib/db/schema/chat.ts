@@ -65,6 +65,8 @@ export const chatRuns = pgTable(
       .notNull()
       .default(sql`'{}'::uuid[]`),
     modelId: uuid('model_id'),
+    /** 用户在该次提问时选择的推理强度；NULL 表示沿用服务商默认。 */
+    reasoningEffort: varchar('reasoning_effort', { length: 12 }),
     providerFallback: boolean('provider_fallback').notNull().default(false),
     status: varchar('status', { length: 20 }).notNull().default('pending'),
     citationsJson: jsonb('citations_json')
@@ -92,6 +94,10 @@ export const chatRuns = pgTable(
     check(
       'chat_runs_attachment_limit_check',
       sql`cardinality(${table.attachmentDocumentIds}) <= 5`,
+    ),
+    check(
+      'chat_runs_reasoning_effort_check',
+      sql`${table.reasoningEffort} IS NULL OR ${table.reasoningEffort} IN ('low', 'medium', 'high')`,
     ),
     check('chat_runs_latency_ms_check', sql`${table.latencyMs} IS NULL OR ${table.latencyMs} >= 0`),
     check('chat_runs_prompt_tokens_check', sql`${table.promptTokens} >= 0`),

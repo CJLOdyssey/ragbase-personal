@@ -96,6 +96,43 @@ describe('streaming chat client', () => {
     });
   });
 
+  it('forwards reasoning_effort only when a level is chosen', async () => {
+    server.setHandler(() => ({ deltas: ['好'] }));
+    await collect({
+      baseUrl: server.baseUrl,
+      apiKey: 'key',
+      modelName: 'm',
+      providerKey: 'amd',
+      reasoningEffort: 'medium',
+    });
+    expect(server.requests[0]?.body).toMatchObject({ reasoning_effort: 'medium' });
+
+    server.reset();
+    server.setHandler(() => ({ deltas: ['好'] }));
+    await collect({
+      baseUrl: server.baseUrl,
+      apiKey: 'key',
+      modelName: 'm',
+      providerKey: 'amd',
+    });
+    expect(server.requests[0]?.body).not.toHaveProperty('reasoning_effort');
+  });
+
+  it('drops reasoning_effort and retries once when the provider rejects the field', async () => {
+    server.setHandler(({ body }) =>
+      body.reasoning_effort === undefined ? { deltas: ['回答'] } : { status: 400 },
+    );
+    const events = await collect({
+      baseUrl: server.baseUrl,
+      apiKey: 'key',
+      modelName: 'm',
+      providerKey: 'amd',
+      reasoningEffort: 'high',
+    });
+    expect(events).toContainEqual({ type: 'content', delta: '回答' });
+    expect(server.requests.map((request) => request.body.reasoning_effort)).toEqual(['high', undefined]);
+  });
+
   it('aborts when the first chunk exceeds the configured timeout', async () => {
     server.setHandler(() => ({ delayBeforeFirstMs: 400, deltas: ['迟到'] }));
     const error = await collect({

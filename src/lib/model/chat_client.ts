@@ -1,4 +1,5 @@
 import 'server-only';
+import type { ReasoningEffort } from '@/lib/model/validation';
 import { AppError } from '@/lib/errors/app_error';
 
 export const CHAT_FIRST_CHUNK_TIMEOUT_MS = 15_000;
@@ -29,6 +30,7 @@ export interface ChatStreamTarget {
   signal?: AbortSignal;
   maxTokens?: number;
   firstChunkTimeoutMs?: number;
+  reasoningEffort?: ReasoningEffort;
 }
 
 export type ChatStreamEvent =
@@ -133,6 +135,7 @@ function buildStreamingRequestBody(input: {
   providerKey: string;
   messages: ChatMessage[];
   maxTokens: number;
+  reasoningEffort?: ReasoningEffort;
 }): Record<string, unknown> {
   const tokenLimitField = input.providerKey === 'teleai' ? 'max_completion_tokens' : 'max_tokens';
   return {
@@ -141,6 +144,7 @@ function buildStreamingRequestBody(input: {
     stream: true,
     stream_options: { include_usage: true },
     [tokenLimitField]: input.maxTokens,
+    ...(input.reasoningEffort ? { reasoning_effort: input.reasoningEffort } : {}),
   };
 }
 
@@ -175,9 +179,8 @@ export async function* streamChatCompletion(
 
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
   try {
-    let response: Response;
-    try {
-      response = await fetch(`${target.baseUrl}/chat/completions`, {
+    const sendStreamRequest = async (effort: ReasoningEffort | undefined): Promise<Response> => {
+      return fetch(`${target.baseUrl}/chat/completions`, {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${target.apiKey}`,
@@ -190,11 +193,23 @@ export async function* streamChatCompletion(
             providerKey: target.providerKey,
             messages,
             maxTokens: target.maxTokens ?? CHAT_MAX_OUTPUT_TOKENS,
+            ...(effort ? { reasoningEffort: effort } : {}),
           }),
         ),
         redirect: 'manual',
         signal: controller.signal,
       });
+    };
+
+    let response: Response;
+    try {
+      response = await sendStreamRequest(target.reasoningEffort);
+      // 推理强度是可选参数：服务商不认这个字段时会直接 400/422。此时去掉字段重试一次，
+      // 让整轮对话照常进行（档位在本次回答中不生效），而不是让一个可选开关把请求打死。
+      if (!response.ok && target.reasoningEffort && (response.status === 400 || response.status === 422)) {
+        await response.body?.cancel().catch(() => {});
+        response = await sendStreamRequest(undefined);
+      }
     } catch (error) {
       if (error instanceof AppError) {
         throw error;

@@ -523,3 +523,15 @@
 - 模型面板底部「添加模型 ↗ → /ai-services」与空态「去添加模型」入口**保留**（本轮曾一度删除，用户明确要求恢复：模型列表态需要这个出口，与豆包面板底部出入口的位置一致）。
 - 截图数据源说明：`tmp/harness_models.json` 中的三条名称由脚本从 `src/lib/ui/ai_services.ts` 的**服务商预设** `{ type: 'chat', name }` 提取（deepseek-flash / qwen4-max / qwen3.7-plus），仅用于验证列表布局；实际显示以 `GET /api/v1/models` 返回为准，代码与组件内不写死任何模型名。
 - 验证：`tsc` / `eslint` 通过、`npm run build` 通过；定向 Vitest `ui_chat_home` / `theme_token_guard` / `ui_feedback_contract` 45 项通过；e2e 断言同步（＋ 面板顶部说明等于「添加」、模型面板「添加模型」跳 `/ai-services`、面板右缘对齐发送按钮、底部贴胶囊上沿）。
+
+## 6.38 模型面板补「推理强度」并接通请求链路（2026-12-26）
+
+- 背景：豆包模型面板底部有「推理强度 高 ›」一行，本项目此前判定为"没有字段就不做"，用户连续追问后确认**要有**，故本轮改为真实落地而不是只画一行。
+- 档位：只给 **低 / 中 / 高（low / medium / high）**，默认「高」。上游 OpenAI 兼容接口的 `reasoning_effort` 只有这三个合法值；豆包五档里的「极高 / 最高」在本项目没有对应的请求值，按「没有就没有」不摆选了也不生效的伪档位。
+- 数据层：`chat_runs` 新增 nullable `reasoning_effort varchar(12)` + check 约束（迁移 `0014_chat_runs_reasoning_effort.sql`，手写最小 DDL，不引入历史表的重复建表）；随 run 落库，**重试沿用源 run 的档位**，幂等 `requestHash` 纳入该字段（同问题不同档位不算同一次请求）。
+- 请求链：`parseCreateRunBody` 接受可选 `reasoning_effort` → `createChatRun` / `reserveRun` 落列 → `startPreparedRun` → `ModelGateway.streamChat({ reasoningEffort })` → `streamChatCompletion` → `buildStreamingRequestBody` **条件追加** `reasoning_effort`（不选则不传，保持原行为）。
+- 兼容自愈：服务商不认这个字段时会回 400/422。此时**去掉字段重试一次**，让整轮对话照常完成（本次回答不带档位），避免一个可选开关把请求打死。
+- 前端：模型面板在「模型列表 → 分隔线」之后新增一行「推理强度 {当前档} ›」（`brain` 图标 + 尾部档位 + `chevron-right`），点击在**该行上方**浮出右侧小卡（宽 148、右对齐面板内边距、选中项加粗 + ✓），展开时该行保持可见并高亮。选择结果写 `localStorage['ragbase.reasoning_effort']`，发送时随 `POST /api/v1/chat/sessions/{id}/runs` 一并提交。
+- 空态：没有可用模型时面板只显示「还没有可用模型 + 去添加模型」，**不渲染**推理强度行（没有模型就没有可调的东西）。
+- 验证：`tsc` 通过；`npm run build` 通过；定向 Vitest `chat_client`(6，含新增「只在选了档位时才带 `reasoning_effort`」「上游 400 时去字段重试一次并成功」) / `ui_reasoning`(5) / `ui_chat_home` / `ui_chat_page` 共 51 项通过；视觉验收台重出 28 张逐状态截图（`output/composer_states_20261226/`），`st12_model` 为推理强度行默认态、`st12b_model_effort` 为三档展开态，模型面板右缘与发送按钮差 0px、底部距胶囊 6px（手机）/ 11px（桌面）。
+- 仍未闭环：本机无 DB/Redis，档位落库与真实上游 400 自愈只有单测覆盖，未在登录态实例里跑真流量；档位是否需要在回答气泡/运行详情里回显，尚未定。

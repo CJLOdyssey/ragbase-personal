@@ -8,6 +8,12 @@ import {
   ComposerModelMenu,
   ComposerPlusMenu,
 } from '@/components/composer/composer_parts';
+import {
+  DEFAULT_REASONING_EFFORT,
+  readStoredReasoningEffort,
+  storeReasoningEffort,
+} from '@/lib/ui/reasoning';
+import type { ReasoningEffort } from '@/lib/model/validation';
 import { BrandLogo, Icon } from '@/components/icons';
 import { apiRequest, getApiErrorMessage } from '@/lib/ui/api_client';
 import {
@@ -71,6 +77,10 @@ export function HomeClient({
     knowledgeBases.map((item) => item.id),
   );
   const [popover, setPopover] = useState<HomePopover>(null);
+  // 推理强度是全局偏好：首页先选好，进入会话后沿用同一档位。
+  const [reasoningEffort, setReasoningEffort] = useState<ReasoningEffort>(
+    DEFAULT_REASONING_EFFORT,
+  );
   const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
   const [uploading, setUploading] = useState(false);
   const [activeModelId, setActiveModelId] = useState<string | null>(chatModelId);
@@ -94,6 +104,7 @@ export function HomeClient({
 
   useEffect(() => {
     mountedRef.current = true;
+    setReasoningEffort(readStoredReasoningEffort());
     const liveUploads = liveUploadsRef.current;
     return () => {
       mountedRef.current = false;
@@ -500,6 +511,11 @@ export function HomeClient({
                     activeModelId={activeModelId}
                     pendingModelId={pendingModelId}
                     onPick={(modelId) => void pickModel(modelId)}
+                    reasoningEffort={reasoningEffort}
+                    onPickReasoningEffort={(value) => {
+                      setReasoningEffort(value);
+                      storeReasoningEffort(value);
+                    }}
                   />
                 ) : null}
               </div>
