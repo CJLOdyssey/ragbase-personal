@@ -97,7 +97,7 @@ test('输入区只保留 ＋ / 模型 / 发送，且模型显示真实模型名'
       items: [...pop.querySelectorAll('.cmp-item')].map((node) =>
         (node.textContent ?? '').replace(/\s+/g, ' ').trim(),
       ),
-      hasCaption: pop.querySelector('.cmp-pop-caption') !== null,
+      caption: (pop.querySelector('.cmp-pop-caption')?.textContent ?? '').trim(),
       hasDividerText: (pop.textContent ?? '').includes('关联已索引资料'),
       width: pop.getBoundingClientRect().width,
     };
@@ -105,7 +105,8 @@ test('输入区只保留 ＋ / 模型 / 发送，且模型显示真实模型名'
   expect(plus, '＋ 面板未展开').toBeTruthy();
   expect(plus?.items.some((text) => text.includes('上传文件或图片')), '缺少上传入口').toBe(true);
   expect(plus?.items.some((text) => text.includes('选择知识库')), '缺少知识库入口').toBe(true);
-  expect(plus?.hasCaption, '＋ 面板不应有分组标题').toBe(false);
+  // 主级顶部与豆包一致有一行说明「添加」；知识库列表内仍不得出现分组标题。
+  expect(plus?.caption, '＋ 面板顶部说明应为「添加」').toBe('添加');
   expect(plus?.hasDividerText, '＋ 面板不应残留「关联已索引资料」').toBe(false);
   expect(plus?.width ?? 0, '＋ 面板宽度应贴合内容').toBeLessThanOrEqual(240);
   // 浮窗锚点是 ＋ 按钮本身，不是输入卡：左缘对齐，底部紧贴按钮上方。
