@@ -764,3 +764,4 @@
 - 提交与发布：`220685e` → `origin/develop`；release `releases/20261227T003000Z`，`BUILD_ID=k_jWyvYnpVaSv1GHjsvyA`；`ragbase-web / import-worker / cleanup-worker` 全 `active`，`/api/v1/health` 200。
 - 线上实测（`tmp/prod_verify_scope_badge.mjs`，390×844，真实登录态）：首页 ＋ → 选择知识库面板 `[不使用知识库 true, 全部知识库 false, 模型链路验证（临时） false]`；有知识库会话问「这份测试文档里，对话模式是怎么工作的？」→ Qwen3.8-Flash-Next 命中 1 条分块、匹配度 40%，标题行徽标 `1 个知识库 · 1 条分块`。截图 `output/prod_kb_scope_menu_mobile.png`、`prod_scope_badge_mobile.png`、`kb_scope_menu_desktop.png`。
 - 待定项：未命中策略（默认拒答 vs 回退通用回答）尚未落地，等用户定口径；当前行为仍是拒答，文案已按此写实。
+- 修正版发布：`ed2419a` → `origin/develop`；release `releases/20261227T063000Z`，`BUILD_ID=DU9lRn9nuJTu5Bup82ROL`，三 unit `active`，health 200。线上实测 `tmp/prod_verify_no_option.mjs`：面板条目 `[全部知识库 false, 模型链路验证（临时） false]`，底部 `未选择`，页面「不使用知识库」命中 0，触发按钮 aria-label `添加文件或选择知识库，当前知识库：未选择`。截图 `output/prod_kb_menu_final_mobile.png`、`kb_scope_menu_mobile.png`。回答头范围徽标（`resolveRetrievalScope`）保留不变。
