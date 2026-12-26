@@ -7,6 +7,15 @@ export type ModelLastTestStatus = 'untested' | 'testing' | 'ok' | 'failed';
 export type ModelBindingKey = 'chat' | 'embedding' | 'fallback_chat';
 export type ModelCapabilities = Record<string, boolean | string | number | null>;
 
+/**
+ * Reasoning effort forwarded to OpenAI-compatible providers as `reasoning_effort`.
+ * Providers accept low / medium / high; anything finer has no wire representation,
+ * so the product exposes exactly these three instead of inventing extra tiers.
+ */
+export const REASONING_EFFORTS = ['low', 'medium', 'high'] as const;
+export type ReasoningEffort = (typeof REASONING_EFFORTS)[number];
+export const reasoningEffortSchema = z.enum(REASONING_EFFORTS);
+
 export interface ModelServiceDto {
   id: string;
   provider_key: string;

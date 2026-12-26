@@ -2326,6 +2326,44 @@
     opacity: 1;
     color: var(--color-accent);
   }
+  /* 推理强度：底部一行 + 面板内浮出的三档选择 */
+  .cmp-item.is-effort .cmp-item-tail {
+    margin-left: auto;
+  }
+  .cmp-item.is-effort.is-open {
+    background: var(--color-surface-low);
+  }
+  .cmp-effort-pop {
+    position: absolute;
+    left: auto;
+    right: 8px;
+    width: 148px;
+    /* 底边停在「推理强度」行上方：展开时这一行仍然可见，便于看清当前档位 */
+    bottom: 96px;
+    z-index: 2;
+    padding: 6px;
+    border: 1px solid var(--color-border);
+    border-radius: 12px;
+    background: var(--color-surface);
+    box-shadow: var(--shadow-elevated);
+  }
+  .cmp-effort-pop .cmp-item {
+    height: 36px;
+    font-size: 13px;
+    color: var(--color-text-muted);
+  }
+  .cmp-effort-pop .cmp-item > svg:last-child {
+    margin-left: auto;
+    opacity: 0;
+  }
+  .cmp-effort-pop .cmp-item.is-checked {
+    color: var(--color-text);
+    font-weight: 600;
+  }
+  .cmp-effort-pop .cmp-item.is-checked > svg:last-child {
+    opacity: 1;
+    color: var(--color-accent);
+  }
   .cmp-model-busy {
     flex: 0 0 auto;
     font-size: 11px;

@@ -99,6 +99,13 @@
       "when": 1798310400000,
       "tag": "0013_add_model_price_configured",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1798264651935,
+      "tag": "0014_chat_runs_reasoning_effort",
+      "breakpoints": true
     }
   ]
 }

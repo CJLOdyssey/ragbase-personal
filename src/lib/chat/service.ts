@@ -27,6 +27,7 @@ import {
   type ChatUsage,
 } from '@/lib/model/chat_client';
 import { ModelGateway, type ChatBindingInfo } from '@/lib/model/gateway';
+import type { ReasoningEffort } from '@/lib/model/validation';
 import { recordUsageEvent } from '@/lib/usage/record';
 import { searchKnowledgeChunks, type RetrievalCitation } from '@/lib/retrieval/service';
 import {
@@ -639,6 +640,7 @@ async function reserveRun(input: {
   question: string;
   kbIds: string[];
   attachmentDocumentIds: string[];
+  reasoningEffort?: ReasoningEffort | null;
   endpoint: string;
   idempotencyKey: string | null;
   requestHash: string;
@@ -719,6 +721,7 @@ async function reserveRun(input: {
         answerType: 'rag',
         kbIds: input.kbIds,
         attachmentDocumentIds: input.attachmentDocumentIds,
+        reasoningEffort: input.reasoningEffort ?? null,
         status: 'pending',
       })
       .returning();
@@ -770,6 +773,7 @@ export async function createChatRun(
     question: input.question,
     kb_ids: input.kb_ids ?? null,
     attachment_document_ids: input.attachment_document_ids,
+    reasoning_effort: input.reasoning_effort ?? null,
   });
   const db = getDb();
   const activeSession = await getActiveSessionRow(db, userId, sessionId);
@@ -799,6 +803,7 @@ export async function createChatRun(
     question: input.question,
     kbIds: effectiveKbIds,
     attachmentDocumentIds: input.attachment_document_ids,
+    reasoningEffort: input.reasoning_effort ?? null,
     endpoint,
     idempotencyKey,
     requestHash,
@@ -860,6 +865,7 @@ export async function retryChatRun(
     question: source.question,
     kbIds: source.kbIds,
     attachmentDocumentIds: source.attachmentDocumentIds,
+    reasoningEffort: (source.reasoningEffort as ReasoningEffort | null) ?? null,
     endpoint,
     idempotencyKey,
     requestHash,
@@ -1345,6 +1351,8 @@ export async function startPreparedRun(input: {
     }
     return buildReplaySseResponse(input.userId, run);
   }
+  // 本次提问的推理强度随 run 行持久化，重试与重放沿用同一档位。
+  const effortForRun = (run.reasoningEffort as ReasoningEffort | null) ?? null;
   const startedAt = performance.now();
   const config = getServerConfig();
   await db
@@ -1663,6 +1671,7 @@ export async function startPreparedRun(input: {
             const generator = ModelGateway.streamChat(input.userId, bindingKey, messages, {
               signal: phaseController.signal,
               maxTokens: CHAT_MAX_OUTPUT_TOKENS,
+              ...(effortForRun ? { reasoningEffort: effortForRun } : {}),
             });
             for await (const event of generator) {
               if (event.type === 'usage') {
