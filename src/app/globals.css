@@ -4071,7 +4071,8 @@
       height: 12px;
     }
     .fg-kb-head {
-      padding: 14px 14px 8px;
+      /* 左上折叠键占位 12+32，页头左让 52 避免与标题重叠 */
+      padding: 14px 14px 8px 52px;
       gap: 8px;
     }
     .fg-kb-head .fg-btn-outline {
@@ -9055,7 +9056,8 @@
       border-radius: 0;
     }
     .fg-v9-items-header {
-      padding: 16px 16px 12px;
+      /* 左上折叠键占位 12+32 */
+      padding: 16px 16px 12px 52px;
       align-items: flex-start;
     }
     .fg-v9-items-header .page-title {
@@ -11938,7 +11940,7 @@
   @media (max-width: 760px) {
   }
   .fg-cs-page {
-    --cs-bg: var(--color-bg);
+    --cs-bg: var(--color-surface);
     --cs-nav-bg: #f0f0f1;
     --cs-list-bg: #f7f7f8;
     --cs-detail-bg: #fbfbfc;
@@ -14043,7 +14045,7 @@
   }
   .fg-cs-usagepage .fg-st-scroll {
     padding: 0 !important;
-    background: var(--color-surface-low) !important;
+    background: var(--color-surface) !important;
   }
   .fg-cs-page .fg-v9-single.fg-cs-usagewrap {
     max-width: 1100px !important;
@@ -16951,7 +16953,8 @@
   }
   @media (max-width: 820px) {
     .rag-settings-top {
-      padding: 12px 14px;
+      /* 左上折叠键占位 12+32，顶部左让 52 避免压住齿轮与标题 */
+      padding: 12px 14px 12px 52px;
     }
     .rag-settings-avatar {
       width: 34px;
@@ -17080,7 +17083,7 @@
   }
   @media (max-width: 360px) {
     .rag-settings-top {
-      padding: 10px 12px;
+      padding: 10px 12px 10px 50px;
     }
     .rag-settings-avatar {
       width: 32px;
@@ -19326,7 +19329,7 @@
 
   /* 深色主题：`.fg-cs-page` 二级色阶（AI 服务/用量页自带令牌族）跟随主题 */
   :root[data-theme='dark'] .fg-cs-page {
-    --cs-bg: var(--color-bg);
+    --cs-bg: var(--color-surface);
     --cs-nav-bg: #15171d;
     --cs-list-bg: #1c1e24;
     --cs-detail-bg: #1c1e24;
