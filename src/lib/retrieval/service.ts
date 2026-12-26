@@ -6,7 +6,7 @@ import { AppError } from '@/lib/errors/app_error';
 import { getLogger } from '@/lib/logger';
 import { ModelGateway } from '@/lib/model/gateway';
 import { EMBEDDING_DIMENSION } from '@/lib/model/provider_client';
-import { keywordCoverage, extractKeywordTerms, rankRetrievalCandidates } from './scoring';
+import { fuseScores, keywordCoverage, extractKeywordTerms, rankRetrievalCandidates } from './scoring';
 import { roundThreshold, type SearchMode } from './validation';
 
 export interface RetrievalCitation {
@@ -87,6 +87,14 @@ function metadataObject(value: unknown): Record<string, unknown> {
 
 function roundScore(value: number): number {
   return Math.round(value * 1_000_000) / 1_000_000;
+}
+
+/** 把外部打分夹到 [0,1]，避免 NaN 或越界值污染诊断分布。 */
+function clampScore(value: number): number {
+  if (!Number.isFinite(value)) {
+    return 0;
+  }
+  return Math.min(1, Math.max(0, value));
 }
 
 function retrievalScopeCondition(userId: string, kbIds: readonly string[]) {
@@ -470,8 +478,27 @@ export async function searchKnowledgeChunks(
   const hitCount = citations.length;
   const orderedMinScore =
     ranked.length > 0 ? roundScore(Math.min(...ranked.map((item) => item.score))) : null;
-  const orderedMaxScore =
-    ranked.length > 0 ? roundScore(Math.max(...ranked.map((item) => item.score))) : null;
+  // 过滤前分布：用于区分“库里确实没有”和“只差分毫被阈值挡掉”。
+  // 只统计过线候选的分数会让零命中时 max_score 为空，等于放弃诊断能力。
+  const prefilterScores = [...merged.values()].map((candidate) => {
+    const keywordScore = clampScore(candidate.keywordScore ?? 0);
+    const vectorScore = clampScore(Number(candidate.vectorScore ?? 0));
+    if (actualMode === 'keyword') {
+      return keywordScore;
+    }
+    if (actualMode === 'vector') {
+      return vectorScore;
+    }
+    return fuseScores({
+      keywordScore,
+      vectorScore,
+      keywordWeight: input.keywordWeight ?? 0.35,
+      vectorWeight: input.vectorWeight ?? 0.65,
+    });
+  });
+  const prefilterMaxScore =
+    prefilterScores.length > 0 ? roundScore(Math.max(...prefilterScores)) : null;
+  const belowThresholdCount = prefilterScores.filter((score) => score < threshold).length;
 
   await getDb()
     .insert(retrievalLogs)
@@ -486,7 +513,7 @@ export async function searchKnowledgeChunks(
       threshold: threshold.toFixed(4),
       hitCount,
       minScore: orderedMinScore === null ? null : orderedMinScore.toFixed(6),
-      maxScore: orderedMaxScore === null ? null : orderedMaxScore.toFixed(6),
+      maxScore: prefilterMaxScore === null ? null : prefilterMaxScore.toFixed(6),
       latencyMs,
       rerankEnabled: false,
       sourcesJson: sources,
@@ -506,7 +533,8 @@ export async function searchKnowledgeChunks(
     threshold,
     hit_count: hitCount,
     min_score: orderedMinScore,
-    max_score: orderedMaxScore,
+    max_score: prefilterMaxScore,
+    below_threshold_count: belowThresholdCount,
     latency_ms: latencyMs,
     candidate_count: merged.size,
     answer_type: answerType,

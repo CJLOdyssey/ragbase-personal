@@ -36,6 +36,7 @@ import {
   selectReferencedCitations,
   type PromptAttachmentExcerpt,
 } from './prompts';
+import { hasRetrievalScope, shouldRefuseOnMiss } from './miss_gate';
 import { createSseResponse, encodeSseDone, formatSseEvent } from './sse';
 import {
   deriveSessionTitle,
@@ -1441,7 +1442,19 @@ export async function startPreparedRun(input: {
   const citations = retrieval.citations.map(snapshotCitation);
   const answerType: 'rag' | 'no_hit' = retrieval.answer_type === 'no_hit' ? 'no_hit' : 'rag';
 
-  if (answerType === 'no_hit' || citations.length === 0) {
+  // 没有检索范围时，检索层同样会返回 no_hit（它没查任何表）。
+  // 这不是“没找到资料”，而是“这次不需要资料”，必须继续走通用生成。
+  const hasScope = hasRetrievalScope(run.kbIds, run.attachmentDocumentIds);
+  if (!hasScope) {
+    getLogger().info({
+      event: 'chat.direct_reply',
+      msg: 'chat run has no retrieval scope, replying without retrieval',
+      run_id: run.id,
+      session_id: run.sessionId,
+    });
+  }
+
+  if (shouldRefuseOnMiss({ hasScope, answerType, citationCount: citations.length })) {
     const latencyMs = Math.max(0, Math.round(performance.now() - startedAt));
     const zeroUsage: ChatUsage = { prompt_tokens: 0, completion_tokens: 0, reasoning_tokens: 0 };
     await finalizeRun({
