@@ -744,3 +744,11 @@
 - 守卫：新增「设置页宽容器左对齐」断言（三个 `.rag-settings-*` 容器不得 `margin: 0 auto`），连同 6.57 的浅色表面体系条目，18/18 通过；`tsc --noEmit` 通过。
 - 截图：`output/colors_settings_desktop_full.png`（1440 全屏，页头/左导航/正文/保存条对齐）、`colors_final_settings_mobile.png`、`colors_final_usage_mobile.png`、`colors_final_home_mobile.png`。
 - 发布：见 6.59。
+
+## 6.59 发布记录：e7db114 → releases/20261226T233200Z（2026-12-26）
+
+- 路径沿用既有：`git bundle` 同步 → 生产 `git reset --hard origin/develop` → `git archive` 出 release → 上传本地 `next build` 产物（生产机 1.6GB 内存跑不动 `next build`）→ `mkdir tmp` + `chown` → `npm ci --omit=dev` → `backup_database.sh`（`database_20261226T153144Z.dump`，`pg_restore --list` 通过）→ 原子切 `current` → 重启四 unit。
+- 结果：`BUILD_ID=VoT9fT833ESjrNbYh_VA8`；`ragbase-web / ragbase-import-worker / ragbase-cleanup-worker / ragbase-backup-worker` 全 `active running`；`/api/v1/health` `{"status":"ok","version":"0.1.0"}`。
+- 产物校验（生产 `.next/static/chunks/0thyi5rxdiylo.css`）：`--color-bg:#fff`、`--color-surface-low:#fff`、`--color-track:#18213214`、`.rag-settings-topin{margin:0}`、`.rag-settings-top{padding:20px 28px 12px}` 全部命中。
+- 线上实测：`https://ragbase.odopen.top/login` 手机 390×844 首屏 `body background-color = rgb(255,255,255)`、`pageerror 0`，截图 `output/prod_final_login_mobile.png`。
+- 回滚点：`releases/20261226T230500Z`（`xoDjyu0kVlSzmNhAgGjCgv2`）、`20261226T224500Z`、`20261226T221800Z`。
