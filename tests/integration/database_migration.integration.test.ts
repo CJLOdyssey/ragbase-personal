@@ -180,7 +180,7 @@ describe('database migrations on fresh PostgreSQL 19 + pgvector 1.0.0', () => {
       "SELECT indexname FROM pg_indexes WHERE schemaname = 'public' ORDER BY indexname",
     );
     const indexNames = indexes.rows.map((row) => row.indexname);
-    expect(indexNames).toHaveLength(83);
+    expect(indexNames).toHaveLength(84);
     expect(indexNames).toEqual(expect.arrayContaining(EXPECTED_EXPLICIT_INDEXES));
 
     const triggers = await client.query<{ count: number }>(
