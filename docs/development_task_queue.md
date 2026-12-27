@@ -923,3 +923,5 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 - **数据修复**：18 条会话逐条 `array_remove`（删前备份 `output/prod_cleanup_20261227/dangling_before.jsonl`），复验 `dangling=0`，会话总数仍 40。
 - **顺带清理**：本轮探针 run `53d731b6…` 已删除，会话 `13b182cb…` 的 `updated_at` 恢复为原值。
 
+- **上线与验证（2026-12-27）**：CI run `52060843657` success 294s → 部署 release `20261227T051403Z`（迁移 20/20，三 unit active，health 200）。端到端实测：建临时库 `49d8e846…` → 建会话绑定该库 → `DELETE` 库返回 204 → 会话详情 `kb_ids: []`（修复生效）→ 精确删除临时库与会话，复验 `sessions=40`、`kb_active=0`、`dangling=0`。
+
