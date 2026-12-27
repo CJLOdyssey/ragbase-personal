@@ -2093,6 +2093,10 @@ async function main(): Promise<void> {
   const manifest: Record<string, unknown> = {
     schemaVersion: 1,
     generatedAt: startedAt,
+    // 用户拍板签署：由 `node scripts/signoff_ui_baseline.mjs --by <人> --shots <图>` 在用户
+    // 看过改前/改后（已上线再加线上）截图后写入；null 表示「本轮基准未经用户拍板」，
+    // 不得据此宣称验收通过（口径见 docs/ui_fidelity_and_acceptance.md）。
+    signoff: (existingManifest?.['signoff'] as Record<string, unknown> | undefined) ?? null,
     prototype: {
       path: 'docs/prototype/ragbase_personal.html',
       sha256: prototypeSha256,

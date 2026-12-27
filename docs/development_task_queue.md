@@ -868,3 +868,18 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 - 服务状态：`ragbase-web`、`ragbase-import-worker`、`ragbase-cleanup-worker`、`ragbase-backup-worker`、`nginx` 全部 active；四个 systemd 单元 `-p err` 最近日志为空。健康检查在重启窗口出现两次 502 后转为 200（与上次一致）。
 - 阻塞或人类动作：① 登录后 UI 冒烟（模型胶囊 → 面板顺序 → 推理强度五档 → 发问带档位）需可用账号，本次未执行，避免触发真实登录验证码邮件；② 本次为便于接管使用 root 账号密码 SSH，建议重置该口令并改为公钥登录；③ 站点名当前为 `RagBase`（数据现状，非本次代码改动）。
 - 下一步：人类登录后按发布摘要第 5 节完成 UI 冒烟，结果回填 `docs/release_20261226.md` 第 5 节。
+
+## 2026-12-27（记忆对齐收口）长期记忆四条规则 × 项目实际审计与落改
+
+- 结果：done（文档/机制层）＋ 2 项标阻塞（见末尾）
+- 触发：用户要求「扫描本项目是否与记忆冲突」，记忆为 4 条全项目通用规则（①决策与协作纪律 ②交付与工程流程 ③界面与验收口径 ④产品定位与竞品坐标）。
+- 审计结论（按「规则→机制→实测证据」逐条判，未因存在相近守卫即判对齐）：
+  - **冲突 1（③ 截图拍板）**：`AGENTS.md:18` 与 `docs/ui_fidelity_and_acceptance.md:15,203` 原文写「不要求/不需要用户逐页确认」，与「未拍板不算验收、不合入」相反；`output/ui_acceptance/baseline/manifest.json` 无任何签署字段。**已改**：三处口径改为「阈值达标后仍须改前/改后截图由用户拍板」；`capture_ui_baseline.ts` 增 `signoff` 字段（默认 null，`--force` 重采会重置）；新增 `scripts/signoff_ui_baseline.mjs`（校验截图文件存在、至少改前+改后两张，可加 `--online`）。
+  - **冲突 2（③ 原型唯一）**：`docs/prototype/` 下 9 份非基准稿与基准并存（`home_replica` 与 `home_replica_optimized` 同模块两版、`mobile_home` 两版、输入区 7 份探索稿）。**已改**：全部 `git mv` 入 `docs/prototype/archive/` 并加 `_superseded`/`_exploration` 后缀；新增 `docs/prototype/README.md` 登记 6 个模块各自唯一基准与归档取代关系；`ui_fidelity_and_acceptance.md` 第 6.5 节「两版原型同步」改为单版基准。
+  - **冲突 3（③ 设计令牌单一来源）**：无令牌登记文件、无生成/校验脚本，字面色值散落 6 个 src 文件共 324 处。**已改（第一阶段）**：新增 `scripts/generate_tokens.mjs`（解析 `globals.css` 的 `:root` 与 `:root[data-theme='dark']` 两令牌块 → `docs/design_tokens.json`，`--check` 校验一致）+ `tests/unit/design_tokens_guard.test.ts`（三条断言：登记簿与 CSS 逐项一致 / 每令牌都有深色覆盖 / 字面色值按文件冻结基线、白名单外出现即红）。实测浅色 58、深色 58，无缺失；守卫 3 条全绿。**第二阶段（JSON → 生成 CSS 变量、存量 324 处字面值归零）未做**：需本地 build 验证，本机 2C/4GB 必 OOM，留待有构建能力的环境。
+  - **冲突 4（④ 项目事实落点）**：`AGENTS.md` 无线上版本与模型链；部署主机仅散落本文件；`BUILD_ID` 未进任何 docs。**已改**：`AGENTS.md` 新增「项目事实（现网与模型链）」小节（定位/仓库分支/上线方式/现网 BUILD_ID/模型链/选模型策略）；`docs/architecture_and_deployment.md` 第 8 节改为现网实际执行方式（`deploy_prod.sh` + `ARTIFACT_RUN` 取 CI 产物）并新增 §8.1 现网事实表。
+  - **冲突 5（② 推送节奏）**：历史 83 次 CI 运行 50 次失败、单轮 5 次 push（25.1/40.2 分钟耗在等 CI）、`sleep` 累计 4.4 小时。**已改**：`docs/ci_cd_and_release_standard.md` 新增 §1.1「推送节奏与结果获取（强制）」（一轮一推 / `gh run watch --exit-status` / 红灯 `--log-failed` 一次取全 / 单轮目标 10 分钟 / 2C4G 不跑 build），原则 3 区分「用户授权会话内可部署」与「无人值守不得部署」。
+  - **顺带修正**：`docs/retrieval_strategy_v2.md` 变更记录补 v2.1（空选不等于全选、模型按会话选择、`fallback_chat` 不配、输出预算与推理强度、未命中口径、观测数字）——此前落后于 17 个提交。
+- 验证：`node scripts/generate_tokens.mjs --check` 通过；`npx vitest run tests/unit/design_tokens_guard.test.ts` 3/3 通过；其余定向门禁见本轮提交说明。
+- 标阻塞 1（需用户授权删除生产数据）：账号下验证残留——知识库「模型链路验证（临时）」`c55c4a33-906e-4044-a9b0-f5f2edec241c`、文档 `ragbase_test.txt` `0cc4ac5a-3a27-4cce-b663-d99b2d445b69`、会话 `b022741a-9bb2-488a-a430-c2ed72395f59` 及 run `d2e5b34c-9151-43e3-80f3-cf331ac2e72a`，另有大量 `MODEL_UNAVAILABLE` 失败 run。下一步：用户确认后按知识库→文档→会话顺序删并复验会话列表为空态。
+- 标阻塞 2（需单独一轮）：task#17「复核第二批断言并扩充真实执行覆盖」（batch3 KB/DOC/CHAT/设置/安全 + batch4 全路由契约扫描）未纳入本轮；原因是新增测试面与本次文档/机制改动无耦合，混批会拉长 CI 且不利回滚。下一步：作为独立一轮执行，先出 batch3 断言清单再实现。

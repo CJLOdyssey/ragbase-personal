@@ -1,0 +1,243 @@
+{
+  "schemaVersion": 1,
+  "source": "src/app/globals.css",
+  "rule": "色值只允许出现在令牌文件与品牌位图常量中；禁止新增字面色值。",
+  "counts": {
+    "light": 58,
+    "dark": 58
+  },
+  "tokens": {
+    "color-accent": {
+      "light": "#1c4fc2",
+      "dark": "#8fb2ff"
+    },
+    "color-accent-container": {
+      "light": "color-mix(in srgb, #1c4fc2 16%, transparent)",
+      "dark": "color-mix(in srgb, #8fb2ff 16%, transparent)"
+    },
+    "color-accent-hover": {
+      "light": "#17439f",
+      "dark": "#a8c4ff"
+    },
+    "color-accent-muted": {
+      "light": "#9db9f2",
+      "dark": "#9db9f2"
+    },
+    "color-accent-on-tint": {
+      "light": "#1c4fc2",
+      "dark": "#a8c4ff"
+    },
+    "color-accent-soft": {
+      "light": "color-mix(in srgb, #1c4fc2 70%, #fff)",
+      "dark": "#8fb2ff"
+    },
+    "color-accent-solid": {
+      "light": "#2f65d9",
+      "dark": "#2f65d9"
+    },
+    "color-accent-text": {
+      "light": "#1c4fc2",
+      "dark": "#8fb2ff"
+    },
+    "color-bg": {
+      "light": "#ffffff",
+      "dark": "#0f1117"
+    },
+    "color-border": {
+      "light": "rgba(24, 33, 50, 0.13)",
+      "dark": "rgba(255, 255, 255, 0.12)"
+    },
+    "color-border-strong": {
+      "light": "#cfd5df",
+      "dark": "rgba(255, 255, 255, 0.2)"
+    },
+    "color-border-subtle": {
+      "light": "rgba(24, 33, 50, 0.075)",
+      "dark": "rgba(255, 255, 255, 0.08)"
+    },
+    "color-card-hover-border": {
+      "light": "#a8c4ff",
+      "dark": "#9db9f2"
+    },
+    "color-danger": {
+      "light": "#b42318",
+      "dark": "#ff9d99"
+    },
+    "color-danger-border": {
+      "light": "#f2b8b5",
+      "dark": "#6b3331"
+    },
+    "color-danger-strong": {
+      "light": "#a01d13",
+      "dark": "#ffc0bc"
+    },
+    "color-danger-tint": {
+      "light": "#fdeceb",
+      "dark": "#3a1d1e"
+    },
+    "color-disabled-bg": {
+      "light": "#f2f4f7",
+      "dark": "#262b33"
+    },
+    "color-disabled-border": {
+      "light": "#e4e7ec",
+      "dark": "#333a44"
+    },
+    "color-disabled-text": {
+      "light": "#667085",
+      "dark": "#9aa3b2"
+    },
+    "color-green-action": {
+      "light": "#00b96b",
+      "dark": "#3ddc97"
+    },
+    "color-hover-border": {
+      "light": "#bfc2c8",
+      "dark": "rgba(255, 255, 255, 0.22)"
+    },
+    "color-link": {
+      "light": "#2456b8",
+      "dark": "#8fb2ff"
+    },
+    "color-link-strong": {
+      "light": "#1a46b8",
+      "dark": "#a8c4ff"
+    },
+    "color-overlay": {
+      "light": "rgba(15, 20, 30, 0.45)",
+      "dark": "rgba(0, 0, 0, 0.65)"
+    },
+    "color-rerank": {
+      "light": "#6537b5",
+      "dark": "#b79bf0"
+    },
+    "color-rerank-container": {
+      "light": "color-mix(in srgb, #6537b5 12%, #ffffff)",
+      "dark": "color-mix(in srgb, #b79bf0 18%, transparent)"
+    },
+    "color-row-hover": {
+      "light": "rgba(24, 33, 50, 0.04)",
+      "dark": "rgba(255, 255, 255, 0.045)"
+    },
+    "color-success": {
+      "light": "#0f6b45",
+      "dark": "#4cc38a"
+    },
+    "color-success-border": {
+      "light": "#a7dfc6",
+      "dark": "#265741"
+    },
+    "color-success-strong": {
+      "light": "#0a5636",
+      "dark": "#6ed3a1"
+    },
+    "color-success-tint": {
+      "light": "#e9f7f0",
+      "dark": "#172e21"
+    },
+    "color-surface": {
+      "light": "#ffffff",
+      "dark": "#24252d"
+    },
+    "color-surface-card": {
+      "light": "#ffffff",
+      "dark": "#1c1e24"
+    },
+    "color-surface-control": {
+      "light": "#f1f3f5",
+      "dark": "#1c1e24"
+    },
+    "color-surface-elevated": {
+      "light": "#ffffff",
+      "dark": "#24252d"
+    },
+    "color-surface-high": {
+      "light": "rgba(24, 33, 50, 0.055)",
+      "dark": "rgba(255, 255, 255, 0.07)"
+    },
+    "color-surface-low": {
+      "light": "#ffffff",
+      "dark": "#1c1e24"
+    },
+    "color-surface-overlay": {
+      "light": "#ffffff",
+      "dark": "#1c1e24"
+    },
+    "color-surface-pressed": {
+      "light": "rgba(24, 33, 50, 0.09)",
+      "dark": "rgba(255, 255, 255, 0.12)"
+    },
+    "color-text": {
+      "light": "#182132",
+      "dark": "#f1f1f1"
+    },
+    "color-text-danger": {
+      "light": "#b42318",
+      "dark": "#ff9d99"
+    },
+    "color-text-danger-strong": {
+      "light": "#a01d13",
+      "dark": "#ffc0bc"
+    },
+    "color-text-info": {
+      "light": "#2f65d9",
+      "dark": "#8fb2ff"
+    },
+    "color-text-info-strong": {
+      "light": "#1c4fc2",
+      "dark": "#a8c4ff"
+    },
+    "color-text-muted": {
+      "light": "#5d6b82",
+      "dark": "#9aa1ad"
+    },
+    "color-text-on-accent": {
+      "light": "#ffffff",
+      "dark": "#ffffff"
+    },
+    "color-text-purple": {
+      "light": "#6338b6",
+      "dark": "#b79bf0"
+    },
+    "color-text-purple-strong": {
+      "light": "#4f2b96",
+      "dark": "#d0bdf7"
+    },
+    "color-text-subtle": {
+      "light": "#6b7789",
+      "dark": "#8b93a3"
+    },
+    "color-text-success": {
+      "light": "#0f6b45",
+      "dark": "#4cc38a"
+    },
+    "color-text-success-strong": {
+      "light": "#0a5636",
+      "dark": "#6ed3a1"
+    },
+    "color-text-variant": {
+      "light": "#46546a",
+      "dark": "#c7ccd6"
+    },
+    "color-text-warning": {
+      "light": "#825400",
+      "dark": "#f5c451"
+    },
+    "color-track": {
+      "light": "rgba(24, 33, 50, 0.08)",
+      "dark": "rgba(255, 255, 255, 0.12)"
+    },
+    "color-warning": {
+      "light": "#825400",
+      "dark": "#f5c451"
+    },
+    "color-warning-border": {
+      "light": "#f0d19a",
+      "dark": "#5f4a1d"
+    },
+    "color-warning-tint": {
+      "light": "#fdf3e2",
+      "dark": "#332714"
+    }
+  }
+}

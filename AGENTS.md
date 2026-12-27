@@ -15,8 +15,19 @@
 5. **遇到问题先写文档**：发现需求冲突、接口变化、数据迁移风险、外部服务异常或实现取舍时，先更新对应文档并记录依据，再改代码。
 6. **不隐藏失败**：错误必须返回明确错误码和用户可理解的提示；禁止静默吞掉异常或伪造成功。模型失败、解析失败、邮件失败要有状态和重试记录。
 7. **不做假成功**：按钮必须触发真实逻辑；未实现能力返回明确的“暂未开放”或隐藏，不能用 toast 伪装完成。
-8. **前端界面必须与原型一致**：以 `docs/prototype/ragbase_personal.html` 为唯一视觉与交互基线，按 `docs/ui_fidelity_and_acceptance.md` 逐页截图 diff、状态检查并自动修正到阈值达标；不要求用户逐页确认。禁止用简化设计、通用组件默认样式或“风格接近”代替还原验收。允许的差异仅限于站点配置/品牌/真实数据/备案合规内容。
+8. **前端界面必须与原型一致**：以 `docs/prototype/ragbase_personal.html` 为唯一视觉与交互基线，按 `docs/ui_fidelity_and_acceptance.md` 逐页截图 diff、状态检查并自动修正到阈值达标；**视觉变化必须给出改前/改后截图并由用户拍板，未拍板不算验收、不合入**（阈值达标只是拍板的前置条件，不能替代拍板）。禁止用简化设计、通用组件默认样式或“风格接近”代替还原验收。允许的差异仅限于站点配置/品牌/真实数据/备案合规内容。
 9. **与时俱进但不浮动**：以 `README.md` 的“版本基线与与时俱进规则”为准；每个里程碑开始、每月第一周、发布前和安全公告后复查 npm registry 与官方发布页。先更新文档、锁文件和部署镜像并跑定向测试，再升级。禁止使用 `latest` 浮动标签、禁止把未核验版本写成最新、禁止静默升级。
+
+## 项目事实（现网与模型链，2026-12-27 实测）
+
+项目专属事实只写在本文件与 `docs/`，不写进跨项目的用户级长期记忆。
+
+- **定位**：RagBase 是企业知识库问答站（导入 → 分块/向量化 → 混合检索 → 带引用回答），个人版单机上线；同类参照豆包 / Kimi / Cherry Studio。
+- **仓库与分支**：`ragbase-personal`，开发分支 `develop`，CI 见 `.github/workflows/ci.yml`。
+- **上线方式**：CI 出 `next-build.tgz` → `scripts/deploy_prod.sh` 取 artifact 发布（不在服务器上 build）。命令与现网布局见 `docs/architecture_and_deployment.md` §8、§8.1。
+- **现网**：`https://ragbase.odopen.top`；`BUILD_ID` 以 `/api/v1/health` 返回为准（本文写作时 `g7Ux8TTJhJNu71rvMFxyU`）；已应用迁移 20。
+- **模型链**：全部走 `provider_key=amd` 同一把密钥；chat 有 `DeepSeek-V4.1-Flash`、`Qwen3.8-Flash-Next`、`GLM-5.3-Flash`，embedding 为 `Qwen3-Embedding-8B`。`fallback_chat` 未配置——模型不可用即返回 `MODEL_UNAVAILABLE`，禁止静默顶替。
+- **选模型策略**：用户在输入框按会话/按次选择（`model_source=session`），不是账户级默认绑定；知识库默认不选，空选不等于全选。
 
 ## 技术栈与版本
 

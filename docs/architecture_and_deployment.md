@@ -176,7 +176,33 @@ Logo 上传 `POST /api/v1/admin/site-config/logo`（multipart 字段 `file`）�
 
 ## 8. 部署步骤（生产上线时由人类批准执行）
 
-仓库已提供可审计的部署脚本与配置模板：`scripts/deploy_release.sh`、`scripts/backup_database.sh`、`scripts/restore_database.sh`、`scripts/rollback_release.sh` 与 `config/{nginx.conf,docker-compose.yml,ragbase-*.service,ragbase-*.timer}`。本地/测试环境只运行 `scripts/deployment_dry_run.sh` 或各脚本 `--dry-run`；AI 不执行生产部署或迁移。
+仓库已提供可审计的部署脚本与配置模板：`scripts/deploy_release.sh`、`scripts/deploy_prod.sh`、`scripts/backup_database.sh`、`scripts/restore_database.sh`、`scripts/rollback_release.sh` 与 `config/{nginx.conf,docker-compose.yml,ragbase-*.service,ragbase-*.timer}`。
+
+**现网实际执行方式（2026-12-27 实测，取代旧口径「AI 不执行生产部署」）**：生产更新走「CI 出构建产物 → 部署脚本取产物发布」，由 Agent 在用户明确授权后执行，不再在服务器上 `npm run build`：
+
+```bash
+RAGBASE_HOST=root@39.108.61.123 \
+RAGBASE_SSH_KEY=$HOME/.ssh/agentstudio_sandbox \
+ARTIFACT_RUN=<成功 CI run id> \
+bash scripts/deploy_prod.sh
+```
+
+本地/测试环境仍只跑 `scripts/deployment_dry_run.sh` 或各脚本 `--dry-run`；数据库迁移由部署脚本内的 `db:migrate` 执行，不手工在线上建库改表。
+
+### 8.1 现网事实（2026-12-27 实测）
+
+| 项 | 值 |
+|---|---|
+| 主机 | `39.108.61.123`（root，22），生产 2 核 / 1.6 GiB |
+| 部署根 | `/opt/ragbase/{releases,shared,bin,current}`，配置 `/opt/ragbase/shared/config.env` |
+| 站点 | `https://ragbase.odopen.top`，健康检查 `/api/v1/health` → 200 |
+| 当前 BUILD_ID | `g7Ux8TTJhJNu71rvMFxyU`（以页面 `/api/v1/health` 返回为准） |
+| 当前 release | `20261227T024204Z`（`/opt/ragbase/releases/` 下实存） |
+| 已应用迁移 | 20（`drizzle.__drizzle_migrations` 计数；仓库 `src/lib/db/migrations` 含 meta 共 21 条目） |
+| systemd 单元 | `ragbase-web`、`ragbase-import-worker`、`ragbase-cleanup-worker` 均 active |
+| 数据服务 | docker `ragbase-core-postgres` / `ragbase-core-redis`，库名/用户 `ragbase` |
+
+**模型链现状（`models` / `model_bindings` 实测）**：全部 `provider_key=amd`、共用同一把密钥、`model_services.status=active`、`enabled=true`、`deleted_at` 为空。chat 模型 `DeepSeek-V4.1-Flash`(`ff47d9c0-fe1f-428e-a8b2-a0882c7b7ce7`)、`GLM-5.3-Flash`(`45a5f8e6-d1c2-4b94-aba1-4b69e7918c09`)、`Qwen3.8-Flash-Next`(`ab4528c5-8a7f-47c0-8f51-7e6ebebc3307`)，embedding 模型 `Qwen3-Embedding-8B`(`78af78d5-b843-4e66-b701-7d7316270252`)。`model_bindings` 只有 `chat` 与 `embedding` 两类（各 2 行，分属两个账号），**`fallback_chat` 未配置**：模型不可用时直接返回 `MODEL_UNAVAILABLE`，不做静默顶替。模型由用户在输入框按会话/按次选择（`model_source=session`），不是账户级绑定；默认不选知识库。
 
 1. 人类准备服务器、DNS 解析、TLS 证书、PostgreSQL 19.0 + pgvector 1.0.0、Redis 8.12.2、私有 OSS Bucket、备份存储与 systemd 运行用户 `ragbase`。
 2. 创建 `/opt/ragbase/{releases,shared}`，`/opt/ragbase/shared/config.env` 权限 `chmod 600`；将 `config/ragbase-*.service`/`.timer` 安装到 `/etc/systemd/system/` 并 `systemctl daemon-reload`，`config/nginx.conf` 安装到 `/etc/nginx/conf.d/` 并替换 `server_name`/证书路径。
