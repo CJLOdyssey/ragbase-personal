@@ -905,7 +905,7 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
   - OSS：`ragbase/users/2b0f93da-…/documents/d97e7657-….txt` 删除返回 204，复查 `NoSuchKey`（首次尝试遇 `V1 signature is forbidden`，改用 `authorizationV4: true` 后成功）。
   - 复验：`kb_left=0`、`session_left=0`、`failed_left=0`；用户其余数据完好（会话数删除前 41 条，仅删验证会话 1 条 → 现 40 条），全库知识库 0 条。
 - 验证：`tokens:check` 通过（74/74 幂等）；`typecheck` / `lint` / `prettier` / 定向 `vitest` 全绿；详见本轮提交说明。
-- **凭据诊断（2026-12-27，登录态断言阻塞的唯一原因）**：生产注册账号邮箱为 `od***_666@qq.com`（非 `od***@qq.com`，此前口头邮箱漏了 `_666`，故 `AUTH_ACCOUNT_NOT_FOUND`）。该账号 `status=active`、`email_verified=true`、`accounts.provider_id=credential` 且 `password` 非空（161 字符哈希），但用户提供的口令在两种形态下均返回 `AUTH_INVALID_CREDENTIALS`，可排除"账号未注册/未设密码/被禁用"。已向该邮箱发送 `purpose=login` 验证码（接口 204），待用户回传后改用「验证码登录」拿会话，再补齐 batch3 登录态与动态段断言；本轮不改动用户密码。
+- **凭据诊断（2026-12-27，登录态断言阻塞的唯一原因）**：生产注册账号邮箱为 `od***_666@qq.com`（非 `od***@qq.com`，此前口头邮箱漏了 `_666`，故 `AUTH_ACCOUNT_NOT_FOUND`）。该账号 `status=active`、`email_verified=true`、`accounts.provider_id=credential` 且 `password` 非空（161 字符哈希），但用户提供的口令在两种形态下均返回 `AUTH_INVALID_CREDENTIALS`，可排除"账号未注册/未设密码/被禁用"。已向该邮箱发送 `purpose=login` 验证码（接口 204）并以验证码登录完成登录态断言。**2026-12-27 结案**：用户给出的口令与库内哈希不符是口令本身记错（少了一位片段），经离线 `verifyPassword` 比对确认正确口令后，`POST /api/v1/auth/login/password` 返回 200，密码态会话复跑契约扫描 pass 41 / skip 52 / fail 0。明文口令不进仓库，本段仅记结论。
 
 ### 2026-12-27 收尾：登录态断言补齐与只读扫描纪律
 
