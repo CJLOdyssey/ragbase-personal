@@ -74,11 +74,18 @@ interface QueuedImportJob {
   status: string;
 }
 
-/** 从上传/导入响应里取出排队任务，用于接入真实的 stage/progress（R06）。 */
+/**
+ * 从上传/导入响应里取出排队任务，用于接入真实的 stage/progress（R06）。
+ * 多文件上传与 URL 导入返回 `{ jobs: [...] }`，自定义文本返回单个 job 对象。
+ */
 function readQueuedJobs(payload: unknown): QueuedImportJob[] {
-  if (!payload || typeof payload !== 'object') return [];
-  const rawJobs = (payload as { jobs?: unknown }).jobs;
-  if (!Array.isArray(rawJobs)) return [];
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return [];
+  const record = payload as { jobs?: unknown; id?: unknown };
+  const rawJobs: unknown[] = Array.isArray(record.jobs)
+    ? record.jobs
+    : typeof record.id === 'string'
+      ? [record]
+      : [];
   const jobs: QueuedImportJob[] = [];
   for (const raw of rawJobs) {
     if (!raw || typeof raw !== 'object') continue;

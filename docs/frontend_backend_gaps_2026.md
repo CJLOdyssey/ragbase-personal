@@ -299,7 +299,7 @@
 ### 10.4 R06 / F10 真实进度与 indexed 判定
 
 - 删除导入页的假进度定时器（原 `setInterval` 每 160ms `+21%`、封顶 92）。
-- 上传/URL/自定义三条分支统一解析响应里的 `jobs[]`，把 `jobId`、`documentId`、`stage` 写进条目，状态改为 `processing`。
+- 上传/URL/自定义三条分支统一解析响应里的任务（上传与 URL 返回 `jobs[]`，自定义文本返回单个 job 对象），把 `jobId`、`documentId`、`stage` 写进条目，状态改为 `processing`。
 - 新增轮询：每 2.5s 查 `GET /api/v1/import-jobs/{id}` 刷新 `stage/progress`；`status=failed` 显示失败原因；`status=succeeded` 后再查 `GET /api/v1/documents/{id}`，**只有 `status=indexed` 才标完成**，`documents.status=failed` 显示「索引失败，请在资料列表重新处理」。
 - 展示：文件行表头「文件上传进度」→「处理进度」，文案为「阶段 + 百分比」（如「向量化 40%」）；确认页新增 `processing` 标签同样显示阶段与百分比。
 - 防重复：`processing` 项不再被重新提交，上传按钮在处理中禁用。
