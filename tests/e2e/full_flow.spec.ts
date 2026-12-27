@@ -337,10 +337,16 @@ async function restoreSiteConfig(): Promise<void> {
   if (uploadedLogoUrl?.startsWith('/assets/site/')) {
     rmSync(resolve(process.cwd(), uploadedLogoUrl.slice(1)), { force: true });
   }
-  await pool.query('UPDATE site_config SET logo_url = $1, favicon_url = $2 WHERE id = 1', [
-    originalLogoUrl,
-    originalFaviconUrl,
-  ]);
+  // 库里还没有 site_config 行（或原 logo_url 为空）时，beforeAll 读到的原值是 null，
+  // 直接写回会撞 NOT NULL 约束，把整个用例在 afterAll 判为失败。
+  // 没有原值本来就不需要恢复；此前是靠 auth.spec 先跑顺带建好这行才碰巧通过，
+  // 属于跨文件执行顺序依赖，分片一跑就暴露。
+  if (originalLogoUrl !== null) {
+    await pool.query('UPDATE site_config SET logo_url = $1, favicon_url = $2 WHERE id = 1', [
+      originalLogoUrl,
+      originalFaviconUrl,
+    ]);
+  }
   uploadedLogoRestored = true;
 }
 
