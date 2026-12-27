@@ -78,7 +78,7 @@ jobs:
 
   integration:
     name: integration (${{ matrix.shard }}/4)
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-24.04-arm
     strategy:
       fail-fast: false
       matrix:
@@ -200,7 +200,7 @@ jobs:
 
   e2e:
     name: e2e (${{ matrix.shard }}/2)
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-24.04-arm
     strategy:
       fail-fast: false
       matrix:
@@ -261,7 +261,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.cache/ms-playwright
-          key: ms-playwright-${{ runner.os }}-1.66.1-${{ hashFiles('package-lock.json') }}
+          key: ms-playwright-${{ runner.os }}-${{ runner.arch }}-1.66.1-${{ hashFiles('package-lock.json') }}
       - name: Install Playwright chromium
         run: npx playwright install chromium
       - name: Build application
@@ -310,7 +310,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.cache/ms-playwright
-          key: ms-playwright-${{ runner.os }}-1.66.1-${{ hashFiles('package-lock.json') }}
+          key: ms-playwright-${{ runner.os }}-${{ runner.arch }}-1.66.1-${{ hashFiles('package-lock.json') }}
       - name: Install Playwright chromium
         run: npx playwright install chromium
       # 基准图缓存：原型/令牌/采集脚本/校验脚本/依赖任一变化都会换 key，从而强制重采，
