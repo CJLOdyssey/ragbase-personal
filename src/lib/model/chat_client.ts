@@ -101,6 +101,17 @@ function cancelledError(): AppError {
   });
 }
 
+/** 限流与 5xx 视为可恢复；4xx 参数类错误重试也不会成功。 */
+function isRetryableStatus(status: number): boolean {
+  return status === 429 || status === 408 || status >= 500;
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+}
+
 function statusFailure(status: number): AppError {
   if (status >= 300 && status < 400) {
     return providerError({
@@ -211,6 +222,22 @@ export async function* streamChatCompletion(
       if (!response.ok && target.reasoningEffort && (response.status === 400 || response.status === 422)) {
         await response.body?.cancel().catch(() => {});
         response = await sendStreamRequest(undefined);
+      }
+      // 限流（429）与 5xx 是可恢复的：此前把 retryable 标出来却没有任何调用方重试，
+      // 上游偶发限流会直接把整轮提问打成失败。这里在拿到响应头、尚未输出任何正文之前
+      // 做有界退避重试，非流式阶段重试不会造成内容重复。
+      for (let attempt = 1; attempt <= CHAT_PROVIDER_MAX_ATTEMPTS; attempt += 1) {
+        if (response.ok || !isRetryableStatus(response.status)) {
+          break;
+        }
+        await response.body?.cancel().catch(() => {});
+        if (target.signal?.aborted) {
+          throw cancelledError();
+        }
+        const delay =
+          CHAT_RETRY_DELAYS_MS[Math.min(attempt - 1, CHAT_RETRY_DELAYS_MS.length - 1)] ?? 500;
+        await sleep(delay);
+        response = await sendStreamRequest(target.reasoningEffort);
       }
     } catch (error) {
       if (error instanceof AppError) {

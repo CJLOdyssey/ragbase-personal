@@ -125,36 +125,58 @@ function candidateSelection() {
   };
 }
 
+/**
+ * 把词面转成 LIKE 模式，并转义 LIKE 元字符，避免用户输入的 % 与 _ 变成通配符。
+ */
+function likePattern(term: string): string {
+  return `%${term.replace(/[\\%_]/g, (char) => `\\${char}`)}%`;
+}
+
 function keywordMatchExpression(terms: readonly string[]) {
   return sql`(${sql.join(
-    terms.map((term) => sql`strpos(lower(${chunks.text}), ${term}) > 0`),
+    terms.map((term) => sql`${chunks.text} ILIKE ${likePattern(term)}`),
     sql` OR `,
   )})`;
 }
 
+/**
+ * 词面覆盖率打分。
+ *
+ * 长词（尤其是多字中文 bigram 与英文整词）比短词更有区分度，因此按词长加权，
+ * 而不是把它们等权相加——否则“的”“是”这类高频字命中就足以把无关分块顶上首位。
+ * 用 ILIKE 而非 strpos，才能命中 chunks_text_trgm_idx 索引。
+ */
 function keywordScoreExpression(terms: readonly string[]) {
+  const weight = (term: string) => Math.min(4, Math.max(1, Array.from(term).length));
+  const total = terms.reduce((sum, term) => sum + weight(term), 0);
   const matched = sql.join(
-    terms.map(
-      (term) => sql`CASE WHEN strpos(lower(${chunks.text}), ${term}) > 0 THEN 1 ELSE 0 END`,
-    ),
+    terms.map((term) => {
+      const w = weight(term);
+      return sql`CASE WHEN ${chunks.text} ILIKE ${likePattern(term)} THEN ${w}::float8 ELSE 0 END`;
+    }),
     sql` + `,
   );
-  return sql<number>`(${matched})::float8 / ${terms.length}::float8`;
+  return sql<number>`((${matched}) / ${total}::float8)`;
 }
 
-async function queryKeywordCandidates(input: {
+async function queryKeywordRows(input: {
   userId: string;
   kbIds: readonly string[];
   query: string;
   terms: readonly string[];
   limit: number;
-  useFullText: boolean;
 }): Promise<CandidateRow[]> {
-  const scoreExpression = keywordScoreExpression(input.terms);
-  const orderExpression = keywordScoreExpression(input.terms);
-  const matchExpression = input.useFullText
-    ? sql`to_tsvector('simple', ${chunks.text}) @@ plainto_tsquery('simple', ${input.query})`
-    : keywordMatchExpression(input.terms);
+  // 词面匹配与全文匹配合并成一次查询：PostgreSQL 可以对两个 GIN 索引做 BitmapOr，
+  // 早先“先全文、不足再补子串”的两次串行查询在中文场景下等于每次都跑两遍全表扫描。
+  const matchParts = [
+    sql`to_tsvector('simple', ${chunks.text}) @@ plainto_tsquery('simple', ${input.query})`,
+  ];
+  if (input.terms.length > 0) {
+    matchParts.push(keywordMatchExpression(input.terms));
+  }
+  const matchExpression = sql`(${sql.join(matchParts, sql` OR `)})`;
+  const scoreExpression =
+    input.terms.length > 0 ? keywordScoreExpression(input.terms) : sql<number>`0::float8`;
 
   const rows = await getDb()
     .select({
@@ -171,46 +193,13 @@ async function queryKeywordCandidates(input: {
       and(eq(knowledgeBases.id, chunks.kbId), eq(knowledgeBases.userId, chunks.userId)),
     )
     .where(and(retrievalScopeCondition(input.userId, input.kbIds), matchExpression))
-    .orderBy(desc(orderExpression), asc(chunks.chunkIndex), asc(chunks.id))
+    .orderBy(desc(scoreExpression), asc(chunks.chunkIndex), asc(chunks.id))
     .limit(input.limit);
 
   return rows.map((row) => ({
     ...row,
     keywordScore: Number(row.keywordScore ?? 0),
   }));
-}
-
-async function queryKeywordRows(input: {
-  userId: string;
-  kbIds: readonly string[];
-  query: string;
-  terms: readonly string[];
-  limit: number;
-}): Promise<CandidateRow[]> {
-  const fullTextRows = await queryKeywordCandidates({
-    ...input,
-    useFullText: true,
-  });
-  const fallbackThreshold = Math.min(input.limit, Math.max(10, input.limit / 2));
-  if (fullTextRows.length >= fallbackThreshold) {
-    return fullTextRows;
-  }
-
-  // `simple` tokenization can treat an unspaced CJK sentence as one token, so
-  // when FTS finds few/no rows, bigram substring matching supplies candidates.
-  // Both paths share the exact same user/active/document/chunk filters.
-  const substringRows = await queryKeywordCandidates({
-    ...input,
-    useFullText: false,
-  });
-  const merged = new Map<string, CandidateRow>();
-  for (const row of [...fullTextRows, ...substringRows]) {
-    const existing = merged.get(row.chunkId);
-    if (!existing || Number(row.keywordScore ?? 0) > Number(existing.keywordScore ?? 0)) {
-      merged.set(row.chunkId, row);
-    }
-  }
-  return [...merged.values()];
 }
 
 function halfvecLiteral(vector: readonly number[]): string {

@@ -20,6 +20,7 @@ import { useToast } from '@/components/ui/toast';
 import { ApiError, apiRequest, buildQuery, getApiErrorMessage } from '@/lib/ui/api_client';
 import {
   MAX_HOME_ATTACHMENTS,
+  composerPlaceholder,
   fileExtension,
   normalizeHomeDraft,
   readyAttachmentIds,
@@ -659,7 +660,12 @@ export function ChatClient({
               const rawCitations = Array.isArray(data.citations)
                 ? (data.citations as ChatCitationItem[])
                 : [];
-              const answerType = data.answer_type === 'no_hit' ? 'no_hit' : 'rag';
+              const answerType =
+                data.answer_type === 'no_hit'
+                  ? 'no_hit'
+                  : data.answer_type === 'direct'
+                    ? 'direct'
+                    : 'rag';
               const hitCount = typeof data.hit_count === 'number' ? data.hit_count : 0;
               const summary = buildRetrievalSummary({
                 hitCount,
@@ -700,7 +706,12 @@ export function ChatClient({
               updateRun((run) => ({
                 ...run,
                 status,
-                answer_type: data.answer_type === 'no_hit' ? 'no_hit' : run.answer_type,
+                answer_type:
+                  data.answer_type === 'no_hit'
+                    ? 'no_hit'
+                    : data.answer_type === 'direct'
+                      ? 'direct'
+                      : run.answer_type,
                 citations: rawCitations ?? run.citations,
                 model_id: typeof data.model_id === 'string' ? data.model_id : run.model_id,
                 provider_fallback: data.provider_fallback === true,
@@ -1205,7 +1216,7 @@ export function ChatClient({
               ref={composerRef}
               id="chatComposerInput"
               value={draft}
-              placeholder="问点什么吧，我会从你的资料里找答案…"
+              placeholder={composerPlaceholder(selectedKbIds.length)}
               aria-label="输入问题"
               aria-invalid={Boolean(composerError)}
               aria-describedby={composerError ? 'chatComposerError' : undefined}

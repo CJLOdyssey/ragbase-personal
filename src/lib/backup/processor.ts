@@ -275,7 +275,7 @@ export async function buildBackupPayload(input: {
         question: row.question,
         answer: row.answer,
         thinking: row.thinking,
-        answer_type: row.answerType as 'rag' | 'no_hit',
+        answer_type: row.answerType as 'rag' | 'direct' | 'no_hit',
         kb_ids: Array.isArray(row.kbIds) ? (row.kbIds as string[]) : [],
         attachment_document_ids: Array.isArray(row.attachmentDocumentIds)
           ? (row.attachmentDocumentIds as string[])

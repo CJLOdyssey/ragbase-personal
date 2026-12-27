@@ -83,7 +83,7 @@ export interface SearchCitation {
 }
 
 export interface SearchResponse {
-  answer_type: 'rag' | 'no_hit';
+  answer_type: 'rag' | 'direct' | 'no_hit';
   search_mode: SearchModeKey;
   degraded: boolean;
   top_k: number;

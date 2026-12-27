@@ -35,7 +35,7 @@ export interface ChatRunItem {
   answer: string | null;
   thinking: string | null;
   memory_refs: ChatMemoryRefItem[];
-  answer_type: 'rag' | 'no_hit';
+  answer_type: 'rag' | 'direct' | 'no_hit';
   status: ChatRunStatus | string;
   citations: ChatCitationItem[];
   model_id: string | null;

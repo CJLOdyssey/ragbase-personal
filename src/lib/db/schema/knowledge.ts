@@ -199,6 +199,8 @@ export const chunks = pgTable(
     index('chunks_user_kb_idx').on(table.userId, table.kbId),
     index('chunks_embedding_hnsw_idx').using('hnsw', table.embedding.op('halfvec_cosine_ops')),
     index('chunks_text_fts_idx').using('gin', sql`to_tsvector('simple', ${table.text})`),
+    // 中文按 bigram 做子串检索，必须走 trgm 索引，否则每次提问都是全表扫描。
+    index('chunks_text_trgm_idx').using('gin', sql`${table.text} gin_trgm_ops`),
     check('chunks_chunk_index_check', sql`${table.chunkIndex} >= 0`),
     check('chunks_token_count_check', sql`${table.tokenCount} IS NULL OR ${table.tokenCount} >= 0`),
     check(

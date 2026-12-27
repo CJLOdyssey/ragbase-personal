@@ -286,3 +286,10 @@ export function selectReferencedCitations<T>(answer: string, citations: T[]): T[
 
 export const FALLBACK_NO_HIT_ANSWER =
   '当前选定的知识库或附件中没有找到与该问题相关的内容，无法根据资料回答。请调整问题或选择包含相关资料的知识库后重试。';
+
+/**
+ * 检索链路降级（如上游嵌入服务 429）时的拒答文案。
+ * 不能复用 FALLBACK_NO_HIT_ANSWER：降级不等于“资料里没有”，否则会误导用户去改资料。
+ */
+export const DEGRADED_NO_HIT_ANSWER =
+  '资料检索服务暂时不可用，本次未能完成检索，因此无法判断知识库中是否包含相关内容。请稍后重新发送该问题。';

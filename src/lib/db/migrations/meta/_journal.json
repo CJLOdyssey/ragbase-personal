@@ -113,6 +113,27 @@
       "when": 1798310400002,
       "tag": "0015_reasoning_effort_five_tiers",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1798310400003,
+      "tag": "0016_answer_type_direct",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1798310400004,
+      "tag": "0017_chunks_text_trgm_index",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1798310400005,
+      "tag": "0018_retrieval_logs_rerank_check",
+      "breakpoints": true
     }
   ]
 }

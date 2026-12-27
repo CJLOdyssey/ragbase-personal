@@ -86,7 +86,7 @@ export const chatRuns = pgTable(
   (table) => [
     index('chat_runs_session_created_idx').on(table.sessionId, table.createdAt),
     index('chat_runs_user_created_idx').on(table.userId, table.createdAt.desc()),
-    check('chat_runs_answer_type_check', sql`${table.answerType} IN ('rag', 'no_hit')`),
+    check('chat_runs_answer_type_check', sql`${table.answerType} IN ('rag', 'direct', 'no_hit')`),
     check(
       'chat_runs_status_check',
       sql`${table.status} IN ('pending', 'retrieving', 'generating', 'completed', 'failed', 'partial', 'cancelled')`,

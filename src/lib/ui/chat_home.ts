@@ -65,6 +65,16 @@ export function resolveSelectedKbIds(
  * Human label of the knowledge-base scope shown in the `＋` menu tail.
  * Empty catalogue wins over the selection so the menu can explain itself.
  */
+/**
+ * 输入区占位文案。
+ *
+ * 未选知识库时不要承诺“从你的资料里找答案”——此时根本不会检索，
+ * 文案与实际行为不一致会让用户以为回答有依据。
+ */
+export function composerPlaceholder(selectedKbCount: number): string {
+  return selectedKbCount > 0 ? '问点什么吧，我会从你的资料里找答案…' : '问点什么吧…';
+}
+
 export function resolveKbLabel(
   selectedKbIds: readonly string[],
   kbs: readonly HomeKnowledgeBase[],

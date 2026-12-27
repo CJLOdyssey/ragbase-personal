@@ -33,10 +33,18 @@ import { searchKnowledgeChunks, type RetrievalCitation } from '@/lib/retrieval/s
 import {
   buildChatPrompt,
   FALLBACK_NO_HIT_ANSWER,
+  DEGRADED_NO_HIT_ANSWER,
   selectReferencedCitations,
   type PromptAttachmentExcerpt,
 } from './prompts';
-import { hasRetrievalScope, shouldRefuseOnMiss } from './miss_gate';
+import { findDanglingCitationIndexes, stripDanglingCitationMarkers } from './grounding';
+import {
+  hasRetrievalScope,
+  normalizeAnswerType,
+  resolveAnswerType,
+  shouldRefuseOnMiss,
+  type AnswerType,
+} from './miss_gate';
 import { createSseResponse, encodeSseDone, formatSseEvent } from './sse';
 import {
   deriveSessionTitle,
@@ -105,7 +113,7 @@ export interface ChatRunDto {
   answer: string | null;
   thinking: string | null;
   memory_refs: ChatMemoryRef[];
-  answer_type: 'rag' | 'no_hit';
+  answer_type: AnswerType;
   status: string;
   citations: ChatCitationSnapshot[];
   model_id: string | null;
@@ -269,7 +277,7 @@ function toRunDto(row: ChatRunRow, citations: ChatCitationSnapshot[]): ChatRunDt
     answer: row.answer,
     thinking: row.thinking,
     memory_refs: parseStoredMemoryRefs(row.memoryRefsJson),
-    answer_type: row.answerType === 'no_hit' ? 'no_hit' : 'rag',
+    answer_type: normalizeAnswerType(row.answerType),
     status: row.status,
     citations,
     model_id: row.modelId,
@@ -796,8 +804,10 @@ export async function createChatRun(
     input.kb_ids !== undefined
       ? await resolveOwnedKbs(userId, input.kb_ids, true)
       : await resolveOwnedKbs(userId, activeSession.kbIds, false);
-  const attachments = await resolveAttachments(userId, input.attachment_document_ids, true);
-  const effectiveKbIds = Array.from(new Set([...kbIds, ...attachments.map((item) => item.kb_id)]));
+  // 先校验附件归属与可用性；附件内容随后通过 attachment_material 单独注入提示词，
+  // 不并入知识库检索范围——挂一个附件不应等于放开它所在的整个知识库。
+  await resolveAttachments(userId, input.attachment_document_ids, true);
+  const effectiveKbIds = kbIds;
   return reserveRun({
     userId,
     sessionId,
@@ -972,7 +982,7 @@ function buildMetaPayload(input: {
 function buildRetrievalPayload(
   runId: string,
   result: {
-    answer_type: 'rag' | 'no_hit';
+    answer_type: AnswerType;
     search_mode: string;
     degraded: boolean;
     top_k: number;
@@ -998,7 +1008,7 @@ function buildRetrievalPayload(
 function buildDonePayload(input: {
   runId: string;
   status: 'completed' | 'cancelled';
-  answerType: 'rag' | 'no_hit';
+  answerType: AnswerType;
   modelId: string | null;
   providerFallback: boolean;
   citations: ChatCitationSnapshot[];
@@ -1024,7 +1034,7 @@ function buildErrorPayload(input: {
   status: 'failed' | 'partial';
   requestId: string;
   providerFallback: boolean;
-  answerType: 'rag' | 'no_hit';
+  answerType: AnswerType;
 }): Record<string, unknown> {
   return {
     run_id: input.runId,
@@ -1101,7 +1111,7 @@ async function buildReplaySseResponse(userId: string, run: ChatRunRow): Promise<
     .limit(1);
   const searchMode = log?.searchMode ?? 'hybrid';
   const retrieval = {
-    answer_type: run.answerType === 'no_hit' ? ('no_hit' as const) : ('rag' as const),
+    answer_type: normalizeAnswerType(run.answerType),
     search_mode: searchMode,
     degraded: searchMode !== 'hybrid',
     top_k: log?.topK ?? getServerConfig().rag.topK,
@@ -1190,7 +1200,7 @@ async function finalizeRun(input: {
   status: 'completed' | 'partial' | 'failed' | 'cancelled';
   answer: string | null;
   thinking: string | null;
-  answerType: 'rag' | 'no_hit';
+  answerType: AnswerType;
   citations: ChatCitationSnapshot[];
   modelId: string | null;
   providerFallback: boolean;
@@ -1444,11 +1454,16 @@ export async function startPreparedRun(input: {
   // 没有检索范围时，检索层同样会返回 no_hit（它没查任何表）。
   // 这不是“没找到资料”，而是“这次不需要资料”，必须继续走通用生成。
   const hasScope = hasRetrievalScope(run.kbIds, run.attachmentDocumentIds);
+  const attachmentCount = run.attachmentDocumentIds.length;
 
-  // 无范围时不存在“未命中”这一事实：回答由模型生成。
-  // 若沿用检索层的 no_hit，UI 会提示“未在已选知识库中检索到相关资料”，与实际不符。
+  // 由检索结论与范围推导三态，避免把“无需资料”记成“未命中”。
   const retrievalAnswerType: 'rag' | 'no_hit' = retrieval.answer_type === 'no_hit' ? 'no_hit' : 'rag';
-  const answerType: 'rag' | 'no_hit' = hasScope ? retrievalAnswerType : 'rag';
+  const answerType: AnswerType = resolveAnswerType({
+    kbCount: run.kbIds.length,
+    retrievalAnswerType,
+    citationCount: citations.length,
+    attachmentCount,
+  });
 
   if (!hasScope) {
     getLogger().info({
@@ -1459,15 +1474,24 @@ export async function startPreparedRun(input: {
     });
   }
 
-  if (shouldRefuseOnMiss({ hasScope, answerType, citationCount: citations.length })) {
+  if (
+    shouldRefuseOnMiss({
+      hasScope,
+      answerType,
+      citationCount: citations.length,
+      attachmentCount,
+    })
+  ) {
     const latencyMs = Math.max(0, Math.round(performance.now() - startedAt));
     const zeroUsage: ChatUsage = { prompt_tokens: 0, completion_tokens: 0, reasoning_tokens: 0 };
+    // 检索降级（向量路不可用，仅关键词兜底）时不能断言“资料里没有”，换用可归因文案。
+    const refuseAnswer = retrieval.degraded ? DEGRADED_NO_HIT_ANSWER : FALLBACK_NO_HIT_ANSWER;
     await finalizeRun({
       runId: run.id,
       userId: input.userId,
       sessionId: run.sessionId,
       status: 'completed',
-      answer: FALLBACK_NO_HIT_ANSWER,
+      answer: refuseAnswer,
       thinking: null,
       answerType: 'no_hit',
       citations: [],
@@ -1498,7 +1522,7 @@ export async function startPreparedRun(input: {
         }),
       },
       { event: 'retrieval', data: buildRetrievalPayload(run.id, { ...retrieval, citations: [] }) },
-      { event: 'delta', data: { run_id: run.id, content: FALLBACK_NO_HIT_ANSWER } },
+      { event: 'delta', data: { run_id: run.id, content: refuseAnswer } },
       {
         event: 'done',
         data: buildDonePayload({
@@ -1578,7 +1602,7 @@ export async function startPreparedRun(input: {
     history,
     attachments: attachmentExcerpts,
     memories,
-    direct: !hasScope,
+    direct: answerType === 'direct',
   });
   if (prompt.memoriesIncluded > 0) {
     getLogger().info({
@@ -1808,7 +1832,7 @@ export async function startPreparedRun(input: {
               status: 'cancelled',
               answer: finalAnswer,
               thinking: thinking.length > 0 ? thinking : null,
-              answerType: 'rag',
+              answerType,
               citations: finalCitations,
               modelId: activeBinding.model_id,
               providerFallback: usedFallback,
@@ -1821,7 +1845,7 @@ export async function startPreparedRun(input: {
               buildDonePayload({
                 runId: run.id,
                 status: 'cancelled',
-                answerType: 'rag',
+                answerType,
                 modelId: activeBinding.model_id,
                 providerFallback: usedFallback,
                 citations: finalCitations,
@@ -1854,18 +1878,30 @@ export async function startPreparedRun(input: {
 
           if (outcome === 'success') {
             const finalLatency = Math.max(0, Math.round(performance.now() - startedAt));
-            const finalCitations = selectReferencedCitations(answer, citations).map((item) => ({
-              ...item,
-              document_deleted: false,
-            }));
+            // 模型可能写出不存在的编号，落库前清掉，避免正文出现点开是空的引用。
+            const dangling = findDanglingCitationIndexes(answer, citations.length);
+            if (dangling.length > 0) {
+              getLogger().warn({
+                event: 'chat.dangling_citations',
+                msg: 'answer referenced citation markers that do not exist',
+                run_id: run.id,
+                session_id: run.sessionId,
+                citation_count: citations.length,
+                dangling_indexes: dangling,
+              });
+            }
+            const groundedAnswer = stripDanglingCitationMarkers(answer, citations.length);
+            const finalCitations = selectReferencedCitations(groundedAnswer, citations).map(
+              (item) => ({ ...item, document_deleted: false }),
+            );
             await finalizeRun({
               runId: run.id,
               userId: input.userId,
               sessionId: run.sessionId,
               status: 'completed',
-              answer,
+              answer: groundedAnswer,
               thinking: thinking.length > 0 ? thinking : null,
-              answerType: 'rag',
+              answerType,
               citations: finalCitations,
               modelId: activeBinding.model_id,
               providerFallback: usedFallback,
@@ -1878,7 +1914,7 @@ export async function startPreparedRun(input: {
               buildDonePayload({
                 runId: run.id,
                 status: 'completed',
-                answerType: 'rag',
+                answerType,
                 modelId: activeBinding.model_id,
                 providerFallback: usedFallback,
                 citations: finalCitations,
@@ -1907,7 +1943,7 @@ export async function startPreparedRun(input: {
               status: 'cancelled',
               answer: finalAnswer,
               thinking: thinking.length > 0 ? thinking : null,
-              answerType: 'rag',
+              answerType,
               citations: finalCitations,
               modelId: activeBinding.model_id,
               providerFallback: usedFallback,
@@ -1920,7 +1956,7 @@ export async function startPreparedRun(input: {
               buildDonePayload({
                 runId: run.id,
                 status: 'cancelled',
-                answerType: 'rag',
+                answerType,
                 modelId: activeBinding.model_id,
                 providerFallback: usedFallback,
                 citations: finalCitations,
@@ -1955,7 +1991,7 @@ export async function startPreparedRun(input: {
             status: partial ? 'partial' : 'failed',
             answer: finalAnswer,
             thinking: thinking.length > 0 ? thinking : null,
-            answerType: 'rag',
+            answerType,
             citations: finalCitations,
             modelId: activeBinding.model_id,
             providerFallback: usedFallback,
@@ -1972,7 +2008,7 @@ export async function startPreparedRun(input: {
               status: partial ? 'partial' : 'failed',
               requestId: input.requestId,
               providerFallback: usedFallback,
-              answerType: 'rag',
+              answerType,
             }),
           );
           sendDoneFrame();
@@ -1993,7 +2029,7 @@ export async function startPreparedRun(input: {
               status: hasEmittedContent ? 'partial' : 'failed',
               answer: hasEmittedContent ? answer : null,
               thinking: thinking.length > 0 ? thinking : null,
-              answerType: 'rag',
+              answerType,
               citations: hasEmittedContent
                 ? selectReferencedCitations(answer, citations).map((item) => ({
                     ...item,
@@ -2018,7 +2054,7 @@ export async function startPreparedRun(input: {
               status: hasEmittedContent ? 'partial' : 'failed',
               requestId: input.requestId,
               providerFallback: usedFallback,
-              answerType: 'rag',
+              answerType,
             }),
           );
           sendDoneFrame();

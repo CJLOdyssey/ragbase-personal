@@ -122,7 +122,7 @@ const chatRunRowSchema = z
     question: z.string().min(1),
     answer: z.string().nullable(),
     thinking: z.string().nullable(),
-    answer_type: z.enum(['rag', 'no_hit']),
+    answer_type: z.enum(['rag', 'direct', 'no_hit']),
     kb_ids: z.array(uuid).max(50),
     attachment_document_ids: z.array(uuid).max(5),
     provider_fallback: z.boolean(),

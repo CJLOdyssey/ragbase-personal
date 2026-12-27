@@ -28,13 +28,13 @@ import {
   normalizeHomeDraft,
   readyAttachmentIds,
   resolveKbLabel,
+  composerPlaceholder,
   resolveSelectedKbIds,
   shouldSendOnComposerKey,
   toggleKnowledgeBase,
 } from '@/lib/ui/chat_home';
 
 const DEFAULT_SITE_LOGO_URL = '/assets/logo/default_logo.svg';
-const SEND_PLACEHOLDER = '问点什么吧，我会从你的资料里找答案…';
 const PARSE_POLL_INTERVAL_MS = 2000;
 const PARSE_POLL_ATTEMPTS = 20;
 
@@ -417,7 +417,7 @@ export function HomeClient({
                 id="chatInput"
                 value={draft}
                 rows={2}
-                placeholder={SEND_PLACEHOLDER}
+                placeholder={composerPlaceholder(selectedKbIds.length)}
                 aria-label="输入问题"
                 aria-invalid={Boolean(composerError)}
                 aria-describedby={composerError ? 'homeComposerError' : undefined}
