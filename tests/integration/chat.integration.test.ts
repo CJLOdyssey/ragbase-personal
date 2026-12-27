@@ -673,7 +673,12 @@ describe('chat sessions and streaming runs', () => {
       provider_fallback: false,
     });
     expect(chatServer.requests).toHaveLength(1);
-    const log = await pool.query<{ run_id: string }>('SELECT run_id FROM retrieval_logs');
+    // 必须按本次 run 过滤：同一测试库里还有其它用例写入的检索日志。
+    const runId = sse.events[0]?.data.run_id as string;
+    const log = await pool.query<{ run_id: string }>(
+      'SELECT run_id FROM retrieval_logs WHERE run_id = $1',
+      [runId],
+    );
     expect(log.rows).toHaveLength(0);
     const detail = await getSession(user.cookie, session.id);
     expect(detail.session.title).toBe('没有知识库时怎么办');
