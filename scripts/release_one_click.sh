@@ -59,7 +59,7 @@ if [[ -z "$RUN_ID" ]]; then
       --jq "[.[] | select(.headSha == \"$HEAD_SHA\" and .conclusion == \"success\")][0].databaseId")"
   [[ -n "$RUN_ID" && "$RUN_ID" != "null" ]] || die "当前提交还没有成功的 CI run，等 CI 绿后再发布"
 fi
-RUN_META="$(gh run view "$RUN_ID" --json headSha,conclusion,workflowName -q '"\(.headSha) \(.conclusion) \(.workflowName)"')"
+RUN_META="$(gh run view "$RUN_ID" --json headSha,conclusion,name -q '"\(.headSha) \(.conclusion) \(.name)"')"
 RUN_SHA="$(echo "$RUN_META" | cut -d' ' -f1)"
 RUN_CONC="$(echo "$RUN_META" | cut -d' ' -f2)"
 [[ "$RUN_SHA" == "$HEAD_SHA" ]] || die "run $RUN_ID 属于 $RUN_SHA，不是当前 HEAD $HEAD_SHA"
