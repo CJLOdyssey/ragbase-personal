@@ -1099,10 +1099,17 @@ async function applyState(
       persistHost['fgScheduleSave'] = () => undefined;
       persistHost['fgVaultWriteNow'] = async () => true;
 
+      // 原型内置的 AI 服务演示配置不来自数据集：清空 state 前留底，注入后再补回，
+      // 避免 psAllModels / 服务商页在基准采集路径上读到 undefined。
+      const prototypeAi = (g.state as Record<string, unknown>)['psAi'];
       for (const key of Object.keys(g.state)) {
         delete g.state[key];
       }
       Object.assign(g.state, JSON.parse(JSON.stringify(inputDataset)) as Record<string, unknown>);
+      const stateBag = g.state as Record<string, unknown>;
+      if (stateBag['psAi'] === undefined && prototypeAi !== undefined) {
+        stateBag['psAi'] = prototypeAi;
+      }
 
       const baseUi: Record<string, unknown> = {
         loggedIn: true,
@@ -1318,6 +1325,7 @@ async function applyState(
         case 'chat_no_hit':
         case 'kb_detail_empty':
         case 'kb_item_failed':
+        case 'ai_service_selected':
           g.ui['aiSvcSelected'] = 'svc_visual_sf';
           break;
         case 'chat_kb_popover':

@@ -441,4 +441,13 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 - 验证：`tsc` 通过、`eslint` 0 警告、单测 68 文件 448 例全绿、`npm run build` 成功且 `.next/app-path-routes-manifest.json` 无 `knowledge-items`、`.next` 产物零命中；原型 33 个 script 块语法通过、6 页回归零报错、与清理前像素差 0。
 - 实现侧截图（2026-12-28 补齐）：云主机源码重建 PostgreSQL 19.0 + pgvector 1.0.0 + Redis 8.12.2，迁移 20/20、种子 1 库 3 资料，`next start -p 3121` 真实登录截 7 屏，`/knowledge-items` 稳定 404「页面不存在」，零 pageerror（`output/ui_evidence/local_start/`）。
 - 关联文档：`docs/frontend_backend_gaps_2026.md` §11（含作废条目清单）；F36 等 7 条随页面删除作废。
-- 状态：**已改未提交、未部署**，等拍板。
+- 状态：**已提交并推送**（`6bcc4a3`，`develop`），未部署。
+
+### 2026-12-28 视觉基线采集修复（CI visual 红收口）
+
+- 触发：`6bcc4a3` 推送后 CI run `52180469980` 的 visual job 红，`npm run ui:baseline` 报 68/68 用例失败，栈为 `psAllModels → state.psAi.services` 取 undefined。
+- 定位（对照实验，非推断）：把删除前的原型 `tmp/tag_shots/proto_before_items_delete.html` 放回 `docs/prototype/` 重跑采集，同样 68/68 失败 → **不是本次删除引入的回归**，而是基线采集路径长期存在的隐性问题：`capture_ui_baseline.ts` 注入数据集时先 `delete` 掉 `state` 全部键，而 `state.psAi`（模型服务演示数据）只在原型 composer IIFE 里一次性赋值，两个数据集 fixture 又都不含 `psAi`，于是被清空后无人重建。此前 CI 之所以绿，是因为原型 SHA 未变、采集被跳过，问题没有暴露。
+- 真回归（本次删除引入）：`capture_ui_baseline.ts` Phase 2 的 `case 'ai_service_selected':` 标签行被批量删除误删，导致 `core_ai_services` 用例落 `Unknown setup`。
+- 修复：① 采集脚本清空 state 前留底 `psAi`、注入后补回；② 补回 `case 'ai_service_selected'`；③ 原型加 `psDefaultAi()` + `window.psEnsureAi()` 懒重建，`psAllModels` / `psActiveModel` 走 ensure（默认值逐字未变，无标记/样式改动）。
+- 验证：全量采集 `--force` 结果 `0 errors / 234 shots`；`test:visual` 通过（234 shots，原型 SHA-256 绑定、PNG 尺寸校验）；`tsc`、`eslint`、`prettier --check` 通过；单测 68 文件全绿。
+- 状态：**已改未提交**，等拍板后与上批一并推送。

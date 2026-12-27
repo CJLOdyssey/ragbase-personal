@@ -25388,7 +25388,8 @@ window.PS_LEGAL_HTML = {"privacy": "<div class=\"public-doc-page\"><header class
   window.__PS_COMPOSER = true;
 
   /* ---------- 演示数据：模型服务（AI 服务页同源读取） ---------- */
-  state.psAi = state.psAi || {
+  function psDefaultAi() {
+    return {
     services: [
       {
         id: 'svc_deepseek',
@@ -25407,7 +25408,13 @@ window.PS_LEGAL_HTML = {"privacy": "<div class=\"public-doc-page\"><header class
     ],
     bindings: { chat: 'm_ds_flash', fallback: null, embedding: 'm_emb_8b', image: null, temperature: 0.2 },
     usage: [],
+    };
+  }
+  window.psEnsureAi = function () {
+    if (!state.psAi || !Array.isArray(state.psAi.services)) state.psAi = psDefaultAi();
+    return state.psAi;
   };
+  state.psAi = state.psAi || psDefaultAi();
   var PS_EFFORTS = [
     { value: 'low', label: '低', hint: '更快，思考更少' },
     { value: 'medium', label: '中', hint: '速度与深度均衡' },
@@ -25443,7 +25450,8 @@ window.PS_LEGAL_HTML = {"privacy": "<div class=\"public-doc-page\"><header class
   /* ---------- 模型读取 ---------- */
   window.psAllModels = function () {
     var out = [];
-    (state.psAi.services || []).forEach(function (svc) {
+    var ai = psEnsureAi();
+    (ai.services || []).forEach(function (svc) {
       if (!svc.enabled) return;
       (svc.models || []).forEach(function (m) {
         out.push({ id: m.id, name: m.name, type: m.type, desc: m.desc, is_default: !!m.is_default, service_id: svc.id, service_name: svc.display_name, verified: !!svc.verified, provider_name: svc.provider_name });
@@ -25460,7 +25468,8 @@ window.PS_LEGAL_HTML = {"privacy": "<div class=\"public-doc-page\"><header class
       var picked = list.filter(function (m) { return m.id === ui.psSelectedModel; })[0];
       if (picked) return picked;
     }
-    var def = state.psAi.bindings && state.psAi.bindings.chat;
+    var ai = psEnsureAi();
+    var def = ai.bindings && ai.bindings.chat;
     var m = list.filter(function (x) { return x.id === def; })[0];
     return m || list[0] || null;
   };
