@@ -136,6 +136,8 @@ const DYNAMIC_FIXTURES = {
   '/api/v1/knowledge-bases/:id/collections': 'kbIds',
   '/api/v1/chat/sessions/:id': 'sessionIds',
   '/api/v1/chat/sessions/:id/runs': 'sessionIds',
+  '/api/v1/documents/:id': 'docIds',
+  '/api/v1/documents/:id/chunks': 'docIds',
   '/api/v1/models/:id': 'modelIds',
   '/api/v1/models/:id/references': 'modelIds',
   '/api/v1/model-services/:id': 'serviceIds',
@@ -161,14 +163,16 @@ async function discoverFixtures() {
   const sessions = await request('/api/v1/chat/sessions?page=1&page_size=5');
   const models = await request('/api/v1/models');
   const services = await request('/api/v1/model-services');
+  const docs = await request('/api/v1/documents?page=1&page_size=5');
   const fixtures = {
     kbIds: pick(kb.text, ['id']),
     sessionIds: pick(sessions.text, ['id']),
     modelIds: pick(models.text, ['id']),
     serviceIds: pick(services.text, ['id']),
+    docIds: pick(docs.text, ['id']),
   };
   console.log(
-    `fixtures: kb=${fixtures.kbIds.length} session=${fixtures.sessionIds.length} model=${fixtures.modelIds.length} service=${fixtures.serviceIds.length}`,
+    `fixtures: kb=${fixtures.kbIds.length} session=${fixtures.sessionIds.length} model=${fixtures.modelIds.length} service=${fixtures.serviceIds.length} doc=${fixtures.docIds.length}`,
   );
   FIXTURES = fixtures;
   return fixtures;
@@ -266,7 +270,8 @@ async function sweepApis() {
     if (isDynamic(route)) {
       const key = DYNAMIC_FIXTURES[route];
       const ids = COOKIE && key ? ((await discoverFixtures())[key] ?? []) : [];
-      if (ids.length > 0 && methods.includes('GET')) {
+      const hasGet = methods.includes('GET');
+      if (hasGet && ids.length > 0) {
         const real = route.replace(':id', ids[0]);
         const res = await request(real);
         rec(
@@ -280,9 +285,9 @@ async function sweepApis() {
           id,
           'API 契约',
           'skip',
-          ids.length === 0
-            ? '动态段需真实资源 ID；该账户暂无此类资源，负向契约由 B3-KB-02 / B3-DOC-01 覆盖'
-            : '动态段路由为写入语义（无 GET），只读扫描不探测',
+          !hasGet
+            ? `该路由只导出 ${methods.join('/') || '(未知)'}，属写入语义，只读扫描不探测`
+            : '动态段需真实资源 ID；该账户暂无此类资源，负向契约由 B3-KB-02 / B3-DOC-01 覆盖',
         );
       }
       continue;

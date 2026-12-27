@@ -931,3 +931,21 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 - **契约扫描动态段升级**：新增 `DYNAMIC_FIXTURES` / `PAGE_DYNAMIC_FIXTURES` 路由→资源映射，`discoverFixtures()` 增取 model / model-service 真实 id；catch-all 页面显式 skip。有临时资源时 pass 52 / fail 0 / skip 41（动态段 8 条转正）。
 - **写入端点抽样**：PATCH 改名 / DELETE 进回收站 / POST 恢复 三条在临时资源上实测通过，随后精确清理。
 
+### 2026-12-27 第四轮：429 遗留复核 + 安全头单份上线
+
+- **GLM/Qwen 429 复核结论：已恢复，遗留关闭。** 生产真实会话按 `model_id` 逐模型实测：`GLM-5.3-Flash` / `Qwen3.8-Flash-Next` / 对照 `DeepSeek-V4.1-Flash` 三者均 `completed`，`provider_fallback=false`，`usage.completion_tokens=9`，无 error 事件、无 429。因此**未执行"临时换供应商"动作**——系统内只有 `amd` 一家 provider（`model_services` 两条记录是 `odyssey_666` 与 `cjlodyssey` 各一条的 per-user 配置，不是重复供应商），换不换都是同一把 key，改配置只会凭空引入风险。
+- **若再 429 的标准处置**：先对 service 跑 `test` 看 `last_test_status/last_test_error` → 首选换同 service 的 API key（模型绑定不动，回滚即换回旧 key）→ 次选新增另一家 service 后把模型 `service_id` 指过去（回滚即指回原 service）。两条都不改代码、不触发 CI。
+- **测试数据清理**：临时会话 `dee78127…` 与 3 条探针 run 已 `DELETE` 204 → `trash/purge` 202；复验 `runs_total=34`、`probe_runs=0`、`sessions_total=40`、`kb_total=0`、回收站四类全 0。
+- **安全头单份**：CI `52064003101` success 后部署，`nosniff` / `referrer-policy` 早已归 1 份，HSTS 随新构建归 1 份（部署后 `curl -I` 复验）。
+
+### 2026-12-27 第五轮：四个遗留全部收口
+
+1. **安全头重复 → 已消除（当前线上就是单份，不依赖重新部署）**：`nosniff`/`referrer-policy` 由删掉 Nginx 那两行解决；HSTS 在边缘加 `proxy_hide_header Strict-Transport-Security` 隐藏上游那份、只保留 Nginx 的 `add_header`。实测 `/login` 与 `/api/v1/health` 三个头各 **1 份**。仓库侧 `next.config.ts` 移除 HSTS 的改动已推（`a9a9c77`），随下次常规部署生效；生效后结果一致（上游无 HSTS 可隐藏，幂等）。
+2. **动态段缺 ID → 35 条降到 3 条**：账号内建临时库 + `custom-text` 文档（产生 document/chunk）+ 临时记忆后重跑，**pass 54 / fail 0 / skip 39**，动态段 8 条转正。剩余 skip 构成：写入语义无 GET 18、写保护整体跳过 16、缺真实资源 3、catch-all 页 1、SSRF 1。判定顺序改为「先判 GET 语义，再判资源」，报告不再把写入路由误报成缺资源。
+3. **写入类 16 条 → 抽样 4 条实测通过**：`PATCH` 改名 200 且读回一致、`DELETE` 204、`POST /trash/restore` 200、`POST /knowledge-bases/:id/documents/custom-text` 202（产生 job/document 并可被 `GET /documents/:id/chunks` 读到，chunk `indexed`）。其余撰写类端点仍需隔离环境，不在生产硬跑。
+4. **tmp 冗余 → 已清空**：`3.1 GB → 1 MB`（含 7 个历史 `next_build_*.tgz`、`_scratch`、`stale`、日志与一次性脚本 1031 个文件）。`output/` 140 MB 为验收证据与报告，保留未动。
+
+补充两件环境事实：
+- **部署两次失败**均为 artifact 下载问题（第一次 `EOF`，第二次 `next-build.tgz file exists` 的残留冲突），非代码问题；因第 1 条已在边缘解决，本轮不再强行部署阻断。
+- 测试数据全部清除：`kb=0 docs=0 chunks=0 memories=0 import_jobs=0 sessions=40 runs=34`，回收站四类全 0。
+
