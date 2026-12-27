@@ -178,7 +178,19 @@ Logo 上传 `POST /api/v1/admin/site-config/logo`（multipart 字段 `file`）�
 
 仓库已提供可审计的部署脚本与配置模板：`scripts/deploy_release.sh`、`scripts/deploy_prod.sh`、`scripts/backup_database.sh`、`scripts/restore_database.sh`、`scripts/rollback_release.sh` 与 `config/{nginx.conf,docker-compose.yml,ragbase-*.service,ragbase-*.timer}`。
 
-**现网实际执行方式（2026-12-27 实测，取代旧口径「AI 不执行生产部署」）**：生产更新走「CI 出构建产物 → 部署脚本取产物发布」，由 Agent 在用户明确授权后执行，不再在服务器上 `npm run build`：
+**现网实际执行方式（2026-12-27 实测，取代旧口径「AI 不执行生产部署」）**：生产更新走「CI 出构建产物 → 部署脚本取产物发布」，由 Agent 在用户明确授权后执行，不再在服务器上 `npm run build`。
+
+**推荐入口：本地一键发布（一条命令）**
+
+```bash
+RAGBASE_HOST=root@39.108.61.123 \
+RAGBASE_SSH_KEY=$HOME/.ssh/agentstudio_sandbox \
+bash scripts/release_one_click.sh
+```
+
+它会依次完成：工作树干净且已推送 → 自动选中「当前 HEAD 的绿色 CI run」→ 下载产物（失败只重试一次）→ tar 与 `BUILD_ID` 校验 → 用产物替换本地 `.next` → 调 `deploy_prod.sh SKIP_BUILD=1` 发布 → 比对线上 `BUILD_ID` 与产物一致 → 健康检查 200 → 打印 release 路径。任一环节不通过即失败退出，不会出现「线上产物与 CI 不一致却报成功」。可选 `--run <id>` 指定 run、`--dry-run` 只校验不部署。
+
+**手动分步（需要单步控制时）**：
 
 ```bash
 RAGBASE_HOST=root@39.108.61.123 \
@@ -186,6 +198,8 @@ RAGBASE_SSH_KEY=$HOME/.ssh/agentstudio_sandbox \
 ARTIFACT_RUN=<成功 CI run id> \
 bash scripts/deploy_prod.sh
 ```
+
+注意：`SKIP_BUILD=1` 只在确认本地 `.next` 来自本次 CI 产物时使用；跨批复用会把旧产物带上线（2026-12-27 曾发生一次，已由一键脚本的 `BUILD_ID` 比对堵住）。
 
 本地/测试环境仍只跑 `scripts/deployment_dry_run.sh` 或各脚本 `--dry-run`；数据库迁移由部署脚本内的 `db:migrate` 执行，不手工在线上建库改表。
 
@@ -196,8 +210,8 @@ bash scripts/deploy_prod.sh
 | 主机 | `39.108.61.123`（root，22），生产 2 核 / 1.6 GiB |
 | 部署根 | `/opt/ragbase/{releases,shared,bin,current}`，配置 `/opt/ragbase/shared/config.env` |
 | 站点 | `https://ragbase.odopen.top`，健康检查 `/api/v1/health` → 200 |
-| 当前 BUILD_ID | `g7Ux8TTJhJNu71rvMFxyU`（以页面 `/api/v1/health` 返回为准） |
-| 当前 release | `20261227T024204Z`（`/opt/ragbase/releases/` 下实存） |
+| 当前 BUILD_ID | `1KFT5c-fIKCS2d7vMIzA6`（2026-12-27 发布，以页面 `/api/v1/health` 返回为准） |
+| 当前 release | `20261227T080409Z`（`/opt/ragbase/releases/` 下实存，prune 只保留当前一份） |
 | 已应用迁移 | 20（`drizzle.__drizzle_migrations` 计数；仓库 `src/lib/db/migrations` 含 meta 共 21 条目） |
 | systemd 单元 | `ragbase-web`、`ragbase-import-worker`、`ragbase-cleanup-worker` 均 active |
 | 数据服务 | docker `ragbase-core-postgres` / `ragbase-core-redis`，库名/用户 `ragbase` |
