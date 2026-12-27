@@ -53,7 +53,8 @@ ok "工作树干净，$BRANCH @ $SHA_SHORT 已推送"
 # ---------- 2. 选定绿色 CI run ----------
 step "== 选定 CI run"
 if [[ -z "$RUN_ID" ]]; then
-  RUN_ID="$(gh run list --branch "$BRANCH" --limit 20 \
+  # gh run list 在本机版本无 --branch，改按 headSha 精确过滤（同 sha 的 run 属于同一提交，无需再按分支筛）
+  RUN_ID="$(gh run list --limit 40 \
       --json databaseId,headSha,status,conclusion \
       --jq "[.[] | select(.headSha == \"$HEAD_SHA\" and .conclusion == \"success\")][0].databaseId")"
   [[ -n "$RUN_ID" && "$RUN_ID" != "null" ]] || die "当前提交还没有成功的 CI run，等 CI 绿后再发布"
