@@ -150,27 +150,6 @@ const CORE_ROUTES: Array<{
     uiSpecRefs: ['UI-05'],
   },
   {
-    id: 'items',
-    route: '/knowledge-items',
-    slug: 'knowledge_items',
-    setup: 'default',
-    uiSpecRefs: ['UI-06'],
-  },
-  {
-    id: 'item_detail',
-    route: '/knowledge-items/ki_001',
-    slug: 'knowledge_item_detail',
-    setup: 'default',
-    uiSpecRefs: ['UI-07'],
-  },
-  {
-    id: 'item_reindex',
-    route: '/knowledge-items/ki_001/reindex',
-    slug: 'knowledge_item_reindex',
-    setup: 'default',
-    uiSpecRefs: ['UI-07A'],
-  },
-  {
     id: 'ai_services',
     route: '/ai-services',
     slug: 'ai_services',
@@ -279,18 +258,6 @@ const EMPTY_STATE_CASES: ShotCase[] = [
     viewports: MAIN_VIEWPORTS,
     uiSpecRefs: ['UI-03'],
     notes: 'dataset_a 知识库空态',
-  },
-  {
-    id: 'items_empty',
-    route: '/knowledge-items',
-    slug: 'knowledge_items',
-    dataset: 'b',
-    setup: 'items_empty_items_only',
-    themes: ['light'],
-    viewports: MAIN_VIEWPORTS,
-    uiSpecRefs: ['UI-06'],
-    notes:
-      '保留 dataset_b 知识库但清空资料与分块，捕获 0 资料空态；原型在无知识库（state.kbs 为空）时 viewItems 读取 state.kbs[0].id 会抛错，无知识库空态登记为 prototype_gaps',
   },
   {
     id: 'usage_empty',
@@ -582,72 +549,6 @@ const STATE_CASES: ShotCase[] = [
     notes: '导入向导步骤 3：确认上传',
   },
   {
-    id: 'items_filter_no_result',
-    route: '/knowledge-items',
-    slug: 'knowledge_items',
-    dataset: 'b',
-    setup: 'items_filter_no_result',
-    themes: ['light'],
-    viewports: MAIN_VIEWPORTS,
-    uiSpecRefs: ['UI-06'],
-    notes: '筛选无结果空态',
-  },
-  {
-    id: 'item_detail_processing',
-    route: '/knowledge-items/ki_003',
-    slug: 'knowledge_item_detail',
-    dataset: 'b',
-    setup: 'item_processing',
-    themes: ['light'],
-    viewports: MAIN_VIEWPORTS,
-    uiSpecRefs: ['UI-07'],
-    notes: '资料索引中状态',
-  },
-  {
-    id: 'item_detail_failed',
-    route: '/knowledge-items/ki_003',
-    slug: 'knowledge_item_detail',
-    dataset: 'b',
-    setup: 'item_failed',
-    themes: ['light'],
-    viewports: MAIN_VIEWPORTS,
-    uiSpecRefs: ['UI-07'],
-    notes: '资料解析失败状态（含错误信息）',
-  },
-  {
-    id: 'item_detail_search_no_result',
-    route: '/knowledge-items/ki_001',
-    slug: 'knowledge_item_detail',
-    dataset: 'b',
-    setup: 'item_chunk_search_no_result',
-    themes: ['light'],
-    viewports: MAIN_VIEWPORTS,
-    uiSpecRefs: ['UI-07'],
-    notes: '分块搜索无结果态',
-  },
-  {
-    id: 'item_reindex_preview',
-    route: '/knowledge-items/ki_001/reindex',
-    slug: 'knowledge_item_reindex',
-    dataset: 'b',
-    setup: 'reindex_preview',
-    themes: ['light'],
-    viewports: MAIN_VIEWPORTS,
-    uiSpecRefs: ['UI-07A'],
-    notes: '重建索引步骤 2：数据预览',
-  },
-  {
-    id: 'item_reindex_confirm',
-    route: '/knowledge-items/ki_001/reindex',
-    slug: 'knowledge_item_reindex',
-    dataset: 'b',
-    setup: 'reindex_confirm',
-    themes: ['light'],
-    viewports: MAIN_VIEWPORTS,
-    uiSpecRefs: ['UI-07A'],
-    notes: '重建索引步骤 3：确认处理',
-  },
-  {
     id: 'ai_services_models_default',
     route: '/ai-services',
     slug: 'ai_services',
@@ -895,7 +796,6 @@ const PROTOTYPE_GAPS = [
   'UI-11 注销账号入口与确认弹窗未在原型最终渲染中实现；正式版按 UI-11 与设置页危险区样式补齐，后端 /api/v1/account/delete 已交付。',
   'UI-14 原型登录/注册为本地假登录（密码 + 本地账号），正式版按规范保留弹窗布局骨架并改为真实邮箱验证码流程；baseline 记录原型已有视图供布局对照。',
   '原型最终 applySettings() 固定 data-theme="light"；theme=dark 基准通过运行时设置 data-theme="dark" 应用原型自带 dark CSS 变量生成，标记为 forced_dark_reference，正式版深色验收以原型 dark CSS 值为参考并逐页复核。',
-  'UI-06 资料管理空知识库状态在原型 viewItems 中直接读取 state.kbs[0].id，state.kbs 为空会运行时抛错；items_empty 基准使用 dataset_b 保留知识库并清空 items/chunks 捕获 0 资料空态，无知识库场景由正式版增加空态与禁用导入守卫，不伪造原型基准。',
   '企业版路由 /monitoring、/retrieval-logs、/admin-users 在原型 v12Router 中重定向回 #/，不纳入个人版页面验收。',
   '部分加载/错误状态在原型中无独立视觉实现（如 KB 列表加载/错误、用量加载/错误、重建处理中失败）；清单 state_coverage 中标记 prototype_not_defined，正式版沿用相邻空态/Toast/确认框样式实现并补充验收。',
 ];
@@ -978,34 +878,6 @@ const STATE_COVERAGE: CoverageRow[] = [
       'kb_import_confirm',
     ],
     note: '成功完成态通过离开向导后的资料列表状态验证，原型向导本身无独立成功页',
-  },
-  {
-    uiSpec: 'UI-06',
-    pageOrState: '全局资料',
-    requirement: '默认、空态、筛选无结果',
-    status: 'captured',
-    cases: ['core_items', 'items_empty', 'items_filter_no_result'],
-    note: '0 资料空态以保留知识库的 dataset_b 清空 items/chunks 捕获；无知识库空态原型抛错，登记为 prototype_gaps',
-  },
-  {
-    uiSpec: 'UI-07',
-    pageOrState: '资料详情',
-    requirement: '默认、索引中、失败、分块搜索无结果',
-    status: 'captured',
-    cases: [
-      'core_item_detail',
-      'item_detail_processing',
-      'item_detail_failed',
-      'item_detail_search_no_result',
-    ],
-  },
-  {
-    uiSpec: 'UI-07A',
-    pageOrState: '重建索引',
-    requirement: '默认、预览、确认、处理中、失败',
-    status: 'captured',
-    cases: ['core_item_reindex', 'item_reindex_preview', 'item_reindex_confirm'],
-    note: '原型无独立处理中/失败视图，正式版按队列真实状态补充',
   },
   {
     uiSpec: 'UI-08',
@@ -1414,27 +1286,6 @@ async function applyState(
           }
           break;
         }
-        case 'items_empty_items_only':
-          g.state.items = [];
-          g.state.chunks = {};
-          break;
-        case 'item_processing': {
-          const item = findItem('ki_003');
-          if (item) {
-            item['status'] = 'processing';
-            item['indexError'] = null;
-          }
-          break;
-        }
-        case 'item_failed': {
-          const item = findItem('ki_003');
-          if (item) {
-            item['status'] = 'failed';
-            item['indexError'] = '解析超时：文档包含扫描图片，无法提取文本';
-            item['chunkCount'] = 0;
-          }
-          break;
-        }
         default:
           break;
       }
@@ -1467,11 +1318,6 @@ async function applyState(
         case 'chat_no_hit':
         case 'kb_detail_empty':
         case 'kb_item_failed':
-        case 'items_empty_items_only':
-        case 'item_processing':
-        case 'item_failed':
-          break;
-        case 'ai_service_selected':
           g.ui['aiSvcSelected'] = 'svc_visual_sf';
           break;
         case 'chat_kb_popover':
@@ -1672,16 +1518,8 @@ async function applyState(
           });
           (g.ui['wizard'] as Record<string, unknown>)['upload'] = { running: false };
           break;
-        case 'items_filter_no_result':
-          g.ui['itemsQuery'] = '不存在的资料';
-          break;
-        case 'item_chunk_search_no_result':
           g.ui['chunkQuery'] = '不存在的分块关键词';
           break;
-        case 'reindex_preview':
-          (g.ui['reindex'] as Record<string, unknown>)['step'] = 2;
-          break;
-        case 'reindex_confirm':
           (g.ui['reindex'] as Record<string, unknown>)['step'] = 3;
           break;
         case 'ai_models_default':
@@ -1849,11 +1687,6 @@ function routeSlugOfRequestedPath(requestedPath: string): string | null {
     if (seg.length === 1) return '/knowledge-bases';
     if (seg[2] === 'import') return '/knowledge-bases/:id/import';
     return '/knowledge-bases/:id';
-  }
-  if (seg[0] === 'knowledge-items') {
-    if (seg.length === 1) return '/knowledge-items';
-    if (seg[2] === 'reindex') return '/knowledge-items/:id/reindex';
-    return '/knowledge-items/:id';
   }
   if (seg[0] === 'ai-services' || seg[0] === 'models') return '/ai-services';
   if (seg[0] === 'usage') return '/usage';

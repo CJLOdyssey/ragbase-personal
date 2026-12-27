@@ -859,3 +859,17 @@ ADR 字段：
 - 决策：开放注册默认通过 `AUTH_ALLOWED_EMAILS` 留空实现；注册、密码登录、重置验证、重置提交均由应用层封装并写审计/限流；`auth_email_codes` 独立保存注册与重置验证码哈希及重置票据哈希，`reset_ticket` 仅通过 HttpOnly/Secure/SameSite=Strict Cookie 传递且绑定 `user_id` 与独立过期时间；验证码登录调用 Better Auth `signInEmailOTP` 但配置 `disableSignUp:true`，未知/已注销邮箱返回 `AUTH_ACCOUNT_NOT_FOUND` 且不建号；登录态改密复用 `/forgot?from=settings`，不新增页面；用户菜单不新增“退出全部设备”或注销入口，注销继续使用 `/settings/data`；业务 API 401（排除 `/api/v1/auth/*`）与受保护布局统一回 `/login?next=...`。
 - 后果：新增迁移 `0010_add_auth_email_codes` 与 `auth_email_codes` 表（4 个显式索引），旧集成测试登录辅助需先 seed 已注册用户；`AUTH_ALLOWED_EMAILS` 注释更新为留空即开放注册，生产开放注册需移除原仅运营方邮箱白名单。
 - 验证边界：本地完成单元测试、类型检查、Lint、格式与构建；集成、迁移与 E2E 由远程 GitHub CI 官方 PostgreSQL 19 + pgvector 环境执行。
+
+## ADR-0054：删除「资料管理」整簇（`/knowledge-items` 三页），资料管理动作只留知识库详情页入口（2026-12-27）
+
+- 背景：`/knowledge-items`（全局资料列表）、`/knowledge-items/{id}`（资料详情 + 分块编辑）、`/knowledge-items/{id}/reindex`（重建索引）三页由 T25/T26 引入，后续功能（导入、检索、问答）全部围绕知识库详情页生长，三页只剩一个可从搜索/浮层进入的半成品壳：评测 tab 只弹 toast、「编辑数据」只弹 toast、元数据面板字段全仓不存在、分块标签检索零读取、重建页参数仅 `chunk_size`/`chunk_overlap` 两键。用户看过后定性为「三流 / 残留项目 / 之前根本没删干净」，并明确授权前端、后端、原型一起删。
+- 决策：
+  1. **整簇删净**，不打补丁、不用「停用」留残骸：删 6 个页面文件、`src/lib/ui/knowledge_items.ts`、`src/lib/ui/knowledge_item_detail.ts`、`routes.ts` 3 个路由与侧栏判断、`globals.css` 658 行 `.reindex*`/`.ri-*` 规则、2 个单测文件与 5 处测试引用、基线脚本 10 个场景与覆盖率行、契约扫描 2 条 fixture。
+  2. **不留悬空依赖**：导入页仍在用的 `parseImportJob` 迁到新文件 `src/lib/ui/import_job.ts`，不从被删文件 import。
+  3. **保留后端重建索引能力**（`src/lib/ingestion/reindex.ts` 与 `POST /api/v1/documents/{id}/reindex`），备份导入后的自动重建仍在用；数据层、检索接口、`chunks` 表一律未动。
+  4. **资料管理动作不缩水**：重命名 / 删除 / 移动 / 批量移动 / 加移除标签 / 批量删除全部收口在知识库详情页（已通过用户验收的界面），实现界面一行未改。
+  5. **原型同步删除**（唯一一份 `docs/prototype/ragbase_personal.html`）：路由分支、渲染分发、45 个函数、364 条样式、PS 包装全删，「编辑数据 / 查看资料」入口改成与实现同文案的 toast。
+- 备选方案：只隐藏侧栏入口保留页面（死代码继续漂移，违反「删彻底」，拒绝）；保留页面并把缺口补齐（F14/F18/F19/F23/F30/F33 六项都要新建后端能力，与「残留项目」定性冲突，拒绝）；只删前端保留 API（前端无人调用即成孤儿，且用户要求前后端一起删，拒绝）。
+- 影响：构建路由清单与 `.next` 产物中 `knowledge-items` 零命中；全站再无 `href="/knowledge-items"`；gaps 文档 F14/F18/F19/F23/F30/F33/F36 与 R04 的条目页一半作废（§11）；任务队列追加一批记录；单测 68 文件 448 例全绿，`tsc` / `eslint` / `npm run build` 均通过。未改数据库 schema/迁移、依赖与环境变量。
+- 证据：`docs/frontend_backend_gaps_2026.md` §11；`.next/app-path-routes-manifest.json`（0 命中）；原型两轮清理后 `output/ui_evidence/tag_survey/72_deadcss_*.png` 与清理前 `71_after_css_*.png` 七屏逐像素差异 0（含清掉 61 条 `.fg-v9-*` 无引用样式）。
+- 复审条件：若后续产品重新需要「跨知识库全局资料视图」，应作为新特性重新设计并登记（入口、权限、分页、标签筛选一次做全），不得复活这三页旧实现；实现侧删除后截图已于 2026-12-28 在重建的本地环境补拍（`output/ui_evidence/local_start/`，`/knowledge-items` 404），待用户拍板。

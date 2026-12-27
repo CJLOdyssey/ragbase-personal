@@ -146,7 +146,7 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 | P05 | 库级装饰字段与三来源能力定性（F06、F07、F11、R01、R02）：决定下线或补齐 | 界面/文档与实际行为一致；`chunk_overlap`、`duplicate_policy` 四值、三来源参数差异有结论 | **决策：下线 or 补齐** | — | R02 已随 F27 修复闭环；F06/F07/F11/R01 仍待决策 |
 
 
-> **2026-12-27 增补（v4 复查新增项，已随本轮修复）**：P06 = F28 格式白名单前后端对齐（后端 11 条文本别名 + 前端移除 `.bmp` + 守卫用例）；P07 = F26 URL 内容选择器接通后端（`parse_config.web_selector` + `selectHtmlScope` + 未命中明确报错）；P08 = F27 重复处理四值语义（`duplicateChoice` + `duplicatePolicyForItem` + 删死代码）。三项代码与单测完成，截图验收同样待补。
+> **2026-12-27 增补（第四轮复查新增项，已随本轮修复）**：P06 = F28 格式白名单前后端对齐（后端 11 条文本别名 + 前端移除 `.bmp` + 守卫用例）；P07 = F26 URL 内容选择器接通后端（`parse_config.web_selector` + `selectHtmlScope` + 未命中明确报错）；P08 = F27 重复处理四值语义（`duplicateChoice` + `duplicatePolicyForItem` + 删死代码）。三项代码与单测完成，截图验收同样待补。
 
 ### M5 RAG「应」级能力补齐（GB/Z 253—2026，2026-12-27 立项）
 
@@ -422,3 +422,23 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 **D T38 合规核验**
 - 新增 `docs/t38_compliance_checklist.md`：域名/HTTPS/证书/ICP/隐私政策/用户协议均实测具备（`湘ICP备2026028528号-1`，`/privacy` `/terms` 200）。
 - 缺口收敛为一条人类决策线 4 项：生成式 AI 备案/安全评估结论、正式 Logo 与品牌授权、备案主体名称、证书自动续签确认。
+
+### 2026-12-27 原型死代码清理（评测 / 结构化标签 / 更多浮层）
+
+- 基准：实现为准，前端实现一行未动；只改 `docs/prototype/ragbase_personal.html` 这一份原型（备份 `tmp/tag_shots/proto_before_thorough.html`）。
+- 评测删彻底：删 `.fg-detail-eval-placeholder` 样式与 `_psPrevViewKbDetail`/`renderFgCollections` 包装（`ui.kbTab==='eval'` 归零），tab 只弹「评测功能将在后续版本开放」，与实现一致；备份说明与关于弹窗去掉「评测」字样。
+- 结构化标签底座删彻底：删 `state.kbTags` 种子、`fgTagsOf/fgTagTypeLabel/fgTagValText/fgColTagList`、`fgOpenColTagSet/fgTagDraftAdd/fgTagDraftRemove/fgTagRowSetTag/fgTagRowToggle/fgSaveColTags/renderFgColTagSet/fgOpenBatchTag/fgBatchTagSelect/fgBatchTagToggle/renderFgBatchTags`、两处 modal 分支、`colTags` 字段与持久化键、v17「停用标签」补丁（style+script 整块）、`.fg-tag-manage*`/`.fg-tag-pill*`/`.fg-tag-opt-pills`/`.fg-tagfilter-group`/`.fg-tagfilter-gtitle`/`.fg-coll-tags` 样式、`fgBatchDownloadCollections` 死函数。
+- 更多浮层：删无后端的「下载」「分配知识库」、不可达 `ui.kbItemMenu` 块、`assignKb` 分支与 `renderAssignKbModal`/`assignItemKb`；补「查看详情」。现为 查看详情 / 重命名 / 标签 / 删除。新缺口 F36（原型资料页无批量模式，实现 ⋯ 有「批量选择」）已登记，未在原型造死按钮。
+- 验证：相关符号全部 0 命中；33 个 script 块逐块 `node --check` 全通过；六页回归（对话/库列表/库详情/资料管理/模型服务/设置）零 JS 报错；截图 `output/ui_evidence/tag_survey/61_clean2_kbdetail.png`、`62_clean2_eval_tab.png`、`63_clean2_items_more.png`、`64_clean2_tagfilter.png`。
+- 状态：**已改未提交、未部署**，等拍板。
+
+### 2026-12-27 资料管理整簇删除（`/knowledge-items` 三页）
+
+- 定性：`/knowledge-items`（资料管理列表）、`/knowledge-items/{id}`（资料详情/分块编辑）、`/knowledge-items/{id}/reindex`（重建索引）是历史残留，用户已明确「前端、后端、原型一起删」，不再补缺口。
+- 实现侧：删页面 6 个 + `src/lib/ui/knowledge_items.ts` + `knowledge_item_detail.ts`；`parseImportJob` 迁到新文件 `src/lib/ui/import_job.ts`；`routes.ts` 删 3 id / 3 条 `APP_ROUTES` / 2 条 `DYNAMIC_ROUTES` / 侧栏两条判断；`globals.css` 删 658 行 `.reindex*` `.ri-*` 规则；`capture_ui_baseline.ts` 删 10 个场景与 UI-06/07/07A 行；`contract_sweep.mjs` 删 2 条 fixture；删 2 个单测文件，其余 5 个改反向断言。
+- 原型侧：删 3 处路由分支、渲染分发、45 个函数与 9 段、364 条样式、PS 包装；「编辑数据 / 查看资料」入口改 toast（与实现同文案）；`/knowledge-items` 落到「页面不存在」；二轮清 61 条 `.fg-v9-*` 无引用死样式并修正既有笔误 `just-center`。
+- 保留：后端重建索引服务与全部检索/数据接口（备份导入自动重建仍在用）；资料管理动作统一收口到知识库详情页。
+- 验证：`tsc` 通过、`eslint` 0 警告、单测 68 文件 448 例全绿、`npm run build` 成功且 `.next/app-path-routes-manifest.json` 无 `knowledge-items`、`.next` 产物零命中；原型 33 个 script 块语法通过、6 页回归零报错、与清理前像素差 0。
+- 实现侧截图（2026-12-28 补齐）：云主机源码重建 PostgreSQL 19.0 + pgvector 1.0.0 + Redis 8.12.2，迁移 20/20、种子 1 库 3 资料，`next start -p 3121` 真实登录截 7 屏，`/knowledge-items` 稳定 404「页面不存在」，零 pageerror（`output/ui_evidence/local_start/`）。
+- 关联文档：`docs/frontend_backend_gaps_2026.md` §11（含作废条目清单）；F36 等 7 条随页面删除作废。
+- 状态：**已改未提交、未部署**，等拍板。

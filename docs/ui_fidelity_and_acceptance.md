@@ -76,9 +76,7 @@
 | UI-03 | `#/knowledge-bases` 知识库列表 | 列表/卡片、搜索、新建、批量操作 | 空态、搜索无结果、加载、错误 |
 | UI-04 | `#/knowledge-bases/:id` 知识库详情 | 头部信息、资料列表、文件夹/标签、检索测试 | 空库、导入中、解析失败、检索无结果 |
 | UI-05 | `#/knowledge-bases/:id/import` 导入向导 | 步骤、来源选择、上传区、参数、预览、确认 | 上传中、校验失败、重复文件、成功 |
-| UI-06 | `#/knowledge-items` 全局资料 | 筛选、列表、批量操作 | 无资料、筛选无结果 |
-| UI-07 | `#/knowledge-items/:id` 资料详情 | 分块列表、分块编辑、重建索引 | 解析中、失败、只读 |
-| UI-07A | `#/knowledge-items/:id/reindex` 重建索引 | 步骤、分块参数、处理中状态 | 默认、处理中、失败 |
+| ~~UI-06/07/07A~~ | ~~`#/knowledge-items` 三页~~ | 2026-12-27 随「资料管理整簇删除」作废（ADR-0054），资料管理动作收口到 UI-04 知识库详情 | — |
 | UI-08 | `#/ai-services` 模型服务（`#/models` 为兼容别名） | 服务商/模型主从结构、添加流程、默认绑定、测试连接 | 未配置、测试中、成功、失败、密钥脱敏 |
 | UI-08A | `#/usage` 用量统计 | 统计卡片、筛选窗口、明细 | 无用量、有数据、加载/错误 |
 | UI-09 | `#/settings/general` 通用设置 | 设置导航、表单、主题与偏好 | 保存中、保存失败 |
@@ -266,13 +264,17 @@
 - 浏览器证据：`PLAYWRIGHT_BROWSERS_PATH=/home/user/.cache/ms-playwright npx tsx tmp/t24_functional.ts`（`output/t24_functional.log`、`output/t24_functional_server.log`，gitignored）基于真实 `next start -p 3109` + 真实 SMTP sink 邮箱验证码登录 + embedded-postgres 19 native 兼容库 + Redis `/15`，在虚拟空 KB 上验证真实本地上传文件内容与 `documents/import_jobs` 落库、重复弹窗覆盖成功后同文档新增 job、自定义文本 `raw_text` 落库与 job queued、URL 真实入队（`source_ref=https://example.com/`）、空自定义文本按钮禁用；`errors=[]`，结束时清理合成数据。临时采集/对比/功能脚本 `tmp/t24_{capture_import.ts,diff.py,functional.ts,fixtures}` 不提交。
 
 
-### 6.8 全局资料列表 UI-06 验收记录（2026-12-23）
+### 6.8 全局资料列表 UI-06 验收记录（2026-12-23，页面已于 2026-12-27 删除）
+
+> 本节与 6.9 为当时验收留档；`/knowledge-items` 三页整簇删除后，文中路径与脚本入口均不再存在（ADR-0054）。
 - 页面/路由：`/knowledge-items`（`src/app/(app)/knowledge-items/{page.tsx,knowledge_items_client.tsx}`、`src/lib/ui/knowledge_items.ts`），高保真基准 `docs/prototype/ragbase_personal.html` v9 `viewItems()`。
 - 基准与截图：基准 `output/ui_acceptance/baseline/knowledge_items/{desktop_1440x900,mobile_390x844}/`（core_items、items_empty、items_filter_no_result）；正式版 `output/ui_acceptance/current/knowledge_items/` 同名图、`_diff.png`、`capture_report.json`、`diff_report.json` 均 gitignored。RGB 任一通道绝对差 >8 计差异，6/6 达标（`ok=true`）：桌面 core_items 0.4119%、items_empty 0.385%、items_filter_no_result 0.3566%（阈值 ≤1.0%）；移动 0.4469%、0.4466%、0.3345%（阈值 ≤1.5%）；1440/390 无横向溢出。关键校准：桌面面板外边距 8px（对齐基准 x268/y8）、移动 KPI 2×2 网格、resulthead 换行 gap 4px 10px、清除筛选按钮透明无边框并保持 resulthead 行高；基准无结果搜索词为「不存在的资料」。
 - 状态与交互：KPI 使用后端 `summary`（当前用户全部有效知识库资料，不受筛选影响）；跨库筛选含搜索（资料名/知识库名，280ms 防抖）、知识库、格式、索引状态（全部/已索引/失败/无需索引/未索引）、更新时间（24h/7d/30d 滚动窗口），筛选变更回第 1 页并显示「已应用筛选」与清除筛选；真实分页每页 20 条，`totalPages≤1` 隐藏分页控件；列表/卡片切换；行菜单支持查看详情、重命名（PATCH 校验 1–200 字）、标签（PATCH 1–20 个每项≤50 字符）、批量选择、删除确认；失败资料「重试索引」调用真实 reindex API 并携带幂等键；批量模式行复选框、全选当前页、批量删除与取消选择，操作后刷新服务端结果与 summary；无知识库时导入下拉禁用并 Toast 提示，0 资料与筛选无结果按原型区分文案。
 - 浏览器证据：`tmp/t25_capture_items.ts` 真实登录+真实 API/DB 种子（3 知识库 5 资料、固定时钟 2026-12-22T12:00:00+08:00）采集 6 张；`tmp/t25_diff.py` 生成 `diff_report.json`。`tmp/t25_functional.ts`（`output/t25_functional.log`，`errors=[]`）在真实 `next start -p 3111` + 真实 SMTP sink 登录 + embedded-postgres 19 native 兼容库 + Redis `/15` 验证 KPI/隔离、分页、视图切换、全部筛选请求与结果（含知识库名搜索、updated_after、status none/failed/pending）、清除筛选、重命名/标签/单删/批删落库、失败重试生成 queued reindex job、跨用户混合批删 404 不泄露不改数据、无知识库禁用导入与空态；结束后清理合成数据。临时脚本不提交。
 
-### 6.9 资料详情与重建 UI-07/UI-07A 验收记录（2026-12-23）
+### 6.9 资料详情与重建 UI-07/UI-07A 验收记录（2026-12-23，页面已于 2026-12-27 删除）
+
+> 同 6.8 注记：页面与 `ui_knowledge_item_detail.test.ts` 已删除，本节仅作历史证据。
 - 页面/路由：`/knowledge-items/{id}`（`src/app/(app)/knowledge-items/[id]/{page,knowledge_item_detail_client}.tsx`、`src/lib/ui/knowledge_item_detail.ts`）、`/knowledge-items/{id}/reindex`（`.../reindex/{page,knowledge_item_reindex_client}.tsx`），高保真基准 `docs/prototype/ragbase_personal.html` 资料详情 v9 与重建索引 v16 最终覆盖。
 - 基准与截图：基准 `output/ui_acceptance/baseline/knowledge_item_detail/{desktop_1440x900,mobile_390x844}/`（core_item_detail、item_detail_search_no_result、item_detail_processing、item_detail_failed）与 `.../knowledge_item_reindex/{desktop_1440x900,mobile_390x844}/`（core_item_reindex、item_reindex_preview、item_reindex_confirm）；正式版 `output/ui_acceptance/current/...` 同名图、`__diff.png`、`capture_report.json`、`diff_report.json` 均 gitignored。RGB 任一通道绝对差 >8 计差异，14/14 达标：详情桌面 0.4458%/0.488%/0.4681%/0.4681%（≤1.0%），移动 0.6802%/1.115%/1.1058%/1.1058%（≤1.5%）；重建桌面 0.479%/0.9157%/0.4479%（≤1.0%），移动 1.1144%/0.8558%/0.9309%（≤1.5%），`ok=true`；1440/390 无横向溢出。关键校准：重建步骤条连接线用 `ri-step::before`、完成态浅底 `#eef1f5` + 蓝边/蓝✓、主按钮 `#2b5fd9`；预览双列不折叠、左列无分隔线、文件条蓝边浅底、正文 12px/行高 1.7、移动卡片 padding 12px 14px 与标题行高 1.7/margin 5px；确认清单 `steps-list` 12.5px/li margin 4px/top 1px。
 - 状态与交互：详情页真实读取资料详情与分页分块，支持搜索/无结果清空、元数据、导出分块、下载原文、错误 banner；分块点击在 `indexed` 时打开编辑模态框（启用、标签、文本），PATCH 后显示 stale/重建中并 2000ms 轮询恢复 indexed；`processing`/`failed` 点击仅 Toast 只读提示；404/空态安全；「插入」仅提示暂未开放，「调整训练参数」进入重建页。重建页三步：参数（默认 1000/64 与后端默认一致，自定义 200–4000 与重叠 0–200 校验；问答对提取/分块条件/索引增强保留视觉并标记暂未开放，仅提交分块参数）、数据预览（`raw_text` 复刻分块展示前 3 块/220 字截断；无原文回退分块并提示实际重建重新解析）、确认处理（当前/新分块数），真实 POST 带 `Idempotency-Key`、防重复提交，`?job=` 真实轮询进度并在完成后刷新。

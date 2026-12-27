@@ -137,10 +137,9 @@ describe('提示与反馈实现契约', () => {
       expect(content, file).not.toContain('重新加载');
     }
     const kb = await read('src/app/(app)/knowledge-bases/knowledge_bases_client.tsx');
-    const items = await read('src/app/(app)/knowledge-items/knowledge_items_client.tsx');
     const usage = await read('src/app/(app)/usage/usage_client.tsx');
     const ai = await read('src/app/(app)/ai-services/ai_services_client.tsx');
-    for (const content of [kb, items, usage, ai]) {
+    for (const content of [kb, usage, ai]) {
       expect(content).toContain('PageErrorState');
     }
   });
@@ -246,35 +245,16 @@ describe('第二轮反馈整改：单一载体与字段关联', () => {
     expect(ai).not.toContain("showToast('请先保存服务并添加模型后再检查连接', 'info')");
   });
 
-  it('用量与重建索引不再用 Toast 承载未开放或门禁说明', async () => {
+  it('用量页不再用 Toast 承载未开放说明', async () => {
     const usage = await read('src/app/(app)/usage/usage_client.tsx');
     // 用量页只做只读统计，任何“未开放/暂不支持”的说明都在页面内呈现，
     // 不再靠 Toast 播报。
     expect(usage).not.toContain('useToast');
     expect(usage).toContain('每日活动');
     expect(usage).toContain('请求明细');
-
-    const reindex = await read(
-      'src/app/(app)/knowledge-items/[id]/reindex/knowledge_item_reindex_client.tsx',
-    );
-    expect(reindex).toContain('optionNotice');
-    expect(reindex).toContain('submitError');
-    expect(reindex).not.toContain("showToast('该参数暂未开放");
-    expect(reindex).not.toContain("showToast('资料正在处理中，暂不可重新处理', 'error')");
   });
 
-  it('资料管理门禁与分块编辑失败使用内联说明，对话反馈失败落在消息内', async () => {
-    const items = await read('src/app/(app)/knowledge-items/knowledge_items_client.tsx');
-    expect(items).toContain('gateNotice');
-    expect(items).not.toContain("showToast('请先创建知识库，再导入资料', 'warning')");
-
-    const itemDetail = await read(
-      'src/app/(app)/knowledge-items/[id]/knowledge_item_detail_client.tsx',
-    );
-    expect(itemDetail).toContain('chunkNotice');
-    expect(itemDetail).not.toContain("showToast('数据索引中，暂不可编辑', 'error')");
-    expect(itemDetail).not.toContain("showToast('插入分块暂未开放', 'info')");
-
+  it('对话反馈失败落在消息内', async () => {
     const chat = await read('src/app/(app)/chat/[id]/chat_client.tsx');
     expect(chat).toContain('chat-feedback-error');
     expect(chat).not.toContain(
@@ -298,17 +278,6 @@ describe('第二轮反馈整改：单一载体与字段关联', () => {
     const bannerBlock = bannerRule.slice(0, bannerRule.indexOf('}'));
     expect(bannerBlock).toContain('width: fit-content');
     expect(bannerBlock).toContain('max-width: 100%');
-
-    expect(css).toContain('.ri-param-notice');
-    const noticeBlock = css
-      .slice(css.indexOf('.ri-param-notice {'))
-      .slice(0, css.slice(css.indexOf('.ri-param-notice {')).indexOf('}') + 1);
-    expect(noticeBlock).not.toContain('--color-danger');
-
-    const reindex = await read(
-      'src/app/(app)/knowledge-items/[id]/reindex/knowledge_item_reindex_client.tsx',
-    );
-    expect(reindex).toContain('ri-param-notice');
   });
 
   it('模型绑定保存失败落在对应角色行内，不再用区块级共用错误条', async () => {

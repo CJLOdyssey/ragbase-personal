@@ -19,7 +19,7 @@ import {
   validateCustomText,
   validateImportFile,
 } from '@/lib/ui/kb_import';
-import { parseImportJob } from '@/lib/ui/knowledge_item_detail';
+import { parseImportJob } from '@/lib/ui/import_job';
 import type { DuplicateAction, DuplicateMatch, ImportSource } from '@/lib/ui/kb_import';
 
 interface ExistingDocument {

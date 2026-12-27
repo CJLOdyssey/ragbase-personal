@@ -45,14 +45,6 @@ describe('主题令牌守卫', () => {
     expect(body).toMatch(/background:\s*var\(--color-/);
   });
 
-  it('重建索引页底色必须使用主题令牌', () => {
-    const body = ruleBody('.reindex-page');
-    expect(body, '未找到 .reindex-page 规则').not.toBe('');
-    expect(body).not.toMatch(/#1c1e24|#0f1117/i);
-    expect(body).toMatch(/background:\s*var\(--color-/);
-    expect(body).toMatch(/color:\s*var\(--color-text\)/);
-  });
-
   it('浅色主题下任何背景类声明都不得使用硬编码深色', () => {
     // 逐块解析（同时支持多行规则与单行规则），只检查会形成大面积色块的声明；
     // 深色文字色在浅色主题里是正确方向，不在此列。

@@ -125,8 +125,6 @@ const PAGE_DYNAMIC_FIXTURES = {
   '/chat/:id': 'sessionIds',
   '/knowledge-bases/:id': 'kbIds',
   '/knowledge-bases/:id/import': 'kbIds',
-  '/knowledge-items/:id': 'kbIds',
-  '/knowledge-items/:id/reindex': 'kbIds',
 };
 
 /** 动态段路由 → 用哪类真实资源 id 替换 `:id`；只对 GET 做正向探测。 */

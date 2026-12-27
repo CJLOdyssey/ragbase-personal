@@ -11,9 +11,6 @@ export type AppRouteId =
   | 'knowledge_bases'
   | 'knowledge_base_detail'
   | 'knowledge_base_import'
-  | 'knowledge_items'
-  | 'knowledge_item_detail'
-  | 'knowledge_item_reindex'
   | 'ai_services'
   | 'usage'
   | 'settings_general'
@@ -50,9 +47,6 @@ export const APP_ROUTES: readonly AppRouteDefinition[] = [
   { id: 'knowledge_bases', path: '/knowledge-bases', title: '知识库' },
   { id: 'knowledge_base_detail', path: '/knowledge-bases/:id', title: '知识库详情' },
   { id: 'knowledge_base_import', path: '/knowledge-bases/:id/import', title: '导入资料' },
-  { id: 'knowledge_items', path: '/knowledge-items', title: '资料管理' },
-  { id: 'knowledge_item_detail', path: '/knowledge-items/:id', title: '资料详情' },
-  { id: 'knowledge_item_reindex', path: '/knowledge-items/:id/reindex', title: '重建索引' },
   { id: 'ai_services', path: '/ai-services', title: '模型服务' },
   { id: 'usage', path: '/usage', title: '用量统计' },
   { id: 'settings_general', path: '/settings/general', title: '通用设置' },
@@ -75,12 +69,6 @@ const DYNAMIC_ROUTES: ReadonlyArray<{ pattern: RegExp; id: AppRouteId; title: st
   { pattern: /^\/chat\/[^/]+$/, id: 'chat', title: '对话' },
   { pattern: /^\/knowledge-bases\/[^/]+\/import$/, id: 'knowledge_base_import', title: '导入资料' },
   { pattern: /^\/knowledge-bases\/[^/]+$/, id: 'knowledge_base_detail', title: '知识库详情' },
-  {
-    pattern: /^\/knowledge-items\/[^/]+\/reindex$/,
-    id: 'knowledge_item_reindex',
-    title: '重建索引',
-  },
-  { pattern: /^\/knowledge-items\/[^/]+$/, id: 'knowledge_item_detail', title: '资料详情' },
 ];
 
 function stripQueryAndTrailingSlash(input: string): string {
@@ -145,12 +133,7 @@ export function activeSidebarNav(pathname: string): SidebarNavKey | null {
   if (path === '/' || path === '/chat' || path.startsWith('/chat/')) {
     return 'chat';
   }
-  if (
-    path === '/knowledge-bases' ||
-    path.startsWith('/knowledge-bases/') ||
-    path === '/knowledge-items' ||
-    path.startsWith('/knowledge-items/')
-  ) {
+  if (path === '/knowledge-bases' || path.startsWith('/knowledge-bases/')) {
     return 'knowledge-bases';
   }
   if (path === '/ai-services' || path === '/usage') {

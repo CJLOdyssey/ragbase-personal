@@ -165,6 +165,32 @@ npm run dev
 
 已建立的 npm 脚本：`dev`、`build`、`start`、`lint`、`typecheck`、`format`、`format:check`、`config:check`、`db:migrate`、`worker:import`（导入 Worker 独立进程，加载 `config/.env.local` 或 `CONFIG_ENV_FILE`）、`worker:cleanup`（回收站清理 Worker 独立进程）、`worker:backup`（备份导出/导入 Worker 独立进程）、`trash:cleanup`（30 天到期扫描、重置 failed 清理任务并补投 queued 任务，可由外部 cron/systemd timer 每日执行）、`test:unit`、`test:integration`、`license:check`、`license:report`、`ui:baseline`（原型界面基准采集脚本，Playwright 1.66.1；本地 `PLAYWRIGHT_BROWSERS_PATH` 缺失时脚本自动回退 `~/.cache/ms-playwright`）、`test:e2e`（Playwright 真实浏览器 E2E，含认证与全流程）、`test:visual`（T17 基准完整性与收口状态校验）。E2E 失败证据输出到 gitignored `output/playwright_artifacts/`，流程后执行 `npx tsx scripts/generate_e2e_summary_report.ts` 生成逐页截图 diff 汇总报告 `output/t35_e2e_diff_report.{json,md}`。
 
+### 本机依赖服务（2026-12-28 重建，apt 不可用时的源码路径）
+
+云主机 apt 源返回 503，PostgreSQL / Redis 均以源码编译落地，版本与锁定基线一致：
+
+```bash
+# 1) PostgreSQL 19.0（需 bison + flex；两者也由源码装到 /usr/local）
+./configure --prefix=/opt/pg19 --without-readline --without-zlib --without-icu && make -j2 && make install
+make -C contrib install                      # pg_trgm 等迁移依赖的扩展
+
+# 2) pgvector 1.0.0 指向 PG19
+make PG_CONFIG=/opt/pg19/bin/pg_config && make PG_CONFIG=/opt/pg19/bin/pg_config install
+
+# 3) 初始化并启动（端口/套接字与 DATABASE_URL 对齐）
+/opt/pg19/bin/initdb -D ~/pgdata19 -U ragbase --auth-local=trust --auth-host=md5 -E UTF8
+/opt/pg19/bin/pg_ctl -D ~/pgdata19 -o "-p 55432 -k /tmp -c listen_addresses=127.0.0.1" -l /tmp/pg55432.log start
+/opt/pg19/bin/psql -h /tmp -p 55432 -U ragbase -d postgres -c "SET password_encryption='scram-sha-256'; ALTER USER ragbase PASSWORD '<DATABASE_URL 中的口令>';"
+/opt/pg19/bin/createdb -h /tmp -p 55432 -U ragbase ragbase
+# pg_hba.conf 的 md5 改 scram-sha-256 后 reload
+
+# 4) Redis 8.12.2（口令与 REDIS_URL 对齐）
+make -j2 MALLOC=libc
+./src/redis-server --port 6379 --bind 127.0.0.1 --requirepass '<REDIS_URL 中的口令>' --daemonize yes --dir /tmp --save "" --appendonly no
+```
+
+`next dev` 在本机不可用（CSP `script-src 'self' 'unsafe-inline'` 不含 `unsafe-eval`，React Refresh 无法执行 → 页面停在骨架屏）。本地预览必须 `npm run build` 后 `next start -p 3121`，且启动前先 `set -a; . ./config/.env.local; set +a`（否则 `ConfigValidationError`）。
+
 数据库迁移（读取 `config/.env.local` 或 `CONFIG_ENV_FILE` 指定的非生产配置，校验 PostgreSQL 19 与 pgvector 1.0.0，可重复执行）：
 
 ```bash

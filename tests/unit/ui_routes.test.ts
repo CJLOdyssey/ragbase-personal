@@ -57,7 +57,7 @@ describe('app route registry', () => {
     expect(activeSidebarNav('/knowledge-bases')).toBe('knowledge-bases');
     expect(activeSidebarNav('/knowledge-base-detail')).toBeNull();
     expect(activeSidebarNav('/knowledge-bases/kb-1/import')).toBe('knowledge-bases');
-    expect(activeSidebarNav('/knowledge-items/item-1/reindex')).toBe('knowledge-bases');
+    expect(activeSidebarNav('/knowledge-items')).toBeNull();
     expect(activeSidebarNav('/models')).toBe('ai-services');
     expect(activeSidebarNav('/usage')).toBe('ai-services');
     expect(activeSidebarNav('/settings/data')).toBeNull();
@@ -66,7 +66,9 @@ describe('app route registry', () => {
   it('recognizes known dynamic routes and rejects unknown paths', () => {
     expect(isKnownAppPath('/')).toBe(true);
     expect(isKnownAppPath('/knowledge-bases/kb-1')).toBe(true);
-    expect(isKnownAppPath('/knowledge-items/item-1/reindex')).toBe(true);
+    // 资料管理 / 资料详情 / 重建索引整簇已删除（2026-12-27），不再属于已知路由。
+    expect(isKnownAppPath('/knowledge-items')).toBe(false);
+    expect(isKnownAppPath('/knowledge-items/item-1/reindex')).toBe(false);
     expect(isKnownAppPath('/trash')).toBe(true);
     expect(isKnownAppPath('/unknown-page')).toBe(false);
     expect(isKnownAppPath('/chat/abc/extra')).toBe(false);

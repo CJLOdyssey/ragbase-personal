@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { readFileSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
@@ -97,7 +97,8 @@ describe('security regression static checks', () => {
         continue;
       }
       const absolute = resolve(REPO_ROOT, file);
-      if (!statSync(absolute).isFile()) {
+      // 工作树里已删除的文件仍会出现在 git status 列表里，跳过而不报错。
+      if (!existsSync(absolute) || !statSync(absolute).isFile()) {
         continue;
       }
       const content = readFileSync(absolute, 'utf8');
