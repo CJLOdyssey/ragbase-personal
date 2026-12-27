@@ -339,3 +339,33 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 
 - **覆盖未降**：缓存未命中（原型/令牌/采集或校验脚本/依赖任一变化换 key）时自动全量重采，`test:visual` 校验口径不变（原型 SHA、每张 PNG SHA、tokens/coverage 元数据、闭环报告）；PR 分支读不到 `develop` 缓存必然重采，等同改前行为。
 - 新增瓶颈转为 `integration` 117s 与 `e2e` 114s，剩余可优化项是集成测试分片与容器复用，需评估用例隔离成本，本轮不做。
+
+### 2026-12-27 第七轮：CI 从 117s 压到 99s，并定位免费 runner 的结构下限
+
+**目标**：在「public 仓库 + 个人账号 + 免费 standard runner」三个硬约束下，把 CI 墙钟继续往下压。
+
+| 阶段 | 手段 | 单轮墙钟 | e2e | integration |
+|---|---|---|---|---|
+| 改前（第六轮末） | — | 120s | 117s | 107s |
+| 第 1 期 | integration 分 4 片 | — | 分片失败 | **53–72s** |
+| 第 2 期 | e2e 改文件粒度分片 + Redis 并入并行 service + health 2s | 99s | **95s / 79s** | 53–73s |
+| 第 3 期 | e2e/integration 换 arm64 | 98s（噪声级） | 92s / 76s | 49–64s |
+
+**第 1 期：integration 分片（有效，保留）**
+- 16 个用例文件串跑 61s 是第二瓶颈，`vitest --shard=n/4` 分 4 片后单片测试 22s，job 从 107s → 53–72s。
+- 每片自带独立 postgres 服务容器，状态互不影响，`release-gate` 的 `needs` 按 job id 引用不受矩阵命名影响（`develop`/`main` 均无必检项）。
+
+**第 2 期：e2e 分片方式纠错 + 固定开销压缩**
+- `playwright --shard` 按**用例**切片，`full_flow.spec.ts` 用 `test.describe.configure({ mode: 'serial' })` 串行链，被切到 2/2 后从中间开始跑，首个用例即失败 → 改为**按 spec 文件轮转分配**（保住串行语义，每个文件只落一片，新增 spec 自动覆盖，分到 0 个文件则报配置错误）。
+- 顺带暴露并修掉一个**真实测试缺陷**（非分片导致）：`full_flow` 的 `afterAll` 要「恢复原品牌」，但该库起初没有 `site_config` 行，读到的 `logo_url` 原值为 `null`，写回撞 NOT NULL 约束 → 整条用例判失败。旧顺序下是 `auth.spec` 先跑顺手建好这行才碰巧通过，属跨文件执行顺序依赖。改为「没有原值就不恢复」，用例可在任意文件顺序下独立跑（`tests/e2e/full_flow.spec.ts:333`）。
+- Redis 从 job 内 `docker run`（串行约 10s）改为与 postgres 并行的 service 容器；postgres `health-interval` 5s→2s。
+
+**第 3 期：arm64 证伪并回滚**
+- arm64 标准 runner 同为 4 vCPU/16GB、单价更低，实测 `build` 27s/18s、`npm ci` 16s/11s，与 x64 的 19s/24s、9s/12s 交叉持平，差异全在噪声内 → 回滚为 x64。
+- 保留一处真修复：Playwright 浏览器缓存 key 补 `runner.arch`，否则 x64/arm64 会互相命中错误架构的二进制。
+
+**结构性结论（决定后续不再盲目抠秒）**
+- 实测 e2e job 95s 里**只有 16s 在跑测试**，其余是固定开销：构建 24s（`auth`/`full_flow` 都用 `next start`，必须有产物）、容器拉起 16s、`npm ci` 12s、`setup-node` 9s、Playwright 缓存 5s、停容器 4s。分片只能压那 16s，固定开销一分不减。
+- 因此免费 4 vCPU 上的结构下限约 75–80s（固定开销 35 + 构建 24 + 测试 16），当前 99s 已接近。
+- 被否方案及原因：`.next` 产物缓存（src hash 进 key 则跨提交永不命中；加 `restore-keys` 会恢复半成品产物，风险大于省下的 23s）；跨 job 复用构建产物（`build` job 与 e2e 构建环境不同，且 e2e 需先跑完 35s setup 才能下载，串行后墙钟反而更长）。
+- 要再往下必须换执行层，且都受账号/预算约束 → 转人工决策：① 升级组织账号用 GitHub larger runner（8 核，$0.022/min）；② Blacksmith/Depot（宣称 2x，仅支持组织，不支持个人仓库）；③ 自建 self-hosted runner（按量 8C16G）。
