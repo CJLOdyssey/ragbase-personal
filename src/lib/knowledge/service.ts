@@ -3,6 +3,7 @@ import { and, asc, desc, eq, inArray, isNotNull, isNull, ne, sql } from 'drizzle
 import { getServerConfig } from '@/lib/config/server';
 import { getDb, type Database } from '@/lib/db/client';
 import {
+  chatSessions,
   chunks,
   collections,
   documents,
@@ -505,6 +506,12 @@ export async function softDeleteKnowledgeBase(userId: string, kbId: string): Pro
       .where(
         and(eq(importJobs.userId, userId), eq(importJobs.kbId, kbId), isNull(importJobs.deletedAt)),
       );
+    // 防悬空引用：会话不再保留已删知识库的 id。否则会话仍按"已绑定知识库"渲染，
+    // 但检索侧查不到该库，只会静默降级成 direct 回答，用户无法解释为何没有引用。
+    await tx
+      .update(chatSessions)
+      .set({ kbIds: sql`array_remove(${chatSessions.kbIds}, ${kbId}::uuid)` })
+      .where(and(eq(chatSessions.userId, userId), sql`${kbId}::uuid = ANY(${chatSessions.kbIds})`));
   });
 }
 

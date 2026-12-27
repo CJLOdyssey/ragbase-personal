@@ -914,3 +914,12 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 - 新增能力：`discoverFixtures()` 只读发现真实 kb / session id；有真实资源时动态段按真 id 探正向，无资源时明确 skip 并指向负向断言 B3-KB-02 / B3-DOC-01。
 - 结果：**pass 41 / fail 0 / skip 52**（exit 0）；skip 全为「动态段无资源 35 + 写入类端点 16 + SSRF 1」。
 - 生产副作用：零写入（空问题校验在建 run 之前拒绝；写入类端点全部未探测）。
+
+### 缺陷修复：删除知识库未清理会话引用（2026-12-27）
+
+- **现象**：清理生产临时库后，18 个会话的 `kb_ids` 仍指向已删除的库；实测对这类会话提问返回 200 但 `answer_type=direct`（静默降级为通用回答），而会话在 UI 上仍按"已绑定知识库"渲染，用户无法解释为什么没有引用。
+- **根因**：`softDeleteKnowledgeBase` 在同事务里级联软删了 collections/documents/chunks/import_jobs，但漏了 `chat_sessions.kb_ids`。
+- **修法**：事务内追加 `array_remove(chat_sessions.kb_ids, :kbId)`，只摘掉该库 id，不整列覆盖（避免连带清掉同一会话的其他库）；守卫 `tests/unit/kb_delete_session_reference_guard.test.ts` 锁住"必须在事务内 + 必须按 id 精确移除"。
+- **数据修复**：18 条会话逐条 `array_remove`（删前备份 `output/prod_cleanup_20261227/dangling_before.jsonl`），复验 `dangling=0`，会话总数仍 40。
+- **顺带清理**：本轮探针 run `53d731b6…` 已删除，会话 `13b182cb…` 的 `updated_at` 恢复为原值。
+
