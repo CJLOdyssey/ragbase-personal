@@ -76,7 +76,7 @@ export function HomeClient({
   const [popover, setPopover] = useState<HomePopover>(null);
   // 推理强度是全局偏好：首页先选好，进入会话后沿用同一档位。
   const [reasoningEffort, setReasoningEffort] = useState<ReasoningEffort>(
-    DEFAULT_REASONING_EFFORT,
+    () => readStoredReasoningEffort() ?? DEFAULT_REASONING_EFFORT,
   );
   const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
   const [uploading, setUploading] = useState(false);
@@ -101,7 +101,6 @@ export function HomeClient({
 
   useEffect(() => {
     mountedRef.current = true;
-    setReasoningEffort(readStoredReasoningEffort());
     const liveUploads = liveUploadsRef.current;
     return () => {
       mountedRef.current = false;
