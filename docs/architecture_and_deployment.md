@@ -210,8 +210,8 @@ bash scripts/deploy_prod.sh
 | 主机 | `39.108.61.123`（root，22），生产 2 核 / 1.6 GiB |
 | 部署根 | `/opt/ragbase/{releases,shared,bin,current}`，配置 `/opt/ragbase/shared/config.env` |
 | 站点 | `https://ragbase.odopen.top`，健康检查 `/api/v1/health` → 200 |
-| 当前 BUILD_ID | `1KFT5c-fIKCS2d7vMIzA6`（2026-12-27 发布，以页面 `/api/v1/health` 返回为准） |
-| 当前 release | `20261227T080409Z`（`/opt/ragbase/releases/` 下实存，prune 只保留当前一份） |
+| 当前 BUILD_ID | `n_ja9BXYw5C8x7LybNgl3`（2026-12-27 一键发布，以页面 `/api/v1/health` 返回为准） |
+| 当前 release | `20261227T083556Z`（`/opt/ragbase/releases/` 下实存，prune 只保留当前一份） |
 | 已应用迁移 | 20（`drizzle.__drizzle_migrations` 计数；仓库 `src/lib/db/migrations` 含 meta 共 21 条目） |
 | systemd 单元 | `ragbase-web`、`ragbase-import-worker`、`ragbase-cleanup-worker` 均 active |
 | 数据服务 | docker `ragbase-core-postgres` / `ragbase-core-redis`，库名/用户 `ragbase` |

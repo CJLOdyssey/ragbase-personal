@@ -25,7 +25,7 @@
 - **定位**：RagBase 是企业知识库问答站（导入 → 分块/向量化 → 混合检索 → 带引用回答），个人版单机上线；同类参照豆包 / Kimi / Cherry Studio。
 - **仓库与分支**：`ragbase-personal`，开发分支 `develop`，CI 见 `.github/workflows/ci.yml`。
 - **上线方式**：CI 出 `next-build.tgz` → `scripts/deploy_prod.sh` 取 artifact 发布（不在服务器上 build）。命令与现网布局见 `docs/architecture_and_deployment.md` §8、§8.1。
-- **现网**：`https://ragbase.odopen.top`；`BUILD_ID` 以 `/api/v1/health` 返回为准（本文写作时 `1KFT5c-fIKCS2d7vMIzA6`，2026-12-27 发布）；已应用迁移 20。
+- **现网**：`https://ragbase.odopen.top`；`BUILD_ID` 以 `/api/v1/health` 返回为准（本文写作时 `n_ja9BXYw5C8x7LybNgl3`，2026-12-27 一键发布）；已应用迁移 20。
 - **模型链**：全部走 `provider_key=amd` 同一把密钥；chat 有 `DeepSeek-V4.1-Flash`、`Qwen3.8-Flash-Next`、`GLM-5.3-Flash`，embedding 为 `Qwen3-Embedding-8B`。`fallback_chat` 未配置——模型不可用即返回 `MODEL_UNAVAILABLE`，禁止静默顶替。
 - **选模型策略**：用户在输入框按会话/按次选择（`model_source=session`），不是账户级默认绑定；知识库默认不选，空选不等于全选。
 
