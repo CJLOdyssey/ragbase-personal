@@ -623,7 +623,8 @@ test('runs the full product flow through the real UI and backing services', asyn
     await page.click('.fgi-preview-wrap .fgi-foot .fgi-btn');
     await page.waitForSelector('.fgi-upload-status');
     await page.click('#fgiStartUploadBtn');
-    await page.waitForSelector('.fgi-tag.finish', { timeout: 15_000 });
+    // 完成态不再由接口 200 冒充：要等到 import_jobs 结束且 documents.status=indexed。
+    await page.waitForSelector('.fgi-tag.finish', { timeout: 60_000 });
     await page.waitForURL(new RegExp(`/knowledge-bases/${kbId}$`), { timeout: 10_000 });
 
     const docs = await waitForDb(

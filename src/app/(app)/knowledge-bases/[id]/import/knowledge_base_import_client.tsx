@@ -615,7 +615,9 @@ export function KnowledgeBaseImportClient({
   useEffect(() => {
     if (!allFinished || uploading) return;
     showToast('导入完成，资料已可检索');
-  }, [allFinished, showToast, uploading]);
+    const timer = window.setTimeout(() => router.push(`/knowledge-bases/${kbId}`), 480);
+    return () => window.clearTimeout(timer);
+  }, [allFinished, kbId, router, showToast, uploading]);
 
   if (boot !== 'ready' || !kb) {
     return (

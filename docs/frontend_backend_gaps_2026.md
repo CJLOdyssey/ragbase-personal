@@ -303,7 +303,7 @@
 - 新增轮询：每 2.5s 查 `GET /api/v1/import-jobs/{id}` 刷新 `stage/progress`；`status=failed` 显示失败原因；`status=succeeded` 后再查 `GET /api/v1/documents/{id}`，**只有 `status=indexed` 才标完成**，`documents.status=failed` 显示「索引失败，请在资料列表重新处理」。
 - 展示：文件行表头「文件上传进度」→「处理进度」，文案为「阶段 + 百分比」（如「向量化 40%」）；确认页新增 `processing` 标签同样显示阶段与百分比。
 - 防重复：`processing` 项不再被重新提交，上传按钮在处理中禁用。
-- 取消上传完成后的 480ms 自动跳转，改为提示「导入完成，资料已可检索」，由用户点按钮进入知识库。
+- 自动跳转只在**全部资料 `indexed` 之后**触发（提示「导入完成，资料已可检索」+ 480ms 后进入知识库）；排队/处理中不跳转。E2E 完成态等待由 15s 放宽到 60s，与「必须等 indexed」的新语义对齐。
 - 阶段文案：`kb_import.ts` 新增 `importStageLabel`（upload/parse/clean/chunk/embed/index → 上传/解析/清洗/分块/向量化/写索引）。
 
 ### 10.5 验证结果与未完成项
