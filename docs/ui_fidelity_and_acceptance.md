@@ -344,21 +344,21 @@
 
 - 问题：手机浏览器开启“桌面版网站”时，以约 980px 宽的虚拟视口渲染再整体缩放到手机屏幕（720px 截图约 0.73 倍）。此前 `.frame` 仅用 `padding-top: clamp(56px, 15vh, 150px)` 顶部留白且缺少垂直居中，虚拟视口高达约 1700–1900 CSS px 时 `15vh` 被截到 150px，登录区停在页面上方、下方出现大片空白；同时桌面 400px 版心与 54px 控件缩小后观感偏小。
 - 修复：新增全局 `--auth-*-coarse` token（版心 560px、Logo 60px、字标 46px、标题 28px、控件高 66px、输入字号 19px、主按钮字号 19px、触控目标 60px、页脚 15px 等）；`globals.css` 在 `(hover: none) and (pointer: coarse) and (orientation: portrait) and (min-width: 721px) and (min-height: 1100px) and (max-aspect-ratio: 2/3)` 下让 `.auth-public-shell` 垂直居中并扩大页脚字号/链接热区；`auth.module.css` 在同条件下放宽版心、放大标题/输入框/按钮/链接字号与控件高度，并按 720/980 缩放比保证有效触控目标折算后 ≥40px。媒体查询限定粗指针竖屏高视口，不匹配 1440×900、1280×800 等真实桌面，也不匹配 720px 以下普通手机移动布局与 768×1024 平板。
-- 验证：本地构建在既有 15 视口 × 5 态基础上新增 4 个手机桌面模式视口（980×1720、980×1900、1024×1800、980×1500，非 mobile 布局 + 触屏粗指针），共 19 视口 × 5 态 = 95 场景 0 失败：桌面模式组垂直中心偏差 ≤2px、版心宽 560px、控件高 66px、有效触控目标折算 ≥40px、无横向溢出/无 pageerror/console error、页面无需滚动且页脚完整可见；原有 360×685/390×844/1440×900 原型几何 15/15 通过（≤2px）。截图 `tmp/auth_md_phone_desktop_980x1720_*.png` 等，报告 `output/ui_acceptance/current/auth/{multiviewport_report.json,geometry_report.json,capture_report.json,diff_report.json}`（gitignored）。生产发布：部署前备份 `database_20261224T102250Z.dump`，当前生产 `/opt/ragbase/current → /opt/ragbase/releases/20261224T102146Z`（提交 `b09f484`，本地构建 BUILD_ID `wr5rVVyuFlm8t9ZhccHc6` 与远端一致，迁移幂等 11/11，`ragbase-web` 与三个 Worker 均 active，近期错误日志为空）。线上复测：1440×900（版心 400、控件 54）、390×844（版心 350、控件 52）、360×650 注册页真实滚轮可滚到底（`scrollY=max=10`）、手机桌面模式 980×1720（版心 560、控件 66、垂直中心偏差 0）均无横向溢出/越界/pageerror/console error，页脚可见；回滚保留 `20261224T081603Z`（`4f71633`）。边界：为 Chromium 触屏/桌面模式模拟，真机 iOS/Android/微信浏览器仍待物理设备确认。
+- 验证：本地构建在既有 15 视口 × 5 态基础上新增 4 个手机桌面模式视口（980×1720、980×1900、1024×1800、980×1500，非 mobile 布局 + 触屏粗指针），共 19 视口 × 5 态 = 95 场景 0 失败：桌面模式组垂直中心偏差 ≤2px、版心宽 560px、控件高 66px、有效触控目标折算 ≥40px、无横向溢出/无 pageerror/console error、页面无需滚动且页脚完整可见；原有 360×685/390×844/1440×900 原型几何 15/15 通过（≤2px）。截图 `tmp/auth_md_phone_desktop_980x1720_*.png` 等，报告 `output/ui_acceptance/current/auth/{multiviewport_report.json,geometry_report.json,capture_report.json,diff_report.json}`（gitignored）。生产发布：部署前备份 `database_20261224T102250Z.dump`，当前生产 `/opt/ragbase/current → /opt/ragbase/releases/20261224T102146Z`（提交 `4638cd5`，本地构建 BUILD_ID `wr5rVVyuFlm8t9ZhccHc6` 与远端一致，迁移幂等 11/11，`ragbase-web` 与三个 Worker 均 active，近期错误日志为空）。线上复测：1440×900（版心 400、控件 54）、390×844（版心 350、控件 52）、360×650 注册页真实滚轮可滚到底（`scrollY=max=10`）、手机桌面模式 980×1720（版心 560、控件 66、垂直中心偏差 0）均无横向溢出/越界/pageerror/console error，页脚可见；回滚保留 `20261224T081603Z`（`5ef0909`）。边界：为 Chromium 触屏/桌面模式模拟，真机 iOS/Android/微信浏览器仍待物理设备确认。
 
 ## 6.25 移除短视口紧凑规则、恢复移动端原型节奏（2026-12-24）
 
 - 问题：6.23 新增的 `@media (max-width: 720px) and (max-height: 684px)` 会在常见手机浏览器可视高度（如 360×648，浏览器工具栏占用后）命中，把 `.frame` 顶部留白从原型约 91px 压到 48px 并收紧字段/协议/操作间距；页面虽能一屏容纳，但正常手机版显得上移、头重脚轻，属于为短屏兜底而牺牲主要移动端观感。原生文档滚动已在 6.23 恢复，不需要再靠压缩间距把内容硬塞一屏。
 - 修复：移除上述 684px 紧凑媒体查询及仅供其使用的 `--auth-*-short` token；保留短屏原生滚动、横屏低高度规则、粗指针手机桌面模式放大规则、44px 触控热区与 token 化。恢复后 360×648/360×650 登录页回到原型留白（顶部约 91px），注册页内容高度超出视口时由真实滚轮/触摸滚动到底部页脚，不再裁切。
-- 验证：本地生产构建新增 360×648（DPR2，与用户手机可视高度一致）审计，共 20 视口 × 5 认证态 = 100 场景 0 失败：无横向溢出、越界、pageerror、console error，可滚动场景真实 `mouse.wheel` 均可到底且页脚完整可见；360×685/390×844/1440×900 原型几何 15/15 通过（≤2px）；粗指针手机桌面模式 980×1720 等组仍居中放大（版心 560、控件 66、垂直中心偏差 0）。证据：`tmp/auth_md_mobile_360x648_*.png`、`output/ui_acceptance/current/auth/{multiviewport_report.json,geometry_report.json}`（gitignored）。**更正**：6.23/6.24 中关于 684px 紧凑规则与“360×650 一屏容纳”的描述自此不再适用，以本节为准。生产发布：备份 `database_20261224T104516Z.dump` 后切换 `/opt/ragbase/current → /opt/ragbase/releases/20261224T104423Z`（提交 `e632677`，BUILD_ID `97Oj8j3h4m_iSyIH7Mg3G`，迁移幂等 11/11，服务 active，错误日志为空）；线上 360×648 实测登录页 `brandTop=90.7`（恢复原型留白）、`docHeight=648`、页脚底 610.7 可见，注册页 `docHeight=751`、真实滚轮 `scrollY=max=103` 且页脚底=648 可达，无溢出/错误；截图 `tmp/live_mobile_360x648_{login,register}.png`。
+- 验证：本地生产构建新增 360×648（DPR2，与用户手机可视高度一致）审计，共 20 视口 × 5 认证态 = 100 场景 0 失败：无横向溢出、越界、pageerror、console error，可滚动场景真实 `mouse.wheel` 均可到底且页脚完整可见；360×685/390×844/1440×900 原型几何 15/15 通过（≤2px）；粗指针手机桌面模式 980×1720 等组仍居中放大（版心 560、控件 66、垂直中心偏差 0）。证据：`tmp/auth_md_mobile_360x648_*.png`、`output/ui_acceptance/current/auth/{multiviewport_report.json,geometry_report.json}`（gitignored）。**更正**：6.23/6.24 中关于 684px 紧凑规则与“360×650 一屏容纳”的描述自此不再适用，以本节为准。生产发布：备份 `database_20261224T104516Z.dump` 后切换 `/opt/ragbase/current → /opt/ragbase/releases/20261224T104423Z`（提交 `c268bc2`，BUILD_ID `97Oj8j3h4m_iSyIH7Mg3G`，迁移幂等 11/11，服务 active，错误日志为空）；线上 360×648 实测登录页 `brandTop=90.7`（恢复原型留白）、`docHeight=648`、页脚底 610.7 可见，注册页 `docHeight=751`、真实滚轮 `scrollY=max=103` 且页脚底=648 可达，无溢出/错误；截图 `tmp/live_mobile_360x648_{login,register}.png`。
 
 
 ## 6.26 认证页移动端像素级对齐与协议企业化改写（2026-12-24）
 
 - 问题：用户反馈四项手机端缺陷——① 页脚备案号未贴底且多出“个人知识库”和“隐私政策/用户协议”；② 登录页“忘记密码”上方协议告知折成两行；③ 注册页出现额外的“注册账号”大标题；④ 隐私政策与用户协议正文/元信息泄露个人姓名与个人 QQ 邮箱。
 - 修复：`src/components/auth/auth_shell.tsx` 支持仅视觉隐藏标题并在 `hideHeading` 时保留居中说明，新增 `pageKind` 标记；`register_form.tsx` 隐藏“注册账号”标题、保留 DeepSeek 同位置说明；`auth.module.css` 与 `globals.css` 按 DeepSeek 手机端真实几何对齐：12px 边距、336px 版心、登录品牌顶 96/注册 60、输入框 48px、字段间距 22px、协议 12px/18px 单行、操作链接 12px、主按钮 42px/14px、底部切换 44px 触控热区；`.stage` 自适应撑开使认证页脚贴底，认证页脚仅保留居中单行 ICP（13px、页脚内框 604–624，360×648 视口底 648），桌面与手机桌面模式同样隐藏品牌/协议重复入口；`policy_content.ts` 整体重写为企业版《隐私政策》v2.0（12 节）与《用户协议》v2.0（13 节），运营方统一为“RagBase 服务运营方”，联系邮箱统一为 `support@odopen.top`，移除个人姓名与个人 QQ 邮箱。
-- 验证：本地生产构建（dummy env，`next start -p 3121`，注入真实备案号）360×648/390×844 量测：登录输入框 y180–228/250–298、协议 y320–338 单行、操作行 y362–380、按钮 y392–434、切换触控区 y438–482、页脚内框 y604–624；注册说明 y144–161、输入 y185/255/325/395（48px）、协议 y465–483 单行、按钮 y503–545、返回登录 y561–581、页脚同登录；h1 “注册账号”视觉不可见（sr-only）；错误态与验证码态协议仍单行、无横向溢出、无 console/pageerror。手机桌面模式 980×1720：版心 560、控件 66、主内容块视觉中心 y822.5（DeepSeek 828.8，差 6.3px）、页脚仅 ICP 贴底。`/privacy`、`/terms` 200，正文含“RagBase 服务运营方 / support@odopen.top / v2.0”，个人姓名与个人 QQ 邮箱计数 0。定向单测 `ui_auth_form`、`ui_routes`、`ui_site_config_admin`、`ui_settings_about`、`legal_policy_content` 共 25 用例通过；`npm run typecheck`、定向 ESLint、Prettier、`npm run build` 通过；远程 CI run 51575951212 全部 success。提交 `bf3147d`。
-- 生产发布与线上复测：备份 `database_20261224T113648Z.dump` 与配置；发布 `/opt/ragbase/releases/20261224T113649Z`（提交 `bf3147d`，BUILD_ID `4voxURj07bKKJvYniTSjT`，配置校验通过、迁移幂等 11/11、web 与三个 Worker 均 active、错误日志为空、健康接口 200）。线上 360×648 复测与本地几何一致：登录/注册 `scrollHeight=648`、页脚仅显示“湘ICP备2026028528号-1”且内框 604–624、登录与注册协议均单行、注册页“注册账号”标题不可见、`/privacy` 与 `/terms` 无个人身份信息；证据图 `output/ui_acceptance/current/auth/deepseek_vs_ragbase_mobile_fixed.png`，线上原始截图 `tmp/auth_mobile/live/`。回滚版本保留 `20261224T104423Z`（`e632677`）等。
+- 验证：本地生产构建（dummy env，`next start -p 3121`，注入真实备案号）360×648/390×844 量测：登录输入框 y180–228/250–298、协议 y320–338 单行、操作行 y362–380、按钮 y392–434、切换触控区 y438–482、页脚内框 y604–624；注册说明 y144–161、输入 y185/255/325/395（48px）、协议 y465–483 单行、按钮 y503–545、返回登录 y561–581、页脚同登录；h1 “注册账号”视觉不可见（sr-only）；错误态与验证码态协议仍单行、无横向溢出、无 console/pageerror。手机桌面模式 980×1720：版心 560、控件 66、主内容块视觉中心 y822.5（DeepSeek 828.8，差 6.3px）、页脚仅 ICP 贴底。`/privacy`、`/terms` 200，正文含“RagBase 服务运营方 / support@odopen.top / v2.0”，个人姓名与个人 QQ 邮箱计数 0。定向单测 `ui_auth_form`、`ui_routes`、`ui_site_config_admin`、`ui_settings_about`、`legal_policy_content` 共 25 用例通过；`npm run typecheck`、定向 ESLint、Prettier、`npm run build` 通过；远程 CI run 51575951212 全部 success。提交 `b927b43`。
+- 生产发布与线上复测：备份 `database_20261224T113648Z.dump` 与配置；发布 `/opt/ragbase/releases/20261224T113649Z`（提交 `b927b43`，BUILD_ID `4voxURj07bKKJvYniTSjT`，配置校验通过、迁移幂等 11/11、web 与三个 Worker 均 active、错误日志为空、健康接口 200）。线上 360×648 复测与本地几何一致：登录/注册 `scrollHeight=648`、页脚仅显示“湘ICP备2026028528号-1”且内框 604–624、登录与注册协议均单行、注册页“注册账号”标题不可见、`/privacy` 与 `/terms` 无个人身份信息；证据图 `output/ui_acceptance/current/auth/deepseek_vs_ragbase_mobile_fixed.png`，线上原始截图 `tmp/auth_mobile/live/`。回滚版本保留 `20261224T104423Z`（`c268bc2`）等。
 - 人类事项：协议联系邮箱使用角色地址 `support@odopen.top`，上线后请确认该邮箱已开通并可收信；如需改为既有企业邮箱，仅需替换 `policy_content.ts` 中常量并重新发布。历史提交/文档中的旧记录未改写，当前公开协议页已完全脱敏。
 
 ## 6.27 协议页滑动回归与全站品牌图形统一（2026-12-24，仅本机修复，未推送/未部署）
@@ -366,7 +366,7 @@
 - 问题：① `/privacy`、`/terms` 长文无法滑动，页面底部内容不可达；② 新渐变飘带 Logo 仅登录/注册页生效，工作台侧栏、首页空态、站点配置预览、公开协议页页头及默认 logo/favicon 资源仍使用旧蓝色方形校徽。
 - 修复：`globals.css` 将原生文档滚动恢复规则扩展到 `.public-doc-page`（`html/body height:auto; min-height:100%; body overflow-y:auto`），解决工作台全局 `body{overflow:hidden}` 导致协议页无法滑动的问题；`components/icons.tsx` 的 `BrandLogo` 替换为新版渐变飘带图形并支持 `className`，`brand_lockup.tsx` 复用同一组件；`assets/logo/default_logo.svg`、`default_favicon.svg` 同步更新为新图形；`public_page.ts` 为公开页元数据补充默认新 Favicon 回退；`app/layout.tsx` 默认标题改为 RagBase 并登记新 Favicon；首页透明图标阴影改用 `drop-shadow`。
 - 验证（本机 dummy 环境生产构建 + `next start -p 3121`）：360×648 触屏真实滑动后 `/privacy` scrollY=509、`/terms` scrollY=524；滚到底 scrollY 分别 5492/4832（等于最大滚动距离），末节“12. 联系我们”“13. 联系方式”与页脚均在视口内（页脚 y597–648）；桌面 1440×900 滚轮滑动与底部可达；无横向溢出、无 pageerror/console error。登录/注册/协议页均渲染 3 段新飘带路径，Favicon 链接指向 `/assets/logo/default_favicon.svg`，两份默认 SVG 含新渐变且无旧 `#1f6feb`/`<rect>`；`validateLogoBuffer` 校验通过。`npm run typecheck`、定向 ESLint、Prettier 与 5 个相关单测文件 25/25 通过；新增 `tests/unit/brand_assets.test.ts` 与 `tests/e2e/auth.spec.ts` 协议滑动回归用例（E2E 待远程 CI 执行）。
-- 边界：本轮按用户要求仅修改本机工作区，未提交、未推送、未部署；线上仍是 `20261224T113649Z`（`bf3147d`），上述修复尚未上线。线上站点配置 `site_name` 仍为“个人知识库”，侧栏/公开协议页品牌文字读取该配置；本站本轮未修改远程配置，待允许动远程后可在站点配置中改为 RagBase。登录后工作台侧栏、首页空态与站点配置预览共用新版 `BrandLogo`，因本机无数据库未做登录态截图验证。
+- 边界：本轮按用户要求仅修改本机工作区，未提交、未推送、未部署；线上仍是 `20261224T113649Z`（`b927b43`），上述修复尚未上线。线上站点配置 `site_name` 仍为“个人知识库”，侧栏/公开协议页品牌文字读取该配置；本站本轮未修改远程配置，待允许动远程后可在站点配置中改为 RagBase。登录后工作台侧栏、首页空态与站点配置预览共用新版 `BrandLogo`，因本机无数据库未做登录态截图验证。
 
 ## 6.28 提示与反馈体系企业化改造本机验收（2026-12-24，仅本机，未推送/未部署）
 
@@ -594,7 +594,7 @@
 
 ## 6.43 发布基准决策：A 路径（develop 直接出包）（2026-12-26）
 
-- 决策：本日发布采用 A 路径——在生产主机上从 `develop` 的 `ea89800` 出包，不经 `main` 合并。理由：`main` 仍停在初始提交（`43716b1`），`develop` 已领先 119 个提交，走 B 路径等于一次性把 119 个提交合进 `main`，与本仓库实际发布惯例不符。
+- 决策：本日发布采用 A 路径——在生产主机上从 `develop` 的 `b59b476` 出包，不经 `main` 合并。理由：`main` 仍停在初始提交（`43716b1`），`develop` 已领先 119 个提交，走 B 路径等于一次性把 119 个提交合进 `main`，与本仓库实际发布惯例不符。
 - 发布摘要与执行/冒烟/回滚清单见 `docs/release_20261226.md`。
 - 执行主体：AI 只做本地 `--dry-run` 与摘要，生产执行由项目负责人在 `/opt/ragbase` 主机完成（`docs/ci_cd_and_release_standard.md` 第 3 条、`scripts/deploy_release.sh` usage 的同一条约束）。当前执行机是沙箱，无 `/opt/ragbase`、无 systemd，无法切链或重启服务。
 
@@ -682,10 +682,10 @@
 - 实测（Playwright `tmp/shot_real_shell2.mjs`，真实登录态）：1440 首页/知识库页 侧栏 260 / 主区 x=260 w=1180 / 折叠键 (276,20) / `.sidebar-collapse` `display:none`；收起后侧栏 0 / 主区 1440 / 键 (16,20)；900 默认侧栏 x=-260 / 主区 900 / 键 (12,8) / aria-label「打开导航」，抽屉侧栏 x=0 / 键 aria「关闭导航」/ 抽屉内收起键 `display:flex`，`Escape` 关闭后回 x=-260；390 主区 390 无溢出；四组 `main` 计算色全部 `rgb(255,255,255)`；pageerror 全 0。
 - 本地环境说明：`config/.env.local` 被改为 `DATABASE_URL=…:55432` 与 `PUBLIC_BASE_URL=http://127.0.0.1:3121`（原文件备份 `tmp/env.local.backup`）；`embedded-postgres` 用 `--no-save` 临时安装，不进入依赖与 lockfile。
 
-## 6.53 生产发布：95f0e7c 上线（2026-12-26）
+## 6.53 生产发布：1019337 上线（2026-12-26）
 
-- 发布内容：6.51（侧栏归零 + 主区折叠键）、6.52（主区统一白底 + 知识库页头让位）全部随 `95f0e7c` 上线。
-- 代码同步：本地 `git bundle create develop` → `scp` 到 `/root/ragbase-develop.bundle` → 生产 `/root/ragbase-personal` `git fetch origin` → `git reset --hard origin/develop`（生产 origin 指向该 bundle，非 GitHub）。同步前 HEAD 为 `98e05bc`、落后 45 个提交。
+- 发布内容：6.51（侧栏归零 + 主区折叠键）、6.52（主区统一白底 + 知识库页头让位）全部随 `1019337` 上线。
+- 代码同步：本地 `git bundle create develop` → `scp` 到 `/root/ragbase-develop.bundle` → 生产 `/root/ragbase-personal` `git fetch origin` → `git reset --hard origin/develop`（生产 origin 指向该 bundle，非 GitHub）。同步前 HEAD 为 `96cca6c`、落后 45 个提交。
 - **生产全量构建在本机不可行（已验证两次）**：`deploy_release.sh` 的 `next build` 在 1.6GB 内存机器上于 TypeScript 类型检查阶段 `FATAL ERROR: Reached heap limit` → `Failed to type check.`（进程被 apport 记录 SIGABRT）。与历史记录「1.6GB 上全量 build 可能中断，曾用本地构建 `.next` 安装」一致。
 - 实际执行路径（等价于脚本 `--skip-build`）：生产 `git archive HEAD` 导出干净树到 `releases/20261226T124800Z` → 上传本地干净构建的 `.next`（`BUILD_ID=X-cv_1-zJEkC5KlOv16ol`，与生产解压后一致）→ `npm ci --omit=dev`（303 包，1m）→ `chown ragbase` → **跳过 `db:migrate`**（生产库 `drizzle.__drizzle_migrations` 已 16 条，与代码 16 个迁移文件一致，本次无 schema 变更）→ 先跑 `backup_database.sh`（`database_20261226T124821Z.dump`，`pg_restore --list` 校验通过）→ 原子切 `current` → 重启 web/import/cleanup/backup 四个 unit → 健康检查。
 - 另外记录一处操作坑：`npm ci` 首次失败为 `EBADENGINE`（系统 `node v24.19.0 / npm 11.17.0`），项目要求 `node 22.24.0 / npm 10.9.9`；必须 `export PATH=/opt/ragbase-node/bin:$PATH`（systemd 单元里也是该 PATH）后再执行，失败的半成品 release 目录已清理。
@@ -693,18 +693,18 @@
 - 产物级验证（绕过登录态）：生产 `.next/static/chunks/1sgtq1-d6v2gk.css` 含 `.sidebar.is-hidden`；`.page-topbar{z-index:40;display:flex;position:absolute;top:20px;left:16px}` 与窄屏 `{top:8px;left:12px}`；`.fg-kb-head{padding:22px 28px 12px 60px}`；`.main{background:var(--color-surface)}`。
 - 待办提示：`/opt` 已用 85%（5.9G 可用），现存 4 个 release 各约 1.1–1.3G（`20261225T173705Z`、`20261225T231309Z`、`20261226T090301Z`、`20261226T124800Z`）。建议保留最近 2 个用于回滚，其余可清理，待用户确认后执行。
 
-## 6.54 移动端首屏验收与 88fc02d 上线（2026-12-26）
+## 6.54 移动端首屏验收与 e1a3cc7 上线（2026-12-26）
 
 - 触发：按 390×844 截主要页面首屏时，暴露出两个只在真机视口出现的缺陷，先修再截，避免把带 bug 的画面当交付物。
 - 缺陷 1「三横线被页头压住」：窄屏媒体块把页头左内边距写回 14–16px，覆盖了桌面为折叠键留的 60px。`.fg-kb-head`（≤600px）在 390 视口标题起点 x=14，与 (12,8,32,32) 的按钮完全叠印；`.rag-settings-top`（≤820px）同样压住齿轮图标；`.fg-v9-items-header`（≤760px）压住「资料管理」。修法定为统一左让 52px（12+32+8）：`.fg-kb-head` → `14px 14px 8px 52px`、`.rag-settings-top` → `12px 14px 12px 52px`（≤360px 为 `10px 12px 10px 50px`）、`.fg-v9-items-header` → `16px 16px 12px 52px`。模型服务/用量页无需处理，其首行是均分的分段控件，左侧天然留白。
 - 缺陷 2「模型服务/用量页仍有灰容器底」：`.fg-cs-page` 与 `.fg-st-scroll` 用的 `--cs-bg` 仍指向 `--color-bg`（#eef1f5），`.fg-cs-usagepage .fg-st-scroll` 另写死 `--color-surface-low`。三处统一收敛到 `--color-surface`，灰只剩分段控件、描边与禁用态。
 - 验证：9 个页面（首页、知识库、模型服务、用量、资料管理、设置三页、抽屉态）`overflowX` 全 false、主区 `rgb(255,255,255)`、折叠键盒 (12,8,32,32) 且 `elementFromPoint` 命中自身、`pageerror` 0；`tests/unit/ui_feedback_contract.test.ts` 16/16 通过。
-- 发布：`88fc02d` 推 `develop` → bundle 同步 → 本地 `next build`（`BUILD_ID=rKsZId3XWX1mktLUVHKQH`，与生产解压一致）→ `releases/20261226T210000Z` + `npm ci --omit=dev`（303 包）→ 迁移 16 = 16 跳过 `db:migrate` → `backup_database.sh`（`database_20261226T130833Z.dump`，`pg_restore --list` 通过）→ 原子切 `current` → 重启四 unit。
+- 发布：`e1a3cc7` 推 `develop` → bundle 同步 → 本地 `next build`（`BUILD_ID=rKsZId3XWX1mktLUVHKQH`，与生产解压一致）→ `releases/20261226T210000Z` + `npm ci --omit=dev`（303 包）→ 迁移 16 = 16 跳过 `db:migrate` → `backup_database.sh`（`database_20261226T130833Z.dump`，`pg_restore --list` 通过）→ 原子切 `current` → 重启四 unit。
 - **新坑（可复用）**：切完 `current` 后四个 unit 全部 `status=226/NAMESPACE`，`journalctl` 给出真因 `Failed to set up mount namespacing: /opt/ragbase/releases/<新>/tmp: No such file or directory`。unit 的 `ReadWritePaths` 硬编码了 `/opt/ragbase/current/.next` 与 `/opt/ragbase/current/tmp`，而手工建的 release 目录没有 `tmp/`。补 `mkdir -p <release>/tmp` + `chown ragbase:ragbase` 后重启即 `active`。用 `deploy_release.sh` 走完整流程时该目录由脚本创建，所以历史上没暴露过。
 - 顺带清理：删掉最旧两个 release（`20261225T173705Z`、`20261225T231309Z`），`/opt` 由 85%（5.7G 可用）降到 81%（7.2G 可用），保留 `20261226T090301Z` 与 `20261226T124800Z` 作回滚点。
 - 产物级验证：生产 `.next/static/chunks/0j26r4tf-3hx5.css` 含 `padding:14px 14px 8px 52px` 与 `--cs-bg:var(--color-surface)`。线上 `/` → 307 → `/login` 200，`/api/health` → 200。
 
-## 6.55 顶栏升级为内容区布局行 + 面板图标翻转（a5f10e8 上线，2026-12-26）
+## 6.55 顶栏升级为内容区布局行 + 面板图标翻转（14bd006 上线，2026-12-26）
 
 - 触发：用户在原型 `docs/prototype/topbar_row_v3.html` 上连提三点——折叠键图标要在展开/收起间翻转、两个图标要严格镜像、顶栏不能有下分界线；随后指出「折叠前后不在同一水平线」，实测手机抽屉打开时键中心 y=36、关闭时 y=22，落差 14px。原型改完并验收后才落生产。
 - 结构性改造：`.page-topbar` 从 `position:absolute;left:16;top:20` 浮层改为内容区第一条 flex 布局行（桌面 48px / `padding:0 16px 0 12px`，窄屏 44px / `padding:0 12px`），只承载一颗折叠键，不画下分界线；正因为不再浮层，四处页头的让位补丁（`52px`）全部撤销——`.page-header` `16px 52px`→`16px 24px`、`.fg-kb-head` `…8px 52px`→`…8px`、`.fg-v9-items-header` `…12px 52px`→`…12px`、`.rag-settings-top` `12px 14px 12px 52px`→`12px 14px`。
@@ -712,10 +712,10 @@
 - 同基线：抽屉内 `.sidebar-collapse` 由 34×34 带描边带底色改为 32×32 透明；窄屏 `.sidebar.mobile-expanded` 顶部内边距改 0、`.sidebar-top` 由 40px 改 44px 并与顶栏同高，键在其中居中 → 中心恒 y=22；`margin-right:-3px` 抵消 14px 内边距 + 1px 右边框，使键到窗口右缘 12px，与顶栏键到左缘 12px 镜像。
 - 实测（本地真实登录态 + Playwright，`tmp/verify_topbar_prod.mjs`）：桌面展开键 (272,8,32,32) `cy=24` + `M9`、收起 (12,8) `cy=24` + `M15`；手机收起 (12,6) `cy=22` + `M15`、抽屉内 (216,6) `cy=22` + `M9`，右缘间距 12，品牌行 44 高 `cy=22`，抽屉展开时顶栏 `visibility:hidden`；四态 `cy` 差 0.00px；顶栏 `position:relative`、`borderBottomWidth 0px`、`paddingLeft 12px`。8 个页面 × 双视口：页头 `top` 全部 ≥ 顶栏底（48/44）、`overflowX` 全 false、`pageerror` 0。
 - 守卫：`tests/unit/ui_feedback_contract.test.ts` 新增 1 条（顶栏相对定位 / 无 `border-bottom` / 两键均 32×32 / 抽屉键 `border:0` / 四处 52px 已撤 / 图标按 `sidebarVisible` 翻转 / 壳层不再用 `menu`），17/17 通过；`tsc --noEmit` 通过。
-- 发布：`a5f10e8` 推 `develop` → bundle 同步 → 本地 `next build`（`BUILD_ID=cK-mvKg0ZYcxvmoz-njT_`）→ `releases/20261226T221800Z` + `npm ci --omit=dev`（303 包）→ 库内迁移 16 条、本次无 schema 变更跳过 `db:migrate` → `backup_database.sh`（`database_20261226T141828Z.dump`，`pg_restore --list` 通过）→ `mkdir tmp` + `chown` → 原子切 `current` → 重启四 unit 全 `active` → `/api/v1/health` `{"status":"ok","version":"0.1.0"}`。
+- 发布：`14bd006` 推 `develop` → bundle 同步 → 本地 `next build`（`BUILD_ID=cK-mvKg0ZYcxvmoz-njT_`）→ `releases/20261226T221800Z` + `npm ci --omit=dev`（303 包）→ 库内迁移 16 条、本次无 schema 变更跳过 `db:migrate` → `backup_database.sh`（`database_20261226T141828Z.dump`，`pg_restore --list` 通过）→ `mkdir tmp` + `chown` → 原子切 `current` → 重启四 unit 全 `active` → `/api/v1/health` `{"status":"ok","version":"0.1.0"}`。
 - 产物级验证：生产 `.next/static/chunks/2iytueyfx7f0i.css` 含 `.page-topbar{z-index:40;background:var(--color-surface);flex:none;align-items:center;height:48px;padding:0 16px 0 12px;display:flex;position:relative}`、窄屏 `{height:44px;padding:0 12px}`、`.sidebar-collapse{width:32px;height:32px;…background:0 0;border:0}`，`padding:16px 52px` 计数 0；`.next/static/chunks/1dacsrwm3mlwt.js` 含 `M15 4v16`。
 
-## 6.56 清除浮层折叠键的左侧让位残留（7a60ef7 上线，2026-12-26）
+## 6.56 清除浮层折叠键的左侧让位残留（ea30d75 上线，2026-12-26）
 
 - 触发：用户「设置页面左侧顶部有空白，是之前强制放折叠按钮导致，修复相关漏洞」。`tmp/probe_left_edges.mjs` 复测桌面内容左边界（settings 330 / kb 260 / ai 269 / items 269）、手机 14 / 0 / 12 / 0，定位到四处仍按 50–60px 让位排版。
 - 修复：`.fg-kb-head` 桌面 `22px 28px 12px 60px`→`22px 28px 12px`；`.fg-cs-nav` 窄屏 `8px 8px 8px 54px`→`8px`、`≤760` 的 `padding-left:50px` 删除；`.rag-settings-top` `≤360` 的 `padding:10px 12px 10px 50px`→`10px 12px`。
@@ -745,7 +745,7 @@
 - 截图：`output/colors_settings_desktop_full.png`（1440 全屏，页头/左导航/正文/保存条对齐）、`colors_final_settings_mobile.png`、`colors_final_usage_mobile.png`、`colors_final_home_mobile.png`。
 - 发布：见 6.59。
 
-## 6.59 发布记录：e7db114 → releases/20261226T233200Z（2026-12-26）
+## 6.59 发布记录：5d77537 → releases/20261226T233200Z（2026-12-26）
 
 - 路径沿用既有：`git bundle` 同步 → 生产 `git reset --hard origin/develop` → `git archive` 出 release → 上传本地 `next build` 产物（生产机 1.6GB 内存跑不动 `next build`）→ `mkdir tmp` + `chown` → `npm ci --omit=dev` → `backup_database.sh`（`database_20261226T153144Z.dump`，`pg_restore --list` 通过）→ 原子切 `current` → 重启四 unit。
 - 结果：`BUILD_ID=VoT9fT833ESjrNbYh_VA8`；`ragbase-web / ragbase-import-worker / ragbase-cleanup-worker / ragbase-backup-worker` 全 `active running`；`/api/v1/health` `{"status":"ok","version":"0.1.0"}`。
@@ -761,7 +761,7 @@
 - 4 范围可见：`chat_page.ts` 新增 `resolveRetrievalScope(citations)` → `{ kbCount, chunkCount, label }`（按 `kb_id` 去重计数，无引用返回 `null`）；`chat_client.tsx` 在「回答依据」标题行渲染 `.thinking-scope` 徽标；`.thinking-head .thinking-scope` 用 11px 文字 + `--color-border` 描边胶囊，不占灰底。
 - 布局修正：面板底部说明变长后「完成」按钮被挤成两行，`.cmp-sub-foot .cmp-sub-done` 加 `flex: 0 0 auto; white-space: nowrap`，`.cmp-sub-count` 加 `min-width: 0; flex: 1 1 auto`。
 - 守卫：新增 `tests/unit/chat_kb_scope.test.ts` 7 条（默认空选择、空即空范围、两处兜底不得回归、面板条目与文案、范围计数与徽标挂载），与 `chat_client.test.ts` 合并 13/13 通过；`tsc --noEmit` 通过。
-- 提交与发布：`220685e` → `origin/develop`；release `releases/20261227T003000Z`，`BUILD_ID=k_jWyvYnpVaSv1GHjsvyA`；`ragbase-web / import-worker / cleanup-worker` 全 `active`，`/api/v1/health` 200。
+- 提交与发布：`f09b651` → `origin/develop`；release `releases/20261227T003000Z`，`BUILD_ID=k_jWyvYnpVaSv1GHjsvyA`；`ragbase-web / import-worker / cleanup-worker` 全 `active`，`/api/v1/health` 200。
 - 线上实测（`tmp/prod_verify_scope_badge.mjs`，390×844，真实登录态）：首页 ＋ → 选择知识库面板 `[不使用知识库 true, 全部知识库 false, 模型链路验证（临时） false]`；有知识库会话问「这份测试文档里，对话模式是怎么工作的？」→ Qwen3.8-Flash-Next 命中 1 条分块、匹配度 40%，标题行徽标 `1 个知识库 · 1 条分块`。截图 `output/prod_kb_scope_menu_mobile.png`、`prod_scope_badge_mobile.png`、`kb_scope_menu_desktop.png`。
 - 待定项：未命中策略（默认拒答 vs 回退通用回答）尚未落地，等用户定口径；当前行为仍是拒答，文案已按此写实。
-- 修正版发布：`ed2419a` → `origin/develop`；release `releases/20261227T063000Z`，`BUILD_ID=DU9lRn9nuJTu5Bup82ROL`，三 unit `active`，health 200。线上实测 `tmp/prod_verify_no_option.mjs`：面板条目 `[全部知识库 false, 模型链路验证（临时） false]`，底部 `未选择`，页面「不使用知识库」命中 0，触发按钮 aria-label `添加文件或选择知识库，当前知识库：未选择`。截图 `output/prod_kb_menu_final_mobile.png`、`kb_scope_menu_mobile.png`。回答头范围徽标（`resolveRetrievalScope`）保留不变。
+- 修正版发布：`2167104` → `origin/develop`；release `releases/20261227T063000Z`，`BUILD_ID=DU9lRn9nuJTu5Bup82ROL`，三 unit `active`，health 200。线上实测 `tmp/prod_verify_no_option.mjs`：面板条目 `[全部知识库 false, 模型链路验证（临时） false]`，底部 `未选择`，页面「不使用知识库」命中 0，触发按钮 aria-label `添加文件或选择知识库，当前知识库：未选择`。截图 `output/prod_kb_menu_final_mobile.png`、`kb_scope_menu_mobile.png`。回答头范围徽标（`resolveRetrievalScope`）保留不变。

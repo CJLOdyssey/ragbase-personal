@@ -12,7 +12,7 @@
 | TLS 证书主体 | `CN = ragbase.odopen.top` | `openssl s_client -servername ragbase.odopen.top` |
 | 证书签发者 | volcengine `alb-outbound-gateway CA` | 同上 |
 | 证书有效期 | 2026-12-27 → 2027-12-27 | 同上，到期前需确认自动续签 |
-| HSTS | 应用层已移除，Nginx 侧 `proxy_hide_header Strict-Transport-Security;` 兜底 | 提交 `a9a9c77` + Nginx 配置 |
+| HSTS | 应用层已移除，Nginx 侧 `proxy_hide_header Strict-Transport-Security;` 兜底 | 提交 `a7d8d88` + Nginx 配置 |
 
 ## 2. ICP 备案与公开政策页（已上线可访问）
 
