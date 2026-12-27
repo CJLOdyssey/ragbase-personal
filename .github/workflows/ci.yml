@@ -249,8 +249,6 @@ jobs:
         with:
           path: ~/.cache/ms-playwright
           key: ms-playwright-${{ runner.os }}-1.66.1-${{ hashFiles('package-lock.json') }}
-      - name: Install Playwright system deps
-        run: npx playwright install-deps chromium
       - name: Install Playwright chromium
         run: npx playwright install chromium
       - name: Build application
@@ -285,8 +283,6 @@ jobs:
         with:
           path: ~/.cache/ms-playwright
           key: ms-playwright-${{ runner.os }}-1.66.1-${{ hashFiles('package-lock.json') }}
-      - name: Install Playwright system deps
-        run: npx playwright install-deps chromium
       - name: Install Playwright chromium
         run: npx playwright install chromium
       # 基准图缓存：原型/令牌/采集脚本/校验脚本/依赖任一变化都会换 key，从而强制重采，
