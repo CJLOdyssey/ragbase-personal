@@ -21,10 +21,14 @@ export interface ChatListQuery {
 export interface CreateSessionInput {
   title?: string;
   kb_ids: string[];
+  /** 新会话的模型偏好；缺省时沿用账户默认绑定。 */
+  model_id?: string;
 }
 
 export interface UpdateSessionInput {
-  title: string;
+  title?: string;
+  /** 会话级模型偏好；null 表示清除，回到账户默认。 */
+  model_id?: string | null;
 }
 
 export interface CreateRunInput {
@@ -81,10 +85,20 @@ const createSessionSchema = z
   .object({
     title: titleSchema.optional(),
     kb_ids: kbIdsSchema.optional(),
+    model_id: uuidSchema.optional(),
   })
   .strict();
 
-const updateSessionSchema = z.object({ title: titleSchema }).strict();
+const updateSessionSchema = z
+  .object({
+    title: titleSchema.optional(),
+    model_id: uuidSchema.nullable().optional(),
+  })
+  .strict()
+  .refine(
+    (value) => value.title !== undefined || value.model_id !== undefined,
+    '至少需要修改标题或模型',
+  );
 
 const attachmentSchema = z.object({ document_id: uuidSchema }).strict();
 
@@ -153,6 +167,7 @@ export function parseCreateSessionBody(raw: unknown): CreateSessionInput {
   return {
     ...(result.data.title !== undefined ? { title: result.data.title } : {}),
     kb_ids: result.data.kb_ids ?? [],
+    ...(result.data.model_id !== undefined ? { model_id: result.data.model_id } : {}),
   };
 }
 

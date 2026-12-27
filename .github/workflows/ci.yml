@@ -300,6 +300,17 @@ jobs:
             exit 1
           fi
 
+      - name: Pack production bundle
+        if: github.event_name == 'push'
+        run: tar -czf next-build.tgz .next src/lib/db/migrations package.json next.config.ts
+      - name: Upload production bundle
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@v4
+        with:
+          name: next-build
+          path: next-build.tgz
+          retention-days: 7
+
   release-gate:
     name: release-gate
     if: github.event_name == 'pull_request' && github.base_ref == 'main'

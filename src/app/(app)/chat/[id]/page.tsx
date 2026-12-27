@@ -78,8 +78,6 @@ export default async function ChatPage({ params, searchParams }: ChatPageProps) 
       chatModels={chatModels}
       chatModelId={boundChatModel?.id ?? null}
       chatModelName={boundChatModel?.name ?? null}
-      embeddingModelId={bindings.embedding}
-      fallbackChatModelId={bindings.fallback_chat}
       sendMode={(settings.send_mode === 'ctrl_enter' ? 'ctrl_enter' : 'enter') as HomeSendMode}
       memoryContents={enabledMemories}
       initialAsk={initialAsk}

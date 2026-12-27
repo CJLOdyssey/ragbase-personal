@@ -60,8 +60,6 @@ interface ChatClientProps {
   chatModels: HomeModelOption[];
   chatModelId: string | null;
   chatModelName: string | null;
-  embeddingModelId: string | null;
-  fallbackChatModelId: string | null;
   sendMode: HomeSendMode;
   memoryContents: string[];
   initialAsk: string | null;
@@ -113,8 +111,6 @@ export function ChatClient({
   chatModels,
   chatModelId,
   chatModelName,
-  embeddingModelId,
-  fallbackChatModelId,
   sendMode,
   memoryContents,
   initialAsk,
@@ -523,6 +519,12 @@ export function ChatClient({
       } catch {
         // 隐私模式下不可写，忽略
       }
+      // 会话级偏好落库：换设备打开同一会话仍沿用所选模型。
+      await apiRequest(`/api/v1/chat/sessions/${session.id}`, {
+        method: 'PATCH',
+        body: { model_id: modelId },
+      });
+      router.refresh();
     } finally {
       if (mountedRef.current) {
         setPendingModelId(null);

@@ -1,12 +1,12 @@
 import type { ChatMessage } from '@/lib/model/chat_client';
 import { MAX_PROMPT_MEMORIES } from '@/lib/memory/validation';
 
-export const SYSTEM_PROMPT_TOKEN_BUDGET = 1000;
-export const HISTORY_TOKEN_BUDGET = 4000;
-export const MATERIAL_TOKEN_BUDGET = 6000;
-export const ATTACHMENT_TOKEN_BUDGET = 1500;
-export const MEMORY_TOKEN_BUDGET = 1500;
-export const OUTPUT_TOKEN_BUDGET = 2000;
+export const SYSTEM_PROMPT_TOKEN_BUDGET = 1500;
+export const HISTORY_TOKEN_BUDGET = 12000;
+export const MATERIAL_TOKEN_BUDGET = 12000;
+export const ATTACHMENT_TOKEN_BUDGET = 3000;
+export const MEMORY_TOKEN_BUDGET = 2000;
+export const OUTPUT_TOKEN_BUDGET = 4000;
 
 export const CHAT_SYSTEM_PROMPT = [
   '你是 RagBase 个人版的知识库问答助手。',

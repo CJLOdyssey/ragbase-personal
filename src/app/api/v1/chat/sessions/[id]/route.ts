@@ -9,6 +9,7 @@ import { requireAuthenticatedUser } from '@/lib/auth/session';
 import {
   deleteChatSession,
   getChatSessionDetail,
+  updateChatSessionModel,
   updateChatSessionTitle,
 } from '@/lib/chat/service';
 import { parseUpdateSessionBody } from '@/lib/chat/validation';
@@ -41,7 +42,14 @@ export async function PATCH(request: Request, context: ChatSessionRouteContext):
     const sessionId = parseResourceId(id, 'id');
     const rawBody = await parseJsonBody(request, z.unknown());
     const input = parseUpdateSessionBody(rawBody);
-    const updated = await updateChatSessionTitle(session.user.id, sessionId, input.title);
+    // 标题与模型互不影响：只传哪个就改哪个，避免一次动两处。
+    if (input.model_id !== undefined) {
+      await updateChatSessionModel(session.user.id, sessionId, input.model_id);
+    }
+    const updated =
+      input.title !== undefined
+        ? await updateChatSessionTitle(session.user.id, sessionId, input.title)
+        : await getChatSessionDetail(session.user.id, sessionId);
     return createJsonResponse({ body: updated, requestId, setCookies: session.setCookies });
   });
 }

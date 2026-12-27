@@ -43,8 +43,6 @@ export default async function HomePage() {
       chatModels={chatModels}
       chatModelId={boundChatModel?.id ?? null}
       chatModelName={boundChatModel?.name ?? null}
-      embeddingModelId={bindings.embedding}
-      fallbackChatModelId={bindings.fallback_chat}
       sendMode={(settings.send_mode === 'ctrl_enter' ? 'ctrl_enter' : 'enter') as HomeSendMode}
       logoUrl={siteConfig.logo_url}
     />

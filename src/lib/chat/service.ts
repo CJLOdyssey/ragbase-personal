@@ -559,6 +559,7 @@ export async function createChatSession(
       userId,
       title: input.title ?? buildDefaultSessionTitle(),
       kbIds,
+      modelId: input.model_id ?? null,
       status: 'active',
     })
     .returning();
@@ -595,6 +596,37 @@ export async function getChatSessionDetail(
     runs.push(toRunDto(row, citations));
   }
   return { session: toSessionDto(session), runs };
+}
+
+/**
+ * 设置会话级模型偏好。传 null 表示清除，回到账户默认绑定。
+ * 只改偏好，不改 account 绑定。
+ */
+export async function updateChatSessionModel(
+  userId: string,
+  sessionId: string,
+  modelId: string | null,
+): Promise<ChatSessionDto> {
+  const db = getDb();
+  const updated = await db.transaction(async (tx) => {
+    await getActiveSessionRow(tx, userId, sessionId, true);
+    const [row] = await tx
+      .update(chatSessions)
+      .set({ modelId, updatedAt: new Date() })
+      .where(eq(chatSessions.id, sessionId))
+      .returning();
+    if (!row) {
+      throw sessionNotFound();
+    }
+    return row;
+  });
+  getLogger().info({
+    event: 'chat.session_model_updated',
+    msg: 'chat session model preference updated',
+    session_id: sessionId,
+    has_model: Boolean(modelId),
+  });
+  return toSessionDto(updated);
 }
 
 export async function updateChatSessionTitle(
@@ -652,6 +684,8 @@ async function reserveRun(input: {
   reasoningEffort?: ReasoningEffort | null;
   /** 提问时显式选择的模型；为空表示使用账户默认绑定。 */
   modelId?: string | null;
+  /** 选择来源，用于事后归因。 */
+  modelSource?: string | null;
   endpoint: string;
   idempotencyKey: string | null;
   requestHash: string;
@@ -734,6 +768,7 @@ async function reserveRun(input: {
         attachmentDocumentIds: input.attachmentDocumentIds,
         reasoningEffort: input.reasoningEffort ?? null,
         modelId: input.modelId ?? null,
+        modelSource: input.modelSource ?? null,
         status: 'pending',
       })
       .returning();
@@ -789,6 +824,11 @@ export async function createChatRun(
   });
   const db = getDb();
   const activeSession = await getActiveSessionRow(db, userId, sessionId);
+  // 选择链：本次请求 > 会话偏好 > 账户绑定。绑定只做兜底，不再覆盖用户选择。
+  const requestedModelId = input.model_id ?? null;
+  const sessionModelId = (activeSession as { modelId?: string | null }).modelId ?? null;
+  const resolvedModelId = requestedModelId ?? sessionModelId;
+  const modelSource = requestedModelId ? 'request' : sessionModelId ? 'session' : 'binding';
   if (idempotencyKey) {
     const replay = await lookupIdempotentRun({
       executor: db,
@@ -818,7 +858,8 @@ export async function createChatRun(
     kbIds: effectiveKbIds,
     attachmentDocumentIds: input.attachment_document_ids,
     reasoningEffort: input.reasoning_effort ?? null,
-    modelId: input.model_id ?? null,
+    modelId: resolvedModelId,
+    modelSource,
     endpoint,
     idempotencyKey,
     requestHash,

@@ -28,6 +28,8 @@ export const chatSessions = pgTable(
       .array()
       .notNull()
       .default(sql`'{}'::uuid[]`),
+    /** 会话级模型偏好；NULL 表示沿用账户默认绑定。 */
+    modelId: uuid('model_id'),
     createdAt: createdAtColumn(),
     updatedAt: updatedAtColumn(),
     deletedAt: nullableTimestampColumn('deleted_at'),
@@ -65,6 +67,8 @@ export const chatRuns = pgTable(
       .notNull()
       .default(sql`'{}'::uuid[]`),
     modelId: uuid('model_id'),
+    /** 该次运行所用模型的选择来源：request/session/binding/fallback。 */
+    modelSource: varchar('model_source', { length: 16 }),
     /** 用户在该次提问时选择的推理强度；NULL 表示沿用服务商默认。 */
     reasoningEffort: varchar('reasoning_effort', { length: 12 }),
     providerFallback: boolean('provider_fallback').notNull().default(false),

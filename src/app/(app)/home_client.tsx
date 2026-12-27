@@ -53,8 +53,6 @@ export interface HomeClientProps {
   chatModels: HomeModelOption[];
   chatModelId: string | null;
   chatModelName: string | null;
-  embeddingModelId: string | null;
-  fallbackChatModelId: string | null;
   sendMode: HomeSendMode;
   logoUrl: string;
 }
@@ -67,8 +65,6 @@ export function HomeClient({
   chatModels,
   chatModelId,
   chatModelName,
-  embeddingModelId,
-  fallbackChatModelId,
   sendMode,
   logoUrl,
 }: HomeClientProps) {
@@ -352,7 +348,10 @@ export function HomeClient({
     try {
       const session = await apiRequest<{ id: string }>('/api/v1/chat/sessions', {
         method: 'POST',
-        body: { kb_ids: resolveSelectedKbIds(selectedKbIds, allKbIds) },
+        body: {
+          kb_ids: resolveSelectedKbIds(selectedKbIds, allKbIds),
+          ...(activeModelId ? { model_id: activeModelId } : {}),
+        },
       });
       const handoff = buildChatHandoffPath(session.id, normalized.text, readyAttachmentIds(attachments));
       router.push(handoff);
