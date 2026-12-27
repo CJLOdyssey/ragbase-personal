@@ -653,7 +653,7 @@ test('runs the full product flow through the real UI and backing services', asyn
     if ((await kbEntry.count()) > 0) {
       await kbEntry.first().click();
     }
-    await page.getByRole('menuitemradio', { name: new RegExp(KB_NAME) }).click();
+    await page.getByRole('menuitemcheckbox', { name: new RegExp(KB_NAME) }).click();
     await page.locator('textarea[aria-label="输入问题"]').fill('E2E 资料的专属校验码是什么？');
     const createSessionPromise = page.waitForResponse(
       (response) =>

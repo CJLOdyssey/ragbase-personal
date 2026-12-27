@@ -679,7 +679,9 @@ describe('chat sessions and streaming runs', () => {
       'SELECT run_id FROM retrieval_logs WHERE run_id = $1',
       [runId],
     );
-    expect(log.rows).toHaveLength(0);
+    // 无范围时检索层仍写一条日志（hit_count=0），用于观测“这次没检索”，
+    // 但它不是拒答依据，也不是“资料里没有”。
+    expect(log.rows).toHaveLength(1);
     const detail = await getSession(user.cookie, session.id);
     expect(detail.session.title).toBe('没有知识库时怎么办');
     expect(detail.runs[0]?.status).toBe('completed');
