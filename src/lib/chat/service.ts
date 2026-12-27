@@ -19,6 +19,8 @@ import { parseIdempotencyKey } from '@/lib/ingestion/validation';
 import { getLogger } from '@/lib/logger';
 import { loadPromptMemories } from '@/lib/memory/service';
 import {
+  CHAT_FIRST_CHUNK_TIMEOUT_MS,
+  CHAT_FIRST_CONTENT_BUDGET_MS,
   CHAT_MAX_OUTPUT_TOKENS,
   CHAT_PHASE_BUDGET_MS,
   CHAT_PROVIDER_MAX_ATTEMPTS,
@@ -1764,6 +1766,9 @@ export async function startPreparedRun(input: {
       let answer = '';
       let thinking = '';
       let hasEmittedContent = false;
+      // 模型阶段起点（首个 delta 之前的预算是相对它计算的）
+      let modelPhaseStartedAt = 0;
+      let attemptFirstChunkTimeoutMs = CHAT_FIRST_CHUNK_TIMEOUT_MS;
       let usedFallback = false;
       let activeBinding: ChatBindingInfo = primaryBinding;
       let lastError: AppError | null = null;
@@ -1802,6 +1807,25 @@ export async function startPreparedRun(input: {
             return 'cancelled';
           }
           const attemptStarted = performance.now();
+          // 首个 delta 之前的等待有独立预算：服务商整体变慢时，15s 首字超时会被重试 3 次，
+          // 用户实际要干等约 47s 才拿到错误。这里把「一个字都没出现」的总等待收敛到
+          // CHAT_FIRST_CONTENT_BUDGET_MS，并按剩余预算缩短后续尝试的首字超时。
+          if (!hasEmittedContent) {
+            const noContentElapsed = attemptStarted - modelPhaseStartedAt;
+            const remaining = CHAT_FIRST_CONTENT_BUDGET_MS - noContentElapsed;
+            if (remaining <= 1_000) {
+              lastError = new AppError({
+                code: 'MODEL_UNAVAILABLE',
+                message: '模型服务首字响应超时',
+                status: 503,
+                details: { retryable: true },
+              });
+              return 'failed';
+            }
+            attemptFirstChunkTimeoutMs = Math.min(CHAT_FIRST_CHUNK_TIMEOUT_MS, remaining);
+          } else {
+            attemptFirstChunkTimeoutMs = CHAT_FIRST_CHUNK_TIMEOUT_MS;
+          }
           let attemptContent = '';
           let attemptReasoning = '';
           let attemptUsage: ChatUsage = {
@@ -1814,6 +1838,7 @@ export async function startPreparedRun(input: {
             const generator = ModelGateway.streamChat(input.userId, bindingKey, messages, {
               signal: phaseController.signal,
               maxTokens: CHAT_MAX_OUTPUT_TOKENS,
+              firstChunkTimeoutMs: attemptFirstChunkTimeoutMs,
               ...(effortForRun ? { reasoningEffort: effortForRun } : {}),
             });
             for await (const event of generator) {
@@ -1957,12 +1982,15 @@ export async function startPreparedRun(input: {
             return;
           }
 
+          modelPhaseStartedAt = performance.now();
           let outcome = await runAttempt('chat', primaryBinding, prompt.messages);
           if (outcome === 'failed' && fallbackBinding && !deadlineExceeded) {
             const shouldFallback = lastError ? isRetryableModelError(lastError) : false;
             if (shouldFallback) {
               usedFallback = true;
               activeBinding = fallbackBinding;
+              // 换到 backup 线路是新的尝试基线：重置首个 delta 前的预算，避免刚切过去就被判超时
+              modelPhaseStartedAt = performance.now();
               getLogger().warn({
                 event: 'chat.provider_fallback',
                 msg: 'switching to fallback chat binding',

@@ -270,6 +270,24 @@ BASE=http://127.0.0.1:3122 COOKIE_FILE=tmp/local_cookie.txt node scripts/contrac
 - **写保护纪律**：带 Cookie 时只探测 GET 路由，16 条只导出 POST/PATCH/PUT/DELETE 的写入类端点显式 skip（原因「只读扫描不探测写入类端点」），避免"跑测试等于写测试"
 - skip 构成：动态段缺真实资源 ID 35（账户当前无知识库，负向契约由 B3-KB-02 / B3-DOC-01 覆盖）、写入类端点 16、SSRF 需写入环境 1
 
+### 写入类端点实测（2026-12-27，新增 `scripts/contract_sweep_writes.mjs`）
+
+只读扫描坚持不写生产，写入类端点因此长期挂在 skip。现在用**独立脚本 + 隔离资源**补上这一段，两条命令分工明确：
+
+```bash
+# 只读全量（不写任何数据）
+BASE=https://ragbase.odopen.top COOKIE_FILE=tmp/prod_cookie.txt node scripts/contract_sweep.mjs
+# 写入类（自建 probe-<时间戳> 资源 → 打端点 → 软删 + 彻底清除 → 核验零残留）
+BASE=https://ragbase.odopen.top COOKIE_FILE=tmp/prod_cookie.txt node scripts/contract_sweep_writes.mjs
+```
+
+- **隔离**：所有资源名带 `probe-<时间戳>` 前缀，`finally` 中回收，最后核验「活库 + 回收站」均无该前缀数据，核验失败即整体 fail。
+- **覆盖 15 条**：知识库 POST/PATCH/DELETE、自建文档入队、库内检索、文件夹 POST/PATCH、记忆 POST/PATCH/DELETE、会话 POST/DELETE、回收站 restore（会话 + 知识库）、清理核验。
+- **结果**：`pass 15 / fail 0`，退出码 0；`output/test_execution_20261227/contract_sweep_writes.{json,md}`。
+- **踩过的契约细节**（初版 5 条 400/404，均为请求体猜错而非产品缺陷）：自建文档字段是 `name/text`（不是 `title/content`）；检索用 `top_k`，未知字段因 `.strict()` 被拒；文件夹挂在 `/knowledge-bases/{kbId}/collections`；回收站选择体是 `resource_type/id`。
+- **软删陷阱**：记忆与会话的 `DELETE` 都是软删，必须再走 `POST /trash/purge` 才真正清除（`memory`/`chat_session`/`knowledge_base` 三种 `resource_type`）；`purge` 返回 202 异步受理，故核验必须同时查 `GET /api/v1/trash`。
+- **不在本脚本范围**（有意排除，非遗留）：账号注销、备份导入、邮件验证码/注册/改密、站点配置 PATCH/Logo 上传、模型服务连接测试、上传与 URL 导入（需 OSS/外部网络）。这些由集成测试与 e2e 在隔离环境覆盖，生产不打。
+
 ### 动态段与写入端点的执行边界（2026-12-27 第二轮）
 
 - 动态段不再一律 skip：脚本按路由映射真实 id（`knowledge-bases/:id`、`chat/sessions/:id`、`models/:id`、`model-services/:id` 走 API；`/chat/:id`、`/knowledge-bases/:id`、`/knowledge-items/:id` 走页面），只对 **GET** 做正向探测。

@@ -3,6 +3,12 @@ import { toWireReasoningEffort, type ReasoningEffort } from '@/lib/model/validat
 import { AppError } from '@/lib/errors/app_error';
 
 export const CHAT_FIRST_CHUNK_TIMEOUT_MS = 15_000;
+/**
+ * 首个 delta 出现前的总等待预算。单次首字超时只有 15s，但上层会重试，
+ * 服务商整体变慢时用户实际要等约 47s 才拿到错误。这个预算按「一个字都没出现」计算，
+ * 超出即结束并给出可读错误，重试只消耗剩余预算（每次尝试的首字超时取剩余值）。
+ */
+export const CHAT_FIRST_CONTENT_BUDGET_MS = 25_000;
 export const CHAT_PHASE_BUDGET_MS = 120_000;
 export const CHAT_MAX_OUTPUT_TOKENS = 2000;
 export const CHAT_PROVIDER_MAX_ATTEMPTS = 3;

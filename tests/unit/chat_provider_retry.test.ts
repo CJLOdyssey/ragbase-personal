@@ -36,3 +36,24 @@ describe('重试预算只在单层持有', () => {
     expect(source).not.toContain('attempt <= CHAT_PROVIDER_MAX_ATTEMPTS');
   });
 });
+
+describe('首个 delta 之前的等待有独立预算', () => {
+  it('预算收敛到 25s，重试只消耗剩余预算而不是 3×15s', async () => {
+    const client = await read('src/lib/model/chat_client.ts');
+    // 单次首字超时仍是 15s；新增的是「一个字都没出现」的总预算
+    expect(client).toContain('CHAT_FIRST_CHUNK_TIMEOUT_MS = 15_000');
+    expect(client).toContain('CHAT_FIRST_CONTENT_BUDGET_MS = 25_000');
+
+    const service = await read('src/lib/chat/service.ts');
+    expect(service).toContain('CHAT_FIRST_CONTENT_BUDGET_MS - noContentElapsed');
+    // 剩余预算不足时直接结束本轮，避免把 15s 超时重试成约 47s 的干等
+    expect(service).toMatch(/if \(remaining <= 1_000\)[\s\S]{0,240}return 'failed';/);
+    // 每次尝试的首字超时取「默认」与「剩余预算」的较小值，并真正传给模型客户端
+    expect(service).toContain('Math.min(CHAT_FIRST_CHUNK_TIMEOUT_MS, remaining)');
+    expect(service).toContain('firstChunkTimeoutMs: attemptFirstChunkTimeoutMs');
+    // 已经出过字之后的尝试不再受「首字」预算约束，仍用默认 15s
+    expect(service).toMatch(
+      /hasEmittedContent[\s\S]{0,120}attemptFirstChunkTimeoutMs = CHAT_FIRST_CHUNK_TIMEOUT_MS/,
+    );
+  });
+});
