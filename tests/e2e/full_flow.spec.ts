@@ -647,7 +647,8 @@ test('runs the full product flow through the real UI and backing services', asyn
 
   await runStage('ask_question', page, async () => {
     await page.goto(`${ORIGIN}/`, { waitUntil: 'networkidle' });
-    await page.locator('button[aria-label^="选择知识库"]').click();
+    // 入口已合并进 ＋ 菜单（独立的知识库按钮在 IA 收敛时移除），先开菜单再选库。
+    await page.locator('button[aria-label^="添加文件或选择知识库"]').click();
     await page.getByRole('menuitemradio', { name: new RegExp(KB_NAME) }).click();
     await page.locator('textarea[aria-label="输入问题"]').fill('E2E 资料的专属校验码是什么？');
     const createSessionPromise = page.waitForResponse(
