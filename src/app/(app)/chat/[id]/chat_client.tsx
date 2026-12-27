@@ -9,11 +9,7 @@ import {
   ComposerModelMenu,
   ComposerPlusMenu,
 } from '@/components/composer/composer_parts';
-import {
-  DEFAULT_REASONING_EFFORT,
-  readStoredReasoningEffort,
-  storeReasoningEffort,
-} from '@/lib/ui/reasoning';
+import { DEFAULT_REASONING_EFFORT, storeReasoningEffort } from '@/lib/ui/reasoning';
 import type { ReasoningEffort } from '@/lib/model/validation';
 import { Icon } from '@/components/icons';
 import { useToast } from '@/components/ui/toast';
