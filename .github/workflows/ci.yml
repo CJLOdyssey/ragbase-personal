@@ -77,8 +77,12 @@ jobs:
       - run: npx vitest run --config vitest.config.ts tests/unit/security_regression_scan.test.ts
 
   integration:
-    name: integration
+    name: integration (${{ matrix.shard }}/4)
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     env:
       DATABASE_URL: postgresql://ragbase:ci_test_password@127.0.0.1:5432/ragbase_ci_test
       TEST_DATABASE_URL: postgresql://ragbase:ci_test_password@127.0.0.1:5432/ragbase_ci_test
@@ -129,7 +133,8 @@ jobs:
           EOF
           chmod 600 config/.env.local
       - run: npm run db:migrate
-      - run: npm run test:integration
+      # 分片：每个分片跑独立的 postgres 服务容器，互不共享状态
+      - run: npm run test:integration -- --shard=${{ matrix.shard }}/4
 
   migration:
     name: migration
@@ -192,8 +197,12 @@ jobs:
       - run: npx vitest run --config vitest.config.ts tests/integration/database_migration.integration.test.ts
 
   e2e:
-    name: e2e
+    name: e2e (${{ matrix.shard }}/2)
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     env:
       DATABASE_URL: postgresql://ragbase:ci_test_password@127.0.0.1:5432/ragbase_ci_test
       TEST_DATABASE_URL: postgresql://ragbase:ci_test_password@127.0.0.1:5432/ragbase_ci_test
@@ -251,18 +260,29 @@ jobs:
           key: ms-playwright-${{ runner.os }}-1.66.1-${{ hashFiles('package-lock.json') }}
       - name: Install Playwright chromium
         run: npx playwright install chromium
+      # 构建一次复用：.next 产物按「源码 + 依赖锁 + 构建配置」的 hash 缓存。
+      # 命中即跳过整次 next build（约 24s），未命中才真正构建；key 变化等于源码/依赖变了，不会复用陈旧产物。
+      - name: Restore prebuilt .next
+        id: next-build
+        uses: actions/cache@v4
+        with:
+          path: .next
+          key: next-e2e-build-v1-${{ hashFiles('src/**', 'public/**', 'package-lock.json', 'next.config.ts', 'tsconfig.json', 'postcss.config.mjs') }}
+          restore-keys: |
+            next-e2e-build-v1-
       - name: Build application
+        if: steps.next-build.outputs.cache-hit != 'true'
         run: |
           set -a
           . config/.env.local
           set +a
           npm run build
-      - run: npm run test:e2e
+      - run: npm run test:e2e -- --shard=${{ matrix.shard }}/2
       - name: Upload E2E artifacts
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: e2e-artifacts
+          name: e2e-artifacts-${{ matrix.shard }}
           path: |
             output/playwright_artifacts/
             output/t35_e2e/
