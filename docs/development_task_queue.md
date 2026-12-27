@@ -322,3 +322,20 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 补充两件环境事实：
 - **部署两次失败**均为 artifact 下载问题（第一次 `EOF`，第二次 `next-build.tgz file exists` 的残留冲突），非代码问题；因第 1 条已在边缘解决，本轮不再强行部署阻断。
 - 测试数据全部清除：`kb=0 docs=0 chunks=0 memories=0 import_jobs=0 sessions=40 runs=34`，回收站四类全 0。
+
+### 2026-12-27 第六轮：CI 单轮时长从 255s 压到 117s
+
+- **瓶颈定位**（实测 job 级耗时）：`visual` 248–276s 是唯一决定总时长的任务，其余 `e2e` 119–140s、`integration` 101–121s、`build` 46–65s、`static` 43–62s 均为并行分支不构成墙钟。
+- **根因 1**：CI 里用 `npm run ui:baseline -- --force` 全站重采基准后再 `test:visual` 校验同一批刚生成的图，等于自己校验自己；且 `output/ui_acceptance` 未入库，每次全新 checkout 都从零采集。
+- **根因 2**：`npx playwright install --with-deps chromium` 每次跑 apt 依赖，实测 `visual` 占 30s、`e2e` 占 13s，而 ubuntu-24.04 镜像本身已带 Chromium 运行库。
+- **改法**：Chromium 缓存（key 含 lockfile）+ 视觉基准目录缓存（key 含原型 HTML、`design_tokens.json`、采集脚本、校验脚本、lockfile）+ 去掉 `--force`（脚本原生支持「有基准即跳过已存在图、只补新增用例」）+ 去掉重复的 `install-deps`。
+- **实测（同一 commit 连续两次运行）**：
+
+| 阶段 | visual | e2e | integration | 单轮墙钟 |
+|---|---|---|---|---|
+| 改前 | 255s | 119s | 114s | **255s** |
+| 缓存首次（miss） | 276s | 139s | 105s | 276s |
+| 缓存命中 | **39s** | **114s** | 117s | **117s** |
+
+- **覆盖未降**：缓存未命中（原型/令牌/采集或校验脚本/依赖任一变化换 key）时自动全量重采，`test:visual` 校验口径不变（原型 SHA、每张 PNG SHA、tokens/coverage 元数据、闭环报告）；PR 分支读不到 `develop` 缓存必然重采，等同改前行为。
+- 新增瓶颈转为 `integration` 117s 与 `e2e` 114s，剩余可优化项是集成测试分片与容器复用，需评估用例隔离成本，本轮不做。
