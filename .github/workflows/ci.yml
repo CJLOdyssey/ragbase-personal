@@ -244,7 +244,15 @@ jobs:
           EOF
           chmod 600 config/.env.local
       - run: npm run db:migrate
-      - run: npx playwright install --with-deps chromium
+      - name: Cache Playwright browsers
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: ms-playwright-${{ runner.os }}-1.66.1-${{ hashFiles('package-lock.json') }}
+      - name: Install Playwright system deps
+        run: npx playwright install-deps chromium
+      - name: Install Playwright chromium
+        run: npx playwright install chromium
       - name: Build application
         run: |
           set -a
@@ -272,8 +280,25 @@ jobs:
           node-version: 22.24.0
           cache: npm
       - run: npm ci
-      - run: npx playwright install --with-deps chromium
-      - run: npm run ui:baseline -- --force
+      - name: Cache Playwright browsers
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: ms-playwright-${{ runner.os }}-1.66.1-${{ hashFiles('package-lock.json') }}
+      - name: Install Playwright system deps
+        run: npx playwright install-deps chromium
+      - name: Install Playwright chromium
+        run: npx playwright install chromium
+      # 基准图缓存：原型/令牌/采集脚本/校验脚本/依赖任一变化都会换 key，从而强制重采，
+      # 保证「缓存命中即跳过采集」不会掩盖采集脚本或依赖升级导致的失败。
+      - name: Cache visual baseline
+        uses: actions/cache@v4
+        with:
+          path: output/ui_acceptance/baseline
+          key: visual-baseline-${{ hashFiles('docs/prototype/*.html', 'docs/design_tokens.json', 'scripts/capture_ui_baseline.ts', 'scripts/verify_visual_baseline.ts', 'package-lock.json') }}
+      # 不带 --force：缓存命中时脚本跳过已存在的基准图，仅补齐新增用例；
+      # 缓存未命中（含原型/脚本变更）时自动全量采集。
+      - run: npm run ui:baseline
       - run: npm run test:visual
 
   build:
