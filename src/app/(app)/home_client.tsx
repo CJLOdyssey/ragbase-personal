@@ -75,9 +75,13 @@ export function HomeClient({
   const [selectedKbIds, setSelectedKbIds] = useState<string[]>([]);
   const [popover, setPopover] = useState<HomePopover>(null);
   // 推理强度是全局偏好：首页先选好，进入会话后沿用同一档位。
-  const [reasoningEffort, setReasoningEffort] = useState<ReasoningEffort>(
-    () => readStoredReasoningEffort() ?? DEFAULT_REASONING_EFFORT,
-  );
+  const [reasoningEffort, setReasoningEffort] = useState<ReasoningEffort>(() => {
+    // 懒初始化会在服务端渲染时执行一次，localStorage 只在浏览器存在。
+    if (typeof window === 'undefined') {
+      return DEFAULT_REASONING_EFFORT;
+    }
+    return readStoredReasoningEffort() ?? DEFAULT_REASONING_EFFORT;
+  });
   const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
   const [uploading, setUploading] = useState(false);
   const [activeModelId, setActiveModelId] = useState<string | null>(chatModelId);
