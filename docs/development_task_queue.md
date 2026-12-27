@@ -906,3 +906,11 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
   - 复验：`kb_left=0`、`session_left=0`、`failed_left=0`；用户其余数据完好（会话数删除前 41 条，仅删验证会话 1 条 → 现 40 条），全库知识库 0 条。
 - 验证：`tokens:check` 通过（74/74 幂等）；`typecheck` / `lint` / `prettier` / 定向 `vitest` 全绿；详见本轮提交说明。
 - **凭据诊断（2026-12-27，登录态断言阻塞的唯一原因）**：生产注册账号邮箱为 `od***_666@qq.com`（非 `od***@qq.com`，此前口头邮箱漏了 `_666`，故 `AUTH_ACCOUNT_NOT_FOUND`）。该账号 `status=active`、`email_verified=true`、`accounts.provider_id=credential` 且 `password` 非空（161 字符哈希），但用户提供的口令在两种形态下均返回 `AUTH_INVALID_CREDENTIALS`，可排除"账号未注册/未设密码/被禁用"。已向该邮箱发送 `purpose=login` 验证码（接口 204），待用户回传后改用「验证码登录」拿会话，再补齐 batch3 登录态与动态段断言；本轮不改动用户密码。
+
+### 2026-12-27 收尾：登录态断言补齐与只读扫描纪律
+
+- 登录：用户提供验证码，走 `email-code → verify` 拿到 admin 会话；口令路径两次均 `AUTH_INVALID_CREDENTIALS`，注册邮箱实为 `od***_666@qq.com`（此前口头邮箱漏 `_666`）。口令问题留给用户，本轮不改密码。
+- 脚本 `scripts/contract_sweep.mjs` 修四处自身缺陷：curl cookie jar 解析（`#HttpOnly_` 行被当注释跳过）、catch-all `[...slug]` 未识别为动态段、登录态对公开页一律断言 200（实际 /login /register 应 3xx）、生成测试请求（`noCookie` 选项让"未登录应 401"断言真正不带 cookie）。
+- 新增能力：`discoverFixtures()` 只读发现真实 kb / session id；有真实资源时动态段按真 id 探正向，无资源时明确 skip 并指向负向断言 B3-KB-02 / B3-DOC-01。
+- 结果：**pass 41 / fail 0 / skip 52**（exit 0）；skip 全为「动态段无资源 35 + 写入类端点 16 + SSRF 1」。
+- 生产副作用：零写入（空问题校验在建 run 之前拒绝；写入类端点全部未探测）。

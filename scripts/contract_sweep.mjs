@@ -22,13 +22,34 @@ import { join, relative } from 'node:path';
 
 const BASE = (process.env.BASE ?? 'https://ragbase.odopen.top').replace(/\/$/, '');
 const COOKIE_FILE = process.env.COOKIE_FILE;
-const COOKIE = process.env.COOKIE ?? (COOKIE_FILE ? readFileSync(COOKIE_FILE, 'utf8').trim() : '');
+const COOKIE = normalizeCookie(
+  process.env.COOKIE ?? (COOKIE_FILE ? readFileSync(COOKIE_FILE, 'utf8') : ''),
+);
 const TIMEOUT_MS = Number(process.env.TIMEOUT_MS ?? 20000);
+
+/**
+ * 兼容三种输入：`name=value` 原始串、curl 的 Netscape cookie jar 文件（含 # 注释与 tab 字段）、空。
+ * cookie jar 每行 7 列：domain / includeSubdomains / path / secure / expiry / name / value。
+ */
+function normalizeCookie(raw) {
+  const trimmed = (raw ?? '').trim();
+  if (!trimmed) return '';
+  if (!trimmed.includes('\t')) return trimmed.replace(/\s*\n\s*/g, '; ');
+  const pairs = [];
+  for (const line of trimmed.split('\n')) {
+    if (!line.includes('\t')) continue; // 纯注释/空行
+    const cols = line.split('\t');
+    if (cols.length >= 7 && cols[5]) pairs.push(`${cols[5].trim()}=${cols[6].trim()}`);
+  }
+  return pairs.join('; ');
+}
 const STAMP = new Date().toISOString().slice(0, 10).replace(/-/g, '');
 const OUT_DIR = `output/test_execution_${STAMP}`;
 
 /** (auth) 路由组内的页面为公开页；其余页面默认受保护。 */
 const PUBLIC_PAGES = new Set(['/login', '/register', '/forgot', '/privacy', '/terms']);
+/** 登录入口页：已登录时应重定向离开，其余公开页登录后仍可访问。 */
+const LOGIN_ENTRY_PAGES = new Set(['/login', '/register']);
 /** 无需登录即可访问的 API。 */
 const PUBLIC_APIS = new Set([
   '/api/v1/health',
@@ -77,12 +98,13 @@ async function request(path, init = {}) {
   const started = Date.now();
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  const { noCookie = false, ...rest } = init;
   try {
     const res = await fetch(`${BASE}${path}`, {
       redirect: 'manual',
       signal: controller.signal,
-      ...init,
-      headers: { ...(init.headers ?? {}), ...(COOKIE ? { cookie: COOKIE } : {}) },
+      ...rest,
+      headers: { ...rest.headers, ...(COOKIE && !noCookie ? { cookie: COOKIE } : {}) },
     });
     const text = await res.text();
     return { status: res.status, headers: res.headers, text, ms: Date.now() - started };
@@ -93,7 +115,30 @@ async function request(path, init = {}) {
   }
 }
 
-const isDynamic = (route) => route.includes(':id');
+const isDynamic = (route) => /:[.\w]/.test(route);
+
+/** 登录态下取真实资源 id，用于动态段与写前置校验的断言（只读列表接口）。 */
+let FIXTURES = null;
+async function discoverFixtures() {
+  if (FIXTURES) return FIXTURES;
+  const pick = (text, keys) => {
+    try {
+      const body = JSON.parse(text);
+      const list = Array.isArray(body) ? body : (body.items ?? body.data ?? []);
+      return Array.isArray(list)
+        ? list.flatMap((x) => keys.map((k) => x?.[k])).filter((v) => typeof v === 'string')
+        : [];
+    } catch {
+      return [];
+    }
+  };
+  const kb = await request('/api/v1/knowledge-bases');
+  const sessions = await request('/api/v1/chat/sessions?page=1&page_size=5');
+  const fixtures = { kbIds: pick(kb.text, ['id']), sessionIds: pick(sessions.text, ['id']) };
+  console.log(`fixtures: kb=${fixtures.kbIds.length} session=${fixtures.sessionIds.length}`);
+  FIXTURES = fixtures;
+  return fixtures;
+}
 
 async function sweepPages() {
   const routes = collectRoutes('src/app', 'page.tsx')
@@ -102,7 +147,26 @@ async function sweepPages() {
   for (const route of routes) {
     const id = `B4-PAGE ${route}`;
     if (isDynamic(route)) {
-      rec(id, '页面路由契约', 'skip', '动态段缺少真实 ID，需登录后按真实资源复测');
+      // 有真实知识库时按真实 id 探一次；否则明确 skip 并指向负向断言
+      const { kbIds } = COOKIE ? await discoverFixtures() : { kbIds: [] };
+      if (kbIds.length > 0) {
+        const real = route.replace(':id', kbIds[0]);
+        const res = await request(real);
+        const ok = res.status === 200 && /<html/i.test(res.text);
+        rec(
+          id,
+          '动态段页面登录态应 200',
+          ok ? 'pass' : 'fail',
+          `${real} → HTTP ${res.status}，${res.ms}ms`,
+        );
+      } else {
+        rec(
+          id,
+          '页面路由契约',
+          'skip',
+          '动态段需真实资源 ID；该账户暂无知识库，负向契约由 B3-KB-02 覆盖',
+        );
+      }
       continue;
     }
     const res = await request(route);
@@ -130,6 +194,19 @@ async function sweepPages() {
           `HTTP ${res.status} → ${loc || '(无 Location)'}，${res.ms}ms`,
         );
       }
+    } else if (LOGIN_ENTRY_PAGES.has(route)) {
+      // 已登录访问登录/注册入口应重定向离站登录页，不应再渲染表单；privacy/terms/forgot 登录后仍可访问
+      const loc = res.headers.get('location') ?? '';
+      const ok = [301, 302, 303, 307, 308].includes(res.status) && !/\/login/.test(loc);
+      rec(
+        id,
+        '已登录访问登录入口应跳站内首页',
+        ok ? 'pass' : 'fail',
+        `HTTP ${res.status} → ${loc || '(无 Location)'}，${res.ms}ms`,
+      );
+    } else if (isPublic) {
+      const ok = res.status === 200 && /<html/i.test(res.text);
+      rec(id, '公开页登录后仍应 200', ok ? 'pass' : 'fail', `HTTP ${res.status}，${res.ms}ms`);
     } else {
       const ok =
         res.status === 200 && /<html/i.test(res.text) && !/Internal Server Error/i.test(res.text);
@@ -150,10 +227,41 @@ async function sweepApis() {
   for (const { route, methods } of routes) {
     const id = `B4-API ${route}`;
     if (isDynamic(route)) {
-      rec(id, 'API 契约', 'skip', '动态段缺少真实 ID');
+      const { kbIds } = COOKIE ? await discoverFixtures() : { kbIds: [] };
+      const kbResolvable = new Set([
+        '/api/v1/knowledge-bases/:id',
+        '/api/v1/knowledge-bases/:id/documents',
+      ]);
+      if (kbIds.length > 0 && kbResolvable.has(route)) {
+        const real = route.replace(':id', kbIds[0]);
+        const res = await request(real);
+        rec(
+          id,
+          '动态段登录态 200',
+          res.status === 200 ? 'pass' : 'fail',
+          `${real} → HTTP ${res.status}，${res.ms}ms`,
+        );
+      } else {
+        rec(
+          id,
+          'API 契约',
+          'skip',
+          '动态段需真实资源 ID；该账户暂无知识库，负向契约由 B3-KB-02 / B3-DOC-01 覆盖',
+        );
+      }
       continue;
     }
     const isPublic = PUBLIC_APIS.has(route);
+    // 登录态下只探只读端点：写入类端点会改生产数据，跑测试不能等于写测试
+    if (COOKIE && !methods.includes('GET')) {
+      rec(
+        id,
+        '写入类端点未探测',
+        'skip',
+        `仅导出 ${methods.join('/') || '(未知)'}，只读扫描不探测写入类端点`,
+      );
+      continue;
+    }
     // 按路由真实导出的方法探测：有 GET 用 GET，否则用导出的第一个方法
     const probeMethod = methods.includes('GET') ? 'GET' : (methods[0] ?? 'GET');
     const res = await request(route, {
@@ -257,7 +365,7 @@ async function sweepSecurity() {
     `HTTP ${badLogin.status}，code=${code || '(无)'}`,
   );
 
-  const unauth = await request('/api/v1/knowledge-bases');
+  const unauth = await request('/api/v1/knowledge-bases', { noCookie: true });
   rec(
     'B3-KB-01',
     '未登录访问知识库被拒',
@@ -274,13 +382,62 @@ async function sweepSecurity() {
     `HTTP ${notFound.status}`,
   );
 
-  rec(
-    'B3-CHAT-01',
-    '空问题 CHAT 校验',
-    'skip',
-    'SSE 端点需登录 Cookie；生产未持有效会话，未伪造通过（需测试账号口令或本地环境）',
+  // CHAT 空问题校验：用真实会话 id 发空问题，期望 400 + VALIDATION_FAILED + field=question。
+  // 校验发生在建 run 之前，故不产生任何写入。
+  if (!COOKIE) {
+    rec('B3-CHAT-01', '空问题 CHAT 校验', 'skip', '无登录 Cookie，SSE 端点无法建立会话');
+  } else {
+    const { sessionIds } = await discoverFixtures();
+    if (sessionIds.length === 0) {
+      rec('B3-CHAT-01', '空问题 CHAT 校验', 'skip', '该账户暂无会话，缺真实 session id');
+    } else {
+      const empty = await request(`/api/v1/chat/sessions/${sessionIds[0]}/runs`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin: BASE },
+        body: JSON.stringify({ question: '' }),
+      });
+      let emptyCode = '';
+      let emptyField = '';
+      try {
+        const body = JSON.parse(empty.text);
+        emptyCode = body?.error?.code ?? '';
+        emptyField = body?.error?.details?.issues?.[0]?.field ?? '';
+      } catch {
+        emptyCode = '';
+      }
+      const ok =
+        empty.status === 400 && emptyCode === 'VALIDATION_FAILED' && emptyField === 'question';
+      rec(
+        'B3-CHAT-01',
+        '空问题 CHAT 校验',
+        ok ? 'pass' : 'fail',
+        `HTTP ${empty.status}，code=${emptyCode || '(无)'}，field=${emptyField || '(无)'}，${empty.ms}ms`,
+      );
+    }
+  }
+
+  // 文档列表契约：账户内无知识库时用"不存在的库"做负向断言（不得返回空列表冒充成功）。
+  const docProbe = await request(
+    '/api/v1/knowledge-bases/00000000-0000-0000-0000-000000000000/documents',
   );
-  rec('B3-DOC-01', '文档列表契约', 'skip', '需登录 Cookie 与真实知识库 ID');
+  let docCode = '';
+  try {
+    docCode = JSON.parse(docProbe.text)?.error?.code ?? '';
+  } catch {
+    docCode = '';
+  }
+  rec(
+    'B3-DOC-01',
+    '文档列表对不存在的库返回明确 404',
+    COOKIE
+      ? docProbe.status === 404
+        ? 'pass'
+        : 'fail'
+      : [401, 404].includes(docProbe.status)
+        ? 'pass'
+        : 'fail',
+    `HTTP ${docProbe.status}，code=${docCode || '(无)'}`,
+  );
   rec(
     'B3-SEC-04',
     'SSRF 内网地址导入拦截',

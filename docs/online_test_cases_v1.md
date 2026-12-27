@@ -260,3 +260,12 @@ BASE=http://127.0.0.1:3122 COOKIE_FILE=tmp/local_cookie.txt node scripts/contrac
 ### 2026-12-27 首次执行结果（生产，未登录态）
 
 `pass 56 / skip 37 / fail 0`。skip 构成：动态段 34、需登录态 2（CHAT/DOC）、需写入环境 1（SSRF）。发现并记录一处非缺陷项：`x-content-type-options` 由 Nginx 与 Next 重复设置（`nosniff, nosniff`），值一致不影响判定，后续可去重。
+
+### 登录态执行结果（2026-12-27）
+
+- 命令：`BASE=https://ragbase.odopen.top COOKIE_FILE=tmp/prod_cookie.txt node scripts/contract_sweep.mjs`
+- 结果：**pass 41 / fail 0 / skip 52**，退出码 0
+- 登录方式：邮箱验证码（`POST /api/v1/auth/email-code` purpose=login → `POST /api/v1/auth/verify`），cookie 落 `tmp/prod_cookie.txt`；脚本已兼容 curl 的 Netscape cookie jar（含 `#HttpOnly_` 行）
+- 本次转正的断言：B3-CHAT-01 空问题 400 `VALIDATION_FAILED`（field=question）；B3-DOC-01 不存在库的文档列表 404 `KB_NOT_FOUND`；B3-KB-02 登录态访问不存在资源 404；B4 各 GET API 登录态 200；已登录访问 /login /register 3xx 跳站内首页；/privacy /terms /forgot 登录后仍 200
+- **写保护纪律**：带 Cookie 时只探测 GET 路由，16 条只导出 POST/PATCH/PUT/DELETE 的写入类端点显式 skip（原因「只读扫描不探测写入类端点」），避免"跑测试等于写测试"
+- skip 构成：动态段缺真实资源 ID 35（账户当前无知识库，负向契约由 B3-KB-02 / B3-DOC-01 覆盖）、写入类端点 16、SSRF 需写入环境 1
