@@ -13,6 +13,8 @@
 #
 # 可选：
 #   SKIP_BUILD=1            复用现有 .next（构建产物已在本地验证过）
+#   ARTIFACT_RUN=<run-id>   从 GitHub Actions 拉取 next-build 产物，跳过本机构建
+#                           （本机内存不足以跑 Turbopack 时用这条路径）
 #   RAGBASE_REMOTE_ROOT     远端根目录，默认 /opt/ragbase
 #   RAGBASE_ENV_FILE        远端环境文件，默认 $RAGBASE_REMOTE_ROOT/shared/config.env
 set -euo pipefail
@@ -28,7 +30,14 @@ SCP=(scp -i "$KEY" -o StrictHostKeyChecking=no -q)
 
 cd "$(dirname "$0")/.."
 
-if [ "${SKIP_BUILD:-0}" != "1" ]; then
+if [ -n "${ARTIFACT_RUN:-}" ]; then
+  echo "==> 拉取 CI 构建产物 run=$ARTIFACT_RUN"
+  rm -rf tmp/artifact
+  mkdir -p tmp/artifact
+  gh run download "$ARTIFACT_RUN" --name next-build --dir tmp/artifact
+  tar xzf tmp/artifact/next-build.tgz -C .
+  echo "==> 产物 $(cat .next/BUILD_ID)"
+elif [ "${SKIP_BUILD:-0}" != "1" ]; then
   scripts/build_prod.sh
 fi
 echo "==> 产物 $(cat .next/BUILD_ID)"
