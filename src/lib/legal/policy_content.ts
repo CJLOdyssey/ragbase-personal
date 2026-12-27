@@ -11,8 +11,8 @@ export interface PolicyDocument {
   sections: readonly PolicySection[];
 }
 
-const POLICY_VERSION = 'v2.0';
-const POLICY_EFFECTIVE_DATE = '2026-12-24';
+const POLICY_VERSION = 'v2.1';
+const POLICY_EFFECTIVE_DATE = '2026-12-27';
 const SERVICE_DOMAIN = 'ragbase.odopen.top';
 const ICP_NUMBER = '湘ICP备2026028528号-1';
 const CONTACT_EMAIL = 'support@odopen.top';
@@ -20,12 +20,12 @@ const CONTACT_EMAIL = 'support@odopen.top';
 export const PRIVACY_POLICY: PolicyDocument = {
   title: '隐私政策',
   lead: '我们重视你的个人信息与数据安全。本政策说明我们在提供 RagBase 服务时如何收集、使用、存储、共享和保护你的信息，以及你享有的权利。',
-  meta: `版本：${POLICY_VERSION} · 生效日期：${POLICY_EFFECTIVE_DATE} · 运营方：RagBase 服务运营方 · 备案号：${ICP_NUMBER}`,
+  meta: `版本：${POLICY_VERSION} · 生效日期：${POLICY_EFFECTIVE_DATE} · 运营方：RagBase（个人运营者） · 备案号：${ICP_NUMBER}`,
   sections: [
     {
       heading: '1. 总则与适用范围',
       paragraphs: [
-        `本隐私政策（以下简称“本政策”）由 RagBase 服务运营方（以下简称“我们”）制定，适用于你访问和使用 ${SERVICE_DOMAIN} 及相关页面、接口与功能（以下统称“本服务”）的全过程。`,
+        `本隐私政策（以下简称“本政策”）由 RagBase 的个人运营者（以下简称“我们”）制定，适用于你访问和使用 ${SERVICE_DOMAIN} 及相关页面、接口与功能（以下统称“本服务”）的全过程。`,
         '我们依据《中华人民共和国个人信息保护法》《中华人民共和国网络安全法》《中华人民共和国数据安全法》等法律法规处理你的个人信息。本政策所使用的“个人信息”指以电子或者其他方式记录的与已识别或者可识别的自然人有关的各种信息；“个人信息处理”包括个人信息的收集、存储、使用、加工、传输、提供、公开、删除等行为。',
         '本服务是面向个人用户的知识库与智能问答工具：用户可通过邮箱注册账号，使用邮箱与密码或邮箱验证码登录；登录后可导入资料、建立知识库、进行检索和带引用的 AI 问答，并管理模型服务、长期记忆、数据备份和账号。',
       ],
@@ -127,7 +127,7 @@ export const PRIVACY_POLICY: PolicyDocument = {
     {
       heading: '12. 联系我们',
       bullets: [
-        '运营方：RagBase 服务运营方',
+        '运营方：RagBase（个人运营者）',
         `联系邮箱：${CONTACT_EMAIL}`,
         `备案号：${ICP_NUMBER}`,
         `站点：${SERVICE_DOMAIN}`,
@@ -140,12 +140,12 @@ export const PRIVACY_POLICY: PolicyDocument = {
 export const TERMS_OF_SERVICE: PolicyDocument = {
   title: '用户协议',
   lead: '本协议约定你使用 RagBase 服务的权利与义务。请在使用前仔细阅读，特别是账号安全、用户内容、AI 生成内容和责任限制条款。',
-  meta: `版本：${POLICY_VERSION} · 生效日期：${POLICY_EFFECTIVE_DATE} · 运营方：RagBase 服务运营方 · 备案号：${ICP_NUMBER}`,
+  meta: `版本：${POLICY_VERSION} · 生效日期：${POLICY_EFFECTIVE_DATE} · 运营方：RagBase（个人运营者） · 备案号：${ICP_NUMBER}`,
   sections: [
     {
       heading: '1. 协议主体与接受',
       paragraphs: [
-        `本用户协议（以下简称“本协议”）是你与 RagBase 服务运营方（以下简称“我们”）之间就访问和使用 ${SERVICE_DOMAIN} 及相关页面、接口与功能（以下统称“本服务”）所订立的协议。`,
+        `本用户协议（以下简称“本协议”）是你与 RagBase 的个人运营者（以下简称“我们”）之间就访问和使用 ${SERVICE_DOMAIN} 及相关页面、接口与功能（以下统称“本服务”）所订立的协议。`,
         '你在注册、登录页面点击“注册”“登录”按钮，或实际访问、使用本服务，即表示你已充分阅读、理解并同意接受本协议及《隐私政策》的全部内容。如你不同意本协议或《隐私政策》的任何内容，请立即停止使用本服务。',
         '如你未满十八周岁，应在父母或其他监护人的陪同下阅读本协议，并在取得监护人同意后使用本服务。',
       ],
@@ -242,7 +242,7 @@ export const TERMS_OF_SERVICE: PolicyDocument = {
     {
       heading: '13. 联系方式',
       bullets: [
-        '运营方：RagBase 服务运营方',
+        '运营方：RagBase（个人运营者）',
         `联系邮箱：${CONTACT_EMAIL}`,
         `备案号：${ICP_NUMBER}`,
         `站点：${SERVICE_DOMAIN}`,

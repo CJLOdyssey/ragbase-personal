@@ -7,12 +7,13 @@ const documents = [
 ] as const;
 
 describe('公开法律文本', () => {
-  it.each(documents)('%s 使用企业化运营方表述并移除个人身份信息', (_name, doc) => {
+  it.each(documents)('%s 标明个人运营者且不暴露个人身份信息', (_name, doc) => {
     const serialized = JSON.stringify(doc);
+    // 备案主体为个人：公开文本说明主体性质即可，姓名与个人邮箱一律不得出现
     expect(serialized).not.toContain('（已脱敏姓名）');
     expect(serialized).not.toContain('（已脱敏邮箱）');
-    expect(doc.meta).toContain('运营方：RagBase 服务运营方');
-    expect(doc.meta).toContain('版本：v2.0');
+    expect(doc.meta).toContain('运营方：RagBase（个人运营者）');
+    expect(doc.meta).toContain('版本：v2.1');
     expect(doc.sections.length).toBeGreaterThanOrEqual(12);
   });
 

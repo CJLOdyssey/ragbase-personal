@@ -129,14 +129,14 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 | T35 | E2E 全流程与截图 diff 报告：登录→建库→导入→问答→模型→回收站→Logo；生成汇总报告 | E2E 在本地/测试环境通过；失败截图与 diff 保留；报告列出每页差异、P0/P1/P2 与结论；不自动修改阈值或 mask 规避失败 | 无用户逐页确认；UI 最终验收由 T33 的 AI 自检记录收口 | T33,T34 | done |
 | T36 | AI 评测与真实模型联调：30–50 条脱敏评测集，直接命中/跨文档/无命中/冲突/噪声/注入；AMD/天翼/Embedding 实测 | 输出 `output/eval_<version>.json` 含模型、参数、样本数、指标、日期；无命中拒答率 100%、Top5 命中率 ≥85%、引用准确率 ≥90%、有用性 ≥80%、流式失败率 <2%、上游首包延迟 P95 ≤5 秒（可读首字延迟单独记录）或记录未达标原因；不伪造分数 | 已完成：AI 生成 40 条评测资料并完成真实评测；人类于 2026-12-23 接受评测集 v1、不要求修订并逐条完成人工抽检：引用准确率 97.50%（39/40）、有用性 87.50%（35/40）、无命中拒答 6/6；自动引用代理 88.24% 与主模型首包 P95 14994ms 的未达标原因保留记录（真实 Key 未入库/入报告） | T14,T09,T08 | done |
 | T37 | 远程 CI 与部署脚本：按 ci_cd_and_release_standard、testing_standards、observability 规范建立 GitHub Actions 全量检查、Compose/systemd/Nginx 配置、迁移/备份/恢复/回滚脚本、环境变量校验 | CI 执行 `npm ci`、config:check、typecheck、lint、format:check、全量单元/集成测试、构建和发布前全量 gate；部署脚本在测试环境 dry-run 通过；Nginx 上传 ≥25MB、SSE 关闭缓冲、HTTPS 跳转配置；回滚和恢复步骤有记录；CI 已推送并在 GitHub Actions 真实运行；同时为 `main` 增加 required status checks（`main` 已开启 PR、禁直推、禁强推、禁删除；`develop` 已开启禁强推、禁删除） | 必须：确认分支保护与 CI secrets；提供服务器/域名/DNS/TLS/OSS/PG/Redis 资源后才能生产部署 | T34,T35 | done |
-| T38 | 上线总验收与生产发布：全部检查清单、生产部署、冒烟、监控与回滚记录 | 全部正式开发规范（见 README 文档索引）与代码一致；P0 成功/失败/边界通过；UI AI 自检逐页记录齐全且阈值达标；模型/Embedding/SMTP 生产实测；密钥轮换未入库；域名/HTTPS/ICP/隐私政策/用户协议/Logo 配置；备份可恢复；监控告警与回滚已确认；无未披露限制 | 必须：人类提供生成式 AI 备案/安全评估结论、备案主体名称、证书续签确认（见 `docs/t38_compliance_checklist.md` 第 4 节）；AI 不自行上线 | T33,T36,T37 | in_progress（域名/HTTPS/ICP/隐私政策/用户协议/Logo 均已实测具备，见 `docs/t38_compliance_checklist.md`；仅剩人类材料 3 项） |
+| T38 | 上线总验收与生产发布：全部检查清单、生产部署、冒烟、监控与回滚记录 | 全部正式开发规范（见 README 文档索引）与代码一致；P0 成功/失败/边界通过；UI AI 自检逐页记录齐全且阈值达标；模型/Embedding/SMTP 生产实测；密钥轮换未入库；域名/HTTPS/ICP/隐私政策/用户协议/Logo 配置；备份可恢复；监控告警与回滚已确认；无未披露限制 | 必须：人类提供生成式 AI 备案/安全评估结论、证书续签确认（备案主体已确认为个人，见 `docs/t38_compliance_checklist.md` 第 4 节）；AI 不自行上线 | T33,T36,T37 | in_progress（域名/HTTPS/ICP/隐私政策/用户协议/Logo 均已实测具备，见 `docs/t38_compliance_checklist.md`；仅剩人类材料 2 项） |
 
 ## 6. 人类必须介入的节点汇总
 
 1. **T00/T02 环境**：远程仓库已创建为 `CJLOdyssey/ragbase-personal`（public）；若云主机无 root 或无法安装 PostgreSQL 19.0 + pgvector 1.0.0、Redis 8.12.2，需要人类安装或提供测试连接串。
 2. **T03/T08/T09/T14/T36 真实凭据**：阿里云 SMTP、AMD、天翼 AI 的 Key 写入 `config/.env.local`，不要发在聊天里；上线前轮换历史暴露 Key。
 3. **UI 页面（T18–T33）**：不需要人类逐页确认。高保真原型已存在，AI 自己以 `docs/prototype/ragbase_personal.html` 为基准采集截图、做 diff、修正到阈值达标并保存记录；P2 逐条登记即可。
-4. **T32/T38 上线材料（2026-12-27 收敛）**：子域名 `ragbase.odopen.top`、DNS/TLS 证书、ICP 备案号 `湘ICP备2026028528号-1`、隐私政策/用户协议正文均已实测具备（见 `docs/t38_compliance_checklist.md` 第 1–2 节）；`assets/logo/default_logo.svg` 为已冻结的正式品牌资产（守卫 `tests/unit/brand_assets.test.ts`）。**仍未完成的只剩**：生成式 AI 备案/安全评估结论、备案主体名称、证书自动续签确认。
+4. **T32/T38 上线材料（2026-12-27 收敛）**：子域名 `ragbase.odopen.top`、DNS/TLS 证书、ICP 备案号 `湘ICP备2026028528号-1`、隐私政策/用户协议正文均已实测具备（见 `docs/t38_compliance_checklist.md` 第 1–2 节）；`assets/logo/default_logo.svg` 为已冻结的正式品牌资产（守卫 `tests/unit/brand_assets.test.ts`）。备案主体已由人类确认为**个人备案**，公开文本改为「运营方：RagBase（个人运营者）」并升 v2.1（不公开姓名，沿用既有守卫）。**仍未完成的只剩**：生成式 AI 备案/安全评估结论、证书自动续签确认。
 5. **T36 评测集（已解除）**：2026-12-23 人类接受评测集 v1 并完成人工抽检（引用准确率 97.50%、有用性 87.50%、无命中拒答 6/6）；后续评测沿用同一口径，不阻塞。
 6. **T37/T38 发布控制**：`main` required status checks 已配置、CI 真实运行通过且不需要真实 secrets；生产部署前仍需人类确认分支保护与生产 secrets/Environment、提供服务器/域名/DNS/TLS/OSS/PostgreSQL/Redis 资源并批准发布；T38 还需法务文本、ICP/生成式 AI 合规确认与密钥轮换，AI 不自行上线。
 
