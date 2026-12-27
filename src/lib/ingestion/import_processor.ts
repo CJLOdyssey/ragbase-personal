@@ -356,6 +356,15 @@ async function startAttempt(
   });
 }
 
+/** 网页导入时用户填的内容选择器（落在 parse_config.web_selector，F26）。 */
+function readWebSelector(raw: unknown): string | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const value = (raw as Record<string, unknown>).web_selector;
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  return trimmed ? trimmed : undefined;
+}
+
 function resolveChunkConfig(raw: unknown): { chunkSize: number; chunkOverlap: number } {
   const config = getServerConfig();
   let chunkSize = config.rag.chunkSize;
@@ -945,7 +954,11 @@ export async function processImportJob(
         progress: 10,
         signal: input.signal,
       });
-      const parsed = await parseDocument({ format: 'html', buffer: fetched.buffer });
+      const parsed = await parseDocument({
+        format: 'html',
+        buffer: fetched.buffer,
+        htmlSelector: readWebSelector(job.parseConfig),
+      });
       cleanedText = parsed.cleanedText;
       parsedBlocks = parsed.blocks;
       sourceMetadata = {

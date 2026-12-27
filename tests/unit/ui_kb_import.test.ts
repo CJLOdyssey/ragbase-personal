@@ -2,8 +2,9 @@ import { describe, expect, it } from 'vitest';
 import {
   buildPreviewChunks,
   detectImportDuplicates,
-  duplicatePolicyForAction,
+  duplicatePolicyForItem,
   formatImportSize,
+  IMPORT_FORMATS,
   importSourceFromQuery,
   isImageImportName,
   isSupportedImportName,
@@ -12,6 +13,7 @@ import {
   validateCustomText,
   validateImportFile,
 } from '@/lib/ui/kb_import';
+import { ACCEPTED_UPLOAD_EXTENSIONS } from '@/lib/ingestion/file_validation';
 import { parseCustomTextInput } from '@/lib/ingestion/validation';
 
 describe('kb import pure helpers', () => {
@@ -123,11 +125,19 @@ describe('kb import pure helpers', () => {
     ]);
   });
 
-  it('maps duplicate actions to upload policy values', () => {
-    expect(duplicatePolicyForAction([])).toBe('reject');
-    expect(duplicatePolicyForAction(['skip', 'overwrite'])).toBe('skip');
-    expect(duplicatePolicyForAction(['keep', 'overwrite'], 'overwrite')).toBe('overwrite');
-    expect(duplicatePolicyForAction(['keep'])).toBe('keep');
+  it('maps a per-file duplicate choice to an upload policy value', () => {
+    expect(duplicatePolicyForItem(null, false)).toBe('reject');
+    expect(duplicatePolicyForItem(null, true)).toBe('keep');
+    expect(duplicatePolicyForItem('skip', true)).toBe('skip');
+    expect(duplicatePolicyForItem('overwrite', true)).toBe('overwrite');
+    expect(duplicatePolicyForItem('keep', false)).toBe('keep');
+  });
+
+  it('keeps the import whitelist a subset of what the backend accepts (F28 guard)', () => {
+    const accepted = new Set(ACCEPTED_UPLOAD_EXTENSIONS);
+    const rejected = IMPORT_FORMATS.filter((ext) => !accepted.has(ext.slice(1)));
+    expect(rejected).toEqual([]);
+    expect(accepted.has('bmp')).toBe(false);
   });
 
   it('builds step CTA labels for empty, waiting and completed states', () => {

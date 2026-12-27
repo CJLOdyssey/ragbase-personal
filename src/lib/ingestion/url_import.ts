@@ -51,9 +51,19 @@ function documentQuotaExceeded(limit: number, used: number, requested: number): 
 }
 
 /** Stable fingerprint for Idempotency-Key replay validation on URL import requests. */
-export function buildImportUrlRequestHash(input: { kbId: string; urls: string[] }): string {
+export function buildImportUrlRequestHash(input: {
+  kbId: string;
+  urls: string[];
+  selector?: string;
+}): string {
   return createHash('sha256')
-    .update(JSON.stringify({ kb_id: input.kbId, urls: input.urls }))
+    .update(
+      JSON.stringify({
+        kb_id: input.kbId,
+        urls: input.urls,
+        selector: input.selector ?? null,
+      }),
+    )
     .digest('hex');
 }
 
@@ -134,6 +144,7 @@ export async function createUrlImports(input: {
   userId: string;
   kbId: string;
   urls: string[];
+  selector: string | null;
   idempotencyKey: string | null;
   requestHash: string;
 }): Promise<ImportUrlResult> {
@@ -200,6 +211,7 @@ export async function createUrlImports(input: {
           parseConfigJson: {
             chunk_size: config.rag.chunkSize,
             chunk_overlap: config.rag.chunkOverlap,
+            ...(input.selector ? { web_selector: input.selector } : {}),
           },
           status: 'pending',
           errorCode: null,

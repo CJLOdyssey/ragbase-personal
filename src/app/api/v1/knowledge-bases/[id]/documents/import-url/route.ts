@@ -42,12 +42,17 @@ export async function POST(request: Request, context: ImportUrlRouteContext): Pr
       const kbId = parseResourceId(rawKbId, 'kb_id');
       const rawBody = await parseJsonBody(request);
       const input = parseImportUrlInput(rawBody);
-      const requestHash = buildImportUrlRequestHash({ kbId, urls: input.urls });
+      const requestHash = buildImportUrlRequestHash({
+        kbId,
+        urls: input.urls,
+        selector: input.selector,
+      });
       const result = await createUrlImports({
         requestId,
         userId: session.user.id,
         kbId,
         urls: input.urls,
+        selector: input.selector ?? null,
         idempotencyKey,
         requestHash,
       });

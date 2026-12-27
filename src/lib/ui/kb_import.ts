@@ -12,6 +12,11 @@ export const IMPORT_STEP_LABELS = ['选择文件', '参数设置', '数据预览
 export const IMPORT_MAX_FILES = 5;
 export const IMPORT_MAX_FILE_BYTES = 20 * 1024 * 1024;
 export const IMPORT_MAX_URLS = 10;
+/**
+ * 与后端 SUPPORTED_DOCUMENT_FORMATS + EXTENSION_ALIASES 必须一一对应：
+ * backend/src/lib/ingestion/file_validation.ts。tests/unit 有一条守卫用例
+ * 断言这里的每个扩展名都能被后端接受，禁止单侧增删（F28）。
+ */
 export const IMPORT_FORMATS = [
   '.pdf',
   '.docx',
@@ -40,14 +45,12 @@ export const IMPORT_FORMATS = [
   '.jpeg',
   '.webp',
   '.gif',
-  '.bmp',
 ] as const;
 
 export interface ImportPreviewChunk {
   q: string;
   a: string;
 }
-
 export interface DuplicateCandidate {
   id: string;
   name: string;
@@ -81,7 +84,7 @@ export function isSupportedImportName(name: string): boolean {
 }
 
 export function isImageImportName(name: string): boolean {
-  return /\.(png|jpe?g|webp|gif|bmp)$/i.test(name);
+  return /\.(png|jpe?g|webp|gif)$/i.test(name);
 }
 
 export function importFileFormat(name: string): string {
@@ -180,13 +183,31 @@ export function detectImportDuplicates(
   return matches;
 }
 
-export function duplicatePolicyForAction(
-  actions: DuplicateAction[],
-  fallback: DuplicateAction = 'keep',
+/**
+ * 单个文件最终提交的 `duplicate_policy`：用户明确选择优先（跳过/覆盖/保留），
+ * 否则按「同名已存在 → keep、无同名 → reject」兜底。逐文件提交，所以策略可以不同。
+ */
+export function duplicatePolicyForItem(
+  choice: DuplicateAction | null,
+  hasExistingSameName: boolean,
 ): DuplicatePolicy {
-  if (actions.length === 0) return 'reject';
-  if (actions.includes(fallback)) return fallback;
-  return actions[0] ?? 'reject';
+  if (choice) return choice;
+  return hasExistingSameName ? 'keep' : 'reject';
+}
+
+const IMPORT_STAGE_LABELS: Record<string, string> = {
+  upload: '上传',
+  parse: '解析',
+  clean: '清洗',
+  chunk: '分块',
+  embed: '向量化',
+  index: '写索引',
+};
+
+/** 把后端 import_jobs.stage 翻译成用户能看懂的处理阶段文案（R06）。 */
+export function importStageLabel(stage: string | null | undefined): string {
+  if (!stage) return '';
+  return IMPORT_STAGE_LABELS[stage] ?? '';
 }
 
 export function stepButtonLabel(

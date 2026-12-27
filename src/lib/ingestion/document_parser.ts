@@ -11,7 +11,7 @@ import {
   type ParsedTextBlock,
 } from './chunking';
 import type { DocumentFormat } from './file_validation';
-import { extractHtmlBlocks } from './html_extraction';
+import { extractHtmlBlocks, selectHtmlScope } from './html_extraction';
 import { extractMarkdownBlocks } from './markdown_extraction';
 import {
   cleanExtractedText,
@@ -26,11 +26,14 @@ type ParseFailureReason =
   | 'no_extractable_text'
   | 'corrupt_file'
   | 'encrypted_file'
+  | 'selector_not_matched'
   | 'parse_failed';
 
 interface ParseInput {
   format: DocumentFormat;
   buffer: Buffer | Uint8Array;
+  /** 仅 html 生效：抓取后先按该 CSS 选择器裁剪正文范围（F26）。 */
+  htmlSelector?: string;
 }
 
 interface OfficeNode {
@@ -457,7 +460,21 @@ export async function parseDocument(input: ParseInput): Promise<ParsedDocument> 
     } else if (format === 'json') {
       blocks = extractJsonBlocks(format, decodeUtf8Text(format, buffer));
     } else if (format === 'html') {
-      blocks = extractHtmlBlocks(decodeUtf8Text(format, buffer));
+      const htmlText = decodeUtf8Text(format, buffer);
+      const selector = input.htmlSelector?.trim();
+      if (selector) {
+        const scope = selectHtmlScope(htmlText, selector);
+        if (!scope) {
+          throw parseFailure(
+            format,
+            'selector_not_matched',
+            `内容选择器“${selector}”在该页面未匹配到元素`,
+          );
+        }
+        blocks = extractHtmlBlocks(htmlText.slice(scope.start, scope.end));
+      } else {
+        blocks = extractHtmlBlocks(htmlText);
+      }
     } else if (format === 'pdf') {
       blocks = await extractPdfBlocks(buffer);
     } else if (format === 'docx') {

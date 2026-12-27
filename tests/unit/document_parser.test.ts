@@ -81,6 +81,37 @@ describe('parseDocument text and web formats', () => {
     expect(parsed.cleanedText).not.toContain('onerror');
     expect(parsed.blocks.some((block) => block.metadata.heading === 'HTML Sample')).toBe(true);
   });
+
+  it('scopes html parsing by css selector and fails loudly when it matches nothing (F26)', async () => {
+    const html = [
+      '<!doctype html><html><head><title>页面标题</title></head><body>',
+      '<nav><p>导航链接文字</p></nav>',
+      '<main><div class="content"><div id="document"><h1>正文标题</h1>',
+      '<p>正文段落甲，应当被抽取。</p></div></div></main>',
+      '<script>var leaked = "脚本内容不应出现";</script>',
+      '</body></html>',
+    ].join('');
+    const buffer = Buffer.from(html, 'utf8');
+    const scoped = await parseDocument({
+      format: 'html',
+      buffer,
+      htmlSelector: 'body .content #document',
+    });
+    expect(scoped.cleanedText).toContain('正文段落甲');
+    expect(scoped.cleanedText).not.toContain('导航链接文字');
+    expect(scoped.cleanedText).not.toContain('脚本内容不应出现');
+
+    const compound = await parseDocument({
+      format: 'html',
+      buffer,
+      htmlSelector: 'main div.content',
+    });
+    expect(compound.cleanedText).toContain('正文段落甲');
+
+    await expect(
+      parseDocument({ format: 'html', buffer, htmlSelector: '#not-exist .inner' }),
+    ).rejects.toThrowError(/未匹配到元素/);
+  });
 });
 
 describe('parseDocument binary formats', () => {

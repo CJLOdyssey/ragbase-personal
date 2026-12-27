@@ -90,6 +90,8 @@ export interface ReindexDocumentInput {
 
 export interface ImportUrlInput {
   urls: string[];
+  /** 可选 CSS 选择器：抓取后只取该元素内部的正文（F26）。 */
+  selector?: string;
 }
 
 export interface DocumentSkippedDto {
@@ -566,6 +568,7 @@ const importUrlSchema = z
       .array(z.string())
       .min(1, '至少需要提供一个 URL')
       .max(MAX_IMPORT_URLS, `单次最多导入 ${MAX_IMPORT_URLS} 个 URL`),
+    selector: z.string().trim().min(1, '内容选择器不能为空').max(200, '内容选择器过长').optional(),
   })
   .strict();
 
@@ -633,5 +636,6 @@ export function parseImportUrlInput(raw: unknown): ImportUrlInput {
     seen.add(normalized.href);
     urls.push(normalized.href);
   }
-  return { urls };
+  const selector = parsed.data.selector?.trim();
+  return selector ? { urls, selector } : { urls };
 }

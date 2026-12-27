@@ -9,14 +9,17 @@ import { ApiError, apiRequest, getApiErrorMessage } from '@/lib/ui/api_client';
 import {
   buildPreviewChunks,
   detectImportDuplicates,
+  duplicatePolicyForItem,
   formatImportSize,
   importFileFormat,
+  importStageLabel,
   isImageImportName,
   parseImportUrls,
   stepButtonLabel,
   validateCustomText,
   validateImportFile,
 } from '@/lib/ui/kb_import';
+import { parseImportJob } from '@/lib/ui/knowledge_item_detail';
 import type { DuplicateAction, DuplicateMatch, ImportSource } from '@/lib/ui/kb_import';
 
 interface ExistingDocument {
@@ -35,9 +38,16 @@ interface SourceItem {
   readError: string | null;
   uploading: boolean;
   progress: number;
-  status: 'waiting' | 'creating' | 'finish' | 'error';
+  status: 'waiting' | 'creating' | 'processing' | 'finish' | 'error';
   error: string | null;
-  overwrite: boolean;
+  /** 用户在重复文件弹窗里为这个文件做的选择；null 表示未参与重复处理。 */
+  duplicateChoice: DuplicateAction | null;
+  /** 服务端返回的导入任务 id，用于轮询真实 stage/progress（R06）。 */
+  jobId: string | null;
+  /** 任务对应的资料 id，用于确认 documents.status 是否已是 indexed。 */
+  documentId: string | null;
+  /** 后端 import_jobs.stage 原值，展示时再翻译成中文。 */
+  stage: string | null;
 }
 interface Params {
   trainingType: 'chunk' | 'qa';
@@ -57,6 +67,39 @@ const DEFAULT_PARAMS: Params = {
   autoIndexes: false,
 };
 const STEP_LABELS = ['选择文件', '参数设置', '数据预览', '确认上传'] as const;
+interface QueuedImportJob {
+  id: string;
+  documentId: string | null;
+  stage: string | null;
+  status: string;
+}
+
+/** 从上传/导入响应里取出排队任务，用于接入真实的 stage/progress（R06）。 */
+function readQueuedJobs(payload: unknown): QueuedImportJob[] {
+  if (!payload || typeof payload !== 'object') return [];
+  const rawJobs = (payload as { jobs?: unknown }).jobs;
+  if (!Array.isArray(rawJobs)) return [];
+  const jobs: QueuedImportJob[] = [];
+  for (const raw of rawJobs) {
+    if (!raw || typeof raw !== 'object') continue;
+    const record = raw as Record<string, unknown>;
+    if (typeof record.id !== 'string') continue;
+    jobs.push({
+      id: record.id,
+      documentId: typeof record.document_id === 'string' ? record.document_id : null,
+      stage: typeof record.stage === 'string' ? record.stage : null,
+      status: typeof record.status === 'string' ? record.status : 'queued',
+    });
+  }
+  return jobs;
+}
+
+function readDocumentStatus(payload: unknown): string | null {
+  if (!payload || typeof payload !== 'object') return null;
+  const status = (payload as Record<string, unknown>).status;
+  return typeof status === 'string' ? status : null;
+}
+
 const TEXT_EXTS = new Set([
   'txt',
   'md',
@@ -141,7 +184,6 @@ export function KnowledgeBaseImportClient({
   const [choices, setChoices] = useState<DuplicateAction[]>([]);
   const [uploading, setUploading] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
-  const finishTimer = useRef<number | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -172,7 +214,6 @@ export function KnowledgeBaseImportClient({
     void load();
     return () => {
       active = false;
-      if (finishTimer.current) window.clearTimeout(finishTimer.current);
     };
   }, [kbId]);
 
@@ -205,7 +246,10 @@ export function KnowledgeBaseImportClient({
         progress: 0,
         status: 'waiting',
         error: null,
-        overwrite: false,
+        duplicateChoice: null,
+        jobId: null,
+        documentId: null,
+        stage: null,
       }));
       for (const item of additions) {
         const file = item.file;
@@ -240,23 +284,6 @@ export function KnowledgeBaseImportClient({
       }
       return [...prev, ...additions];
     });
-  }, []);
-
-  useEffect(() => {
-    const timer = window.setInterval(() => {
-      setSources((prev) => {
-        let changed = false;
-        const next = prev.map((item) => {
-          if (!item.uploading) return item;
-          const value = Math.min(92, item.progress + 21);
-          if (value === item.progress) return item;
-          changed = true;
-          return { ...item, progress: value };
-        });
-        return changed ? next : prev;
-      });
-    }, 160);
-    return () => window.clearInterval(timer);
   }, []);
 
   const previewData = useMemo(() => {
@@ -320,7 +347,10 @@ export function KnowledgeBaseImportClient({
         progress: 100,
         status: 'waiting',
         error: null,
-        overwrite: false,
+        duplicateChoice: null,
+        jobId: null,
+        documentId: null,
+        stage: null,
       }));
       setSources(next);
       setPreviewId(next[0]?.id ?? null);
@@ -344,7 +374,10 @@ export function KnowledgeBaseImportClient({
       progress: 100,
       status: 'waiting',
       error: null,
-      overwrite: false,
+      duplicateChoice: null,
+      jobId: null,
+      documentId: null,
+      stage: null,
     };
     setSources([item]);
     setPreviewId(item.id);
@@ -352,17 +385,18 @@ export function KnowledgeBaseImportClient({
   };
 
   const applyDuplicates = () => {
-    const skipped = new Set(
-      duplicates.filter((_, i) => choices[i] === 'skip').map((d) => d.sourceName.toLowerCase()),
-    );
-    const overwritten = new Set(
-      duplicates
-        .filter((_, i) => choices[i] === 'overwrite')
-        .map((d) => d.sourceName.toLowerCase()),
-    );
+    const choicesByName = new Map<string, DuplicateAction>();
+    duplicates.forEach((duplicate, index) => {
+      choicesByName.set(duplicate.sourceName.toLowerCase(), choices[index] ?? 'skip');
+    });
     const remaining = sources
-      .filter((item) => !skipped.has(item.name.toLowerCase()))
-      .map((item) => ({ ...item, overwrite: overwritten.has(item.name.toLowerCase()) }));
+      .filter((item) => choicesByName.get(item.name.toLowerCase()) !== 'skip')
+      .map((item) => {
+        const choice = choicesByName.get(item.name.toLowerCase());
+        return choice === 'overwrite' || choice === 'keep'
+          ? { ...item, duplicateChoice: choice }
+          : item;
+      });
     setDuplicates([]);
     if (!remaining.length) {
       setLocalError('重复文件已全部跳过，未导入任何文件');
@@ -381,7 +415,7 @@ export function KnowledgeBaseImportClient({
     setUploading(true);
     if (source === 'local') {
       for (const item of sources) {
-        if (item.status === 'finish') continue;
+        if (item.status === 'finish' || item.status === 'processing') continue;
         patchSource(item.id, { status: 'creating', error: null });
         try {
           if (!item.file) throw new Error('文件不存在');
@@ -389,20 +423,34 @@ export function KnowledgeBaseImportClient({
           form.append('files', item.file, item.name);
           form.append('chunk_size', String(params.chunkSize));
           form.append('chunk_overlap', '64');
-          form.append(
-            'duplicate_policy',
-            item.overwrite
-              ? 'overwrite'
-              : existing.some((d) => d.name.toLowerCase() === item.name.toLowerCase())
-                ? 'keep'
-                : 'reject',
+          const policy = duplicatePolicyForItem(
+            item.duplicateChoice,
+            existing.some((d) => d.name.toLowerCase() === item.name.toLowerCase()),
           );
-          await apiRequest(`/api/v1/knowledge-bases/${kbId}/documents/upload`, {
-            method: 'POST',
-            body: form,
-            headers: { 'Idempotency-Key': `import-${item.id}` },
-          });
-          patchSource(item.id, { status: 'finish' });
+          form.append('duplicate_policy', policy);
+          const payload = await apiRequest<unknown>(
+            `/api/v1/knowledge-bases/${kbId}/documents/upload`,
+            {
+              method: 'POST',
+              body: form,
+              headers: { 'Idempotency-Key': `import-${item.id}` },
+            },
+          );
+          const queued = readQueuedJobs(payload)[0];
+          if (!queued) {
+            patchSource(item.id, {
+              status: 'error',
+              error: '服务端未返回导入任务，请稍后在资料列表确认',
+            });
+          } else {
+            patchSource(item.id, {
+              status: 'processing',
+              jobId: queued.id,
+              documentId: queued.documentId,
+              stage: queued.stage,
+              progress: 0,
+            });
+          }
         } catch (error) {
           patchSource(item.id, { status: 'error', error: errInfo(error).message });
         }
@@ -410,12 +458,33 @@ export function KnowledgeBaseImportClient({
     } else if (source === 'url') {
       setSources((cur) => cur.map((item) => ({ ...item, status: 'creating' })));
       try {
-        await apiRequest(`/api/v1/knowledge-bases/${kbId}/documents/import-url`, {
-          method: 'POST',
-          body: { urls: sources.map((item) => item.url ?? item.name) },
-          headers: { 'Idempotency-Key': `import-urls-${Date.now().toString(36)}` },
-        });
-        setSources((cur) => cur.map((item) => ({ ...item, status: 'finish' })));
+        const payload = await apiRequest<unknown>(
+          `/api/v1/knowledge-bases/${kbId}/documents/import-url`,
+          {
+            method: 'POST',
+            body: {
+              urls: sources.map((item) => item.url ?? item.name),
+              ...(selector.trim() ? { selector: selector.trim() } : {}),
+            },
+            headers: { 'Idempotency-Key': `import-urls-${Date.now().toString(36)}` },
+          },
+        );
+        const queued = readQueuedJobs(payload);
+        setSources((cur) =>
+          cur.map((item, index) => {
+            const job = queued[index];
+            return job
+              ? {
+                  ...item,
+                  status: 'processing' as const,
+                  jobId: job.id,
+                  documentId: job.documentId,
+                  stage: job.stage,
+                  progress: 0,
+                }
+              : { ...item, status: 'error' as const, error: '服务端未返回导入任务' };
+          }),
+        );
       } catch (error) {
         const message = errInfo(error).message;
         setSources((cur) => cur.map((item) => ({ ...errorRow(item, message), status: 'error' })));
@@ -425,12 +494,29 @@ export function KnowledgeBaseImportClient({
       if (item) {
         patchSource(item.id, { status: 'creating' });
         try {
-          await apiRequest(`/api/v1/knowledge-bases/${kbId}/documents/custom-text`, {
-            method: 'POST',
-            body: { name: item.name, text: item.text },
-            headers: { 'Idempotency-Key': `import-custom-${item.id}` },
-          });
-          patchSource(item.id, { status: 'finish' });
+          const payload = await apiRequest<unknown>(
+            `/api/v1/knowledge-bases/${kbId}/documents/custom-text`,
+            {
+              method: 'POST',
+              body: { name: item.name, text: item.text },
+              headers: { 'Idempotency-Key': `import-custom-${item.id}` },
+            },
+          );
+          const queued = readQueuedJobs(payload)[0];
+          if (!queued) {
+            patchSource(item.id, {
+              status: 'error',
+              error: '服务端未返回导入任务，请稍后在资料列表确认',
+            });
+          } else {
+            patchSource(item.id, {
+              status: 'processing',
+              jobId: queued.id,
+              documentId: queued.documentId,
+              stage: queued.stage,
+              progress: 0,
+            });
+          }
         } catch (error) {
           patchSource(item.id, { status: 'error', error: errInfo(error).message });
         }
@@ -441,14 +527,95 @@ export function KnowledgeBaseImportClient({
 
   const allFinished = sources.length > 0 && sources.every((item) => item.status === 'finish');
   const allFailed = sources.length > 0 && sources.every((item) => Boolean(item.error));
+
+  const pendingJobsRef = useRef<Array<{ id: string; jobId: string }>>([]);
+  useEffect(() => {
+    pendingJobsRef.current = sources
+      .filter((item) => item.status === 'processing' && item.jobId)
+      .map((item) => ({ id: item.id, jobId: item.jobId ?? '' }));
+  }, [sources]);
+
+  // 真实进度：轮询 import_jobs 的 stage/progress，并以 documents.status=indexed 作为完成条件（R06/F10）。
+  const pollJobs = useCallback(async () => {
+    for (const { id, jobId } of pendingJobsRef.current) {
+      try {
+        const job = parseImportJob(await apiRequest<unknown>(`/api/v1/import-jobs/${jobId}`));
+        if (job.status === 'failed') {
+          setSources((prev) =>
+            prev.map((entry) =>
+              entry.id === id
+                ? {
+                    ...entry,
+                    status: 'error',
+                    error: job.error_message ?? '处理失败，请稍后在资料列表重试',
+                    stage: job.stage,
+                    progress: job.progress,
+                  }
+                : entry,
+            ),
+          );
+          continue;
+        }
+        if (job.status === 'succeeded' && job.document_id) {
+          const docStatus = readDocumentStatus(
+            await apiRequest<unknown>(`/api/v1/documents/${job.document_id}`),
+          );
+          if (docStatus === 'indexed') {
+            setSources((prev) =>
+              prev.map((entry) =>
+                entry.id === id
+                  ? { ...entry, status: 'finish', stage: job.stage, progress: 100 }
+                  : entry,
+              ),
+            );
+          } else if (docStatus === 'failed') {
+            setSources((prev) =>
+              prev.map((entry) =>
+                entry.id === id
+                  ? { ...entry, status: 'error', error: '索引失败，请在资料列表重新处理' }
+                  : entry,
+              ),
+            );
+          } else {
+            setSources((prev) =>
+              prev.map((entry) =>
+                entry.id === id
+                  ? {
+                      ...entry,
+                      stage: job.stage,
+                      progress: Math.max(entry.progress, job.progress),
+                    }
+                  : entry,
+              ),
+            );
+          }
+          continue;
+        }
+        setSources((prev) =>
+          prev.map((entry) =>
+            entry.id === id
+              ? { ...entry, stage: job.stage, progress: Math.max(entry.progress, job.progress) }
+              : entry,
+          ),
+        );
+      } catch {
+        // 轮询是一次尽力而为的读取，失败时留给下一轮，不打断页面。
+      }
+    }
+  }, []);
+
+  const hasPendingJobs = sources.some((item) => item.status === 'processing' && item.jobId);
+  useEffect(() => {
+    if (!hasPendingJobs) return;
+    void pollJobs();
+    const timer = window.setInterval(() => void pollJobs(), 2500);
+    return () => window.clearInterval(timer);
+  }, [hasPendingJobs, pollJobs]);
+
   useEffect(() => {
     if (!allFinished || uploading) return;
-    showToast(source === 'custom' ? '自定义文本已提交导入' : '导入成功，请等待训练');
-    finishTimer.current = window.setTimeout(() => router.push(`/knowledge-bases/${kbId}`), 480);
-    return () => {
-      if (finishTimer.current) window.clearTimeout(finishTimer.current);
-    };
-  }, [allFinished, kbId, router, showToast, source, uploading]);
+    showToast('导入完成，资料已可检索');
+  }, [allFinished, showToast, uploading]);
 
   if (boot !== 'ready' || !kb) {
     return (
@@ -602,7 +769,7 @@ export function KnowledgeBaseImportClient({
                   <thead>
                     <tr>
                       <th>文件名</th>
-                      <th style={{ width: 270 }}>文件上传进度</th>
+                      <th style={{ width: 270 }}>处理进度</th>
                       <th style={{ width: 130 }}>文件大小</th>
                       <th style={{ width: 90 }}>操作</th>
                     </tr>
@@ -634,7 +801,11 @@ export function KnowledgeBaseImportClient({
                                   style={{ width: `${item.progress}%` }}
                                 />
                               </span>
-                              <span className="fgi-progtext">{item.progress}%</span>
+                              <span className="fgi-progtext">
+                                {[importStageLabel(item.stage), `${item.progress}%`]
+                                  .filter(Boolean)
+                                  .join(' ')}
+                              </span>
                             </span>
                           )}
                         </td>
@@ -735,7 +906,9 @@ export function KnowledgeBaseImportClient({
                 />
                 {selectorHintOpen ? (
                   <p className="fgi-dz-sub fgi-selector-hint" id="fgiSelectorHint">
-                    选择器用于指定网页中需要提取的正文区域，例如 body .content #document。
+                    选择器用于指定网页中需要提取的正文区域，例如 body .content
+                    #document。支持标签、.class、#id
+                    与空格表示的后代组合；留空则提取整页正文，匹配不到会明确报错。
                   </p>
                 ) : null}
               </div>
@@ -1146,6 +1319,12 @@ export function KnowledgeBaseImportClient({
                           <span className="fgi-tag error">导入失败</span>
                         ) : item.status === 'finish' ? (
                           <span className="fgi-tag finish">完成</span>
+                        ) : item.status === 'processing' ? (
+                          <span className="fgi-tag creating">
+                            {[importStageLabel(item.stage), `${item.progress}%`]
+                              .filter(Boolean)
+                              .join(' ')}
+                          </span>
                         ) : item.status === 'creating' ? (
                           <span className="fgi-tag creating">创建中</span>
                         ) : (
@@ -1186,7 +1365,7 @@ export function KnowledgeBaseImportClient({
                   className="fgi-btn"
                   id="fgiStartUploadBtn"
                   type="button"
-                  disabled={uploading || sources.length === 0}
+                  disabled={uploading || hasPendingJobs || sources.length === 0}
                   onClick={() => void startUpload()}
                 >
                   {stepButtonLabel(sources.length, 3, allFinished, allFailed)}

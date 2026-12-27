@@ -134,7 +134,29 @@ const EXTENSION_ALIASES: Record<string, DocumentFormat> = {
   markdown: 'md',
   htm: 'html',
   jpeg: 'jpg',
+  // 纯文本等价：与 src/lib/ui/kb_import.ts 的 IMPORT_FORMATS 保持一一对应，
+  // 避免「前端可选、后端 415」的契约漂移（F28）。
+  tsv: 'txt',
+  xml: 'txt',
+  yaml: 'txt',
+  yml: 'txt',
+  log: 'txt',
+  js: 'txt',
+  ts: 'txt',
+  py: 'txt',
+  css: 'txt',
+  sql: 'txt',
+  ipynb: 'json',
 };
+
+/**
+ * 上传时可接受的全部扩展名（格式名 + 别名）。导出给前端白名单守卫用例，
+ * 保证 src/lib/ui/kb_import.ts 的 IMPORT_FORMATS 不会单侧扩张（F28）。
+ */
+export const ACCEPTED_UPLOAD_EXTENSIONS: readonly string[] = [
+  ...Object.keys(FORMAT_DEFINITIONS),
+  ...Object.keys(EXTENSION_ALIASES),
+];
 
 const ZIP_ENTRY_MARKERS: Record<'zip-docx' | 'zip-pptx' | 'zip-xlsx', string> = {
   'zip-docx': 'word/document.xml',

@@ -126,6 +126,211 @@ function findSkipTagEnd(
   return { contentEnd, afterTag: contentEnd + match[0].length };
 }
 
+const VOID_TAGS = new Set([
+  'area',
+  'base',
+  'br',
+  'col',
+  'embed',
+  'hr',
+  'img',
+  'input',
+  'link',
+  'meta',
+  'param',
+  'source',
+  'track',
+  'wbr',
+]);
+
+interface SelectorPart {
+  tag: string | null;
+  id: string | null;
+  classes: string[];
+}
+
+interface ElementRange {
+  contentStart: number;
+  contentEnd: number;
+  after: number;
+}
+
+const SELECTOR_PART_PATTERN = /^([a-zA-Z][a-zA-Z0-9-]*)?((?:[.#][a-zA-Z0-9_-]+)*)$/u;
+const SELECTOR_SUFFIX_PATTERN = /[.#][a-zA-Z0-9_-]+/gu;
+const ATTRIBUTE_PATTERN =
+  /([a-zA-Z_:][-a-zA-Z0-9_:.]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/gu;
+
+/** 解析受限 CSS 选择器：tag / .class / #id 及其后代组合，不支持属性与伪类。 */
+function parseCssSelector(selector: string): SelectorPart[] | null {
+  const parts: SelectorPart[] = [];
+  for (const token of selector.trim().split(/\s+/u)) {
+    if (!token) continue;
+    const matched = SELECTOR_PART_PATTERN.exec(token);
+    if (!matched) return null;
+    const tag = matched[1] ? matched[1].toLowerCase() : null;
+    const suffix = matched[2] ?? '';
+    const classes: string[] = [];
+    let id: string | null = null;
+    for (const piece of suffix.match(SELECTOR_SUFFIX_PATTERN) ?? []) {
+      if (piece.startsWith('#')) {
+        if (id !== null) return null;
+        id = piece.slice(1);
+      } else {
+        classes.push(piece.slice(1));
+      }
+    }
+    if (!tag && id === null && classes.length === 0) return null;
+    parts.push({ tag, id, classes });
+  }
+  return parts.length ? parts : null;
+}
+
+function readTagAttributes(rawTag: string): Map<string, string> {
+  const attrs = new Map<string, string>();
+  const body = rawTag.replace(/^\/?\s*[a-zA-Z][a-zA-Z0-9:-]*/u, '');
+  for (const matched of body.matchAll(ATTRIBUTE_PATTERN)) {
+    const name = matched[1]?.toLowerCase();
+    if (!name) continue;
+    const value = matched[2] ?? matched[3] ?? matched[4] ?? '';
+    if (!attrs.has(name)) attrs.set(name, value);
+  }
+  return attrs;
+}
+
+function matchesSelectorPart(
+  name: string,
+  attrs: Map<string, string>,
+  part: SelectorPart,
+): boolean {
+  if (part.tag && part.tag !== name) return false;
+  if (part.id !== null && attrs.get('id') !== part.id) return false;
+  if (part.classes.length) {
+    const owned = new Set((attrs.get('class') ?? '').split(/\s+/u).filter(Boolean));
+    if (!part.classes.every((cls) => owned.has(cls))) return false;
+  }
+  return true;
+}
+
+function findElementContentRange(
+  html: string,
+  tagStart: number,
+  tagName: string,
+): ElementRange | null {
+  const tagEnd = findTagEnd(html, tagStart + 1);
+  if (tagEnd === -1) return null;
+  const rawTag = html.slice(tagStart + 1, tagEnd);
+  if (VOID_TAGS.has(tagName) || /\/\s*$/u.test(rawTag)) {
+    return { contentStart: tagEnd + 1, contentEnd: tagEnd + 1, after: tagEnd + 1 };
+  }
+  let depth = 1;
+  let index = tagEnd + 1;
+  while (index < html.length) {
+    const next = html.indexOf('<', index);
+    if (next === -1) break;
+    if (html.startsWith('<!--', next)) {
+      const commentEnd = html.indexOf('-->', next + 4);
+      index = commentEnd === -1 ? html.length : commentEnd + 3;
+      continue;
+    }
+    const tagEndAfter = findTagEnd(html, next + 1);
+    if (tagEndAfter === -1) break;
+    const raw = html.slice(next + 1, tagEndAfter).trim();
+    const closing = raw.startsWith('/');
+    const nameMatched = /^\/?\s*([a-zA-Z][a-zA-Z0-9:-]*)/u.exec(raw);
+    const name = nameMatched?.[1]?.toLowerCase() ?? '';
+    index = tagEndAfter + 1;
+    if (!name) continue;
+    if (!closing && SKIP_CONTENT_TAGS.has(name)) {
+      index = findSkipTagEnd(html, name, index).afterTag;
+      continue;
+    }
+    if (name !== tagName) continue;
+    if (closing) {
+      depth -= 1;
+      if (depth === 0) {
+        return { contentStart: tagEnd + 1, contentEnd: next, after: tagEndAfter + 1 };
+      }
+    } else if (!/\/\s*$/u.test(raw)) {
+      depth += 1;
+    }
+  }
+  return { contentStart: tagEnd + 1, contentEnd: html.length, after: html.length };
+}
+
+function searchSelectorScope(
+  html: string,
+  from: number,
+  to: number,
+  parts: SelectorPart[],
+  depth: number,
+): { start: number; end: number } | null {
+  const part = parts[depth];
+  if (!part) return null;
+  let index = from;
+  while (index < to) {
+    const next = html.indexOf('<', index);
+    if (next === -1 || next >= to) return null;
+    if (
+      html.startsWith('<!--', next) ||
+      html.startsWith('<!', next) ||
+      html.startsWith('<?', next)
+    ) {
+      const declarationEnd = html.indexOf('>', next + 2);
+      index = declarationEnd === -1 ? html.length : declarationEnd + 1;
+      continue;
+    }
+    const tagEnd = findTagEnd(html, next + 1);
+    if (tagEnd === -1 || tagEnd >= to) return null;
+    const raw = html.slice(next + 1, tagEnd).trim();
+    if (raw.startsWith('/')) {
+      index = tagEnd + 1;
+      continue;
+    }
+    const nameMatched = /^([a-zA-Z][a-zA-Z0-9:-]*)/u.exec(raw);
+    const name = nameMatched?.[1]?.toLowerCase() ?? '';
+    if (!name) {
+      index = tagEnd + 1;
+      continue;
+    }
+    if (SKIP_CONTENT_TAGS.has(name)) {
+      index = findSkipTagEnd(html, name, tagEnd + 1).afterTag;
+      continue;
+    }
+    // 不匹配时只前进一个标签继续扫后代，命中时才计算元素范围。
+    if (matchesSelectorPart(name, readTagAttributes(raw), part)) {
+      const range = findElementContentRange(html, next, name);
+      if (!range) return null;
+      if (depth === parts.length - 1) {
+        return { start: range.contentStart, end: range.contentEnd };
+      }
+      const inner = searchSelectorScope(
+        html,
+        range.contentStart,
+        range.contentEnd,
+        parts,
+        depth + 1,
+      );
+      if (inner) return inner;
+    }
+    index = tagEnd + 1;
+  }
+  return null;
+}
+
+/**
+ * 把整页 HTML 裁剪到 CSS 选择器命中的元素内部（F26）。
+ * 只支持 tag / .class / #id 及其后代组合；匹配不到返回 null，由调用方明确报错，
+ * 以免「填了选择器却静默按整页入库」。
+ */
+export function selectHtmlScope(
+  html: string,
+  selector: string,
+): { start: number; end: number } | null {
+  const parts = parseCssSelector(selector);
+  if (!parts) return null;
+  return searchSelectorScope(html, 0, html.length, parts, 0);
+}
+
 /**
  * Extracts visible text blocks from HTML using a controlled tokenizer.
  *
