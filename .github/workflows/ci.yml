@@ -99,9 +99,20 @@ jobs:
           - 5432:5432
         options: >-
           --health-cmd "pg_isready -U ragbase -d ragbase_ci_test"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 20
+          --health-interval 2s
+          --health-timeout 2s
+          --health-retries 40
+      # Redis 改为并行的 service 容器：与 postgres 同时拉镜像、同时就绪，
+      # 取代原 job 内 `docker run` 的串行约 10s；测试只用 db 0，默认 16 个库足够。
+      redis:
+        image: redis:8.12.2
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 2s
+          --health-timeout 2s
+          --health-retries 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -109,15 +120,6 @@ jobs:
           node-version: 22.24.0
           cache: npm
       - run: npm ci
-      - name: Start Redis 8.12.2
-        run: |
-          docker run -d --name ragbase-ci-redis -p 6379:6379 redis:8.12.2 \
-            redis-server --save '' --appendonly no --databases 64
-          for i in $(seq 1 30); do
-            if docker exec ragbase-ci-redis redis-cli ping | grep -q PONG; then exit 0; fi
-            sleep 1
-          done
-          exit 1
       - name: Enable pgvector and write ephemeral test config
         run: |
           docker exec "${{ job.services.postgres.id }}" \
@@ -219,9 +221,20 @@ jobs:
           - 5432:5432
         options: >-
           --health-cmd "pg_isready -U ragbase -d ragbase_ci_test"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 20
+          --health-interval 2s
+          --health-timeout 2s
+          --health-retries 40
+      # Redis 改为并行的 service 容器：与 postgres 同时拉镜像、同时就绪，
+      # 取代原 job 内 `docker run` 的串行约 10s；测试只用 db 0，默认 16 个库足够。
+      redis:
+        image: redis:8.12.2
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 2s
+          --health-timeout 2s
+          --health-retries 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -229,15 +242,6 @@ jobs:
           node-version: 22.24.0
           cache: npm
       - run: npm ci
-      - name: Start Redis 8.12.2
-        run: |
-          docker run -d --name ragbase-ci-redis -p 6379:6379 redis:8.12.2 \
-            redis-server --save '' --appendonly no --databases 64
-          for i in $(seq 1 30); do
-            if docker exec ragbase-ci-redis redis-cli ping | grep -q PONG; then exit 0; fi
-            sleep 1
-          done
-          exit 1
       - name: Enable pgvector and write ephemeral test config
         run: |
           docker exec "${{ job.services.postgres.id }}" \
@@ -260,24 +264,28 @@ jobs:
           key: ms-playwright-${{ runner.os }}-1.66.1-${{ hashFiles('package-lock.json') }}
       - name: Install Playwright chromium
         run: npx playwright install chromium
-      # 构建一次复用：.next 产物按「源码 + 依赖锁 + 构建配置」的 hash 缓存。
-      # 命中即跳过整次 next build（约 24s），未命中才真正构建；key 变化等于源码/依赖变了，不会复用陈旧产物。
-      - name: Restore prebuilt .next
-        id: next-build
-        uses: actions/cache@v4
-        with:
-          path: .next
-          key: next-e2e-build-v1-${{ hashFiles('src/**', 'public/**', 'package-lock.json', 'next.config.ts', 'tsconfig.json', 'postcss.config.mjs') }}
-          restore-keys: |
-            next-e2e-build-v1-
       - name: Build application
-        if: steps.next-build.outputs.cache-hit != 'true'
         run: |
           set -a
           . config/.env.local
           set +a
           npm run build
-      - run: npm run test:e2e -- --shard=${{ matrix.shard }}/2
+      # 按文件轮转分片：Playwright 的 --shard 按用例切片，会切断
+      # full_flow.spec.ts 里 test.describe.configure({ mode: 'serial' }) 的串行链
+      # （实测 --shard=2/2 时该链从中间开始跑，首个用例即失败）。
+      # 文件粒度既保住串行语义，又让每个 spec 恰好落在一个分片里，新增 spec 自动被覆盖。
+      - name: Run e2e (file-granular shard)
+        run: |
+          shard=${{ matrix.shard }}
+          files=()
+          i=0
+          for f in $(ls tests/e2e/*.spec.ts | sort); do
+            if [ $((i % 2)) -eq $((shard - 1)) ]; then files+=("$f"); fi
+            i=$((i + 1))
+          done
+          if [ ${#files[@]} -eq 0 ]; then echo "分片 ${shard}/2 未分配到任何 spec，按配置错误退出"; exit 1; fi
+          printf '分片 %s/2 分到: %s\n' "$shard" "${files[*]}"
+          npx playwright test --config playwright.config.ts "${files[@]}"
       - name: Upload E2E artifacts
         if: failure()
         uses: actions/upload-artifact@v4
