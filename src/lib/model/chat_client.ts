@@ -6,6 +6,8 @@ export const CHAT_FIRST_CHUNK_TIMEOUT_MS = 15_000;
 export const CHAT_PHASE_BUDGET_MS = 120_000;
 export const CHAT_MAX_OUTPUT_TOKENS = 2000;
 export const CHAT_PROVIDER_MAX_ATTEMPTS = 3;
+/** 传输层内部重试次数；重试预算统一由上层持有，避免两层叠加放大请求量。 */
+export const CHAT_INLINE_RETRY_ATTEMPTS = 1;
 export const CHAT_RETRY_DELAYS_MS = [500, 1500] as const;
 const MAX_STREAM_RESPONSE_BYTES = 16 * 1024 * 1024;
 
@@ -223,10 +225,10 @@ export async function* streamChatCompletion(
         await response.body?.cancel().catch(() => {});
         response = await sendStreamRequest(undefined);
       }
-      // 限流（429）与 5xx 是可恢复的：此前把 retryable 标出来却没有任何调用方重试，
-      // 上游偶发限流会直接把整轮提问打成失败。这里在拿到响应头、尚未输出任何正文之前
-      // 做有界退避重试，非流式阶段重试不会造成内容重复。
-      for (let attempt = 1; attempt <= CHAT_PROVIDER_MAX_ATTEMPTS; attempt += 1) {
+      // 限流（429）与 5xx 的重试统一交给上层（chat/service 的模型尝试循环），
+      // 这里不再自旋：两层都按 3 次重试会让单个问题对上游发起 12 次请求，
+      // 在限流场景下反而把配额打得更死。
+      for (let attempt = 1; attempt <= CHAT_INLINE_RETRY_ATTEMPTS; attempt += 1) {
         if (response.ok || !isRetryableStatus(response.status)) {
           break;
         }

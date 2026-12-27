@@ -654,38 +654,42 @@ describe('chat sessions and streaming runs', () => {
     expect(((await runDeleted.json()) as ErrorBody).error.code).toBe('CHAT_SESSION_NOT_FOUND');
   });
 
-  it('completes no-hit runs without calling the chat model and writes a retrieval log', async () => {
+  it('answers directly without retrieval scope, then refuses only when a scope misses', async () => {
     const user = await login('chat-nohit@example.test');
+    await configureModels(user.cookie);
     const session = await createSession(user.cookie);
 
+    // 没有检索范围时不该拒答：走通用人格直接回答，也不写检索日志。
     const response = await postRun(user.cookie, session.id, { question: '没有知识库时怎么办' });
     expect(response.status).toBe(200);
     const sse = await readSse(response);
     expect(sse.doneSeen).toBe(true);
     expect(sse.events.map((item) => item.event)).toEqual(['meta', 'retrieval', 'delta', 'done']);
-    expect(sse.events[0]?.data.model_id).toBeNull();
-    expect(sse.events[1]?.data.answer_type).toBe('no_hit');
-    expect(sse.events[2]?.data.content).toContain('没有找到');
+    expect(sse.events[1]?.data.answer_type).toBe('direct');
+    expect(sse.events[2]?.data.content).not.toContain('没有找到');
     expect(sse.events[3]?.data).toMatchObject({
       status: 'completed',
-      answer_type: 'no_hit',
+      answer_type: 'direct',
       provider_fallback: false,
     });
-    expect(chatServer.requests).toHaveLength(0);
-    const log = await pool.query<{ run_id: string; hit_count: number }>(
-      'SELECT run_id, hit_count FROM retrieval_logs',
-    );
-    expect(log.rows).toHaveLength(1);
-    expect(log.rows[0]?.hit_count).toBe(0);
+    expect(chatServer.requests).toHaveLength(1);
+    const log = await pool.query<{ run_id: string }>('SELECT run_id FROM retrieval_logs');
+    expect(log.rows).toHaveLength(0);
     const detail = await getSession(user.cookie, session.id);
     expect(detail.session.title).toBe('没有知识库时怎么办');
     expect(detail.runs[0]?.status).toBe('completed');
-    expect(detail.runs[0]?.answer_type).toBe('no_hit');
-    expect(detail.runs[0]?.answer).toContain('没有找到');
-    const usage = await pool.query<{ count: number }>(
-      'SELECT count(*)::int AS count FROM usage_events',
-    );
-    expect(usage.rows[0]?.count).toBe(0);
+    expect(detail.runs[0]?.answer_type).toBe('direct');
+
+    // 选了知识库但没命中：这才是 no_hit，必须拒答且不调用模型。
+    const kbId = await createKb(user.cookie, '空知识库');
+    const scoped = await createSession(user.cookie, { kb_ids: [kbId] });
+    const requestsBefore = chatServer.requests.length;
+    const missResponse = await postRun(user.cookie, scoped.id, { question: '公司年假多少天' });
+    expect(missResponse.status).toBe(200);
+    const missSse = await readSse(missResponse);
+    expect(missSse.events[1]?.data.answer_type).toBe('no_hit');
+    expect(missSse.events[2]?.data.content).toContain('没有找到');
+    expect(chatServer.requests).toHaveLength(requestsBefore);
   });
 
   it('validates attachments and completes a retrieval-grounded run with snapshots and history', async () => {
@@ -841,7 +845,7 @@ describe('chat sessions and streaming runs', () => {
     const attachmentSse = await readSse(attachmentResult);
     expect(attachmentSse.doneSeen).toBe(true);
     expect(attachmentSse.events.find((item) => item.event === 'retrieval')?.data).toMatchObject({
-      answer_type: 'rag',
+      answer_type: 'direct',
     });
     expect(attachmentSse.events.at(-1)?.data).toMatchObject({ status: 'completed' });
     const attachmentPrompt = chatServer.requests[0]!.body.messages as Array<{
