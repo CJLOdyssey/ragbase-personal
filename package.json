@@ -27,6 +27,9 @@
     "worker:backup": "tsx src/workers/backup_worker.ts",
     "trash:cleanup": "tsx scripts/cleanup_trash.ts",
     "ui:baseline": "tsx scripts/capture_ui_baseline.ts",
+    "tokens:check": "node scripts/generate_tokens.mjs --check",
+    "tokens:write-css": "node scripts/generate_tokens.mjs --write-css",
+    "signoff:ui": "node scripts/signoff_ui_baseline.mjs",
     "test:e2e": "playwright test --config playwright.config.ts",
     "test:visual": "tsx scripts/verify_visual_baseline.ts",
     "eval:ai": "NODE_OPTIONS=--conditions=react-server tsx scripts/run_ai_evaluation.ts"

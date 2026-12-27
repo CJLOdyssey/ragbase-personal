@@ -231,3 +231,32 @@ CSV 列：`用例编号,阶段,所属模块,用例标题,优先级,用例类型,
 2. 禅道是否已有可用地址/账号/项目，还是先交付 CSV 由你导入？（当前无禅道接入信息，不能直接写入。）
 3. 验证码/改密/注销/备份覆盖等需邮箱或破坏性动作，是否需要用一次性测试账号？默认对主账号跳过。
 
+
+## 批次划分与契约扫描（2026-12-27 起）
+
+### batch2 口径修正
+
+第二批断言按旧策略写成「未选知识库也应命中」，与现行三态策略冲突，已作废。现行判据（依据 `docs/retrieval_strategy_v2.md` v2.1）：
+
+- **空选不等于全选**：会话未勾选知识库即走不检索路径，答案不得带知识库引用；旧断言「不选库也命中」判为错误预期。
+- **三态**：`rag`（有库命中）/ `no_hit`（有库未命中应明确拒答）/ `direct`（无库直答），断言须按 `chat_runs.answer_type` 分别校验。
+- **模型按会话选择**：`chat_runs.model_source` 应为 `session`；断言不得假设账户级默认绑定生效。
+- **未命中不得伪造引用**：`no_hit` 响应的引用数为 0。
+
+### batch3 / batch4 执行方式
+
+脚本 `scripts/contract_sweep.mjs`（一条命令同时跑两批）：
+
+```bash
+BASE=https://ragbase.odopen.top node scripts/contract_sweep.mjs            # 未登录契约（生产只读，安全）
+BASE=http://127.0.0.1:3122 COOKIE_FILE=tmp/local_cookie.txt node scripts/contract_sweep.mjs  # 本地全量
+```
+
+- **batch4 全路由契约**：从 `src/app` 自动推导页面与 API 路由，按 `route.ts` **真实导出的 HTTP 方法**探测；断言公开页 200、受保护页未登录 3xx→`/login`、受保护 API 未登录 401 且错误信封含 `code/message/request_id`、公开 API 非 5xx。
+- **batch3 关键契约与安全**：健康检查、站点配置、错误口令错误码、越权资源不泄露、安全响应头；CHAT 空问题、文档列表、SSRF 内网拦截需登录态或写入环境，**不具备条件时标 skip 并写明原因**。
+- **skip 纪律**：skip 只允许「动态段无真实 ID」「需登录 Cookie」「需写入环境」三类，且必须写明；不得用 skip 掩盖失败。
+- **产出**：`output/test_execution_<date>/contract_sweep.{json,md}`（`output/` 不入库，按需归档）。
+
+### 2026-12-27 首次执行结果（生产，未登录态）
+
+`pass 56 / skip 37 / fail 0`。skip 构成：动态段 34、需登录态 2（CHAT/DOC）、需写入环境 1（SSRF）。发现并记录一处非缺陷项：`x-content-type-options` 由 Nginx 与 Next 重复设置（`nosniff, nosniff`），值一致不影响判定，后续可去重。

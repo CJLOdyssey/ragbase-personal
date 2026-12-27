@@ -5,7 +5,7 @@
   display: flex;
   justify-content: center;
   padding: 0 var(--auth-gutter);
-  background: #fff;
+  background: var(--color-auth-surface);
   color: var(--auth-ink);
   font-family: var(--auth-font-body);
   font-size: 15px;
@@ -122,12 +122,12 @@
 }
 .control:focus-within {
   border-color: var(--auth-accent);
-  background: #fff;
-  box-shadow: 0 0 0 3px rgba(31, 111, 235, 0.09);
+  background: var(--color-auth-surface);
+  box-shadow: 0 0 0 3px var(--color-auth-focus-ring-soft);
 }
 .control.invalid {
-  border-color: #e39b95;
-  background: #fffafa;
+  border-color: var(--color-auth-danger-border);
+  background: var(--color-auth-danger-tint);
 }
 .control.invalid:focus-within {
   border-color: var(--auth-danger);
@@ -146,7 +146,7 @@
   font-size: 15px;
 }
 .input::placeholder {
-  color: #98a2b3;
+  color: var(--color-auth-text-subtle);
 }
 .input:-webkit-autofill {
   -webkit-text-fill-color: var(--auth-ink);
@@ -168,7 +168,7 @@
   border: 0;
   border-radius: 50%;
   background: transparent;
-  color: #475467;
+  color: var(--color-auth-text-secondary);
   cursor: pointer;
   transition:
     color 0.18s var(--auth-ease),
@@ -176,10 +176,10 @@
 }
 .iconBtn:hover {
   color: var(--auth-ink);
-  background: #eef1f6;
+  background: var(--color-auth-surface-muted);
 }
 .iconBtn:focus-visible {
-  outline: 2px solid rgba(31, 111, 235, 0.35);
+  outline: 2px solid var(--color-auth-focus-ring);
   outline-offset: 2px;
 }
 .eye {
@@ -214,12 +214,12 @@
 }
 .codeRow:focus-within {
   border-color: var(--auth-accent);
-  background: #fff;
-  box-shadow: 0 0 0 3px rgba(31, 111, 235, 0.09);
+  background: var(--color-auth-surface);
+  box-shadow: 0 0 0 3px var(--color-auth-focus-ring-soft);
 }
 .codeRow.invalid {
-  border-color: #e39b95;
-  background: #fffafa;
+  border-color: var(--color-auth-danger-border);
+  background: var(--color-auth-danger-tint);
 }
 .codeInner {
   flex: 1 1 auto;
@@ -252,7 +252,7 @@
   color: var(--auth-accent-deep);
 }
 .sendBtn:disabled {
-  color: #98a2b3;
+  color: var(--color-auth-text-subtle);
   cursor: not-allowed;
 }
 .fieldError {
@@ -363,9 +363,9 @@
 .accountNotFound {
   margin: 10px 0 0;
   padding: 12px 14px;
-  border: 1px solid #cfe0ff;
+  border: 1px solid var(--color-auth-accent-border);
   border-radius: var(--auth-radius-panel);
-  background: #f4f8ff;
+  background: var(--color-auth-accent-tint);
   color: var(--auth-ink-2);
   font-size: 13px;
   line-height: 1.6;
@@ -381,7 +381,7 @@
   padding: 0 14px;
   border-radius: var(--auth-radius-pill);
   background: var(--auth-accent);
-  color: #fff;
+  color: var(--color-auth-surface);
   font: inherit;
   font-size: 13px;
   font-weight: 500;
@@ -440,7 +440,7 @@
   border: 0;
   border-radius: var(--auth-radius-pill);
   background: var(--auth-accent);
-  color: #fff;
+  color: var(--color-auth-surface);
   font: inherit;
   font-size: 16px;
   font-weight: 500;
@@ -456,7 +456,7 @@
 }
 .primary:focus-visible {
   outline: 0;
-  box-shadow: 0 0 0 3px rgba(31, 111, 235, 0.22);
+  box-shadow: 0 0 0 3px var(--color-auth-focus-ring-strong);
 }
 .primary:disabled {
   background: var(--color-disabled-bg);
@@ -469,8 +469,8 @@
 .spinner {
   width: 17px;
   height: 17px;
-  border: 2px solid rgba(255, 255, 255, 0.4);
-  border-top-color: #fff;
+  border: 2px solid var(--color-auth-on-accent-ring);
+  border-top-color: var(--color-auth-surface);
   border-radius: 50%;
   animation: spin 0.7s linear infinite;
   display: none;
@@ -479,7 +479,7 @@
   display: block;
 }
 .primary:disabled .spinner {
-  border-color: rgba(102, 112, 133, 0.32);
+  border-color: var(--color-auth-border-muted);
   border-top-color: var(--color-disabled-text);
 }
 @keyframes spin {
@@ -558,17 +558,17 @@
   display: none;
 }
 .methodTab:focus-visible {
-  outline: 2px solid rgba(31, 111, 235, 0.35);
+  outline: 2px solid var(--color-auth-focus-ring);
   outline-offset: 3px;
   border-radius: 4px;
 }
 .suspended {
   margin: 0 0 14px;
   padding: 12px 14px;
-  border: 1px solid #fecdca;
+  border: 1px solid var(--color-auth-danger-border-strong);
   border-radius: var(--auth-radius-panel);
-  background: #fffbfa;
-  color: #912018;
+  background: var(--color-auth-warning-tint);
+  color: var(--color-auth-danger-text);
   font-size: 13px;
   line-height: 1.6;
 }

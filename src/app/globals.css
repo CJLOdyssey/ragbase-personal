@@ -136,6 +136,23 @@
     --auth-action-gap-coarse: 18px;
     --auth-action-font-coarse: 16px;
     --auth-footer-size-coarse: 15px;
+    /* 认证页固定浅色视觉（值与原型一致，深浅主题同值，禁改色只改令牌） */
+    --color-auth-surface: #ffffff;
+    --color-auth-surface-muted: #eef1f6;
+    --color-auth-text-secondary: #475467;
+    --color-auth-text-subtle: #98a2b3;
+    --color-auth-danger-tint: #fffafa;
+    --color-auth-warning-tint: #fffbfa;
+    --color-auth-danger-border: #e39b95;
+    --color-auth-danger-border-strong: #fecdca;
+    --color-auth-danger-text: #912018;
+    --color-auth-accent-tint: #f4f8ff;
+    --color-auth-accent-border: #cfe0ff;
+    --color-auth-focus-ring-soft: rgba(31, 111, 235, 0.09);
+    --color-auth-focus-ring: rgba(31, 111, 235, 0.35);
+    --color-auth-focus-ring-strong: rgba(31, 111, 235, 0.22);
+    --color-auth-on-accent-ring: rgba(255, 255, 255, 0.4);
+    --color-auth-border-muted: rgba(102, 112, 133, 0.32);
   }
 
   /*
@@ -19366,6 +19383,23 @@
     --scrollbar-thumb: rgba(255, 255, 255, 0.2);
     --color-row-hover: rgba(255, 255, 255, 0.045);
     --color-accent-text: #8fb2ff;
+    /* 认证页固定浅色视觉（值与原型一致，深浅主题同值，禁改色只改令牌） */
+    --color-auth-surface: #ffffff;
+    --color-auth-surface-muted: #eef1f6;
+    --color-auth-text-secondary: #475467;
+    --color-auth-text-subtle: #98a2b3;
+    --color-auth-danger-tint: #fffafa;
+    --color-auth-warning-tint: #fffbfa;
+    --color-auth-danger-border: #e39b95;
+    --color-auth-danger-border-strong: #fecdca;
+    --color-auth-danger-text: #912018;
+    --color-auth-accent-tint: #f4f8ff;
+    --color-auth-accent-border: #cfe0ff;
+    --color-auth-focus-ring-soft: rgba(31, 111, 235, 0.09);
+    --color-auth-focus-ring: rgba(31, 111, 235, 0.35);
+    --color-auth-focus-ring-strong: rgba(31, 111, 235, 0.22);
+    --color-auth-on-accent-ring: rgba(255, 255, 255, 0.4);
+    --color-auth-border-muted: rgba(102, 112, 133, 0.32);
   }
 
   /* 深色主题：`.fg-cs-page` 二级色阶（AI 服务/用量页自带令牌族）跟随主题 */

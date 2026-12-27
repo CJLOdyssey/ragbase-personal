@@ -883,3 +883,25 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 - 验证：`node scripts/generate_tokens.mjs --check` 通过；`npx vitest run tests/unit/design_tokens_guard.test.ts` 3/3 通过；其余定向门禁见本轮提交说明。
 - 标阻塞 1（需用户授权删除生产数据）：账号下验证残留——知识库「模型链路验证（临时）」`c55c4a33-906e-4044-a9b0-f5f2edec241c`、文档 `ragbase_test.txt` `0cc4ac5a-3a27-4cce-b663-d99b2d445b69`、会话 `b022741a-9bb2-488a-a430-c2ed72395f59` 及 run `d2e5b34c-9151-43e3-80f3-cf331ac2e72a`，另有大量 `MODEL_UNAVAILABLE` 失败 run。下一步：用户确认后按知识库→文档→会话顺序删并复验会话列表为空态。
 - 标阻塞 2（需单独一轮）：task#17「复核第二批断言并扩充真实执行覆盖」（batch3 KB/DOC/CHAT/设置/安全 + batch4 全路由契约扫描）未纳入本轮；原因是新增测试面与本次文档/机制改动无耦合，混批会拉长 CI 且不利回滚。下一步：作为独立一轮执行，先出 batch3 断言清单再实现。
+
+## 2026-12-27（阻塞项执行）B3 第二阶段 + task#17 + 生产验证数据清理
+
+- 结果：done（三项全部执行，task#17 的登录态断言仍标阻塞）
+- **B3 第二阶段（令牌真正成为单一来源）**：
+  - `scripts/generate_tokens.mjs` 升级为三动作：采样式（CSS→JSON）、`--write-css`（JSON→CSS 原地改值，保顺序与分组注释，幂等）、`--check`（双向一致 + 生成幂等）。
+  - `docs/design_tokens.json` schemaVersion 2，标注 registry/generatedInto，令牌 74（浅 74 / 深 74）。
+  - 认证页 26 处色值（17 种表达式）全部提升为 `--color-auth-*` 令牌（16 个，深浅同值，注释「认证页固定浅色视觉，禁改色只改令牌」），`(auth)/auth.module.css` 字面色值 **19 → 0**。
+  - 守卫改判：`globals.css`（令牌定义，上限 264）与 4 个品牌位图/文件类型图标文件（Office/Adobe 官方品牌色，按「品牌位图色值常量除外」豁免、冻结禁增）之外，**源码里出现任何字面色值即红**。
+  - CI `static` job 新增 `npm run tokens:check`，一致性由流水线把关。
+- **task#17（batch3/batch4）**：
+  - 新增 `scripts/contract_sweep.mjs`：自动推导 21 个页面 + 63 个 API 路由，按 `route.ts` 真实导出方法探测（不再把 405 误判成未鉴权），断言公开/受保护契约与安全头。
+  - `docs/online_test_cases_v1.md` 增「批次划分与契约扫描」：修正 batch2 旧口径（「未选知识库也应命中」作废），写明三态、空选不等于全选、按会话选模型、no_hit 零引用的判据与 skip 纪律。
+  - 生产实测（未登录态）：**pass 56 / skip 37 / fail 0**；输出 `output/test_execution_20261227/contract_sweep.{json,md}`。
+  - 附带发现：`x-content-type-options` 被 Nginx 与 Next 重复设置（`nosniff, nosniff`），值一致无影响，记为可清理项。
+  - **仍阻塞**：登录态断言（KB 详情/DOC 列表/CHAT 空问题）缺生产测试账号口令，cookie 已过期（`UNAUTHENTICATED`）；SSRF 导入断言需写入环境，只在本地跑。下一步：用户提供测试账号口令（或授权我本地起服务跑全量）后补齐。
+- **生产验证数据清理（授权后执行，全部完成）**：
+  - 删除前导出备份 `output/prod_cleanup_20261227/{kb_and_docs,session_and_runs,failed_runs}.json`。
+  - DB（单事务，逐 id 精确删除）：知识库「模型链路验证（临时）」`c55c4a33…` 1 条 + 文档 `0cc4ac5a…` 1 条 + chunk 1 条；会话 `b022741a…` 1 条 + run `d2e5b34c…` 1 条；`MODEL_UNAVAILABLE` 失败 run 6 条。
+  - OSS：`ragbase/users/2b0f93da-…/documents/d97e7657-….txt` 删除返回 204，复查 `NoSuchKey`（首次尝试遇 `V1 signature is forbidden`，改用 `authorizationV4: true` 后成功）。
+  - 复验：`kb_left=0`、`session_left=0`、`failed_left=0`；用户其余数据完好（会话数删除前 41 条，仅删验证会话 1 条 → 现 40 条），全库知识库 0 条。
+- 验证：`tokens:check` 通过（74/74 幂等）；`typecheck` / `lint` / `prettier` / 定向 `vitest` 全绿；详见本轮提交说明。
