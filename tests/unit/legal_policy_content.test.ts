@@ -7,14 +7,16 @@ const documents = [
 ] as const;
 
 describe('公开法律文本', () => {
-  it.each(documents)('%s 标明个人运营者且不暴露个人身份信息', (_name, doc) => {
+  it.each(documents)('%s 标明个人运营者且不含个人联系方式', (_name, doc) => {
     const serialized = JSON.stringify(doc);
-    // 备案主体为个人：公开文本说明主体性质即可，姓名与个人邮箱一律不得出现
-    expect(serialized).not.toContain('（已脱敏姓名）');
-    expect(serialized).not.toContain('（已脱敏邮箱）');
+    // 备案主体为个人：公开文本只说明主体性质，运营方字段必须是固定主体表述，
+    // 不得替换成自然人姓名；个人邮箱域名一律禁止出现（守卫本身也不写具体姓名/邮箱，避免把它们留在仓库里）。
     expect(doc.meta).toContain('运营方：RagBase（个人运营者）');
     expect(doc.meta).toContain('版本：v2.1');
     expect(doc.sections.length).toBeGreaterThanOrEqual(12);
+    for (const personal of [/@qq\.com/i, /@163\.com/i, /@126\.com/i, /@gmail\.com/i]) {
+      expect(serialized).not.toMatch(personal);
+    }
   });
 
   it('隐私政策与用户协议均提供统一的联系邮箱与备案号', () => {
