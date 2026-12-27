@@ -64,7 +64,11 @@ CONFIG_ENV_FILE="$ENV_FILE" NODE_OPTIONS=--max-old-space-size=512 \\
   timeout 300 ./node_modules/.bin/tsx scripts/db_migrate.ts
 
 systemctl restart ragbase-web ragbase-import-worker ragbase-cleanup-worker
-sleep 3
+# Next 冷启动 1.5–4 秒，固定 sleep 会误判成发布失败（曾因此中断并漏掉 prune）。
+for i in \$(seq 1 20); do
+  if curl -fsS -o /dev/null http://127.0.0.1:3000/api/v1/health 2>/dev/null; then break; fi
+  sleep 2
+done
 echo "BUILD_ID=\$(cat "\$DST/.next/BUILD_ID")"
 systemctl is-active ragbase-web ragbase-import-worker ragbase-cleanup-worker
 curl -fsS -o /dev/null -w 'health=%{http_code}\n' http://127.0.0.1:3000/api/v1/health
