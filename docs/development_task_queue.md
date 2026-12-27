@@ -900,7 +900,7 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
   - 附带发现：`x-content-type-options` 被 Nginx 与 Next 重复设置（`nosniff, nosniff`），值一致无影响，记为可清理项。
   - **仍阻塞**：登录态断言（KB 详情/DOC 列表/CHAT 空问题）缺生产测试账号口令，cookie 已过期（`UNAUTHENTICATED`）；SSRF 导入断言需写入环境，只在本地跑。下一步：用户提供测试账号口令（或授权我本地起服务跑全量）后补齐。
 - **生产验证数据清理（授权后执行，全部完成）**：
-  - 删除前导出备份 `output/prod_cleanup_20261227/{kb_and_docs,session_and_runs,failed_runs}.json`。
+  - 删除前导出备份（一次性产物，已随本任务收口清理，不再保留）。
   - DB（单事务，逐 id 精确删除）：知识库「模型链路验证（临时）」`c55c4a33…` 1 条 + 文档 `0cc4ac5a…` 1 条 + chunk 1 条；会话 `b022741a…` 1 条 + run `d2e5b34c…` 1 条；`MODEL_UNAVAILABLE` 失败 run 6 条。
   - OSS：`ragbase/users/2b0f93da-…/documents/d97e7657-….txt` 删除返回 204，复查 `NoSuchKey`（首次尝试遇 `V1 signature is forbidden`，改用 `authorizationV4: true` 后成功）。
   - 复验：`kb_left=0`、`session_left=0`、`failed_left=0`；用户其余数据完好（会话数删除前 41 条，仅删验证会话 1 条 → 现 40 条），全库知识库 0 条。
@@ -920,7 +920,7 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 - **现象**：清理生产临时库后，18 个会话的 `kb_ids` 仍指向已删除的库；实测对这类会话提问返回 200 但 `answer_type=direct`（静默降级为通用回答），而会话在 UI 上仍按"已绑定知识库"渲染，用户无法解释为什么没有引用。
 - **根因**：`softDeleteKnowledgeBase` 在同事务里级联软删了 collections/documents/chunks/import_jobs，但漏了 `chat_sessions.kb_ids`。
 - **修法**：事务内追加 `array_remove(chat_sessions.kb_ids, :kbId)`，只摘掉该库 id，不整列覆盖（避免连带清掉同一会话的其他库）；守卫 `tests/unit/kb_delete_session_reference_guard.test.ts` 锁住"必须在事务内 + 必须按 id 精确移除"。
-- **数据修复**：18 条会话逐条 `array_remove`（删前备份 `output/prod_cleanup_20261227/dangling_before.jsonl`），复验 `dangling=0`，会话总数仍 40。
+- **数据修复**：18 条会话逐条 `array_remove`（删前备份为一次性产物，已随本任务收口清理），复验 `dangling=0`，会话总数仍 40。
 - **顺带清理**：本轮探针 run `53d731b6…` 已删除，会话 `13b182cb…` 的 `updated_at` 恢复为原值。
 
 - **上线与验证（2026-12-27）**：CI run `52060843657` success 294s → 部署 release `20261227T051403Z`（迁移 20/20，三 unit active，health 200）。端到端实测：建临时库 `49d8e846…` → 建会话绑定该库 → `DELETE` 库返回 204 → 会话详情 `kb_ids: []`（修复生效）→ 精确删除临时库与会话，复验 `sessions=40`、`kb_active=0`、`dangling=0`。
