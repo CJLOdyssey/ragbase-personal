@@ -105,6 +105,13 @@ TypeScript 类型检查使用 `typescript@7.1.2`（npm 别名 `@typescript/nativ
 
 依赖许可证清单与复核证据：`docs/dependency_license_report.md`（生成于 2026-12-22，653 个第三方条目，0 个未批准；属于审计报告而非正式规范，规则见 `docs/dependency_and_license_policy.md` 与 ADR-0015）。
 
+RAG 能力基准与差距对照（**参考基准，非正式规范，不计入上述 19 份**，按 GB/Z 253—2026 逐条取证）：
+
+| 文件 | 内容 |
+|---|---|
+| `docs/rag_capability_2026/rag_required_capabilities_2026.md` | 「应」级必备条款基准与本项目实现对照（唯一来源） |
+| `docs/rag_capability_2026/rag_recommended_capabilities_2026.md` | 「宜」级推荐条款基准、2026-12 前沿增量与本项目对照（唯一来源） |
+
 ## 目录结构
 
 ```text
@@ -133,6 +140,9 @@ TypeScript 类型检查使用 `typescript@7.1.2`（npm 别名 `@typescript/nativ
 │   ├── documentation_and_decision_records.md
 │   ├── dependency_and_license_policy.md
 │   ├── development_task_queue.md
+│   ├── rag_capability_2026/
+│   │   ├── rag_required_capabilities_2026.md
+│   │   └── rag_recommended_capabilities_2026.md
 │   └── prototype/
 │       └── ragbase_personal.html
 ├── config/
