@@ -368,4 +368,4 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 - 实测 e2e job 95s 里**只有 16s 在跑测试**，其余是固定开销：构建 24s（`auth`/`full_flow` 都用 `next start`，必须有产物）、容器拉起 16s、`npm ci` 12s、`setup-node` 9s、Playwright 缓存 5s、停容器 4s。分片只能压那 16s，固定开销一分不减。
 - 因此免费 4 vCPU 上的结构下限约 75–80s（固定开销 35 + 构建 24 + 测试 16），当前 99s 已接近。
 - 被否方案及原因：`.next` 产物缓存（src hash 进 key 则跨提交永不命中；加 `restore-keys` 会恢复半成品产物，风险大于省下的 23s）；跨 job 复用构建产物（`build` job 与 e2e 构建环境不同，且 e2e 需先跑完 35s setup 才能下载，串行后墙钟反而更长）。
-- 要再往下必须换执行层，且都受账号/预算约束 → 转人工决策：① 升级组织账号用 GitHub larger runner（8 核，$0.022/min）；② Blacksmith/Depot（宣称 2x，仅支持组织，不支持个人仓库）；③ 自建 self-hosted runner（按量 8C16G）。
+- 要再往下必须换执行层，三条路均受账号/预算约束。**已决策（2026-12-27）：维持免费档，不换执行层**，本约束下 ~100s 即当前终点；日后再具备组织账号或自托管机器时重开此项。备选量化：① GitHub larger runner 8 核 $0.022/min ≈60s；② Blacksmith/Depot（宣称 2x，仅支持组织）≈60s；③ 自托管 8C16G ≈50s。
