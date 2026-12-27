@@ -21,39 +21,53 @@ const targets = [
   { id: 'ragflow', name: 'RAGFlow', url: 'https://ragflow.io/' },
 ];
 
-const measure = async (page) => page.evaluate(() => {
-  const vw = window.innerWidth;
-  const vh = window.innerHeight;
-  // 找出所有贴左边缘、纵向贯穿（高度 > 40% 视口）且宽度 < 120px 的固定/绝对定位元素
-  const rails = [];
-  for (const el of document.querySelectorAll('body *')) {
-    const cs = getComputedStyle(el);
-    if (!['fixed', 'absolute', 'sticky'].includes(cs.position)) continue;
-    const r = el.getBoundingClientRect();
-    if (r.height < vh * 0.4 || r.width === 0 || r.width > 120) continue;
-    if (r.left > 8) continue;
-    rails.push({ width: Math.round(r.width), height: Math.round(r.height), pos: cs.position, tag: el.tagName.toLowerCase(), cls: String(el.className).slice(0, 60) });
-  }
-  // 底部固定区（可能承载输入框或 Tab）
-  const bottoms = [];
-  for (const el of document.querySelectorAll('body *')) {
-    const cs = getComputedStyle(el);
-    if (!['fixed', 'absolute'].includes(cs.position)) continue;
-    const r = el.getBoundingClientRect();
-    if (r.width < vw * 0.6 || r.height < 30 || r.height > vh * 0.45) continue;
-    if (Math.abs(r.bottom - vh) > 24) continue;
-    bottoms.push({ width: Math.round(r.width), height: Math.round(r.height), tag: el.tagName.toLowerCase() });
-  }
-  return {
-    viewport: `${vw}x${vh}`,
-    scrollWidth: document.documentElement.scrollWidth,
-    leftRails: rails.slice(0, 6),
-    bottomBars: bottoms.slice(0, 6),
-    title: document.title,
-  };
-});
+const measure = async (page) =>
+  page.evaluate(() => {
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    // 找出所有贴左边缘、纵向贯穿（高度 > 40% 视口）且宽度 < 120px 的固定/绝对定位元素
+    const rails = [];
+    for (const el of document.querySelectorAll('body *')) {
+      const cs = getComputedStyle(el);
+      if (!['fixed', 'absolute', 'sticky'].includes(cs.position)) continue;
+      const r = el.getBoundingClientRect();
+      if (r.height < vh * 0.4 || r.width === 0 || r.width > 120) continue;
+      if (r.left > 8) continue;
+      rails.push({
+        width: Math.round(r.width),
+        height: Math.round(r.height),
+        pos: cs.position,
+        tag: el.tagName.toLowerCase(),
+        cls: String(el.className).slice(0, 60),
+      });
+    }
+    // 底部固定区（可能承载输入框或 Tab）
+    const bottoms = [];
+    for (const el of document.querySelectorAll('body *')) {
+      const cs = getComputedStyle(el);
+      if (!['fixed', 'absolute'].includes(cs.position)) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width < vw * 0.6 || r.height < 30 || r.height > vh * 0.45) continue;
+      if (Math.abs(r.bottom - vh) > 24) continue;
+      bottoms.push({
+        width: Math.round(r.width),
+        height: Math.round(r.height),
+        tag: el.tagName.toLowerCase(),
+      });
+    }
+    return {
+      viewport: `${vw}x${vh}`,
+      scrollWidth: document.documentElement.scrollWidth,
+      leftRails: rails.slice(0, 6),
+      bottomBars: bottoms.slice(0, 6),
+      title: document.title,
+    };
+  });
 
-const browser = await chromium.launch({ executablePath: '/usr/local/bin/chromium', args: ['--no-sandbox', '--disable-dev-shm-usage'] });
+const browser = await chromium.launch({
+  executablePath: '/usr/local/bin/chromium',
+  args: ['--no-sandbox', '--disable-dev-shm-usage'],
+});
 const results = [];
 
 for (const t of targets) {
@@ -70,7 +84,9 @@ for (const t of targets) {
     await page.screenshot({ path: file });
     rec.screenshot = file;
     rec.measure = await measure(page);
-    rec.text = (await page.evaluate(() => document.body.innerText || '')).replace(/\s+/g, ' ').slice(0, 300);
+    rec.text = (await page.evaluate(() => document.body.innerText || ''))
+      .replace(/\s+/g, ' ')
+      .slice(0, 300);
   } catch (e) {
     rec.error = String(e).slice(0, 200);
   }
@@ -82,8 +98,18 @@ await browser.close();
 fs.writeFileSync(path.join(OUT, 'measurements.json'), JSON.stringify(results, null, 2));
 for (const r of results) {
   console.log(`\n== ${r.name} (${r.url})`);
-  if (r.error) { console.log('ERROR', r.error); continue; }
-  console.log('viewport', r.measure.viewport, 'scrollWidth', r.measure.scrollWidth, '| title', r.measure.title);
+  if (r.error) {
+    console.log('ERROR', r.error);
+    continue;
+  }
+  console.log(
+    'viewport',
+    r.measure.viewport,
+    'scrollWidth',
+    r.measure.scrollWidth,
+    '| title',
+    r.measure.title,
+  );
   console.log('leftRails', JSON.stringify(r.measure.leftRails));
   console.log('bottomBars', JSON.stringify(r.measure.bottomBars));
   console.log('text', r.text?.slice(0, 120));

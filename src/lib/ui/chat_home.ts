@@ -123,7 +123,10 @@ export function fileExtension(name: string): string {
   if (dot <= 0 || dot === name.length - 1) {
     return 'FILE';
   }
-  return name.slice(dot + 1).toUpperCase().slice(0, 4);
+  return name
+    .slice(dot + 1)
+    .toUpperCase()
+    .slice(0, 4);
 }
 
 /** Document ids ready to be sent with the run (parsed + indexed only). */

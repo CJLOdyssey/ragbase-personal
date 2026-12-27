@@ -1,9 +1,6 @@
 import { z } from 'zod';
 import { AppError } from '@/lib/errors/app_error';
-import {
-  reasoningEffortSchema,
-  type ReasoningEffort,
-} from '@/lib/model/validation';
+import { reasoningEffortSchema, type ReasoningEffort } from '@/lib/model/validation';
 
 export const MAX_CHAT_TITLE_LENGTH = 200;
 export const MAX_CHAT_QUESTION_LENGTH = 4000;

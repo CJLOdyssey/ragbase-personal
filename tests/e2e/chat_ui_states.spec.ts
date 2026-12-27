@@ -56,18 +56,26 @@ test('输入区只保留 ＋ / 模型 / 发送，且模型显示真实模型名'
   );
   // 2026-12-26 信息架构：卡内工具行只保留 ＋、模型、发送，其余能力收进 ＋ 面板。
   expect(tools.length, '输入区工具行应只有三个控件').toBe(3);
-  expect(tools.some((item) => item.classes.includes('chat-plus')), '缺少 ＋ 资料入口').toBe(true);
+  expect(
+    tools.some((item) => item.classes.includes('chat-plus')),
+    '缺少 ＋ 资料入口',
+  ).toBe(true);
   const model = tools.find((item) => item.classes.includes('chat-model-pill'));
   expect(model, '缺少模型控件').toBeTruthy();
   // 模型控件必须显示真实模型名或「未配置模型」，不得出现无依据的档位词。
   expect((model?.label ?? '').length, '模型控件应显示真实模型名').toBeGreaterThan(0);
   for (const banned of ['快速', '专家', '进阶', '均衡', '深度']) {
-    expect(model?.label ?? '', `模型控件不得出现无数据支撑的档位词「${banned}」`).not.toContain(banned);
+    expect(model?.label ?? '', `模型控件不得出现无数据支撑的档位词「${banned}」`).not.toContain(
+      banned,
+    );
   }
   if (model && !(model.label ?? '').includes('未配置')) {
     expect(model.active, '已绑定模型但模型控件没有选中态').toBe(true);
   }
-  expect(tools.some((item) => item.classes.includes('chat-send')), '缺少发送控件').toBe(true);
+  expect(
+    tools.some((item) => item.classes.includes('chat-send')),
+    '缺少发送控件',
+  ).toBe(true);
 
   // 附件轨道必须在输入卡片之外（卡片上方独立一行），且与卡片同属 composer-stack。
   const trackOutside = await page.evaluate(() => {
@@ -76,12 +84,13 @@ test('输入区只保留 ＋ / 模型 / 发送，且模型显示真实模型名'
     const track = stack.querySelector('.cmp-files');
     const card = stack.querySelector('.chat-input-card, .composer-float');
     if (!track || !card) return 'absent';
-    const before = Boolean(
-      track.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING,
-    );
+    const before = Boolean(track.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING);
     return track.parentElement === card.parentElement && before;
   });
-  expect(trackOutside === null || trackOutside === 'absent' || trackOutside, '附件轨道必须位于输入卡片之外且在卡片之前').toBe(true);
+  expect(
+    trackOutside === null || trackOutside === 'absent' || trackOutside,
+    '附件轨道必须位于输入卡片之外且在卡片之前',
+  ).toBe(true);
 
   // ＋ 面板只保留两项（会话页可选第三项「长期记忆」），不得残留分组标题与旧资料多选。
   await page.click('.chat-toolbar .chat-plus');
@@ -103,8 +112,14 @@ test('输入区只保留 ＋ / 模型 / 发送，且模型显示真实模型名'
     };
   });
   expect(plus, '＋ 面板未展开').toBeTruthy();
-  expect(plus?.items.some((text) => text.includes('上传文件或图片')), '缺少上传入口').toBe(true);
-  expect(plus?.items.some((text) => text.includes('选择知识库')), '缺少知识库入口').toBe(true);
+  expect(
+    plus?.items.some((text) => text.includes('上传文件或图片')),
+    '缺少上传入口',
+  ).toBe(true);
+  expect(
+    plus?.items.some((text) => text.includes('选择知识库')),
+    '缺少知识库入口',
+  ).toBe(true);
   // 主级顶部与豆包一致有一行说明「添加」；知识库列表内仍不得出现分组标题。
   expect(plus?.caption, '＋ 面板顶部说明应为「添加」').toBe('添加');
   expect(plus?.hasDividerText, '＋ 面板不应残留「关联已索引资料」').toBe(false);
@@ -153,10 +168,9 @@ test('输入区只保留 ＋ / 模型 / 发送，且模型显示真实模型名'
   expect(modelPop?.hasAdd, '模型面板缺少「添加模型」入口').toBe(true);
   expect(modelPop?.addHref, '「添加模型」应跳到服务商页面').toBe('/ai-services');
   // 有模型时出现单选条目；没有模型时必须出现空态引导，而不是空白面板。
-  expect(
-    (modelPop?.items ?? 0) > 0 || modelPop?.hasEmpty,
-    '模型面板既没有模型也没有空态',
-  ).toBe(true);
+  expect((modelPop?.items ?? 0) > 0 || modelPop?.hasEmpty, '模型面板既没有模型也没有空态').toBe(
+    true,
+  );
   // 推理强度：有模型时底部必须有一行「推理强度」，展开是豆包同款五档，浮层贴该行上方。
   if ((modelPop?.items ?? 0) > 0) {
     const effortRow = page.locator('.cmp-pop.is-model .cmp-item.is-effort');

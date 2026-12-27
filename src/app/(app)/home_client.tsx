@@ -100,7 +100,9 @@ export function HomeClient({
   const allKbIds = useMemo(() => knowledgeBases.map((item) => item.id), [knowledgeBases]);
   const kbLabel = resolveKbLabel(selectedKbIds, knowledgeBases);
   const modelConfigured = Boolean(activeModelName);
-  const busyAttachments = attachments.filter((item) => item.status === 'uploading' || item.status === 'parsing');
+  const busyAttachments = attachments.filter(
+    (item) => item.status === 'uploading' || item.status === 'parsing',
+  );
   const ready = Boolean(draft.trim()) && !pending && busyAttachments.length === 0;
 
   useEffect(() => {
@@ -154,7 +156,9 @@ export function HomeClient({
           return;
         }
         try {
-          const detail = await apiRequest<DocumentDetailResponse>(`/api/v1/documents/${documentId}`);
+          const detail = await apiRequest<DocumentDetailResponse>(
+            `/api/v1/documents/${documentId}`,
+          );
           if (detail.status === 'indexed') {
             patchAttachment(key, { status: 'ready', progress: 100, message: null });
             return;
@@ -356,7 +360,11 @@ export function HomeClient({
           ...(activeModelId ? { model_id: activeModelId } : {}),
         },
       });
-      const handoff = buildChatHandoffPath(session.id, normalized.text, readyAttachmentIds(attachments));
+      const handoff = buildChatHandoffPath(
+        session.id,
+        normalized.text,
+        readyAttachmentIds(attachments),
+      );
       router.push(handoff);
       router.refresh();
     } catch (error) {
@@ -466,7 +474,9 @@ export function HomeClient({
                   aria-label={`当前模型：${modelConfigured ? activeModelName : '未配置模型'}`}
                   onClick={() => setPopover((current) => (current === 'model' ? null : 'model'))}
                 >
-                  <span className="pill-name">{modelConfigured ? activeModelName : '未配置模型'}</span>
+                  <span className="pill-name">
+                    {modelConfigured ? activeModelName : '未配置模型'}
+                  </span>
                   <Icon name="chevron-down" size={12} />
                 </button>
                 <button

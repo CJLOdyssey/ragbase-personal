@@ -97,7 +97,9 @@ describe('提示与反馈实现契约', () => {
     // 设置页分段控件：白/透明轨道 + 描边选中项，不再用灰轨道托白块
     expect(css).toMatch(/\.rag-settings-nav \{[^}]*background: var\(--color-surface\)/);
     expect(css).toMatch(/\.rag-settings-seg \{[^}]*background: transparent/);
-    expect(css).toMatch(/\.rag-settings-seg button\.on \{[^}]*border-color: var\(--color-border-strong\)/);
+    expect(css).toMatch(
+      /\.rag-settings-seg button\.on \{[^}]*border-color: var\(--color-border-strong\)/,
+    );
     expect(css).toMatch(
       /\.rag-settings-navitem\.on \{[^}]*box-shadow: inset 0 0 0 1px var\(--color-border-strong\)/,
     );
@@ -119,7 +121,8 @@ describe('提示与反馈实现契约', () => {
       const selector = ((m[1] ?? '').split('{').pop() ?? '').trim();
       const decls = m[2] ?? '';
       if (!/background(-color)?\s*:\s*var\(--color-(bg|surface-high)\)/.test(decls)) continue;
-      if (/data-theme|:hover|:active|:focus|:disabled|\[data-|\.is-|\.on\b/.test(selector)) continue;
+      if (/data-theme|:hover|:active|:focus|:disabled|\[data-|\.is-|\.on\b/.test(selector))
+        continue;
       if (shellAllowed.has(selector)) continue;
       offenders.push(selector);
     }

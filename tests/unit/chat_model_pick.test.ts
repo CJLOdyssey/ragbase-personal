@@ -8,7 +8,10 @@ import { describe, expect, it } from 'vitest';
  */
 describe('输入区模型选择不得写账户绑定', () => {
   it('两个入口的选择器都不再调用 model-bindings', async () => {
-    for (const file of ['src/app/(app)/home_client.tsx', 'src/app/(app)/chat/[id]/chat_client.tsx']) {
+    for (const file of [
+      'src/app/(app)/home_client.tsx',
+      'src/app/(app)/chat/[id]/chat_client.tsx',
+    ]) {
       const source = await readFile(file, 'utf8');
       const pickBody = source.slice(source.indexOf('const pickModel'));
       const segment = pickBody.slice(0, pickBody.indexOf('};'));

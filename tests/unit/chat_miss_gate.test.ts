@@ -184,8 +184,10 @@ describe('检索降级不得伪装成“资料里没有”', () => {
 
   it('service 在 degraded 时替换拒答文案', async () => {
     const source = await readFile('src/lib/chat/service.ts', 'utf8');
-    expect(source).toContain('retrieval.degraded ? DEGRADED_NO_HIT_ANSWER : FALLBACK_NO_HIT_ANSWER');
+    expect(source).toContain(
+      'retrieval.degraded ? DEGRADED_NO_HIT_ANSWER : FALLBACK_NO_HIT_ANSWER',
+    );
     expect(source).not.toContain('answer: FALLBACK_NO_HIT_ANSWER,');
-    expect(source).not.toContain("content: FALLBACK_NO_HIT_ANSWER }");
+    expect(source).not.toContain('content: FALLBACK_NO_HIT_ANSWER }');
   });
 });

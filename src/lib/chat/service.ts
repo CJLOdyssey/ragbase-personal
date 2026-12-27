@@ -1550,7 +1550,8 @@ export async function startPreparedRun(input: {
   const attachmentCount = run.attachmentDocumentIds.length;
 
   // 由检索结论与范围推导三态，避免把“无需资料”记成“未命中”。
-  const retrievalAnswerType: 'rag' | 'no_hit' = retrieval.answer_type === 'no_hit' ? 'no_hit' : 'rag';
+  const retrievalAnswerType: 'rag' | 'no_hit' =
+    retrieval.answer_type === 'no_hit' ? 'no_hit' : 'rag';
   const answerType: AnswerType = resolveAnswerType({
     kbCount: run.kbIds.length,
     retrievalAnswerType,
@@ -1735,7 +1736,10 @@ export async function startPreparedRun(input: {
           providerFallback: false,
         }),
       );
-      send('retrieval', buildRetrievalPayload(run.id, { ...retrieval, answer_type: answerType, citations }));
+      send(
+        'retrieval',
+        buildRetrievalPayload(run.id, { ...retrieval, answer_type: answerType, citations }),
+      );
 
       const phaseController = new AbortController();
       let clientCancelled = false;

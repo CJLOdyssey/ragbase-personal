@@ -125,9 +125,7 @@ export function ChatClient({
   const [streamingRunId, setStreamingRunId] = useState<string | null>(null);
   const [popover, setPopover] = useState<HomePopover>(null);
   // 推理强度只在本机记住：选完立即写 localStorage，发问时随请求下发。
-  const [reasoningEffort, setReasoningEffort] = useState<ReasoningEffort>(
-    DEFAULT_REASONING_EFFORT,
-  );
+  const [reasoningEffort, setReasoningEffort] = useState<ReasoningEffort>(DEFAULT_REASONING_EFFORT);
   // 会话没绑库就是没绑：不再回退成「全部知识库」，否则用户点没点库效果一样。
   const [selectedKbIds, setSelectedKbIds] = useState<string[]>(() =>
     session.kb_ids.filter((id) => knowledgeBases.some((kb) => kb.id === id)),
@@ -332,7 +330,7 @@ export function ChatClient({
             status: doc && doc.status === 'indexed' ? 'ready' : 'parsing',
             documentId: id,
             kbId: doc?.kb_id ?? null,
-            kbName: doc ? kbNames.get(doc.kb_id) ?? null : null,
+            kbName: doc ? (kbNames.get(doc.kb_id) ?? null) : null,
             ext: fileExtension(doc?.name ?? ''),
             progress: 100,
             message: null,
@@ -421,7 +419,9 @@ export function ChatClient({
         return;
       }
       const accepted = files.slice(0, room);
-      setComposerError(accepted.length < files.length ? `最多同时关联 ${MAX_HOME_ATTACHMENTS} 个文件` : null);
+      setComposerError(
+        accepted.length < files.length ? `最多同时关联 ${MAX_HOME_ATTACHMENTS} 个文件` : null,
+      );
       const created = accepted.map((file, index) => {
         const key = `upload-${Date.now().toString(36)}-${index}`;
         liveUploadsRef.current.add(key);
@@ -487,12 +487,9 @@ export function ChatClient({
     [popover],
   );
 
-  const togglePopover = useCallback(
-    (next: Exclude<HomePopover, null>) => {
-      setPopover((current) => (current === next ? null : next));
-    },
-    [],
-  );
+  const togglePopover = useCallback((next: Exclude<HomePopover, null>) => {
+    setPopover((current) => (current === next ? null : next));
+  }, []);
 
   const toggleKb = (kbId: string) => {
     setSelectedKbIds((current) => toggleKnowledgeBase(current, kbId, allKbIds));
@@ -998,9 +995,7 @@ export function ChatClient({
                         >
                           <Icon name="sparkle" size={13} />
                           <span>回答依据</span>
-                          {scope ? (
-                            <span className="thinking-scope">{scope.label}</span>
-                          ) : null}
+                          {scope ? <span className="thinking-scope">{scope.label}</span> : null}
                           <span className="think-toggle">
                             {thinkingCollapsed ? '展开' : '收起'}
                           </span>
@@ -1336,7 +1331,6 @@ export function ChatClient({
                 />
               ) : null}
             </div>
-
           </div>
         </div>
       </div>

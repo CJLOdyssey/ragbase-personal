@@ -52,11 +52,7 @@ describe('知识库范围显式化', () => {
 
 describe('回答头显示检索范围', () => {
   it('按引用分块统计库数与分块数', () => {
-    const citations = [
-      { kb_id: 'kb-a' },
-      { kb_id: 'kb-a' },
-      { kb_id: 'kb-b' },
-    ];
+    const citations = [{ kb_id: 'kb-a' }, { kb_id: 'kb-a' }, { kb_id: 'kb-b' }];
     expect(resolveRetrievalScope(citations)).toEqual({
       kbCount: 2,
       chunkCount: 3,

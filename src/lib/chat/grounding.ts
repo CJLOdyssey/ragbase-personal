@@ -9,10 +9,7 @@
 const CITATION_MARKER = /\[(\d{1,2})\]/g;
 
 /** 找出正文中超出实际资料范围的引用编号（去重升序）。 */
-export function findDanglingCitationIndexes(
-  answer: string,
-  citationCount: number,
-): number[] {
+export function findDanglingCitationIndexes(answer: string, citationCount: number): number[] {
   const found = new Set<number>();
   for (const match of answer.matchAll(CITATION_MARKER)) {
     const index = Number(match[1]);
@@ -35,9 +32,7 @@ export function stripDanglingCitationMarkers(answer: string, citationCount: numb
     return answer;
   }
   return answer
-    .replace(CITATION_MARKER, (raw, digits: string) =>
-      dangling.has(Number(digits)) ? '' : raw,
-    )
+    .replace(CITATION_MARKER, (raw, digits: string) => (dangling.has(Number(digits)) ? '' : raw))
     .replace(/[ \t]{2,}/g, ' ')
     .replace(/ +([，。；：！？])/g, '$1');
 }

@@ -6,7 +6,12 @@ import { AppError } from '@/lib/errors/app_error';
 import { getLogger } from '@/lib/logger';
 import { ModelGateway } from '@/lib/model/gateway';
 import { EMBEDDING_DIMENSION } from '@/lib/model/provider_client';
-import { fuseScores, keywordCoverage, extractKeywordTerms, rankRetrievalCandidates } from './scoring';
+import {
+  fuseScores,
+  keywordCoverage,
+  extractKeywordTerms,
+  rankRetrievalCandidates,
+} from './scoring';
 import { roundThreshold, type SearchMode } from './validation';
 
 export interface RetrievalCitation {

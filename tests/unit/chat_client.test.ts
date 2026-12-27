@@ -142,7 +142,10 @@ describe('streaming chat client', () => {
       reasoningEffort: 'high',
     });
     expect(events).toContainEqual({ type: 'content', delta: '回答' });
-    expect(server.requests.map((request) => request.body.reasoning_effort)).toEqual(['high', undefined]);
+    expect(server.requests.map((request) => request.body.reasoning_effort)).toEqual([
+      'high',
+      undefined,
+    ]);
   });
 
   it('aborts when the first chunk exceeds the configured timeout', async () => {

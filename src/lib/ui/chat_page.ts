@@ -232,8 +232,7 @@ export function resolveRetrievalScope(
   }
   const kbCount = new Set(citations.map((item) => item.kb_id).filter(Boolean)).size;
   const chunkCount = citations.length;
-  const label =
-    kbCount > 0 ? `${kbCount} 个知识库 · ${chunkCount} 条分块` : `${chunkCount} 条分块`;
+  const label = kbCount > 0 ? `${kbCount} 个知识库 · ${chunkCount} 条分块` : `${chunkCount} 条分块`;
   return { kbCount, chunkCount, label };
 }
 

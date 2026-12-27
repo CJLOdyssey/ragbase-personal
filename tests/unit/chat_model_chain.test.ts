@@ -5,8 +5,10 @@ import { describe, expect, it } from 'vitest';
 describe('模型选择链', () => {
   it('service 按 request/session/binding 顺序推导并记录来源', async () => {
     const source = await readFile('src/lib/chat/service.ts', 'utf8');
-    expect(source).toContain("const requestedModelId = input.model_id ?? null");
-    expect(source).toContain("const sessionModelId = (activeSession as { modelId?: string | null }).modelId ?? null");
+    expect(source).toContain('const requestedModelId = input.model_id ?? null');
+    expect(source).toContain(
+      'const sessionModelId = (activeSession as { modelId?: string | null }).modelId ?? null',
+    );
     expect(source).toContain('const resolvedModelId = requestedModelId ?? sessionModelId');
     expect(source).toContain(
       "const modelSource = requestedModelId ? 'request' : sessionModelId ? 'session' : 'binding';",

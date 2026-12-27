@@ -997,7 +997,10 @@ describe('chat sessions and streaming runs', () => {
     const firstSuccess = chatUsage.findIndex((item) => item.status === 'success');
     expect(firstSuccess).toBeGreaterThan(0);
     expect(chatUsage.slice(0, firstSuccess).every((item) => item.status === 'failed')).toBe(true);
-    expect(chatUsage[firstSuccess]).toMatchObject({ status: 'success', model_name: 'fallback-chat' });
+    expect(chatUsage[firstSuccess]).toMatchObject({
+      status: 'success',
+      model_name: 'fallback-chat',
+    });
     expect(chatUsage).toHaveLength(firstSuccess + 1);
     expect(chatUsage.length).toBeLessThanOrEqual(7);
     const embeddingUsage = usage.rows.filter((item) => item.operation === 'embedding');

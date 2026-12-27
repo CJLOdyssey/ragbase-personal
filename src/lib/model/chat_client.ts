@@ -221,7 +221,11 @@ export async function* streamChatCompletion(
       response = await sendStreamRequest(target.reasoningEffort);
       // 推理强度是可选参数：服务商不认这个字段时会直接 400/422。此时去掉字段重试一次，
       // 让整轮对话照常进行（档位在本次回答中不生效），而不是让一个可选开关把请求打死。
-      if (!response.ok && target.reasoningEffort && (response.status === 400 || response.status === 422)) {
+      if (
+        !response.ok &&
+        target.reasoningEffort &&
+        (response.status === 400 || response.status === 422)
+      ) {
         await response.body?.cancel().catch(() => {});
         response = await sendStreamRequest(undefined);
       }
