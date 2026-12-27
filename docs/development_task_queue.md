@@ -925,3 +925,9 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 
 - **上线与验证（2026-12-27）**：CI run `52060843657` success 294s → 部署 release `20261227T051403Z`（迁移 20/20，三 unit active，health 200）。端到端实测：建临时库 `49d8e846…` → 建会话绑定该库 → `DELETE` 库返回 204 → 会话详情 `kb_ids: []`（修复生效）→ 精确删除临时库与会话，复验 `sessions=40`、`kb_active=0`、`dangling=0`。
 
+### 2026-12-27 第三轮：安全头去重 + 动态段能力升级
+
+- **安全头单一来源**：`next.config.ts` 移除 `Strict-Transport-Security`（交给边缘 Nginx，进程挂掉也带 HSTS）；`/etc/nginx/conf.d/ragbase.conf` 移除 `X-Content-Type-Options` 与 `Referrer-Policy`（交给应用）。改前响应头里这三个头各出现两份，改后 `nosniff` / `referrer-policy` 各 1 份，HSTS 待新构建部署后归 1 份。Nginx 配置备份到 `/root/ragbase.conf.20261227`，`conf.d` 下 5 个历史备份（`.bak.*`、`.pre-cutover*`）已删。
+- **契约扫描动态段升级**：新增 `DYNAMIC_FIXTURES` / `PAGE_DYNAMIC_FIXTURES` 路由→资源映射，`discoverFixtures()` 增取 model / model-service 真实 id；catch-all 页面显式 skip。有临时资源时 pass 52 / fail 0 / skip 41（动态段 8 条转正）。
+- **写入端点抽样**：PATCH 改名 / DELETE 进回收站 / POST 恢复 三条在临时资源上实测通过，随后精确清理。
+

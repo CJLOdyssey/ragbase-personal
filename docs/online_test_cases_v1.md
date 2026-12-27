@@ -269,3 +269,13 @@ BASE=http://127.0.0.1:3122 COOKIE_FILE=tmp/local_cookie.txt node scripts/contrac
 - 本次转正的断言：B3-CHAT-01 空问题 400 `VALIDATION_FAILED`（field=question）；B3-DOC-01 不存在库的文档列表 404 `KB_NOT_FOUND`；B3-KB-02 登录态访问不存在资源 404；B4 各 GET API 登录态 200；已登录访问 /login /register 3xx 跳站内首页；/privacy /terms /forgot 登录后仍 200
 - **写保护纪律**：带 Cookie 时只探测 GET 路由，16 条只导出 POST/PATCH/PUT/DELETE 的写入类端点显式 skip（原因「只读扫描不探测写入类端点」），避免"跑测试等于写测试"
 - skip 构成：动态段缺真实资源 ID 35（账户当前无知识库，负向契约由 B3-KB-02 / B3-DOC-01 覆盖）、写入类端点 16、SSRF 需写入环境 1
+
+### 动态段与写入端点的执行边界（2026-12-27 第二轮）
+
+- 动态段不再一律 skip：脚本按路由映射真实 id（`knowledge-bases/:id`、`chat/sessions/:id`、`models/:id`、`model-services/:id` 走 API；`/chat/:id`、`/knowledge-bases/:id`、`/knowledge-items/:id` 走页面），只对 **GET** 做正向探测。
+- 实测（账户内有 1 个临时知识库 + 1 个会话时）：**pass 52 / fail 0 / skip 41**，动态段 8 条由 skip 转 pass。
+- 仍 skip 的 24 条动态段原因统一为「该账户暂无此类资源」（documents / chunks / import-jobs / backups / feedbacks / memories / collections），不是能力缺失；写入语义路由（`sessions/:id/runs`、`models/:id`、`model-services/:id`）单独标「写入语义，只读扫描不探测」。
+- catch-all（`[...slug]`）且无单一资源语义，显式 skip，不再拿 id 硬套。
+- 写入端点采用「临时资源 + 精确清理」抽样验证 3 条：`PATCH` 改库名 200 且读回一致、`DELETE` 204 且回收站出现 1 条、`POST /trash/restore` 200 且恢复后可 GET。其余写入端点仍需隔离测试环境。
+- 注意：临时资源清理后复跑，上述动态段会回到 skip——这是资源状态变化，不是回归。
+

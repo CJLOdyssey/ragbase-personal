@@ -49,7 +49,8 @@ export default function createNextConfig(phase: string): NextConfig {
             "object-src 'none'",
           ].join('; '),
         },
-        { key: 'Strict-Transport-Security', value: 'max-age=31536000; includeSubDomains' },
+        // HSTS 只由边缘反向代理（生产 Nginx `add_header Strict-Transport-Security`）负责：
+        // 应用层再设一次会让响应里出现两份同名头。换部署形态时必须保证边缘仍下发 HSTS。
       ];
       return [{ source: '/:path*', headers: securityHeaders }];
     },

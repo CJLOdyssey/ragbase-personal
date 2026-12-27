@@ -117,6 +117,31 @@ async function request(path, init = {}) {
 
 const isDynamic = (route) => /:[.\w]/.test(route);
 
+/**
+ * 页面动态段 → 用哪类真实 id 替换 `:id`。
+ * catch-all（`[...slug]`）没有单一资源语义，一律 skip 而不是拿 id 硬套。
+ */
+const PAGE_DYNAMIC_FIXTURES = {
+  '/chat/:id': 'sessionIds',
+  '/knowledge-bases/:id': 'kbIds',
+  '/knowledge-bases/:id/import': 'kbIds',
+  '/knowledge-items/:id': 'kbIds',
+  '/knowledge-items/:id/reindex': 'kbIds',
+};
+
+/** 动态段路由 → 用哪类真实资源 id 替换 `:id`；只对 GET 做正向探测。 */
+const DYNAMIC_FIXTURES = {
+  '/api/v1/knowledge-bases/:id': 'kbIds',
+  '/api/v1/knowledge-bases/:id/documents': 'kbIds',
+  '/api/v1/knowledge-bases/:id/collections': 'kbIds',
+  '/api/v1/chat/sessions/:id': 'sessionIds',
+  '/api/v1/chat/sessions/:id/runs': 'sessionIds',
+  '/api/v1/models/:id': 'modelIds',
+  '/api/v1/models/:id/references': 'modelIds',
+  '/api/v1/model-services/:id': 'serviceIds',
+  '/api/v1/model-services/:id/references': 'serviceIds',
+};
+
 /** 登录态下取真实资源 id，用于动态段与写前置校验的断言（只读列表接口）。 */
 let FIXTURES = null;
 async function discoverFixtures() {
@@ -134,8 +159,17 @@ async function discoverFixtures() {
   };
   const kb = await request('/api/v1/knowledge-bases');
   const sessions = await request('/api/v1/chat/sessions?page=1&page_size=5');
-  const fixtures = { kbIds: pick(kb.text, ['id']), sessionIds: pick(sessions.text, ['id']) };
-  console.log(`fixtures: kb=${fixtures.kbIds.length} session=${fixtures.sessionIds.length}`);
+  const models = await request('/api/v1/models');
+  const services = await request('/api/v1/model-services');
+  const fixtures = {
+    kbIds: pick(kb.text, ['id']),
+    sessionIds: pick(sessions.text, ['id']),
+    modelIds: pick(models.text, ['id']),
+    serviceIds: pick(services.text, ['id']),
+  };
+  console.log(
+    `fixtures: kb=${fixtures.kbIds.length} session=${fixtures.sessionIds.length} model=${fixtures.modelIds.length} service=${fixtures.serviceIds.length}`,
+  );
   FIXTURES = fixtures;
   return fixtures;
 }
@@ -147,10 +181,11 @@ async function sweepPages() {
   for (const route of routes) {
     const id = `B4-PAGE ${route}`;
     if (isDynamic(route)) {
-      // 有真实知识库时按真实 id 探一次；否则明确 skip 并指向负向断言
-      const { kbIds } = COOKIE ? await discoverFixtures() : { kbIds: [] };
-      if (kbIds.length > 0) {
-        const real = route.replace(':id', kbIds[0]);
+      // catch-all 无单一资源语义 → skip；其余按路由映射的真实 id 探一次
+      const pageKey = route.includes('...') ? undefined : PAGE_DYNAMIC_FIXTURES[route];
+      const pageIds = COOKIE && pageKey ? ((await discoverFixtures())[pageKey] ?? []) : [];
+      if (pageIds.length > 0) {
+        const real = route.replace(':id', pageIds[0]);
         const res = await request(real);
         const ok = res.status === 200 && /<html/i.test(res.text);
         rec(
@@ -164,7 +199,9 @@ async function sweepPages() {
           id,
           '页面路由契约',
           'skip',
-          '动态段需真实资源 ID；该账户暂无知识库，负向契约由 B3-KB-02 覆盖',
+          route.includes('...')
+            ? 'catch-all 页面无单一资源语义，不按单个 id 探测'
+            : '动态段需真实资源 ID；该账户暂无此类资源，负向契约由 B3-KB-02 覆盖',
         );
       }
       continue;
@@ -227,13 +264,10 @@ async function sweepApis() {
   for (const { route, methods } of routes) {
     const id = `B4-API ${route}`;
     if (isDynamic(route)) {
-      const { kbIds } = COOKIE ? await discoverFixtures() : { kbIds: [] };
-      const kbResolvable = new Set([
-        '/api/v1/knowledge-bases/:id',
-        '/api/v1/knowledge-bases/:id/documents',
-      ]);
-      if (kbIds.length > 0 && kbResolvable.has(route)) {
-        const real = route.replace(':id', kbIds[0]);
+      const key = DYNAMIC_FIXTURES[route];
+      const ids = COOKIE && key ? ((await discoverFixtures())[key] ?? []) : [];
+      if (ids.length > 0 && methods.includes('GET')) {
+        const real = route.replace(':id', ids[0]);
         const res = await request(real);
         rec(
           id,
@@ -246,7 +280,9 @@ async function sweepApis() {
           id,
           'API 契约',
           'skip',
-          '动态段需真实资源 ID；该账户暂无知识库，负向契约由 B3-KB-02 / B3-DOC-01 覆盖',
+          ids.length === 0
+            ? '动态段需真实资源 ID；该账户暂无此类资源，负向契约由 B3-KB-02 / B3-DOC-01 覆盖'
+            : '动态段路由为写入语义（无 GET），只读扫描不探测',
         );
       }
       continue;
