@@ -103,6 +103,9 @@ function newLocalRunId(): string {
   return `local-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
+/** 记住用户上次选的模型；只作用于输入区，不写账户绑定。 */
+const PICKED_MODEL_STORAGE_KEY = 'ragbase.picked-model-id';
+
 export function ChatClient({
   session,
   initialRuns,
@@ -504,28 +507,21 @@ export function ChatClient({
       closePopover();
       return;
     }
+    // 选模型只影响本次提问，不改账户默认绑定：绑定一旦被整体覆盖会连带清空
+    // embedding，进而让整个知识库检索降级。主流产品同样是按会话/按次选择。
+    const picked = chatModels.find((model) => model.id === modelId);
     setPendingModelId(modelId);
     try {
-      // 绑定接口是整体替换，未改动的键必须原样带回。
-      await apiRequest('/api/v1/model-bindings', {
-        method: 'PUT',
-        body: {
-          chat: modelId,
-          embedding: embeddingModelId,
-          fallback_chat: fallbackChatModelId,
-        },
-      });
-      const picked = chatModels.find((model) => model.id === modelId);
       if (mountedRef.current) {
         setActiveModelId(modelId);
         setActiveModelName(picked?.name ?? activeModelName);
         closePopover();
         showToast('已切换模型', 'success');
       }
-      router.refresh();
-    } catch (error) {
-      if (mountedRef.current) {
-        showToast(getApiErrorMessage(error, '切换模型失败，请稍后重试'), 'error');
+      try {
+        window.localStorage.setItem(PICKED_MODEL_STORAGE_KEY, modelId);
+      } catch {
+        // 隐私模式下不可写，忽略
       }
     } finally {
       if (mountedRef.current) {
@@ -793,10 +789,11 @@ export function ChatClient({
           kb_ids: effectiveKbIds,
           attachments: attachmentIds.map((documentId) => ({ document_id: documentId })),
           reasoning_effort: reasoningEffort,
+          ...(activeModelId ? { model_id: activeModelId } : {}),
         },
       });
     },
-    [attachments, effectiveKbIds, reasoningEffort, session.id, streamRun],
+    [activeModelId, attachments, effectiveKbIds, reasoningEffort, session.id, streamRun],
   );
 
   // Consume the one-time handoff produced by the home composer and clean the URL.

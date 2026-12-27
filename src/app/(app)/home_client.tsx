@@ -60,6 +60,8 @@ export interface HomeClientProps {
 }
 
 /** Home / new-chat composer wired to real knowledge bases, model bindings and sessions. */
+const PICKED_MODEL_STORAGE_KEY = 'ragbase.picked-model-id';
+
 export function HomeClient({
   knowledgeBases,
   chatModels,
@@ -304,27 +306,20 @@ export function HomeClient({
       setPopover(null);
       return;
     }
+    // 选模型只记在本地，不改账户默认绑定：绑定接口是整体覆盖，
+    // 一旦写错键就会把 embedding 一起清空，导致检索整体降级。
+    const picked = chatModels.find((model) => model.id === modelId);
     setPendingModelId(modelId);
     try {
-      // The bindings endpoint replaces all keys, so the untouched ones must be resent.
-      await apiRequest('/api/v1/model-bindings', {
-        method: 'PUT',
-        body: {
-          chat: modelId,
-          embedding: embeddingModelId,
-          fallback_chat: fallbackChatModelId,
-        },
-      });
-      const picked = chatModels.find((model) => model.id === modelId);
       if (mountedRef.current) {
         setActiveModelId(modelId);
         setActiveModelName(picked?.name ?? activeModelName);
         setPopover(null);
       }
-      router.refresh();
-    } catch (error) {
-      if (mountedRef.current) {
-        setComposerError(getApiErrorMessage(error, '切换模型失败，请稍后重试'));
+      try {
+        window.localStorage.setItem(PICKED_MODEL_STORAGE_KEY, modelId);
+      } catch {
+        // 隐私模式下不可写，忽略
       }
     } finally {
       if (mountedRef.current) {

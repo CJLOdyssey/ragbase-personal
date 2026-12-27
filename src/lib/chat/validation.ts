@@ -29,6 +29,8 @@ export interface UpdateSessionInput {
 
 export interface CreateRunInput {
   question: string;
+  /** 本次提问指定的模型；缺省时回落到账户默认绑定。 */
+  model_id?: string;
   kb_ids?: string[];
   attachment_document_ids: string[];
   /** Optional per-question reasoning effort; omitted means provider default. */
@@ -102,6 +104,7 @@ const createRunSchema = z
       .max(MAX_RUN_ATTACHMENTS, `附件数量不能超过 ${MAX_RUN_ATTACHMENTS} 个`)
       .optional(),
     reasoning_effort: reasoningEffortSchema.optional(),
+    model_id: uuidSchema.optional(),
   })
   .strict();
 
@@ -178,6 +181,7 @@ export function parseCreateRunBody(raw: unknown): CreateRunInput {
   return {
     question: result.data.question,
     ...(result.data.kb_ids !== undefined ? { kb_ids: result.data.kb_ids } : {}),
+    ...(result.data.model_id !== undefined ? { model_id: result.data.model_id } : {}),
     attachment_document_ids: Array.from(new Set(attachmentIds)),
     ...(result.data.reasoning_effort !== undefined
       ? { reasoning_effort: result.data.reasoning_effort }

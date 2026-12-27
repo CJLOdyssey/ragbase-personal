@@ -650,6 +650,8 @@ async function reserveRun(input: {
   kbIds: string[];
   attachmentDocumentIds: string[];
   reasoningEffort?: ReasoningEffort | null;
+  /** 提问时显式选择的模型；为空表示使用账户默认绑定。 */
+  modelId?: string | null;
   endpoint: string;
   idempotencyKey: string | null;
   requestHash: string;
@@ -731,6 +733,7 @@ async function reserveRun(input: {
         kbIds: input.kbIds,
         attachmentDocumentIds: input.attachmentDocumentIds,
         reasoningEffort: input.reasoningEffort ?? null,
+        modelId: input.modelId ?? null,
         status: 'pending',
       })
       .returning();
@@ -815,6 +818,7 @@ export async function createChatRun(
     kbIds: effectiveKbIds,
     attachmentDocumentIds: input.attachment_document_ids,
     reasoningEffort: input.reasoning_effort ?? null,
+    modelId: input.model_id ?? null,
     endpoint,
     idempotencyKey,
     requestHash,
@@ -1090,6 +1094,54 @@ async function loadReplayBinding(
       provider_key: '',
       service_id: '',
     };
+  }
+  return {
+    binding_key: 'chat',
+    model_id: row.modelId,
+    model_name: row.modelName,
+    provider_key: row.providerKey,
+    service_id: row.serviceId,
+  };
+}
+
+/**
+ * 解析本次提问显式指定的模型。与默认绑定不同，这里必须严格拒绝
+ * 类型不符、已禁用或已软删的模型，避免把用户选中项悄悄换成别的模型。
+ */
+async function resolveRequestedChatModel(
+  userId: string,
+  modelId: string,
+): Promise<ChatBindingInfo> {
+  const [row] = await getDb()
+    .select({
+      modelId: models.id,
+      modelName: models.name,
+      providerKey: modelServices.providerKey,
+      serviceId: modelServices.id,
+    })
+    .from(models)
+    .innerJoin(
+      modelServices,
+      and(eq(models.serviceId, modelServices.id), eq(models.userId, modelServices.userId)),
+    )
+    .where(
+      and(
+        eq(models.id, modelId),
+        eq(models.userId, userId),
+        eq(models.modelType, 'chat'),
+        eq(models.enabled, true),
+        isNull(models.deletedAt),
+        isNull(modelServices.deletedAt),
+      ),
+    )
+    .limit(1);
+  if (!row) {
+    throw new AppError({
+      code: 'MODEL_NOT_FOUND',
+      message: '所选模型不可用：可能已删除、已禁用或不是对话模型',
+      status: 400,
+      details: { model_id: modelId },
+    });
   }
   return {
     binding_key: 'chat',
@@ -1542,7 +1594,10 @@ export async function startPreparedRun(input: {
 
   let primaryBinding: ChatBindingInfo;
   try {
-    primaryBinding = await ModelGateway.resolveChatBinding(input.userId, 'chat');
+    // 提问时选了模型就只认那个模型，不再回落到账户默认绑定。
+    primaryBinding = run.modelId
+      ? await resolveRequestedChatModel(input.userId, run.modelId)
+      : await ModelGateway.resolveChatBinding(input.userId, 'chat');
   } catch (error) {
     const latencyMs = Math.max(0, Math.round(performance.now() - startedAt));
     const code: ErrorCode = error instanceof AppError ? error.code : 'MODEL_NOT_CONFIGURED';
