@@ -29,9 +29,21 @@ interface FormModalState {
   kbId: string | null;
   name: string;
   description: string;
+  /** 索引模型（Embedding）：写入 embedding_model_id。 */
+  indexModelId: string;
+  /** 文本理解模型（对话模型）：写入 settings.dataset_text_model_id。 */
+  textModelId: string;
+  /** 图片理解模型（图片模型）：写入 settings.dataset_image_model_id。 */
+  imageModelId: string;
   touched: boolean;
   submitting: boolean;
   error: string | null;
+}
+
+interface KnowledgeBaseModelOption {
+  id: string;
+  name: string;
+  model_type: string;
 }
 
 type DeleteModalState =
@@ -71,6 +83,7 @@ export function KnowledgeBasesClient() {
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [formModal, setFormModal] = useState<FormModalState | null>(null);
+  const [modelOptions, setModelOptions] = useState<KnowledgeBaseModelOption[]>([]);
   const [deleteModal, setDeleteModal] = useState<DeleteModalState>(null);
   const [deleteInput, setDeleteInput] = useState('');
   const [deleteBusy, setDeleteBusy] = useState(false);
@@ -239,6 +252,34 @@ export function KnowledgeBasesClient() {
     ? validateKnowledgeBaseForm({ name: formModal.name, description: formModal.description })
     : null;
 
+  const loadModelOptions = useCallback(async () => {
+    try {
+      const payload = await apiRequest<unknown>('/api/v1/models?page=1&page_size=200');
+      const raw = Array.isArray(payload)
+        ? payload
+        : payload &&
+            typeof payload === 'object' &&
+            Array.isArray((payload as { items?: unknown[] }).items)
+          ? ((payload as { items: unknown[] }).items ?? [])
+          : [];
+      if (!mountedRef.current) return;
+      setModelOptions(
+        raw
+          .filter(
+            (item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object',
+          )
+          .map((item) => ({
+            id: String(item.id ?? ''),
+            name: String(item.name ?? ''),
+            model_type: String(item.model_type ?? ''),
+          }))
+          .filter((item) => item.id && item.name),
+      );
+    } catch {
+      if (mountedRef.current) setModelOptions([]);
+    }
+  }, []);
+
   const openCreateModal = () => {
     setSortMenu(null);
     setContextMenu(null);
@@ -247,10 +288,14 @@ export function KnowledgeBasesClient() {
       kbId: null,
       name: '',
       description: '',
+      indexModelId: '',
+      textModelId: '',
+      imageModelId: '',
       touched: false,
       submitting: false,
       error: null,
     });
+    void loadModelOptions();
   };
 
   const openEditModal = (kb: KnowledgeBaseListItem) => {
@@ -261,6 +306,9 @@ export function KnowledgeBasesClient() {
       kbId: kb.id,
       name: kb.name,
       description: kb.description ?? '',
+      indexModelId: '',
+      textModelId: '',
+      imageModelId: '',
       touched: false,
       submitting: false,
       error: null,
@@ -284,6 +332,11 @@ export function KnowledgeBasesClient() {
           body: {
             name: formValidation.name,
             description: formValidation.description || null,
+            embedding_model_id: formModal.indexModelId || null,
+            settings: {
+              ...(formModal.textModelId ? { dataset_text_model_id: formModal.textModelId } : {}),
+              ...(formModal.imageModelId ? { dataset_image_model_id: formModal.imageModelId } : {}),
+            },
           },
         });
         if (!mountedRef.current) return;
@@ -520,7 +573,7 @@ export function KnowledgeBasesClient() {
             id="kbSearch"
             type="search"
             value={query}
-            placeholder="知识库名称"
+            placeholder="搜索知识库"
             aria-label="搜索知识库"
             autoComplete="off"
             onChange={(event) => setQuery(event.target.value)}
@@ -873,67 +926,206 @@ export function KnowledgeBasesClient() {
           <div className="kb-form">
             <label className="kb-field">
               <span className="kb-field-label">名称</span>
-              <input
-                ref={formInputRef}
-                id="kbNameInput"
-                className="control kb-input"
-                value={formModal.name}
-                maxLength={80}
-                placeholder="给知识库取一个名字"
-                aria-invalid={Boolean(formModal.touched && formValidation?.errors.name)}
-                aria-describedby={
-                  formModal.touched && formValidation?.errors.name ? 'kbNameError' : undefined
-                }
-                onChange={(event) =>
-                  setFormModal((current) =>
-                    current
-                      ? { ...current, name: event.target.value, touched: true, error: null }
-                      : current,
-                  )
-                }
-              />
+              <span className="kb-name-row">
+                <span className="kb-avatar-mark" title="知识库图标" aria-hidden="true">
+                  <Icon name="book-open" size={17} />
+                </span>
+                <input
+                  ref={formInputRef}
+                  id="kbNameInput"
+                  className="control kb-input"
+                  value={formModal.name}
+                  maxLength={80}
+                  placeholder="给知识库取一个名字"
+                  aria-invalid={Boolean(formModal.touched && formValidation?.errors.name)}
+                  aria-describedby={
+                    formModal.touched && formValidation?.errors.name ? 'kbNameError' : undefined
+                  }
+                  onChange={(event) =>
+                    setFormModal((current) =>
+                      current
+                        ? { ...current, name: event.target.value, touched: true, error: null }
+                        : current,
+                    )
+                  }
+                />
+              </span>
               {formModal.touched && formValidation?.errors.name ? (
                 <span id="kbNameError" className="kb-field-error" role="alert">
                   {formValidation.errors.name}
                 </span>
               ) : null}
             </label>
-            <label className="kb-field">
-              <span className="kb-field-label">介绍</span>
-              <textarea
-                id="kbDescriptionInput"
-                className="control kb-textarea"
-                value={formModal.description}
-                maxLength={500}
-                placeholder="请输入介绍（选填）"
-                aria-invalid={Boolean(formModal.touched && formValidation?.errors.description)}
-                aria-describedby={
-                  formModal.touched && formValidation?.errors.description
-                    ? 'kbDescriptionError'
-                    : 'kbDescriptionCount'
-                }
-                onChange={(event) =>
-                  setFormModal((current) =>
-                    current
-                      ? {
-                          ...current,
-                          description: event.target.value,
-                          touched: true,
-                          error: null,
-                        }
-                      : current,
-                  )
-                }
-              />
-              <span id="kbDescriptionCount" className="kb-field-hint">
-                {formModal.description.trim().length} / 500
-              </span>
-              {formModal.touched && formValidation?.errors.description ? (
-                <span id="kbDescriptionError" className="kb-field-error" role="alert">
-                  {formValidation.errors.description}
+            {formModal.mode === 'edit' ? (
+              <label className="kb-field">
+                <span className="kb-field-label">介绍</span>
+                <textarea
+                  id="kbDescriptionInput"
+                  className="control kb-textarea"
+                  value={formModal.description}
+                  maxLength={500}
+                  placeholder="请输入介绍（选填）"
+                  aria-invalid={Boolean(formModal.touched && formValidation?.errors.description)}
+                  aria-describedby={
+                    formModal.touched && formValidation?.errors.description
+                      ? 'kbDescriptionError'
+                      : 'kbDescriptionCount'
+                  }
+                  onChange={(event) =>
+                    setFormModal((current) =>
+                      current
+                        ? {
+                            ...current,
+                            description: event.target.value,
+                            touched: true,
+                            error: null,
+                          }
+                        : current,
+                    )
+                  }
+                />
+                <span id="kbDescriptionCount" className="kb-field-hint">
+                  {formModal.description.trim().length} / 500
                 </span>
-              ) : null}
-            </label>
+                {formModal.touched && formValidation?.errors.description ? (
+                  <span id="kbDescriptionError" className="kb-field-error" role="alert">
+                    {formValidation.errors.description}
+                  </span>
+                ) : null}
+              </label>
+            ) : (
+              <>
+                <label className="kb-field">
+                  <span className="kb-field-label">
+                    索引模型
+                    <span className="kb-field-star" aria-hidden="true">
+                      *
+                    </span>
+                    <span
+                      className="kb-field-tip"
+                      role="img"
+                      aria-label="索引模型可以将知识库内容转成向量，用于进行语义检索，不同索引模型的知识库支持联合检索。切换索引模型需重建全量向量索引，请根据检索效果与成本慎重选择。"
+                      title="索引模型可以将知识库内容转成向量，用于进行语义检索，不同索引模型的知识库支持联合检索。切换索引模型需重建全量向量索引，请根据检索效果与成本慎重选择。"
+                    >
+                      <Icon name="circle-help" size={13} />
+                    </span>
+                  </span>
+                  <span className={`kb-picker${formModal.indexModelId ? ' filled' : ''}`}>
+                    <span className="kb-picker-ico" aria-hidden="true">
+                      <Icon name="box" size={16} />
+                    </span>
+                    <select
+                      id="kbIndexModelSelect"
+                      className="kb-picker-select"
+                      value={formModal.indexModelId}
+                      onChange={(event) => {
+                        const value = event.target.value;
+                        setFormModal((current) =>
+                          current ? { ...current, indexModelId: value, error: null } : current,
+                        );
+                      }}
+                    >
+                      <option value="">未配置</option>
+                      {modelOptions
+                        .filter((model) => model.model_type === 'embedding')
+                        .map((model) => (
+                          <option key={model.id} value={model.id}>
+                            {model.name}
+                          </option>
+                        ))}
+                    </select>
+                    <span className="kb-picker-chev" aria-hidden="true">
+                      <Icon name="chevron-down" size={14} />
+                    </span>
+                  </span>
+                </label>
+                <label className="kb-field">
+                  <span className="kb-field-label">
+                    文本理解模型
+                    <span className="kb-field-star" aria-hidden="true">
+                      *
+                    </span>
+                    <span
+                      className="kb-field-tip"
+                      role="img"
+                      aria-label="用于增强索引和 QA 生成"
+                      title="用于增强索引和 QA 生成"
+                    >
+                      <Icon name="circle-help" size={13} />
+                    </span>
+                  </span>
+                  <span className={`kb-picker${formModal.textModelId ? ' filled' : ''}`}>
+                    <span className="kb-picker-ico" aria-hidden="true">
+                      <Icon name="box" size={16} />
+                    </span>
+                    <select
+                      id="kbTextModelSelect"
+                      className="kb-picker-select"
+                      value={formModal.textModelId}
+                      onChange={(event) => {
+                        const value = event.target.value;
+                        setFormModal((current) =>
+                          current ? { ...current, textModelId: value, error: null } : current,
+                        );
+                      }}
+                    >
+                      <option value="">未配置</option>
+                      {modelOptions
+                        .filter((model) => model.model_type === 'chat')
+                        .map((model) => (
+                          <option key={model.id} value={model.id}>
+                            {model.name}
+                          </option>
+                        ))}
+                    </select>
+                    <span className="kb-picker-chev" aria-hidden="true">
+                      <Icon name="chevron-down" size={14} />
+                    </span>
+                  </span>
+                </label>
+                <label className="kb-field">
+                  <span className="kb-field-label">
+                    图片理解模型
+                    <span
+                      className="kb-field-tip"
+                      role="img"
+                      aria-label="自动标注文档里的图片并生成文本描述，辅助文本检索；未配置时图片仅随库保存，不参与检索。"
+                      title="自动标注文档里的图片并生成文本描述，辅助文本检索；未配置时图片仅随库保存，不参与检索。"
+                    >
+                      <Icon name="circle-help" size={13} />
+                    </span>
+                  </span>
+                  <span className={`kb-picker${formModal.imageModelId ? ' filled' : ''}`}>
+                    <span className="kb-picker-ico" aria-hidden="true">
+                      <Icon name="box" size={16} />
+                    </span>
+                    <select
+                      id="kbImageModelSelect"
+                      className="kb-picker-select"
+                      value={formModal.imageModelId}
+                      onChange={(event) => {
+                        const value = event.target.value;
+                        setFormModal((current) =>
+                          current ? { ...current, imageModelId: value, error: null } : current,
+                        );
+                      }}
+                    >
+                      <option value="">未配置</option>
+                      {modelOptions
+                        .filter((model) => model.model_type === 'image')
+                        .map((model) => (
+                          <option key={model.id} value={model.id}>
+                            {model.name}
+                          </option>
+                        ))}
+                    </select>
+                    <span className="kb-picker-chev" aria-hidden="true">
+                      <Icon name="chevron-down" size={14} />
+                    </span>
+                  </span>
+                </label>
+              </>
+            )}
             {formModal.error ? (
               <p className="kb-form-error" role="alert">
                 {formModal.error}

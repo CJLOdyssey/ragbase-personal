@@ -141,6 +141,13 @@
       "when": 1798310400006,
       "tag": "0019_session_model_and_run_source",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1798419452101,
+      "tag": "0020_model_type_image",
+      "breakpoints": true
     }
   ]
 }

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { AppError } from '@/lib/errors/app_error';
 
-export type ModelType = 'chat' | 'embedding';
+export type ModelType = 'chat' | 'embedding' | 'image';
 export type ModelServiceStatus = 'active' | 'disabled';
 export type ModelLastTestStatus = 'untested' | 'testing' | 'ok' | 'failed';
 export type ModelBindingKey = 'chat' | 'embedding' | 'fallback_chat';
@@ -196,7 +196,7 @@ const createModelSchema = z
   .object({
     service_id: uuidSchema,
     name: modelNameSchema,
-    model_type: z.enum(['chat', 'embedding']),
+    model_type: z.enum(['chat', 'embedding', 'image']),
     capabilities: capabilitiesSchema.optional(),
     input_price_per_million: unitPriceSchema.optional(),
     output_price_per_million: unitPriceSchema.optional(),

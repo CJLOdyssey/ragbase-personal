@@ -1,5 +1,5 @@
-export type ModelType = 'chat' | 'embedding';
-export type BindingKey = ModelType | 'fallback_chat';
+export type ModelType = 'chat' | 'embedding' | 'image';
+export type BindingKey = 'chat' | 'embedding' | 'fallback_chat';
 
 export interface ModelServiceDto {
   id: string;
@@ -281,12 +281,12 @@ export const DEFAULT_MODEL_CARDS: readonly DefaultModelCard[] = [
     id: 'image',
     title: '图片模型',
     typeLabel: '图像',
-    desc: '用于图像生成与编辑。当前产品还没有图像生成链路，接入后即可选择。',
+    desc: '在知识库详情里按库选择，用于图片理解与描述；不参与全局默认绑定。',
     bindingKey: null,
-    modelType: null,
+    modelType: 'image',
     fallbackBindingKey: null,
     fallbackTitle: null,
-    unavailableReason: '图像生成能力未接入',
+    unavailableReason: null,
   },
 ];
 
@@ -742,23 +742,29 @@ export function getServiceVerificationLabel(service: ModelServiceDto): string {
 export function getModelTypeLabel(type: string): string {
   if (type === 'embedding') return '向量模型';
   if (type === 'chat') return '对话模型';
+  if (type === 'image') return '图片模型';
   return type;
 }
 
 export function getModelTypeSubLabel(type: string): string {
   if (type === 'embedding') return '语义检索与召回';
   if (type === 'chat') return '对话与问答';
+  if (type === 'image') return '图片理解与描述';
   return '';
 }
 
 export function getModelPresetPlaceholder(type: ModelType): string {
-  return type === 'embedding' ? '例如 BAAI/bge-m3' : '例如 deepseek-flash、qwen4-max';
+  if (type === 'embedding') return '例如 BAAI/bge-m3';
+  if (type === 'image') return '例如 qwen-vl-max、gpt-4o-mini';
+  return '例如 deepseek-flash、qwen4-max';
 }
 
 export function getModelTypeHint(type: ModelType): string {
-  return type === 'embedding'
-    ? '用于语义检索，让搜索理解近义表达。'
-    : '填写服务商提供的模型名称或 ID；用于 AI 回答与知识库问答。';
+  if (type === 'embedding') return '用于语义检索，让搜索理解近义表达。';
+  if (type === 'image') {
+    return '填写服务商提供的多模态模型名称或 ID；在知识库里按库选择，用于图片理解与描述。';
+  }
+  return '填写服务商提供的模型名称或 ID；用于 AI 回答与知识库问答。';
 }
 
 export function countModelsByService(serviceId: string, models: readonly ModelDto[]): number {

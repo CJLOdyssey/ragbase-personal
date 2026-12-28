@@ -7,7 +7,7 @@ import { parseTokens } from '../../scripts/generate_tokens.mjs';
  * 设计令牌守卫。
  *
  * 三条断言语义（对应界面验收口径「只引语义令牌、不写字面值」）：
- * 1. `docs/design_tokens.json` 登记簿必须与 `src/app/globals.css` 的令牌块逐项一致；
+ * 1. `docs/ui/design_tokens.json` 登记簿必须与 `src/app/globals.css` 的令牌块逐项一致；
  * 2. 每个令牌都必须有深色覆盖，不允许浅色有、深色漏；
  * 3. 字面色值按文件冻结基线：白名单外的文件出现任何十六进制色值即失败，
  *    白名单内文件的数量不得超过基线——新增色值必须先进令牌，不能直接写死。
@@ -56,10 +56,10 @@ function countHex(text: string): number {
 }
 
 describe('设计令牌单一来源', () => {
-  it('docs/design_tokens.json 与 globals.css 令牌块逐项一致', () => {
+  it('docs/ui/design_tokens.json 与 globals.css 令牌块逐项一致', () => {
     const css = readFileSync('src/app/globals.css', 'utf8');
     const parsed = parseTokens(css);
-    const registered = JSON.parse(readFileSync('docs/design_tokens.json', 'utf8')) as {
+    const registered = JSON.parse(readFileSync('docs/ui/design_tokens.json', 'utf8')) as {
       tokens: Record<string, { light: string | null; dark: string | null }>;
     };
     const diffs: string[] = [];

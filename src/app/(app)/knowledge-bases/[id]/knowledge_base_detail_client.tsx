@@ -30,7 +30,6 @@ import {
   sortDocuments,
   tokensEstimate,
   toggleId,
-  uniqueTags,
   validateSearchConfig,
 } from '@/lib/ui/kb_detail';
 import type {
@@ -57,11 +56,10 @@ interface BindingsState {
 
 interface FiltersState {
   query: string;
-  tag: string | null;
   folderId: string | null;
 }
 
-type ActiveTab = 'items' | 'search' | 'eval';
+type ActiveTab = 'items' | 'search';
 
 type DetailModal =
   | { type: 'none' }
@@ -72,10 +70,11 @@ type DetailModal =
   | { type: 'searchcfg' }
   | { type: 'batch_delete' }
   | { type: 'batch_move' }
-  | { type: 'batch_tags'; mode: 'add' | 'remove' }
+  | { type: 'row_rename'; documentId: string }
+  | { type: 'row_move'; documentId: string }
+  | { type: 'row_delete'; documentId: string }
   | { type: 'document'; documentId: string };
 
-const MAX_TAGS = 20;
 const POLL_INTERVAL_MS = 2500;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -299,21 +298,26 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
   const [collections, setCollections] = useState<CollectionItem[]>([]);
   const [models, setModels] = useState<ModelListItem[]>([]);
   const [bindings, setBindings] = useState<BindingsState>({ chat: null, embedding: null });
-  const [allTags, setAllTags] = useState<string[]>([]);
   const [bootState, setBootState] = useState<'loading' | 'ready' | 'missing' | 'error'>('loading');
   const [bootError, setBootError] = useState<string | null>(null);
   const [docsError, setDocsError] = useState<string | null>(null);
   const [docActionError, setDocActionError] = useState<string | null>(null);
   const [docsLoading, setDocsLoading] = useState(false);
   const [tab, setTab] = useState<ActiveTab>('items');
-  const [filters, setFilters] = useState<FiltersState>({ query: '', tag: null, folderId: null });
+  const [filters, setFilters] = useState<FiltersState>({ query: '', folderId: null });
   const [queryInput, setQueryInput] = useState('');
-  const [searchOpen, setSearchOpen] = useState(false);
-  const [tagOpen, setTagOpen] = useState(false);
   const [createMenuOpen, setCreateMenuOpen] = useState(false);
   const [sortKey, setSortKey] = useState<DocumentSortKey>('time');
   const [sortDir, setSortDir] = useState<SortDirection>('desc');
   const [sortMenuPos, setSortMenuPos] = useState<{ x: number; y: number } | null>(null);
+  const [rowMenuPos, setRowMenuPos] = useState<{
+    docId: string;
+    x: number;
+    y: number;
+  } | null>(null);
+  const [rowName, setRowName] = useState('');
+  const [rowFieldError, setRowFieldError] = useState<string | null>(null);
+  const [exportingId, setExportingId] = useState<string | null>(null);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [togglingIds, setTogglingIds] = useState<string[]>([]);
   const [modal, setModal] = useState<DetailModal>({ type: 'none' });
@@ -327,10 +331,8 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
   // Folder modal
   const [folderName, setFolderName] = useState('');
   const [folderError, setFolderError] = useState<string | null>(null);
-  // Batch move/tags
+  // Batch move
   const [moveTarget, setMoveTarget] = useState('');
-  const [batchTagText, setBatchTagText] = useState('');
-  const [batchTagError, setBatchTagError] = useState<string | null>(null);
 
   // Search test state
   const [searchConfig, setSearchConfig] = useState<SearchConfig>(effectiveSearchConfig(null));
@@ -371,7 +373,6 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
           page: 1,
           page_size: 100,
           q: activeFilters.query || null,
-          tag: activeFilters.tag || null,
           collection_id: activeFilters.folderId || null,
         });
         const payload = await apiRequest<unknown>(
@@ -382,9 +383,6 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
         setDocuments(page.items);
         setDocsError(null);
         setSelectedIds((prev) => prev.filter((id) => page.items.some((doc) => doc.id === id)));
-        if (!activeFilters.query && !activeFilters.tag && !activeFilters.folderId) {
-          setAllTags(uniqueTags(page.items));
-        }
       } catch (error) {
         if (seq !== requestSeqRef.current) return;
         setDocsError(getApiErrorMessage(error));
@@ -426,10 +424,9 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
       setCollections(cols);
       setModels(modelItems);
       setBindings({ chat: bindingsValue.chat ?? null, embedding: bindingsValue.embedding ?? null });
-      setAllTags(uniqueTags(page.items));
       setSearchConfig(effectiveSearchConfig(kbItem.settings));
       setConfigDraft(effectiveSearchConfig(kbItem.settings));
-      setFilters({ query: '', tag: null, folderId: null });
+      setFilters({ query: '', folderId: null });
       setQueryInput('');
       setSelectedIds([]);
       setBootState('ready');
@@ -503,7 +500,6 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
       if (event.key === 'Escape') {
         setCreateMenuOpen(false);
         setSortMenuPos(null);
-        setTagOpen(false);
       }
     };
     document.addEventListener('mousedown', handleMouseDown);
@@ -530,7 +526,7 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
     [documents, sortKey, sortDir],
   );
   const modelNames = useMemo(
-    () => (kb ? resolveModelNames(kb, models, bindings) : { embedding: '', text: '' }),
+    () => (kb ? resolveModelNames(kb, models, bindings) : { embedding: '', text: '', image: '' }),
     [kb, models, bindings],
   );
   const failedDocs = useMemo(() => documents.filter((doc) => doc.status === 'failed'), [documents]);
@@ -542,8 +538,8 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
     () => sortedDocs.length > 0 && sortedDocs.every((doc) => selectedIds.includes(doc.id)),
     [sortedDocs, selectedIds],
   );
-  const hasFilter = Boolean(filters.query || filters.tag);
   const totalVisibleCount = sortedDocs.length + childFolders.length;
+  const hasFilter = Boolean(filters.query || filters.folderId);
 
   const refreshAfterMutation = useCallback(async () => {
     await loadDocuments(filtersRef.current, { silent: false });
@@ -703,46 +699,114 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
     }
   };
 
-  const openBatchTags = (mode: 'add' | 'remove') => {
-    setBatchTagText('');
-    setBatchTagError(null);
+  const openRowRename = (doc: DocumentItem) => {
+    setRowMenuPos(null);
+    setRowName(doc.name);
+    setRowFieldError(null);
     setModalError(null);
-    setModal({ type: 'batch_tags', mode });
+    setModal({ type: 'row_rename', documentId: doc.id });
   };
 
-  const submitBatchTags = async (event: FormEvent) => {
-    event.preventDefault();
-    if (modal.type !== 'batch_tags') return;
-    const tags = Array.from(
-      new Set(
-        batchTagText
-          .split(/[,，\n]/)
-          .map((tag) => tag.trim())
-          .filter(Boolean),
-      ),
-    );
-    if (tags.length === 0) {
-      setBatchTagError('请输入至少一个标签，多个标签用逗号分隔');
-      return;
-    }
-    if (tags.length > MAX_TAGS || tags.some((tag) => tag.length > 50)) {
-      setBatchTagError('最多 20 个标签，每个标签不超过 50 个字符');
+  const submitRowRename = async () => {
+    if (modal.type !== 'row_rename') return;
+    const name = rowName.trim();
+    if (!name) {
+      setRowFieldError('请输入资料名称');
       return;
     }
     setBusy(true);
     setModalError(null);
     try {
-      await apiRequest<unknown>('/api/v1/documents/batch', {
-        method: 'POST',
-        body: { ids: selectedIds, action: modal.mode === 'add' ? 'add_tags' : 'remove_tags', tags },
+      await apiRequest<unknown>(`/api/v1/documents/${modal.documentId}`, {
+        method: 'PATCH',
+        body: { name },
       });
       setModal({ type: 'none' });
       await refreshAfterMutation();
-      showToast(modal.mode === 'add' ? '标签已添加' : '标签已移除', 'success');
+      showToast('已重命名', 'success');
     } catch (error) {
       setModalError(getApiErrorMessage(error));
     } finally {
       setBusy(false);
+    }
+  };
+
+  const openRowMove = (doc: DocumentItem) => {
+    setRowMenuPos(null);
+    setMoveTarget(doc.collection_id ?? '');
+    setModalError(null);
+    setModal({ type: 'row_move', documentId: doc.id });
+  };
+
+  const submitRowMove = async () => {
+    if (modal.type !== 'row_move') return;
+    setBusy(true);
+    setModalError(null);
+    try {
+      await apiRequest<unknown>(`/api/v1/documents/${modal.documentId}`, {
+        method: 'PATCH',
+        body: { collection_id: moveTarget || null },
+      });
+      setModal({ type: 'none' });
+      await refreshAfterMutation();
+      showToast('资料已移动', 'success');
+    } catch (error) {
+      setModalError(getApiErrorMessage(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const openRowDelete = (doc: DocumentItem) => {
+    setRowMenuPos(null);
+    setModalError(null);
+    setModal({ type: 'row_delete', documentId: doc.id });
+  };
+
+  const submitRowDelete = async () => {
+    if (modal.type !== 'row_delete') return;
+    setBusy(true);
+    setModalError(null);
+    try {
+      await apiRequest<unknown>(`/api/v1/documents/${modal.documentId}`, {
+        method: 'DELETE',
+      });
+      setModal({ type: 'none' });
+      await refreshAfterMutation();
+      showToast('已删除资料', 'success');
+    } catch (error) {
+      setModalError(getApiErrorMessage(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  /** 导出当前行资料的分块为 XLSX（表头 q/a），只导这一份，不做批量。 */
+  const exportRowChunks = async (doc: DocumentItem) => {
+    setRowMenuPos(null);
+    if (exportingId) return;
+    setExportingId(doc.id);
+    try {
+      const response = await fetch(`/api/v1/documents/${doc.id}/chunks/export`, {
+        credentials: 'same-origin',
+      });
+      if (!response.ok) {
+        throw new Error(`导出失败（HTTP ${response.status}）`);
+      }
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `${doc.name.replace(/\.[a-z0-9]{1,6}$/i, '')}.xlsx`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+      showToast('已导出分块', 'success');
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : '导出失败', 'error');
+    } finally {
+      setExportingId(null);
     }
   };
 
@@ -946,19 +1010,6 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
             >
               搜索测试
             </button>
-            <button
-              type="button"
-              role="tab"
-              aria-disabled="true"
-              aria-selected={tab === 'eval'}
-              className={`fg-kb-tab${tab === 'eval' ? ' active' : ''}`}
-              onClick={() => {
-                setTab('eval');
-                showToast('评测功能将在后续版本开放', 'info');
-              }}
-            >
-              评测
-            </button>
           </div>
           <div />
         </header>
@@ -976,53 +1027,31 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
                   </div>
                 </div>
                 <div className="fg-coll-head-right">
-                  {searchOpen || filters.query ? (
-                    <div className="fg-coll-inline-search">
-                      <Icon name="search" size={14} />
-                      <input
-                        type="search"
-                        value={queryInput}
-                        maxLength={80}
-                        placeholder="搜索资料名称或内容"
-                        aria-label="搜索资料"
-                        autoFocus={searchOpen}
-                        onChange={(event) => setQueryInput(event.target.value)}
-                      />
+                  <div className="fg-coll-inline-search">
+                    <Icon name="search" size={14} />
+                    <input
+                      type="search"
+                      value={queryInput}
+                      maxLength={80}
+                      placeholder="搜索资料"
+                      aria-label="搜索资料"
+                      onChange={(event) => setQueryInput(event.target.value)}
+                    />
+                    {filters.query ? (
                       <button
                         type="button"
                         className="clear-search"
-                        aria-label="关闭搜索"
-                        title="关闭搜索"
+                        aria-label="清空搜索"
+                        title="清空搜索"
                         onClick={() => {
                           setQueryInput('');
-                          setSearchOpen(false);
                           setFilters((prev) => ({ ...prev, query: '' }));
                         }}
                       >
                         <Icon name="x" size={12} />
                       </button>
-                    </div>
-                  ) : (
-                    <button
-                      type="button"
-                      className="fg-coll-toolbtn"
-                      aria-label="搜索资料"
-                      title="搜索资料"
-                      onClick={() => setSearchOpen(true)}
-                    >
-                      <Icon name="search" size={15} />
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className={`fg-coll-toolbtn${filters.tag ? ' active' : ''}`}
-                    aria-label="按标签筛选"
-                    aria-expanded={tagOpen}
-                    title={filters.tag ? `标签筛选：${filters.tag}` : '按标签筛选'}
-                    onClick={() => setTagOpen((prev) => !prev)}
-                  >
-                    <Icon name="tag" size={15} />
-                  </button>
+                    ) : null}
+                  </div>
                   {failedDocs.length > 0 ? (
                     <button
                       type="button"
@@ -1109,33 +1138,6 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
                 </div>
               </div>
 
-              {tagOpen ? (
-                <div className="fg-coll-tagpop" role="dialog" aria-label="标签筛选">
-                  <div className="fg-coll-tagpop-title">
-                    {allTags.length > 0 ? '按资料标签筛选' : '当前知识库暂无资料标签'}
-                  </div>
-                  {allTags.length > 0 ? (
-                    <div className="fg-coll-tagpop-list">
-                      {allTags.map((tag) => (
-                        <button
-                          key={tag}
-                          type="button"
-                          className={`fg-tag-option${filters.tag === tag ? ' on' : ''}`}
-                          aria-pressed={filters.tag === tag}
-                          onClick={() => {
-                            const nextTag = filters.tag === tag ? null : tag;
-                            setTagOpen(false);
-                            setFilters((prev) => ({ ...prev, tag: nextTag }));
-                          }}
-                        >
-                          {tag}
-                        </button>
-                      ))}
-                    </div>
-                  ) : null}
-                </div>
-              ) : null}
-
               {docActionError ? (
                 <div className="kb-action-error" role="alert" aria-live="assertive">
                   <Icon name="alert-triangle" size={15} />
@@ -1179,6 +1181,7 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
                       <col style={{ width: 122 }} />
                       <col style={{ width: 104 }} />
                       <col style={{ width: 60 }} />
+                      <col style={{ width: 44 }} />
                     </colgroup>
                     <thead>
                       <tr>
@@ -1205,19 +1208,18 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
                         </th>
                         <th>状态</th>
                         <th>启用</th>
+                        <th aria-label="更多操作" />
                       </tr>
                     </thead>
                     <tbody>
                       {childFolders.length === 0 && sortedDocs.length === 0 ? (
                         <tr>
-                          <td colSpan={7}>
+                          <td colSpan={8}>
                             <div className="fg-coll-empty">
                               <Icon name="inbox" size={40} />
                               <b>{hasFilter ? '没有找到匹配的文件' : '还没有文件'}</b>
                               <span>
-                                {hasFilter
-                                  ? '换个关键词或清空标签筛选试试'
-                                  : '点击右上角「新建/导入」添加文件'}
+                                {hasFilter ? '换个关键词试试' : '点击右上角「新建/导入」添加文件'}
                               </span>
                             </div>
                           </td>
@@ -1255,6 +1257,7 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
                                   {formatDetailDate(folder.updated_at)}
                                 </div>
                               </td>
+                              <td />
                               <td />
                               <td />
                             </tr>
@@ -1296,19 +1299,6 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
                                       <span className="name" title={doc.name}>
                                         {doc.name}
                                       </span>
-                                      {doc.tags.length > 0 ? (
-                                        <span className="fg-coll-tags-inline">
-                                          {doc.tags.slice(0, 2).map((tag) => (
-                                            <span
-                                              key={tag}
-                                              className="fg-coll-tagchip"
-                                              title={`标签：${tag}`}
-                                            >
-                                              {tag}
-                                            </span>
-                                          ))}
-                                        </span>
-                                      ) : null}
                                     </div>
                                   </div>
                                 </td>
@@ -1357,6 +1347,31 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
                                     }}
                                   />
                                 </td>
+                                <td className="col-more">
+                                  <button
+                                    type="button"
+                                    className="fg-row-more"
+                                    aria-haspopup="menu"
+                                    aria-expanded={rowMenuPos?.docId === doc.id}
+                                    aria-label={`更多操作：${doc.name}`}
+                                    title="更多"
+                                    onClick={(event) => {
+                                      event.stopPropagation();
+                                      const rect = event.currentTarget.getBoundingClientRect();
+                                      setRowMenuPos(
+                                        rowMenuPos?.docId === doc.id
+                                          ? null
+                                          : {
+                                              docId: doc.id,
+                                              x: rect.right - 150,
+                                              y: rect.bottom + 4,
+                                            },
+                                      );
+                                    }}
+                                  >
+                                    <Icon name="more-horizontal" size={15} />
+                                  </button>
+                                </td>
                               </tr>
                             );
                           })}
@@ -1383,12 +1398,6 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
                   </button>
                   <button type="button" className="link" onClick={openBatchMove}>
                     批量移动
-                  </button>
-                  <button type="button" className="link" onClick={() => openBatchTags('add')}>
-                    添加标签
-                  </button>
-                  <button type="button" className="link" onClick={() => openBatchTags('remove')}>
-                    移除标签
                   </button>
                   <button type="button" className="link danger" onClick={openBatchDelete}>
                     <Icon name="trash" size={13} /> 批量删除
@@ -1612,14 +1621,6 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
               </div>
             </div>
           ) : null}
-
-          {tab === 'eval' ? (
-            <div className="fg-detail-eval-placeholder">
-              <Icon name="circle-check" size={36} />
-              <b>评测功能尚未开放</b>
-              <span>评测集与人工评估将在后续版本中提供，当前可使用搜索测试验证检索效果。</span>
-            </div>
-          ) : null}
         </div>
       </section>
 
@@ -1656,7 +1657,11 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
           <button
             type="button"
             className="fg-model-select"
-            title="前往模型服务配置默认模型"
+            title={
+              modelNames.embedding
+                ? `当前库使用 ${modelNames.embedding}`
+                : '前往模型服务配置向量模型'
+            }
             onClick={() => router.push('/ai-services')}
           >
             <span className="fg-brand-glyph" aria-hidden="true">
@@ -1675,7 +1680,7 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
           <button
             type="button"
             className="fg-model-select"
-            title="前往模型服务配置默认模型"
+            title={modelNames.text ? `当前库使用 ${modelNames.text}` : '前往模型服务配置对话模型'}
             onClick={() => router.push('/ai-services')}
           >
             <span className="fg-brand-glyph" aria-hidden="true">
@@ -1690,10 +1695,57 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
           </button>
         </div>
         <div className="fg-kb-info-field">
-          <div className="fg-kb-info-label">图片资料</div>
-          <div className="fg-kb-info-muted">仅存档，不参与检索</div>
+          <div className="fg-kb-info-label">图片理解模型</div>
+          <button
+            type="button"
+            className="fg-model-select"
+            title={modelNames.image ? `当前库使用 ${modelNames.image}` : '前往模型服务添加图片模型'}
+            onClick={() => router.push('/ai-services')}
+          >
+            <span className="fg-brand-glyph" aria-hidden="true">
+              <Icon name="sparkle" size={16} />
+            </span>
+            <span className={`m-name${modelNames.image ? '' : ' unset'}`}>
+              {modelNames.image || '未配置'}
+            </span>
+            <span className="chev">
+              <Icon name="chevron-down" size={12} />
+            </span>
+          </button>
         </div>
       </aside>
+
+      {rowMenuPos
+        ? (() => {
+            const rowDoc = documents.find((item) => item.id === rowMenuPos.docId);
+            if (!rowDoc) return null;
+            return (
+              <div
+                className="fg-sort-menu fg-row-menu"
+                role="menu"
+                style={{ left: Math.min(rowMenuPos.x, window.innerWidth - 190), top: rowMenuPos.y }}
+              >
+                <button type="button" role="menuitem" onClick={() => openRowRename(rowDoc)}>
+                  重命名
+                </button>
+                <button type="button" role="menuitem" onClick={() => void exportRowChunks(rowDoc)}>
+                  导出分块
+                </button>
+                <button type="button" role="menuitem" onClick={() => openRowMove(rowDoc)}>
+                  移动
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="danger"
+                  onClick={() => openRowDelete(rowDoc)}
+                >
+                  删除
+                </button>
+              </div>
+            );
+          })()
+        : null}
 
       {sortMenuPos ? (
         <div
@@ -2012,12 +2064,6 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
                   个分块
                 </div>
               </div>
-              <div className="fg-kb-info-field" style={{ marginBottom: 8 }}>
-                <div className="fg-kb-info-label">标签</div>
-                <div className="fg-kb-info-value">
-                  {contextDocument.tags.length ? contextDocument.tags.join('、') : '暂无标签'}
-                </div>
-              </div>
               <div className="fg-kb-info-field" style={{ marginBottom: 0 }}>
                 <div className="fg-kb-info-label">更新时间</div>
                 <div className="fg-kb-info-value">
@@ -2032,6 +2078,142 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
             <b>资料不存在或已删除</b>
           </div>
         )}
+      </Modal>
+
+      <Modal
+        open={modal.type === 'row_rename'}
+        title="重命名"
+        size="narrow"
+        onClose={() => !busy && setModal({ type: 'none' })}
+        footer={
+          <>
+            <button
+              type="button"
+              className="fg-btn-default"
+              disabled={busy}
+              onClick={() => setModal({ type: 'none' })}
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              className="fg-btn-primary"
+              disabled={busy}
+              onClick={() => void submitRowRename()}
+            >
+              {busy ? '保存中…' : '保存'}
+            </button>
+          </>
+        }
+      >
+        <div className="kb-form">
+          <div className="kb-field">
+            <label className="kb-field-label" htmlFor="kb-row-rename">
+              资料名称
+            </label>
+            <input
+              id="kb-row-rename"
+              className="kb-input"
+              value={rowName}
+              maxLength={120}
+              onChange={(event) => setRowName(event.target.value)}
+            />
+          </div>
+          <FieldError>{rowFieldError}</FieldError>
+          {modalError ? <p className="kb-form-error">{modalError}</p> : null}
+        </div>
+      </Modal>
+
+      <Modal
+        open={modal.type === 'row_move'}
+        title="移动资料"
+        size="narrow"
+        onClose={() => !busy && setModal({ type: 'none' })}
+        footer={
+          <>
+            <button
+              type="button"
+              className="fg-btn-default"
+              disabled={busy}
+              onClick={() => setModal({ type: 'none' })}
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              className="fg-btn-primary"
+              disabled={busy}
+              onClick={() => void submitRowMove()}
+            >
+              {busy ? '移动中…' : '确认移动'}
+            </button>
+          </>
+        }
+      >
+        <div className="kb-form">
+          <div className="kb-field">
+            <label className="kb-field-label" htmlFor="kb-row-move-target">
+              选择目标文件夹
+            </label>
+            <select
+              id="kb-row-move-target"
+              className="kb-input"
+              value={moveTarget}
+              onChange={(event) => setMoveTarget(event.target.value)}
+            >
+              <option value="">资料根目录</option>
+              {collections.map((collection) => (
+                <option key={collection.id} value={collection.id}>
+                  {collection.name}
+                </option>
+              ))}
+            </select>
+          </div>
+          {modalError ? <p className="kb-form-error">{modalError}</p> : null}
+        </div>
+      </Modal>
+
+      <Modal
+        open={modal.type === 'row_delete'}
+        title="删除资料"
+        size="narrow"
+        onClose={() => !busy && setModal({ type: 'none' })}
+        footer={
+          <>
+            <button
+              type="button"
+              className="fg-btn-default"
+              disabled={busy}
+              onClick={() => setModal({ type: 'none' })}
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              className="fg-btn-danger"
+              disabled={busy}
+              onClick={() => void submitRowDelete()}
+            >
+              {busy ? '删除中…' : '删除'}
+            </button>
+          </>
+        }
+      >
+        <div className="kb-delete-content">
+          <p className="kb-confirm-text">
+            确定要删除「
+            {documents.find(
+              (item) => item.id === (modal.type === 'row_delete' ? modal.documentId : ''),
+            )?.name ?? ''}
+            」吗？
+          </p>
+          <p className="kb-del-warn">删除后其分块与索引将一并移除，且无法恢复。</p>
+          {modalError ? (
+            <p className="kb-form-error" style={{ marginTop: 10 }}>
+              {modalError}
+            </p>
+          ) : null}
+        </div>
       </Modal>
 
       <Modal
@@ -2118,55 +2300,6 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
           </div>
           {modalError ? <p className="kb-form-error">{modalError}</p> : null}
         </div>
-      </Modal>
-
-      <Modal
-        open={modal.type === 'batch_tags'}
-        title={modal.type === 'batch_tags' && modal.mode === 'remove' ? '移除标签' : '添加标签'}
-        size="narrow"
-        onClose={() => !busy && setModal({ type: 'none' })}
-        footer={
-          <>
-            <button
-              type="button"
-              className="fg-btn-default"
-              disabled={busy}
-              onClick={() => setModal({ type: 'none' })}
-            >
-              取消
-            </button>
-            <button
-              type="submit"
-              form="kb-detail-batch-tags-form"
-              className="fg-btn-primary"
-              disabled={busy}
-            >
-              {busy ? '保存中…' : '确认'}
-            </button>
-          </>
-        }
-      >
-        <form
-          id="kb-detail-batch-tags-form"
-          className="kb-form"
-          onSubmit={(event) => void submitBatchTags(event)}
-        >
-          <div className="kb-field">
-            <label className="kb-field-label" htmlFor="kb-detail-batch-tags">
-              标签
-            </label>
-            <input
-              id="kb-detail-batch-tags"
-              className="kb-input"
-              value={batchTagText}
-              placeholder="多个标签用逗号分隔"
-              onChange={(event) => setBatchTagText(event.target.value)}
-            />
-            <span className="kb-field-hint">将应用于已选的 {selectedIds.length} 份资料</span>
-          </div>
-          <FieldError>{batchTagError}</FieldError>
-          {modalError ? <p className="kb-form-error">{modalError}</p> : null}
-        </form>
       </Modal>
 
       <Modal

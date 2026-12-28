@@ -3461,6 +3461,7 @@
     height: 34px;
   }
   .fg-kb-search input {
+    width: 100%;
     height: 34px;
     padding: 1px 2px 1px 32px;
     border: 1px solid var(--color-border);
@@ -4022,9 +4023,93 @@
     gap: 6px;
   }
   .kb-field-label {
-    font-size: 12.5px;
-    font-weight: 500;
-    color: var(--color-text-variant);
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--color-text);
+  }
+  .kb-field-star {
+    color: var(--color-danger);
+    line-height: 1;
+  }
+  .kb-field-tip {
+    display: inline-flex;
+    color: var(--color-text-subtle);
+    cursor: help;
+  }
+  .kb-name-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .kb-name-row .kb-input {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .kb-picker {
+    position: relative;
+    display: block;
+    width: 100%;
+  }
+  .kb-picker-ico {
+    position: absolute;
+    top: 50%;
+    left: 9px;
+    display: grid;
+    width: 20px;
+    height: 20px;
+    place-items: center;
+    color: var(--color-text-subtle);
+    pointer-events: none;
+    transform: translateY(-50%);
+  }
+  .kb-picker.filled .kb-picker-ico {
+    color: var(--color-accent);
+  }
+  .kb-picker-select {
+    width: 100%;
+    height: 36px;
+    padding: 0 30px 0 34px;
+    appearance: none;
+    border: 1px solid var(--color-border);
+    border-radius: 6px;
+    background: var(--color-surface);
+    color: var(--color-text);
+    font-family: inherit;
+    font-size: 13px;
+    text-overflow: ellipsis;
+    cursor: pointer;
+  }
+  .kb-picker:not(.filled) .kb-picker-select {
+    color: var(--color-text-subtle);
+  }
+  .kb-picker-select:hover {
+    border-color: var(--color-hover-border);
+  }
+  .kb-picker-select:focus-visible {
+    border-color: var(--color-accent);
+    outline: none;
+    box-shadow: 0 0 0 2px var(--color-accent-container);
+  }
+  .kb-picker-chev {
+    position: absolute;
+    top: 50%;
+    right: 10px;
+    color: var(--color-text-subtle);
+    pointer-events: none;
+    transform: translateY(-50%);
+  }
+  .kb-avatar-mark {
+    display: grid;
+    flex: 0 0 auto;
+    width: 36px;
+    height: 36px;
+    place-items: center;
+    border-radius: 7px;
+    background: var(--color-accent);
+    color: var(--color-bg);
   }
   .kb-input {
     width: 100%;
@@ -4582,45 +4667,6 @@
     margin-top: 2px;
     line-height: 1.45;
   }
-  .fg-coll-tagpop {
-    position: absolute;
-    right: 8px;
-    top: 44px;
-    z-index: 35;
-    min-width: 220px;
-    max-height: 280px;
-    overflow-y: auto;
-    padding: 10px;
-    border-radius: 8px;
-    border: 1px solid var(--fg-border);
-    background: var(--color-surface);
-    box-shadow: 0 8px 28px rgba(15, 23, 42, 0.14);
-  }
-  .fg-coll-tagpop-title {
-    font-size: 11.5px;
-    color: var(--color-text-muted);
-    margin-bottom: 8px;
-  }
-  .fg-coll-tagpop-list {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-  }
-  .fg-tag-option {
-    height: 26px;
-    padding: 0 9px;
-    border-radius: 5px;
-    border: 1px solid var(--color-border);
-    background: var(--color-surface);
-    color: var(--color-text-variant);
-    font-size: 11.5px;
-    cursor: pointer;
-  }
-  .fg-tag-option.on {
-    border-color: var(--color-text-info);
-    color: var(--color-text-info);
-    background: var(--fg-blue-50);
-  }
   .fg-coll-table {
     width: 100%;
     border-collapse: collapse;
@@ -4683,24 +4729,6 @@
     white-space: nowrap;
     min-width: 0;
   }
-  .fg-coll-name .fg-coll-tags-inline {
-    display: inline-flex;
-    gap: 4px;
-    flex-shrink: 0;
-  }
-  .fg-coll-tagchip {
-    height: 18px;
-    line-height: 18px;
-    padding: 0 5px;
-    border-radius: 4px;
-    background: var(--fg-gray-100);
-    color: var(--color-text-variant);
-    font-size: 10.5px;
-    max-width: 80px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
   .fg-sort-btn:hover {
     color: var(--color-text);
   }
@@ -4732,6 +4760,35 @@
   .fg-sort-menu button.active {
     background: var(--fg-blue-50);
     color: var(--color-text-info);
+  }
+  .fg-row-more {
+    width: 26px;
+    height: 26px;
+    border: 0;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--color-text-variant);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+  }
+  .fg-row-more:hover {
+    background: var(--fg-blue-50);
+    color: var(--color-text-info);
+  }
+  .fg-coll-table td.col-more,
+  .fg-coll-table th.col-more {
+    text-align: center;
+    padding-left: 0;
+    padding-right: 0;
+  }
+  .fg-sort-menu button.danger {
+    color: var(--color-text-danger);
+  }
+  .fg-sort-menu button.danger:hover {
+    background: var(--color-danger-tint);
+    color: var(--color-text-danger-strong);
   }
   .fg-status .dot {
     width: 6px;
@@ -5415,23 +5472,6 @@
     font-size: 14px;
     color: var(--color-text);
   }
-  .fg-detail-eval-placeholder {
-    flex: 1;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 8px;
-    color: var(--color-text-subtle);
-    font-size: 12.5px;
-    padding: 60px 20px;
-    text-align: center;
-  }
-  .fg-detail-eval-placeholder b {
-    color: var(--color-text-variant);
-    font-size: 13px;
-    font-weight: 500;
-  }
   @media (max-width: 1180px) {
     .fg-kb-right {
       flex: 0 0 248px;
@@ -5525,11 +5565,6 @@
       width: 100%;
       order: 9;
       flex: 1 1 100%;
-    }
-    .fg-coll-tagpop {
-      left: 12px;
-      right: 12px;
-      top: 82px;
     }
     .fg-coll-tablewrap {
       overflow: visible;
@@ -13993,6 +14028,20 @@
     font-size: 12.5px;
     line-height: 1.55;
   }
+  /* 添加/编辑模型已改为弹窗：弹窗内用纵向表单，不再用两列内联网格 */
+  .modal .fg-ai-modeleditor {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+  }
+  .modal .fg-ai-modeleditor .fg-ai-modeleditfoot {
+    justify-content: flex-end;
+  }
   .fg-ai-bindside {
     flex: 0 0 292px;
     width: 292px;
@@ -19578,4 +19627,20 @@
 .fg-usage-unpricedlink:focus-visible {
   outline: 2px solid var(--color-accent);
   outline-offset: 1px;
+}
+
+/* 添加/编辑模型弹窗内的单价区：改为纵向单列，避免窄列裁掉占位提示 */
+.modal .fg-ai-modeleditor .fg-ai-pricegroup {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.modal .fg-ai-modeleditor .fg-ai-pricegroup .form-control {
+  width: 100%;
+}
+.modal .fg-ai-modeleditor {
+  align-items: stretch;
+}
+.modal .fg-ai-modeleditor .fg-ai-pricegroup {
+  align-items: stretch;
 }

@@ -1,4 +1,4 @@
-/** Stable API error codes from `docs/api_design_and_error_catalog.md`. */
+/** Stable API error codes from `docs/api/api.md`. */
 export type ErrorCode =
   | 'VALIDATION_FAILED'
   | 'UNAUTHENTICATED'

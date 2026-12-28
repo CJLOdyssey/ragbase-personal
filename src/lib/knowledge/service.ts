@@ -192,10 +192,36 @@ async function lockActiveKnowledgeBase(
   }
 }
 
-async function assertEmbeddingModelAssignable(
+/** Settings keys storing the per-knowledge-base text / image understanding models. */
+export const SETTINGS_TEXT_MODEL_KEY = 'dataset_text_model_id';
+export const SETTINGS_IMAGE_MODEL_KEY = 'dataset_image_model_id';
+
+const UUID_SETTING_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+/** Reads a model id out of the free-form settings object; rejects malformed ids. */
+export function readSettingsModelId(
+  settings: Record<string, unknown> | null | undefined,
+  key: string,
+): string | null {
+  const raw = settings?.[key];
+  if (raw === undefined || raw === null || raw === '') return null;
+  if (typeof raw !== 'string' || !UUID_SETTING_PATTERN.test(raw)) {
+    throw new AppError({
+      code: 'VALIDATION_FAILED',
+      message: `${key} 必须是合法的模型 ID`,
+      status: 400,
+    });
+  }
+  return raw.toLowerCase();
+}
+
+async function assertModelTypeAssignable(
   tx: KnowledgeTransaction,
   userId: string,
   modelId: string,
+  expectedType: 'embedding' | 'chat' | 'image',
+  invalidMessage: string,
 ): Promise<void> {
   const [model] = await tx
     .select({
@@ -220,16 +246,58 @@ async function assertEmbeddingModelAssignable(
     });
   }
   if (
-    model.modelType !== 'embedding' ||
+    model.modelType !== expectedType ||
     !model.enabled ||
     model.serviceStatus !== 'active' ||
     model.serviceDeletedAt !== null
   ) {
     throw new AppError({
       code: 'MODEL_CONFIG_INVALID',
-      message: '知识库只能引用已启用的 Embedding 模型',
+      message: invalidMessage,
       status: 400,
     });
+  }
+}
+
+async function assertEmbeddingModelAssignable(
+  tx: KnowledgeTransaction,
+  userId: string,
+  modelId: string,
+): Promise<void> {
+  await assertModelTypeAssignable(
+    tx,
+    userId,
+    modelId,
+    'embedding',
+    '知识库只能引用已启用的 Embedding 模型',
+  );
+}
+
+/** Validates the text / image understanding models referenced by a knowledge base. */
+async function assertKbUnderstandingModels(
+  tx: KnowledgeTransaction,
+  userId: string,
+  settings: Record<string, unknown> | null | undefined,
+): Promise<void> {
+  const textModelId = readSettingsModelId(settings, SETTINGS_TEXT_MODEL_KEY);
+  if (textModelId) {
+    await assertModelTypeAssignable(
+      tx,
+      userId,
+      textModelId,
+      'chat',
+      '文本理解模型只能引用已启用的对话模型',
+    );
+  }
+  const imageModelId = readSettingsModelId(settings, SETTINGS_IMAGE_MODEL_KEY);
+  if (imageModelId) {
+    await assertModelTypeAssignable(
+      tx,
+      userId,
+      imageModelId,
+      'image',
+      '图片理解模型只能引用已启用的图片模型',
+    );
   }
 }
 
@@ -343,6 +411,7 @@ export async function createKnowledgeBase(
       if (input.embedding_model_id) {
         await assertEmbeddingModelAssignable(tx, userId, input.embedding_model_id);
       }
+      await assertKbUnderstandingModels(tx, userId, input.settings);
       const [duplicate] = await tx
         .select({ id: knowledgeBases.id })
         .from(knowledgeBases)
@@ -402,6 +471,9 @@ export async function updateKnowledgeBase(
       }
       if (patch.embedding_model_id) {
         await assertEmbeddingModelAssignable(tx, userId, patch.embedding_model_id);
+      }
+      if (patch.settings !== undefined) {
+        await assertKbUnderstandingModels(tx, userId, patch.settings);
       }
       if (patch.name !== undefined) {
         const [duplicate] = await tx

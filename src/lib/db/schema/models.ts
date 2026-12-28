@@ -96,7 +96,7 @@ export const models = pgTable(
       .on(table.serviceId, table.name, table.modelType)
       .where(sql`${table.deletedAt} IS NULL`),
     index('models_user_service_idx').on(table.userId, table.serviceId),
-    check('models_model_type_check', sql`${table.modelType} IN ('chat', 'embedding')`),
+    check('models_model_type_check', sql`${table.modelType} IN ('chat', 'embedding', 'image')`),
     check('models_name_not_blank_check', sql`char_length(btrim(${table.name})) > 0`),
     check(
       'models_input_price_per_million_check',

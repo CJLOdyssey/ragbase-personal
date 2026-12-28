@@ -7,6 +7,7 @@ import { Icon } from '@/components/icons';
 import type { IconName } from '@/components/icons';
 import { ProviderBrandIcon } from '@/components/model/provider_brand_icon';
 import { ConfirmDialog } from '@/components/ui/confirm_dialog';
+import { Modal } from '@/components/ui/modal';
 import { PageErrorState } from '@/components/ui/page_error_state';
 import { useToast } from '@/components/ui/toast';
 import {
@@ -716,12 +717,54 @@ export function AiServicesClient() {
     [modelServiceFilter, selectedId, services, view],
   );
 
+  const openAddModelDialog = useCallback(
+    (presetType: ModelType = 'chat', serviceId?: string) => {
+      let targetServiceId = serviceId ?? '';
+      if (!targetServiceId) {
+        if (view === 'service' && selectedId) {
+          targetServiceId = selectedId;
+        } else if (
+          modelServiceFilter !== 'all' &&
+          services.some((item) => item.id === modelServiceFilter)
+        ) {
+          targetServiceId = modelServiceFilter;
+        } else {
+          targetServiceId = services[0]?.id ?? '';
+        }
+      }
+      if (!targetServiceId) {
+        setListMessage({ serviceId: '', kind: 'err', text: '请先添加模型服务商，再添加模型' });
+        return;
+      }
+      setModelEditor({
+        mode: 'create',
+        id: null,
+        serviceId: targetServiceId,
+        modelType: presetType,
+        name: '',
+        inputPrice: '',
+        outputPrice: '',
+        lockedService: false,
+        bindKey: null,
+      });
+      setModelErrors({});
+      setModelMessage(null);
+      setModelNotice(null);
+    },
+    [modelServiceFilter, selectedId, services, view],
+  );
+
   const editModel = useCallback((model: ModelDto) => {
     setModelEditor({
       mode: 'edit',
       id: model.id,
       serviceId: model.service_id,
-      modelType: model.model_type === 'embedding' ? 'embedding' : 'chat',
+      modelType:
+        model.model_type === 'embedding'
+          ? 'embedding'
+          : model.model_type === 'image'
+            ? 'image'
+            : 'chat',
       name: model.name,
       inputPrice: formatPriceInput(model.input_price_per_million),
       outputPrice: formatPriceInput(model.output_price_per_million),
@@ -1534,178 +1577,228 @@ export function AiServicesClient() {
 
   const renderModelEditor = () => {
     if (!modelEditor) return null;
-    const meta =
-      BINDING_ROLE_META[
-        modelEditor.bindKey ?? (modelEditor.modelType === 'embedding' ? 'embedding' : 'chat')
-      ];
     const label = getModelTypeLabel(modelEditor.modelType);
     const placeholder = getModelPresetPlaceholder(modelEditor.modelType);
+    const typeSelectable = modelEditor.mode === 'create' && modelEditor.bindKey === null;
     return (
-      <div className="fg-ai-modeleditor" id="fgAiModelEditor" data-role={modelEditor.modelType}>
-        <div className="fg-ai-modeledithead">
-          <b>
-            {modelEditor.mode === 'edit' ? '编辑' : '添加'}
-            {label}
-          </b>
-          {modelEditor.mode === 'edit' ? (
-            <span className="fg-ai-tag muted">
-              {modelEditor.lockedService ? '修改模型名称' : '修改名称'}
-            </span>
-          ) : null}
-        </div>
-        {!modelEditor.lockedService ? (
-          <div className="fg-ai-field">
-            <div className="fg-ai-labelrow">
-              <label className="fg-ai-label" htmlFor="paModelService">
-                所属服务
-              </label>
-              <span className="fg-ai-tag muted">绑定 API 地址与密钥</span>
-            </div>
-            <select
-              className="form-control"
-              id="paModelService"
-              value={modelEditor.serviceId}
-              onChange={(event) => {
-                const next = event.target.value;
-                setModelEditor((previous) =>
-                  previous ? { ...previous, serviceId: next } : previous,
-                );
-                setModelErrors({});
-                setModelMessage(null);
-              }}
+      <Modal
+        open
+        title={modelEditor.mode === 'edit' ? '编辑模型' : '添加模型'}
+        description={
+          modelEditor.mode === 'edit'
+            ? '修改展示名称与单价，不改变模型类型与服务商。'
+            : '选择类型后填写模型 ID；保存后即可在知识库或默认模型里选用。'
+        }
+        onClose={cancelModelEditor}
+        footer={
+          <div className="fg-ai-modeleditfoot">
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => void saveModel()}
+              disabled={modelSaving}
             >
-              {services.map((service) => (
-                <option key={service.id} value={service.id}>
-                  {formatServiceOptionLabel(service)}
-                </option>
-              ))}
-            </select>
+              {modelSaving ? '保存中…' : '保存'}
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost"
+              onClick={cancelModelEditor}
+              disabled={modelSaving}
+            >
+              取消
+            </button>
           </div>
-        ) : null}
-        {modelEditor.mode === 'edit' ? (
-          <div className="fg-ai-field">
-            <div className="fg-ai-labelrow">
-              <span className="fg-ai-label">所属服务</span>
-              <span className="fg-ai-tag muted">模型归属当前服务商，暂不支持更换</span>
-            </div>
-            <div className="fg-cs-readinput">
-              <Icon name="box" size={14} />
-              <span className="fg-cs-mono">
-                {services.find((service) => service.id === modelEditor.serviceId)?.display_name ||
-                  '未知服务'}
-              </span>
-            </div>
-          </div>
-        ) : null}
-        <div className="fg-ai-field">
-          <div className="fg-ai-labelrow">
-            <label className="fg-ai-label" htmlFor="paModelName">
-              {label}
-            </label>
-            <span className="fg-ai-tag muted">
-              {meta.typeLabel === '向量模型' ? 'Embedding' : '用于 AI 回答'}
-            </span>
-          </div>
-          <input
-            className="form-control"
-            id={modelEditor.modelType === 'embedding' ? 'paEmbeddingModel' : 'paModel'}
-            value={modelEditor.name}
-            placeholder={placeholder}
-            autoComplete="off"
-            spellCheck={false}
-            onChange={(event) => {
-              const value = event.target.value;
-              setModelEditor((previous) => (previous ? { ...previous, name: value } : previous));
-              setModelErrors((previous) => ({ ...previous, name: undefined }));
-              setModelMessage(null);
-            }}
-          />
-          {modelErrors.name ? <div className="fg-cs-error">{modelErrors.name}</div> : null}
-          <div className="fg-ai-hint">
-            {modelEditor.lockedService
-              ? modelEditor.mode === 'edit'
-                ? '仅修改展示名称，不改变模型类型、服务商或已保存的默认绑定。'
-                : '模型绑定到当前服务商的 API 地址与密钥。'
-              : '保存后将使用所选服务的 API 地址与密钥。'}
-          </div>
-          <div className="fg-ai-pricegroup">
+        }
+      >
+        <div className="fg-ai-modeleditor" id="fgAiModelEditor" data-role={modelEditor.modelType}>
+          {typeSelectable ? (
             <div className="fg-ai-field">
               <div className="fg-ai-labelrow">
-                <label className="fg-ai-label" htmlFor="paModelInputPrice">
-                  输入单价
+                <label className="fg-ai-label" htmlFor="paModelType">
+                  类型
                 </label>
-                <span className="fg-ai-tag muted">元 / 百万 token</span>
+                <span className="fg-ai-tag muted">决定可用范围</span>
               </div>
-              <input
-                className="form-control"
-                id="paModelInputPrice"
-                inputMode="decimal"
-                value={modelEditor.inputPrice}
-                placeholder="留空表示未配置；0 表示免费，如 2"
-                autoComplete="off"
-                onChange={(event) => {
-                  const value = event.target.value;
-                  setModelEditor((previous) =>
-                    previous ? { ...previous, inputPrice: value } : previous,
-                  );
-                  setModelMessage(null);
-                }}
-              />
+              <span className="kb-picker filled">
+                <span className="kb-picker-ico" aria-hidden="true">
+                  <Icon name="box" size={16} />
+                </span>
+                <select
+                  className="kb-picker-select"
+                  id="paModelType"
+                  value={modelEditor.modelType}
+                  onChange={(event) => {
+                    const nextType = event.target.value as ModelType;
+                    setModelEditor((previous) =>
+                      previous
+                        ? {
+                            ...previous,
+                            modelType: nextType,
+                            inputPrice: nextType === 'image' ? '' : previous.inputPrice,
+                            outputPrice: nextType === 'chat' ? previous.outputPrice : '',
+                          }
+                        : previous,
+                    );
+                    setModelErrors({});
+                    setModelMessage(null);
+                  }}
+                >
+                  <option value="chat">对话模型</option>
+                  <option value="embedding">向量模型</option>
+                  <option value="image">图片模型</option>
+                </select>
+                <span className="kb-picker-chev" aria-hidden="true">
+                  <Icon name="chevron-down" size={14} />
+                </span>
+              </span>
             </div>
-            {modelEditor.modelType === 'chat' ? (
+          ) : (
+            <div className="fg-ai-field">
+              <div className="fg-ai-labelrow">
+                <span className="fg-ai-label">类型</span>
+                <span className="fg-ai-tag muted">保存后不可更改</span>
+              </div>
+              <div className="fg-cs-readinput">
+                <Icon name="box" size={14} />
+                <span className="fg-cs-mono">{label}</span>
+              </div>
+            </div>
+          )}
+          {!modelEditor.lockedService ? (
+            <div className="fg-ai-field">
+              <div className="fg-ai-labelrow">
+                <label className="fg-ai-label" htmlFor="paModelService">
+                  所属服务
+                </label>
+                <span className="fg-ai-tag muted">绑定 API 地址与密钥</span>
+              </div>
+              <span className="kb-picker filled">
+                <span className="kb-picker-ico" aria-hidden="true">
+                  <Icon name="globe" size={16} />
+                </span>
+                <select
+                  className="kb-picker-select"
+                  id="paModelService"
+                  value={modelEditor.serviceId}
+                  onChange={(event) => {
+                    const next = event.target.value;
+                    setModelEditor((previous) =>
+                      previous ? { ...previous, serviceId: next } : previous,
+                    );
+                    setModelErrors({});
+                    setModelMessage(null);
+                  }}
+                >
+                  {services.map((service) => (
+                    <option key={service.id} value={service.id}>
+                      {formatServiceOptionLabel(service)}
+                    </option>
+                  ))}
+                </select>
+                <span className="kb-picker-chev" aria-hidden="true">
+                  <Icon name="chevron-down" size={14} />
+                </span>
+              </span>
+            </div>
+          ) : (
+            <div className="fg-ai-field">
+              <div className="fg-ai-labelrow">
+                <span className="fg-ai-label">所属服务</span>
+                <span className="fg-ai-tag muted">模型归属当前服务商，暂不支持更换</span>
+              </div>
+              <div className="fg-cs-readinput">
+                <Icon name="box" size={14} />
+                <span className="fg-cs-mono">
+                  {services.find((service) => service.id === modelEditor.serviceId)?.display_name ||
+                    '未知服务'}
+                </span>
+              </div>
+            </div>
+          )}
+          <div className="fg-ai-field">
+            <div className="fg-ai-labelrow">
+              <label className="fg-ai-label" htmlFor="paModelName">
+                模型 ID
+              </label>
+              <span className="fg-ai-tag muted">{label}</span>
+            </div>
+            <input
+              className="form-control"
+              id="paModelName"
+              value={modelEditor.name}
+              placeholder={placeholder}
+              autoComplete="off"
+              spellCheck={false}
+              onChange={(event) => {
+                const value = event.target.value;
+                setModelEditor((previous) => (previous ? { ...previous, name: value } : previous));
+                setModelErrors((previous) => ({ ...previous, name: undefined }));
+                setModelMessage(null);
+              }}
+            />
+            {modelErrors.name ? <div className="fg-cs-error">{modelErrors.name}</div> : null}
+            <div className="fg-ai-hint">{getModelTypeHint(modelEditor.modelType)}</div>
+          </div>
+          {modelEditor.modelType === 'image' ? null : (
+            <div className="fg-ai-pricegroup">
               <div className="fg-ai-field">
                 <div className="fg-ai-labelrow">
-                  <label className="fg-ai-label" htmlFor="paModelOutputPrice">
-                    输出单价
+                  <label className="fg-ai-label" htmlFor="paModelInputPrice">
+                    输入单价
                   </label>
                   <span className="fg-ai-tag muted">元 / 百万 token</span>
                 </div>
                 <input
                   className="form-control"
-                  id="paModelOutputPrice"
+                  id="paModelInputPrice"
                   inputMode="decimal"
-                  value={modelEditor.outputPrice}
-                  placeholder="留空表示未配置；0 表示免费，如 8"
+                  value={modelEditor.inputPrice}
+                  placeholder="留空即未配置，如 2"
                   autoComplete="off"
                   onChange={(event) => {
                     const value = event.target.value;
                     setModelEditor((previous) =>
-                      previous ? { ...previous, outputPrice: value } : previous,
+                      previous ? { ...previous, inputPrice: value } : previous,
                     );
                     setModelMessage(null);
                   }}
                 />
               </div>
-            ) : null}
-            <div className="fg-ai-hint" id="fgAiModelPriceHint">
-              单价用于用量统计的成本折算：留空表示未配置，报表会标注成本按 0 记；填 0
-              表示免费额度（已定价，成本记 0 且不再提示）；填入服务商公布的单价后按实际 token 折算。
+              {modelEditor.modelType === 'chat' ? (
+                <div className="fg-ai-field">
+                  <div className="fg-ai-labelrow">
+                    <label className="fg-ai-label" htmlFor="paModelOutputPrice">
+                      输出单价
+                    </label>
+                    <span className="fg-ai-tag muted">元 / 百万 token</span>
+                  </div>
+                  <input
+                    className="form-control"
+                    id="paModelOutputPrice"
+                    inputMode="decimal"
+                    value={modelEditor.outputPrice}
+                    placeholder="留空即未配置，如 8"
+                    autoComplete="off"
+                    onChange={(event) => {
+                      const value = event.target.value;
+                      setModelEditor((previous) =>
+                        previous ? { ...previous, outputPrice: value } : previous,
+                      );
+                      setModelMessage(null);
+                    }}
+                  />
+                </div>
+              ) : null}
+              <div className="fg-ai-hint" id="fgAiModelPriceHint">
+                单价用于用量统计的成本折算：留空表示未配置，报表会标注成本按 0 记；填 0
+                表示免费额度（已定价，成本记 0 且不再提示）。
+              </div>
             </div>
-          </div>
-          {!modelEditor.lockedService ? (
-            <div className="fg-ai-hint">{getModelTypeHint(modelEditor.modelType)}</div>
-          ) : null}
+          )}
+          <MessageBanner message={modelMessage} id="fgAiModelMsg" />
         </div>
-        <div className="fg-ai-modeleditfoot">
-          <button
-            type="button"
-            className="btn btn-primary"
-            onClick={() => void saveModel()}
-            disabled={modelSaving}
-          >
-            {modelSaving ? '保存中…' : '保存模型'}
-          </button>
-          <button
-            type="button"
-            className="btn btn-ghost"
-            onClick={cancelModelEditor}
-            disabled={modelSaving}
-          >
-            取消
-          </button>
-        </div>
-        <MessageBanner message={modelMessage} id="fgAiModelMsg" />
-      </div>
+      </Modal>
     );
   };
 
@@ -1763,6 +1856,7 @@ export function AiServicesClient() {
             <option value="all">全部类型</option>
             <option value="chat">对话模型</option>
             <option value="embedding">向量模型</option>
+            <option value="image">图片模型</option>
           </select>
           <button
             type="button"
@@ -1910,7 +2004,6 @@ export function AiServicesClient() {
     const countText = filtered
       ? `显示 ${visibleEntries.length} / 共 ${allEntries.length} 个模型`
       : `共 ${allEntries.length} 个模型`;
-    const editor = renderModelEditor();
     let content: ReactNode = null;
     if (!hasAnyServices) {
       content = (
@@ -2007,6 +2100,7 @@ export function AiServicesClient() {
               <option value="all">全部类型</option>
               <option value="chat">对话模型</option>
               <option value="embedding">向量模型</option>
+              <option value="image">图片模型</option>
             </select>
             {scope ? null : (
               <select
@@ -2138,7 +2232,9 @@ export function AiServicesClient() {
                       </td>
                       <td data-label="默认">
                         <span className="fg-ai-cell">
-                          {isDefault ? (
+                          {model.model_type === 'image' ? (
+                            <span className="fg-ai-tag muted">知识库内按库选择</span>
+                          ) : isDefault ? (
                             <span className="fg-ai-defaultbadge">
                               <Icon name="check" size={11} />
                               <span>当前默认</span>
@@ -2200,7 +2296,6 @@ export function AiServicesClient() {
     }
     return (
       <>
-        {editor}
         <MessageBanner message={modelNotice} id="fgAiModelListMsg" />
         {modelBlock ? (
           <div className="fg-ai-testmsg err fg-ai-svcblock" id="fgAiModelBlock" role="alert">
@@ -2587,7 +2682,7 @@ export function AiServicesClient() {
                   className="btn fg-cs-plusbtn"
                   aria-label="添加模型"
                   title="添加模型"
-                  onClick={() => openModelEditor('chat', selectedService.id)}
+                  onClick={() => openAddModelDialog('chat', selectedService.id)}
                 >
                   <Icon name="plus" size={14} />
                 </button>
@@ -2693,7 +2788,6 @@ export function AiServicesClient() {
             <p>设置对话、知识库检索默认使用的模型。</p>
           </div>
         </div>
-        {renderModelEditor()}
         <div className="fg-ai-panelbody fg-ai-defaultbody">
           {!hasAnyServices ? (
             <div className="fg-ai-empty">
@@ -2743,10 +2837,12 @@ export function AiServicesClient() {
                       : '';
                     return (
                       <div
-                        className={`fg-ai-bindcard${card.unavailableReason ? ' is-unavailable' : ''}`}
+                        className={`fg-ai-bindcard${card.unavailableReason && card.id !== 'image' ? ' is-unavailable' : ''}`}
                         data-role={card.id}
                         key={card.id}
-                        aria-disabled={card.unavailableReason ? true : undefined}
+                        aria-disabled={
+                          card.unavailableReason && card.id !== 'image' ? true : undefined
+                        }
                       >
                         <div className="fg-ai-bindmain">
                           <span className="fg-ai-bindicon">
@@ -2761,7 +2857,25 @@ export function AiServicesClient() {
                           </div>
                         </div>
                         <div className="fg-ai-bindside">
-                          {card.unavailableReason ? (
+                          {card.id === 'image' ? (
+                            <div className="fg-ai-bindmeta">
+                              <span className="fg-ai-bindcurrent" title={card.desc}>
+                                {entries.length > 0
+                                  ? `已添加 ${entries.length} 个图片模型，按库选用`
+                                  : '尚未添加图片模型'}
+                              </span>
+                              <button
+                                type="button"
+                                className="btn fg-ai-addbtn fg-ai-bindadd"
+                                disabled={!hasAnyServices}
+                                title={!hasAnyServices ? '请先添加服务' : '添加图片模型'}
+                                onClick={() => openAddModelDialog('image')}
+                              >
+                                <Icon name="plus" size={12} />
+                                <span>添加图片模型</span>
+                              </button>
+                            </div>
+                          ) : card.unavailableReason ? (
                             <div className="fg-cs-rolelocked" role="note">
                               <Icon name="lock" size={13} />
                               <span>{card.unavailableReason}</span>
@@ -2807,7 +2921,7 @@ export function AiServicesClient() {
                             </span>
                           </div>
                         ) : null}
-                        {!card.unavailableReason && entries.length === 0 ? (
+                        {card.bindingKey && !card.unavailableReason && entries.length === 0 ? (
                           <div className="fg-ai-bindempty">
                             {card.id === 'chat'
                               ? '暂未配置对话模型；没有默认对话模型时仅使用本地资料摘录回答。'
@@ -2997,6 +3111,7 @@ export function AiServicesClient() {
               </div>
             </div>
           </div>
+          {renderModelEditor()}
           <ConfirmDialog
             open={confirmState !== null}
             title={confirmCopy?.title ?? ''}

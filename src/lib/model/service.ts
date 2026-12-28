@@ -1,5 +1,5 @@
 import 'server-only';
-import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 import { getDb, type Database } from '@/lib/db/client';
 import { isUniqueConstraintViolation } from '@/lib/db/errors';
 import {
@@ -200,7 +200,13 @@ async function getKnowledgeBaseIdsReferencingModels(
       and(
         eq(knowledgeBases.userId, userId),
         isNull(knowledgeBases.deletedAt),
-        inArray(knowledgeBases.embeddingModelId, modelIds),
+        or(
+          inArray(knowledgeBases.embeddingModelId, modelIds),
+          inArray(
+            sql`${knowledgeBases.settingsJson}->>'dataset_text_model_id'`,
+            modelIds.map((id) => sql`${id}`),
+          ),
+        ),
       ),
     )
     .orderBy(asc(knowledgeBases.id));
@@ -664,7 +670,11 @@ export async function getModelReferences(
       and(
         eq(knowledgeBases.userId, userId),
         isNull(knowledgeBases.deletedAt),
-        eq(knowledgeBases.embeddingModelId, modelId),
+        or(
+          eq(knowledgeBases.embeddingModelId, modelId),
+          sql`${knowledgeBases.settingsJson}->>'dataset_text_model_id' = ${modelId}`,
+          sql`${knowledgeBases.settingsJson}->>'dataset_image_model_id' = ${modelId}`,
+        ),
       ),
     )
     .orderBy(asc(knowledgeBases.name));

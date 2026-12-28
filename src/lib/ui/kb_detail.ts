@@ -380,19 +380,35 @@ export function pushSearchHistory(
   return [entry, ...history.filter((item) => item.id !== entry.id)].slice(0, 8);
 }
 
-/** Resolves the effective index model name from KB binding, global binding, models. */
+/** Reads a model id stored in the free-form KB settings object. */
+function settingsModelId(
+  settings: Record<string, unknown> | null | undefined,
+  key: string,
+): string | null {
+  const raw = settings?.[key];
+  return typeof raw === 'string' && raw.trim() ? raw : null;
+}
+
+/**
+ * Resolves the effective model names for the info column:
+ * index = KB 绑定 > 全局默认；文本/图片理解 = 库内设置 > 全局默认（图片无默认）。
+ */
 export function resolveModelNames(
   kb: KnowledgeBaseDetailItem,
   models: readonly ModelListItem[],
   bindings: { chat: string | null; embedding: string | null },
-): { embedding: string; text: string } {
+): { embedding: string; text: string; image: string } {
   const byId = new Map(models.map((model) => [model.id, model]));
   const kbEmbedding = kb.embedding_model_id ? byId.get(kb.embedding_model_id) : null;
   const globalEmbedding = bindings.embedding ? byId.get(bindings.embedding) : null;
+  const kbTextId = settingsModelId(kb.settings, 'dataset_text_model_id');
+  const kbImageId = settingsModelId(kb.settings, 'dataset_image_model_id');
+  const kbText = kbTextId ? byId.get(kbTextId) : null;
   const globalChat = bindings.chat ? byId.get(bindings.chat) : null;
   return {
     embedding: (kbEmbedding ?? globalEmbedding)?.name ?? '',
-    text: globalChat?.name ?? '',
+    text: (kbText ?? globalChat)?.name ?? '',
+    image: (kbImageId ? byId.get(kbImageId) : null)?.name ?? '',
   };
 }
 
