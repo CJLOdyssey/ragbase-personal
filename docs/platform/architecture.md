@@ -249,7 +249,7 @@ bash scripts/deploy_prod.sh
 | 站点 | `https://ragbase.odopen.top`，健康检查 `/api/v1/health` → 200 |
 | 当前 BUILD_ID | `41YB7Xm_uD4-qLpeghZBm`（2026-12-27 一键发布，含政策文案 v2.1；以页面 `/api/v1/health` 返回为准） |
 | 当前 release | `20261227T090114Z`（`/opt/ragbase/releases/` 下实存，prune 只保留当前一份） |
-| 已应用迁移 | 20（`drizzle.__drizzle_migrations` 计数；仓库 `src/lib/db/migrations` 含 meta 共 21 条目） |
+| 已应用迁移 | 20（生产库 `drizzle.__drizzle_migrations` 计数；仓库 `src/lib/db/migrations` 含 meta 共 23 条目） |
 | systemd 单元 | `ragbase-web`、`ragbase-import-worker`、`ragbase-cleanup-worker` 均 active |
 | 数据服务 | docker `ragbase-core-postgres` / `ragbase-core-redis`，库名/用户 `ragbase` |
 
