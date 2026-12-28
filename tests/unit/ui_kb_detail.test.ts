@@ -321,7 +321,7 @@ describe('filter, tree and selection helpers', () => {
 });
 
 describe('model names, history and settings', () => {
-  it('resolves embedding and chat names using KB, global binding, then empty fallback', () => {
+  it('resolves embedding, text and image names using KB, global binding, then empty fallback', () => {
     const models = [
       model({ id: 'embed-kb', name: 'KB-Embed' }),
       model({ id: 'embed-global', name: 'Global-Embed' }),
@@ -332,16 +332,17 @@ describe('model names, history and settings', () => {
         chat: 'chat',
         embedding: 'embed-global',
       }),
-    ).toEqual({ embedding: 'KB-Embed', text: 'Qwen' });
+    ).toEqual({ embedding: 'KB-Embed', text: 'Qwen', image: '' });
     expect(
       resolveModelNames(kb({ embedding_model_id: 'missing' }), models, {
         chat: null,
         embedding: 'embed-global',
       }),
-    ).toEqual({ embedding: 'Global-Embed', text: '' });
+    ).toEqual({ embedding: 'Global-Embed', text: '', image: '' });
     expect(resolveModelNames(kb({}), models, { chat: null, embedding: null })).toEqual({
       embedding: '',
       text: '',
+      image: '',
     });
   });
 

@@ -296,7 +296,7 @@ describe('Cherry 对齐后的列表分组与默认模型角色', () => {
     expect(groupServicesByEnabled([])).toEqual({ enabled: [], disabled: [] });
   });
 
-  it('默认模型固定为对话/嵌入/图片三角色，图片角色标注能力未接入', () => {
+  it('默认模型固定为对话/嵌入/图片三角色，图片角色按库选择不进全局绑定', () => {
     expect(DEFAULT_MODEL_CARDS.map((card) => card.id)).toEqual(['chat', 'embedding', 'image']);
     const chat = DEFAULT_MODEL_CARDS[0]!;
     const embedding = DEFAULT_MODEL_CARDS[1]!;
@@ -307,8 +307,9 @@ describe('Cherry 对齐后的列表分组与默认模型角色', () => {
     expect(embedding.bindingKey).toBe('embedding');
     expect(embedding.fallbackBindingKey).toBeNull();
     expect(image.bindingKey).toBeNull();
-    expect(image.modelType).toBeNull();
-    expect(image.unavailableReason).toBe('图像生成能力未接入');
+    expect(image.modelType).toBe('image');
+    expect(image.fallbackBindingKey).toBeNull();
+    expect(image.unavailableReason).toBeNull();
   });
 
   it('每个可配置角色的绑定键都在角色元数据里存在', () => {

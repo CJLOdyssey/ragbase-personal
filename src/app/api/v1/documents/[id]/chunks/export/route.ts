@@ -12,7 +12,7 @@ interface DocumentChunkExportContext {
   params: Promise<{ id: string }>;
 }
 
-/** 导出上限与 FastGPT 保持一致，避免一次导出把内存打满。 */
+/** 导出上限固定为单一常量，避免一次导出把内存打满。 */
 const EXPORT_LIMIT = 50000;
 
 /**
