@@ -839,11 +839,11 @@ tmp/
 
 ### 八、闭环审计（2026-12-25 复核，问题与处置）
 
-**结论：上一轮未闭环。审计出 4 个问题，其中 3 个已修，1 个需产品决策。**
+**结论：审计出 4 个问题，全部已修（A1 于 2026-12-26 按「先解释再给出口」方案闭环，见 11.3）。**
 
 | 编号 | 问题 | 判定依据（实测） | 处置 |
 | --- | --- | --- | --- |
-| A1 | 左栏「启用/停用」开关在真实使用态必然失败：服务商下的对话与嵌入模型同时是默认绑定，`updateModelService` 先跑 `assertModelsNotInUse`，直接返回 `MODEL_IN_USE` | 点击后分组仍为「已启用 1 / 未启用 0」，Toast 提示"该服务商下有模型正被默认绑定或知识库引用，请先解除绑定再停用"，开关回弹为开、无错误视觉残留、无双播（`check_disabled_state.png`） | **未修，待决策**：无"停用确认→解除/替换绑定"路径，等于给了一个只能报错的控件。三选一见 8.1 |
+| A1 | 左栏「启用/停用」开关在真实使用态必然失败：服务商下的对话与嵌入模型同时是默认绑定，`updateModelService` 先跑 `assertModelsNotInUse`，直接返回 `MODEL_IN_USE` | 点击后分组仍为「已启用 1 / 未启用 0」，Toast 提示"该服务商下有模型正被默认绑定或知识库引用，请先解除绑定再停用"，开关回弹为开、无错误视觉残留、无双播（`check_disabled_state.png`） | **已闭环（2026-12-26）**：停用前先查 `GET /model-services/{id}/references`，有引用即渲染说明块并给「去默认模型」「去知识库」「知道了」出口；409 兜底走同一块（`ai_services_client.tsx` 停用分支）。原「三选一」方案 A 落地，B/C 作废 |
 | A2 | e2e 回归（本轮引入）：`tests/e2e/full_flow.spec.ts` 的 `model_config` 阶段依赖 `.fg-cs-providerlist .fg-preset-chip` | 页面实测该选择器数量 **0**（预设已收进"添加服务商"选择器）；CI `e2e` job 跑 `npm run test:e2e`，该阶段会 30s 超时失败 | **已修**：改为 `.fg-cs-addproviderbtn → .fg-cs-pickergrid → .fg-cs-pickercard(DeepSeek) → #paBaseUrl`；并用真实应用验证该链路可走通。完整 spec 未本地起栈跑，交 CI 复验 |
 | A3 | 对比度不达标（本轮引入）：新增 `.fg-cs-fallbackhint`（11.5px）用 `--color-text-subtle` | 实测 4.01:1 < AA 4.5（自底向上合成背景后计算） | **已修**：改用 `--color-text-muted`，复测 4.76:1（暗色 7.26:1） |
 | A4 | 死样式：`.fg-cs-providerbadge`（徽标已移除） | 页面该 class 数量 0 | **已清**；`.fg-preset-chip` 系列为历史样式，页面无渲染方，保留待统一清理 |
@@ -851,12 +851,6 @@ tmp/
 **复核后判定无问题的项**：选择器打开时全页仅 1 个搜索框（`input[type=search]` 计数 1，`#fgAiSvcSearch` 卸载）；桌面行内箭头 `isVisible=false`、名称列 142px 完整显示，移动端箭头可见；详情、全部模型（2 行）、默认模型绑定读取正常；0 console error；`tsc --noEmit` 干净、`eslint` 改动文件 0 warning、`vitest` 9/9。
 
 **方法说明**：`tests/e2e/text_contrast.spec.ts` 在本地无法执行（它访问 `BRAND_CHECK_BASE_URL` 但未开 `ignoreHTTPSErrors`，撞本地自签证书），故用等效脚本读 `getComputedStyle` 并按 WCAG 2.1 自底向上合成背景算比值，作为该项的替代证据。
-
-#### 8.1 A1 待决策的三个方向
-
-- **A**：允许停用，停用前弹确认并列出受影响绑定/知识库，确认后清空相关默认绑定（可再绑）。
-- **B**：仅允许无绑定的服务商停用，有绑定时开关置灰 + 说明文案（不为用户制造必失败操作）。
-- **C**：把"启用态"与 `status` 分离（新增 `is_enabled`），恢复 Cherry 的纯可见性语义，停用只影响可见与可选范围。
 
 ### 九、本轮执行结果：页签收敛与用量统计页重建（2026-12-25，未提交）
 
@@ -904,10 +898,8 @@ tmp/
 
 #### 9.6 未闭环项
 
-1. A1（服务商启用/停用与默认绑定冲突）仍待决策，本轮未改动语义。
 2. 模型价格表对 `DeepSeek-V4.1-Flash` / `Xing4.1-Preview` 仍为 0，成本与「总成本」指标受此限制；补价属独立任务。
 3. `usage_events` 尚未记录 `embedding` / `connection_test` 与缓存命中，热力图与分组维度目前只反映对话调用。
-4. 未提交、未推送、未部署。
 
 ### 十、全栈闭环补强（2026-12-25 第二轮，未提交）
 
@@ -1042,7 +1034,6 @@ console error                             0（桌面 / 移动全程）
 1. **上游不返回缓存计量时没有数字**：AMD Radeon 连接池只给 `cached_tokens=0`，没有命中场景可造；要看到非零命中率必须换支持 `prompt_cache_hit_tokens / prompt_tokens_details.cached_tokens` 的上游并真实命中缓存，本系统不做任何模拟写入。
 2. **单价仍需人工填**：这是设计选择（不内置厂商价目），当前闭环在“能一键定位到要填的模型”，不是“自动定价”。
 3. **本机验收数据留存**：本轮新增会话「缓存计量闭环验证」与相关 usage 记录留在本地开发库，未同步远程。
-4. **git**：全部改动仍在工作树，未 commit / push（沿用“未授权不动远程”的约定）。
 
 ### 附录：本次核查命令与输出摘要
 
