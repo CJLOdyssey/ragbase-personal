@@ -565,7 +565,7 @@ test('runs the full product flow through the real UI and backing services', asyn
       (response) =>
         response.url().endsWith('/api/v1/models') && response.request().method() === 'POST',
     );
-    await page.getByRole('button', { name: '保存模型', exact: true }).click();
+    await page.locator('.fg-ai-modeleditfoot button.btn-primary').click();
     expect((await embedPromise).status()).toBe(201);
     await page.waitForFunction(() => !document.querySelector('#fgAiModelEditor'));
 
