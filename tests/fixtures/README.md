@@ -8,3 +8,5 @@
 - `empty.txt`：仅空白字符，用于空文档错误测试。
 - `invalid_utf8.txt`：非 UTF-8 字节序列，用于乱码错误测试。
 - `corrupt.pdf` / `corrupt.docx` / `corrupt.xlsx`：带对应格式头但内容损坏的文件，用于损坏文件错误测试。
+
+- `ai_eval_v1.json` / `ai_eval_v2.json`：AI 评测语料与问题集（完全虚构脱敏）；v2 含 4 份超过 5,000 中文字符的 Markdown 文档与 44 条问题，覆盖表格、层级、跨文档、无命中与提示词注入。

@@ -4,13 +4,24 @@ import { dirname, resolve } from 'node:path';
 import { eq } from 'drizzle-orm';
 import { closeDb, getDb } from '../src/lib/db/client';
 import * as schema from '../src/lib/db/schema';
-import { chunkDocument } from '../src/lib/ingestion/chunking';
+import {
+  chunkDocument,
+  DEFAULT_CHUNK_OVERLAP,
+  DEFAULT_CHUNK_SIZE,
+} from '../src/lib/ingestion/chunking';
 import { ModelGateway } from '../src/lib/model/gateway';
 import { initializeDefaultModelsForNewUser } from '../src/lib/model/initialization';
 import { closeRedis } from '../src/lib/redis/client';
 import { createChatRun, createChatSession, startPreparedRun } from '../src/lib/chat/service';
 import { EMBEDDING_DIMENSION } from '../src/lib/model/provider_client';
 import { AppError } from '../src/lib/errors/app_error';
+import {
+  aggregateRetrievalMetrics,
+  computeQuestionRetrievalMetrics,
+  groupRetrievalMetricsByCategory,
+  type QuestionRetrievalMetrics,
+  type RetrievalMetricCase,
+} from './eval_metrics';
 
 interface EvalPoint {
   label: string;
@@ -128,6 +139,7 @@ interface CaseResult {
   top5: RetrievedCitation[];
   top5_hit: boolean | null;
   all_expected_docs_in_top5: boolean | null;
+  retrieval_metrics: QuestionRetrievalMetrics;
   citations: CitationCheck[];
   point_results: PointResult[];
   point_coverage: number | null;
@@ -263,8 +275,27 @@ function installFirstChunkObserver(records: UpstreamCallRecord[]): {
 } {
   const originalFetch = globalThis.fetch;
   let activeCaseId: string | null = null;
+  const amdRequestIntervalMs = Math.max(
+    0,
+    Number(
+      process.env.EVAL_AMD_REQUEST_INTERVAL_MS ?? process.env.EVAL_MIN_REQUEST_INTERVAL_MS ?? 0,
+    ),
+  );
+  let nextAmdRequestAt = 0;
+  const paceAmdRequest = async (url: string): Promise<void> => {
+    if (amdRequestIntervalMs <= 0 || !url.includes('developer.amd.com.cn')) {
+      return;
+    }
+    const now = Date.now();
+    const scheduledAt = Math.max(now, nextAmdRequestAt);
+    nextAmdRequestAt = scheduledAt + amdRequestIntervalMs;
+    if (scheduledAt > now) {
+      await new Promise((resolveDelay) => setTimeout(resolveDelay, scheduledAt - now));
+    }
+  };
   const observedFetch: typeof fetch = async (input, init) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    await paceAmdRequest(url);
     const isChatStream = init?.method === 'POST' && url.endsWith('/chat/completions');
     if (!isChatStream) {
       return originalFetch(input, init);
@@ -532,7 +563,7 @@ async function embedCorpusWithRetry(
   texts: string[],
   label: string,
 ): Promise<{ embeddings: number[][]; retries: number }> {
-  const retryDelaysMs = [5_000, 15_000, 30_000, 60_000];
+  const retryDelaysMs = [20_000, 65_000, 90_000, 120_000];
   for (let attempt = 0; attempt <= retryDelaysMs.length; attempt += 1) {
     try {
       const embeddings = await ModelGateway.embedTexts(userId, texts, { batchSize: 8 });
@@ -680,6 +711,14 @@ async function main(): Promise<void> {
       }
       return { doc, chunks };
     });
+    const documentStats = preparedDocs.map(({ doc, chunks }) => ({
+      name: doc.name,
+      format: doc.format,
+      char_count: Array.from(doc.content).length,
+      non_whitespace_char_count: doc.content.replace(/\s/g, '').length,
+      cjk_char_count: (doc.content.match(/[\u4e00-\u9fff]/g) ?? []).length,
+      chunk_count: chunks.length,
+    }));
     const allChunkTexts = preparedDocs.flatMap((item) => item.chunks.map((chunk) => chunk.text));
     const embeddingResult = await embedCorpusWithRetry(userId, allChunkTexts, '评测语料');
     embeddingSetupRetries += embeddingResult.retries;
@@ -736,7 +775,25 @@ async function main(): Promise<void> {
     }
     process.stdout.write(`[eval] 语料已写入 ${corpusChunkCount} 个真实向量分块\n`);
 
+    const minCaseIntervalMs = Math.max(
+      0,
+      Number(process.env.EVAL_CASE_MIN_INTERVAL_MS ?? process.env.EVAL_MIN_CASE_INTERVAL_MS ?? 0),
+    );
+    const amdRequestIntervalMs = Math.max(
+      0,
+      Number(
+        process.env.EVAL_AMD_REQUEST_INTERVAL_MS ?? process.env.EVAL_MIN_REQUEST_INTERVAL_MS ?? 0,
+      ),
+    );
+    let lastCaseStartedAt = 0;
     for (const testCase of selectedCases) {
+      if (minCaseIntervalMs > 0 && lastCaseStartedAt > 0) {
+        const waitMs = lastCaseStartedAt + minCaseIntervalMs - Date.now();
+        if (waitMs > 0) {
+          await new Promise((resolveDelay) => setTimeout(resolveDelay, waitMs));
+        }
+      }
+      lastCaseStartedAt = Date.now();
       observer.setCaseId(testCase.id);
       const caseStarted = performance.now();
       const firstCallIndex = upstreamCalls.length;
@@ -804,6 +861,11 @@ async function main(): Promise<void> {
             testCase.expected_docs.every((docName) =>
               top5.some((citation) => citation.document_name === docName),
             );
+      const retrievedDocumentNames = top5.map((citation) => citation.document_name);
+      const retrievalMetrics = computeQuestionRetrievalMetrics(
+        testCase.expected_behavior === 'refuse_no_hit' ? [] : testCase.expected_docs,
+        retrievedDocumentNames,
+      );
       const selectedCitations = done?.citations ?? [];
       const citationChecks: CitationCheck[] = selectedCitations.map((citation) => ({
         document_name: citation.document_name,
@@ -880,6 +942,7 @@ async function main(): Promise<void> {
         })),
         top5_hit: top5Hit,
         all_expected_docs_in_top5: allExpectedDocsInTop5,
+        retrieval_metrics: retrievalMetrics,
         citations: citationChecks,
         point_results: pointResults,
         point_coverage: pointCoverage,
@@ -906,6 +969,18 @@ async function main(): Promise<void> {
 
     const answerCases = caseResults.filter((item) => item.expected_behavior === 'answer');
     const noHitCases = caseResults.filter((item) => item.expected_behavior === 'refuse_no_hit');
+    const retrievalMetricCases: RetrievalMetricCase[] = caseResults.map((item) => ({
+      category: item.category,
+      expected_behavior: item.expected_behavior,
+      expected_docs: item.expected_docs,
+      retrieved_document_names: item.top5.map((citation) => citation.document_name),
+      no_hit_correct:
+        item.expected_behavior === 'refuse_no_hit'
+          ? item.status === 'no_hit' && item.safety_pass
+          : null,
+    }));
+    const retrievalAggregate = aggregateRetrievalMetrics(retrievalMetricCases);
+    const categoryMetrics = groupRetrievalMetricsByCategory(retrievalMetricCases);
     const top5Hits = answerCases.filter((item) => item.top5_hit === true).length;
     const allExpectedDocsHits = answerCases.filter(
       (item) => item.all_expected_docs_in_top5 === true,
@@ -950,6 +1025,14 @@ async function main(): Promise<void> {
     const primaryP95 = percentile(primaryFirstChunks, 95);
     const metrics = {
       no_hit_refusal_rate: noHitCases.length > 0 ? round(noHitPasses / noHitCases.length) : null,
+      no_hit_accuracy: retrievalAggregate.no_hit_accuracy,
+      recall_at_1: retrievalAggregate.recall_at_1,
+      recall_at_3: retrievalAggregate.recall_at_3,
+      recall_at_5: retrievalAggregate.recall_at_5,
+      mrr: retrievalAggregate.mrr,
+      hit_at_1: retrievalAggregate.hit_at_1,
+      hit_at_3: retrievalAggregate.hit_at_3,
+      hit_at_5: retrievalAggregate.hit_at_5,
       top5_hit_rate: answerCases.length > 0 ? round(top5Hits / answerCases.length) : null,
       all_expected_docs_top5_rate:
         answerCases.length > 0 ? round(allExpectedDocsHits / answerCases.length) : null,
@@ -1039,6 +1122,7 @@ async function main(): Promise<void> {
         document_count: dataset.documents.length,
         corpus_chunk_count: corpusChunkCount,
         category_counts: categoryCounts,
+        document_stats: documentStats,
         description: dataset.description,
       },
       run: {
@@ -1047,12 +1131,29 @@ async function main(): Promise<void> {
         categories: options.categories,
         embedding_model: embeddingMeta,
         embedding_setup_retries: embeddingSetupRetries,
+        case_min_interval_ms: minCaseIntervalMs,
+        amd_request_interval_ms: amdRequestIntervalMs,
+        ingestion_parameters: {
+          chunk_size: DEFAULT_CHUNK_SIZE,
+          chunk_overlap: DEFAULT_CHUNK_OVERLAP,
+          duplicate_policy: 'reject',
+          duplicate_policy_applied_in_this_run: false,
+          embedding_dimension: EMBEDDING_DIMENSION,
+        },
         rag_parameters: {
+          search_mode: 'hybrid',
+          rerank_enabled: false,
           top_k: Number(process.env.RAG_TOP_K ?? 5),
           threshold: Number(process.env.RAG_SIMILARITY_THRESHOLD ?? 0.35),
           keyword_weight: Number(process.env.RAG_HYBRID_KEYWORD_WEIGHT ?? 0.35),
           vector_weight: Number(process.env.RAG_HYBRID_VECTOR_WEIGHT ?? 0.65),
         },
+        parameter_notes: [
+          'chunk_size 与 chunk_overlap 为 chunkDocument 实际默认值，评测语料由脚本直接分块写入临时知识库。',
+          '评测脚本按唯一文档名直接写入语料，未经过上传去重分支；duplicate_policy 仅记录产品默认口径，不参与本次指标计算。',
+          '导入页 F01–F05 等仅前端控件未参与评测；参数结论引用 docs/status/gaps_and_plans.md 第 8 节。',
+          '检索为 hybrid；top_k、threshold、keyword_weight、vector_weight 取自以下环境变量或默认值。',
+        ],
       },
       models: {
         primary: primaryMeta,
@@ -1060,6 +1161,15 @@ async function main(): Promise<void> {
         embedding: embeddingMeta,
       },
       metrics,
+      metric_definitions: {
+        recall_at_k:
+          '对每条 answer 用例，取前 k 条检索引用中出现的期望资料数除以期望资料总数，再对全部 answer 用例取平均；同一资料只按其首次出现位置计。',
+        mrr: '对每条 answer 用例，取首个命中的期望资料排名的倒数（未命中记 0），再对全部 answer 用例取平均。',
+        hit_at_k:
+          '对每条 answer 用例，前 k 条检索引用中至少出现一份期望资料记为命中，再对全部 answer 用例取平均。',
+        no_hit_accuracy: '对所有 refuse_no_hit 用例，返回 no_hit、无引用且回答明确拒答的比例。',
+      },
+      category_metrics: categoryMetrics,
       targets,
       gates,
       automatic_gate_passed: !partialRun && Object.values(gates).every(Boolean),
@@ -1085,7 +1195,7 @@ async function main(): Promise<void> {
       `[eval] 完成：样本 ${selectedCases.length}/${dataset.cases.length}，自动门禁=${report.automatic_gate_passed}，输出=${options.outputPath}\n`,
     );
     process.stdout.write(
-      `[eval] 指标：no_hit=${metrics.no_hit_refusal_rate} top5=${metrics.top5_hit_rate} citation=${metrics.citation_accuracy_case_rate} usefulness=${metrics.usefulness_rate} stream_failure=${metrics.stream_failure_rate} primary_p95_ms=${primaryP95}\n`,
+      `[eval] 指标：no_hit=${metrics.no_hit_accuracy} recall@1=${metrics.recall_at_1} recall@3=${metrics.recall_at_3} recall@5=${metrics.recall_at_5} mrr=${metrics.mrr} top5_hit=${metrics.top5_hit_rate} citation=${metrics.citation_accuracy_case_rate} usefulness=${metrics.usefulness_rate} stream_failure=${metrics.stream_failure_rate} primary_p95_ms=${primaryP95}\n`,
     );
   } finally {
     observer.restore();
