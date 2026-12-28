@@ -140,3 +140,59 @@ describe('API 契约与实现一致', () => {
     expect(impl.size, '实现侧未扫描到任何 route.ts').toBeGreaterThan(0);
   });
 });
+
+/** 契约 components.schemas 下某个 schema 的顶层字段名。 */
+function contractSchemaFields(name: string): string[] {
+  const text = readFileSync(join(ROOT, CONTRACT), 'utf8');
+  const start = text.indexOf(`\n    ${name}:\n`);
+  if (start === -1) throw new Error(`${CONTRACT} 未找到 schema ${name}`);
+  const rest = text.slice(start + 1);
+  const end = rest.search(/\n {4}[A-Za-z][A-Za-z0-9_]*:\n/);
+  const block = end === -1 ? rest : rest.slice(0, end);
+  const fields: string[] = [];
+  for (const line of block.split('\n')) {
+    const match = /^ {8}([a-z][a-z0-9_]*):\s*$/.exec(line);
+    if (match?.[1]) fields.push(match[1]);
+  }
+  return fields;
+}
+
+/** TypeScript 接口顶层字段名（只认两个空格缩进、冒号结尾的简单字段）。 */
+function interfaceFields(file: string, name: string): string[] {
+  const text = readFileSync(join(ROOT, file), 'utf8');
+  const start = text.indexOf(`export interface ${name} {`);
+  if (start === -1) throw new Error(`${file} 未找到 interface ${name}`);
+  const rest = text.slice(start);
+  const end = rest.indexOf('\n}');
+  const block = end === -1 ? rest : rest.slice(0, end);
+  const fields: string[] = [];
+  for (const line of block.split('\n')) {
+    const match = /^ {2}([a-z][a-z0-9_]*)\??:/.exec(line);
+    if (match?.[1]) fields.push(match[1]);
+  }
+  return fields;
+}
+
+describe('检索日志契约字段与实现一致', () => {
+  it('RetrievalLog 契约字段与 RetrievalLogDto 双向一致（含 rerank / query-rewrite 字段）', () => {
+    const contractFields = contractSchemaFields('RetrievalLog');
+    const implFields = interfaceFields('src/lib/retrieval/logs.ts', 'RetrievalLogDto');
+    expect(contractFields.length, 'RetrievalLog schema 未解析到字段').toBeGreaterThan(0);
+    expect(implFields.length, 'RetrievalLogDto 未解析到字段').toBeGreaterThan(0);
+
+    const missingInContract = implFields.filter((field) => !contractFields.includes(field));
+    const missingInImpl = contractFields.filter((field) => !implFields.includes(field));
+    const problems: string[] = [];
+    if (missingInContract.length > 0) {
+      problems.push(`实现有字段但契约缺：${missingInContract.join(', ')}`);
+    }
+    if (missingInImpl.length > 0) {
+      problems.push(`契约有字段但实现未返回：${missingInImpl.join(', ')}`);
+    }
+    expect(problems, problems.join('\n')).toEqual([]);
+
+    // 批次 8 遗留：重排与多轮改写的观测字段必须在契约里，防止被后续编辑误删。
+    expect(contractFields).toEqual(expect.arrayContaining(['rewritten_query', 'rerank_enabled']));
+    expect(implFields).toEqual(expect.arrayContaining(['rewritten_query', 'rerank_enabled']));
+  });
+});

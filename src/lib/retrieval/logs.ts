@@ -9,6 +9,7 @@ import type { RetrievalLogListQuery, SearchMode } from './validation';
 export interface RetrievalLogDto {
   id: string;
   query: string;
+  rewritten_query: string | null;
   kb_ids: string[];
   search_mode: SearchMode;
   top_k: number;
@@ -75,6 +76,7 @@ export async function listRetrievalLogs(
   const items: RetrievalLogDto[] = rows.map((row) => ({
     id: row.id,
     query: row.query,
+    rewritten_query: row.rewrittenQuery ?? null,
     kb_ids: Array.isArray(row.kbIds) ? row.kbIds : [],
     search_mode: row.searchMode as SearchMode,
     top_k: row.topK,
