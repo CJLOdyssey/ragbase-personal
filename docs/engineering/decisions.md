@@ -80,6 +80,7 @@
 | ADR-0059 | 版本信息只留唯一一处，正文不再维护版本号与修订记录 |
 | ADR-0060 | 每种文档只保留一份，同类文件按类合并 |
 | ADR-0061 | 文档结构加入机器守卫（docs_structure_guard） |
+| ADR-0062 | 守卫补目录树、原型份数、单行宽度三条断言 |
 
 已接受条目不可改写；被取代的条目在其「复审条件」中注明后仍保留。
 
@@ -484,7 +485,8 @@ ADR 字段：
   5. 并发一致性：`updateKnowledgeBase` 事务开头同样锁定用户行，与模型删除/停用串行化；不新增数据库迁移，复用 `model_services`/`models`/`model_bindings` 既有约束与软删除语义。
   6. 已知边界：Base URL 当前未拦截回环/私有网段目标（SSRF 加固与模型调用出站策略留待后续统一安全任务）；连接测试客户端与集成测试使用真实本地 HTTP server 验证协议，不伪装外部成功；真实 AMD/天翼/Embedding 仅用脱敏临时探针验证 `ok`、延迟与错误码，不写密钥或上游正文。
 - 备选方案汇总：新增迁移调整模型表（现有唯一约束/字段已满足 T08，无需迁移，拒绝）；把模型绑定缓存在内存（与“绑定立即生效”冲突，拒绝）；只阻止删除而允许停用被引用模型（会使已有绑定/知识库指向失效配置，拒绝）；连接测试返回上游状态码/响应摘录（可能含敏感信息，拒绝）；在首次登录失败时让整个登录失败（违反未配置可登录体验且违背 RAG-07，拒绝）。
-- 影响：新增 `src/lib/model/{encryption,validation,provider_client,service,initialization}.ts`、6 个 API 路由文件、`tests/unit/model_{encryption,validation,provider_client}.test.ts`、`tests/integration/models.integration.test.ts`；修改 `src/lib/errors/app_error.ts`（新增 `MODEL_SERVICE_NOT_FOUND`/`MODEL_IN_USE`/`MODEL_NOT_CONFIGURED`/`MODEL_UNAVAILABLE`）、`src/lib/auth/service.ts`（首次登录 hook 与失败容错）、`src/lib/knowledge/service.ts`（更新知识库锁用户行）、`src/lib/config/schema.ts`（AI provider 格式与共享 endpoint key 一致性）、`tests/support/env_fixture.ts`（生产夹具共享 Key、`clearAiPresetEnvForTests`）与既有 4 个集成测试的 AI 预设隔离；同步 `docs/{docs/api/api_contract.yaml,api_design_and_error_catalog,business_rules_and_states,ai_rag_and_model_spec,configuration_and_secrets_standard,data_dictionary,architecture_and_deployment,observability_and_logging_standard,testing_standards}.md`、README 与任务队列；不新增依赖、不改迁移链。
+- 影响：新增 `src/lib/model/{encryption,validation,provider_client,service,initialization}.ts`、6 个 API 路由文件、`tests/unit/model_{encryption,validation,provider_client}.test.ts`、`tests/integration/models.integration.test.ts`；修改 `src/lib/errors/app_error.ts`（新增 `MODEL_SERVICE_NOT_FOUND`/`MODEL_IN_USE`/`MODEL_NOT_CONFIGURED`/`MODEL_UNAVAILABLE`）、`src/lib/auth/service.ts`（首次登录 hook 与失败容错）、`src/lib/knowledge/service.ts`（更新知识库锁用户行）、`src/lib/config/schema.ts`（AI provider 格式与共享 endpoint key 一致性）、`tests/support/env_fixture.ts`（生产夹具共享 Key、`clearAiPresetEnvForTests`）与既有 4 个集成测试的 AI 预设隔离；
+同步 `docs/{docs/api/api_contract.yaml,api_design_and_error_catalog,business_rules_and_states,ai_rag_and_model_spec,configuration_and_secrets_standard,data_dictionary,architecture_and_deployment,observability_and_logging_standard,testing_standards}.md`、README 与任务队列；不新增依赖、不改迁移链。
 - 证据：单元测试 4 文件 23 用例（`output/t08_unit_pass.log`）；模型集成测试 1 文件 8 用例（`output/t08_integration_run2.log`）；受影响的既有认证/站点/知识库/文档集成测试 4 文件 29 用例（`output/t08_regression_integration.log`）；真实模型脱敏探针最终结果 AMD 主对话 `ok=true` 11452ms、AMD Embedding `ok=true` 721ms、天翼 AI 备用 `ok=true` 2650ms（`output/t08_real_provider_probe_final.log`，无密钥）；15 秒失败与 60 秒复测记录见 `output/t08_real_provider_probe.log`、`output/t08_real_primary_probe_60s.log`；OpenAPI YAML 解析通过（55 paths、21 schemas）；实现与文档提交由任务队列记录。
 - 复审条件：引入多 Key 服务商/负载均衡或每用户多 Base URL 同 provider 策略时重新评估唯一约束与共享 endpoint 规则；T09/T14 落地真实聊天/Embedding 调用时复用加密与解密边界并把连接测试策略与正式调用重试/超时/SSRF 防护统一收口；若私有网络模型服务需要支持，再设计受控白名单；主密钥改为 KMS 时需增加重加密迁移与版本化。替代关系：补充 ADR-0018/0020 的密钥存储与外部调用边界，不替代既有模块边界。
 
@@ -593,7 +595,9 @@ ADR 字段：
   11. 可观测性与审计：新增 `chat.session_*`、`chat.run_created/replayed/retried`、`chat.model_retry`、`chat.provider_fallback`、`chat.model_not_configured/fallback_config_invalid/retrieval_failed/retrieval_no_hit`、`chat.run_completed/failed/cancelled` 结构化日志，仅记录 ID、状态、错误码、延迟、重试/降级元数据，不记录问题/回答/思考/资料正文/提示词原文/密钥；用户自助会话与问答不写 `audit_logs`。
 - 备选方案：新增 chat 相关迁移/字段（现有表字段与约束已覆盖，不必要，拒绝）；为对话重试引入队列/Worker（个人版单次请求 120 秒内同步流式，队列无法直接向当前 SSE 连接增量转发且超出范围，拒绝）；在浏览器直连供应商或由前端拼装流式（泄露 Key、绕过权限与审计，拒绝）；无命中仍调用对话模型让其自由回答（违反业务规则且无法保证资料依据，拒绝）；回复失败时用模板/假回答占位并返回 completed（欺骗用户，拒绝）；主模型失败全部自动降级（4xx 是配置错误，降级会掩盖问题，拒绝；仅重试可恢复错误且存在有效绑定时降级）；在已输出内容后无缝切备用模型续写（拼接不同模型输出、引用与用量归属混乱，拒绝；改为 partial 提示重试）；引用按出现文本原样保存所有编号或保留 `[9]` 越界编号（虚假来源，拒绝）；资料删除后改写 `citations_json` 或清空引用（丢失快照证据，拒绝；动态标记 `document_deleted`）；幂等重放重新生成回答（重复计费且结果不一致，拒绝）；引入第三方 SSE/模型 SDK（需要新依赖与许可证审查，内置 fetch/TextDecoder 已足够，拒绝）。补充说明：实现中确认会话 `kb_ids` 需在请求省略 `kb_ids` 时生效，因此修正初版“仅请求 kb_ids”的设计，明确省略=沿用会话、显式 `[]`=不使用知识库，并用请求 hash 区分省略与 `[]`。
 - 影响：新增 13 个源文件/路由与 4 个测试文件（含本地 HTTP SSE chat 测试服务）；同步 OpenAPI（新增 `ChatSse*Data` 5 个 schema、补全会话/问答/重试请求响应与错误）、API 错误目录与 SSE 约定、AI/RAG 规范（系统提示、注入顺序、预算、流式/重试/降级/引用落地口径）、业务规则、数据字典、架构、安全合规、可观测性、测试规范、README 与任务队列。数据库基线保持 9 迁移、26 表、52 显式索引、20 触发器；未新增依赖/环境变量；版本继续锁定 README 2026-12-22 核验值。
-- 证据：`output/t14_unit.log`（单元测试 6 用例）、`output/t14_integration.log`（集成测试 7 用例）、`output/t14_regression_retrieval.log`（既有检索回归）、`output/t14_typecheck.log`、`output/t14_lint.log`、`output/t14_format_check.log`、`output/t14_config_check.log`、`output/t14_license_check.log`、`output/t14_build.log`、`output/t14_openapi_check.log`。使用真实 PostgreSQL 测试库、Redis `/8`、真实 SMTP sink、本地真实 HTTP Embedding server 与本地真实 HTTP OpenAI 兼容 SSE 测试服务；补充真实供应商脱敏探针（临时脚本已删除，不输出 Key/上游正文）：2026-12-22 两家 `/models` 均 HTTP 200；AMD `DeepSeek-V4.1-Flash` 真实流式成功（首事件/首内容 9884ms、总 9987ms，usage `19/2/0`，冷却后复测 2766ms/3111ms，usage 相同；期间多次 HTTP 429 映射为可重试 `MODEL_UNAVAILABLE`）；天翼 `Xing4.1-Preview` 真实流式成功（首事件 400–454ms、首内容 788–1613ms、总 817–1643ms，usage `19/112–138/107–133`，reasoning 23–29 个分片）；两者接受 `stream_options.include_usage=true`，证据 `output/t14_real_provider_stream_probe_final.log`、`output/t14_real_amd_stream_probe.log`、`output/t14_real_amd_stream_probe_after_wait.log`、`output/t14_real_provider_keys_probe.log`。服务级主→备降级端到端仍由本地真实 HTTP SSE 集成测试验证；全量 Vitest 交远程 CI。
+- 证据：`output/t14_unit.log`（单元测试 6 用例）、`output/t14_integration.log`（集成测试 7 用例）、`output/t14_regression_retrieval.log`（既有检索回归）、`output/t14_typecheck.log`、`output/t14_lint.log`、`output/t14_format_check.log`、`output/t14_config_check.log`、`output/t14_license_check.log`、`output/t14_build.log`、`output/t14_openapi_check.log`。使用真实 PostgreSQL 测试库、Redis `/8`、真实 SMTP sink、本地真实 HTTP Embedding server 与本地真实 HTTP OpenAI 兼容 SSE 测试服务；补充真实供应商脱敏探针（临时脚本已删除，不输出 Key/上游正文）：2026-12-22 两家 `/models` 均 HTTP 200；
+AMD `DeepSeek-V4.1-Flash` 真实流式成功（首事件/首内容 9884ms、总 9987ms，usage `19/2/0`，冷却后复测 2766ms/3111ms，usage 相同；期间多次 HTTP 429 映射为可重试 `MODEL_UNAVAILABLE`）；天翼 `Xing4.1-Preview` 真实流式成功（首事件 400–454ms、首内容 788–1613ms、总 817–1643ms，usage `19/112–138/107–133`，reasoning 23–29 个分片）；两者接受 `stream_options.include_usage=true`，证据 `output/t14_real_provider_stream_probe_final.log`、`output/t14_real_amd_stream_probe.log`、`output/t14_real_amd_stream_probe_after_wait.log`、`output/t14_real_provider_keys_probe.log`。
+服务级主→备降级端到端仍由本地真实 HTTP SSE 集成测试验证；全量 Vitest 交远程 CI。
 - 复审条件：真实 AMD/天翼流式协议已由 2026-12-22 脱敏探针验证 `stream_options.include_usage`、真实 usage 与天翼 `reasoning_content` 分离；仍需在 T36 或具备稳定配额时验证真实主→备端到端降级与评测集指标；长期记忆接入时复审提示词注入顺序与 1,500 token 预算；供应商价格确认后更新 `pricing.ts` 表与用量统计成本；若未来允许消息编辑/重新生成覆盖原 run、批量并发 run 或客户端断线后续拉，需复审 run 状态机与 SSE 重放；若供应商返回不同 SSE 事件格式或 `reasoning_content` 字段差异，需补适配并复审；若生产环境代理默认缓冲 SSE，需在部署网关显式关闭并纳入上线验收。
 
 ### ADR-0029：长期记忆隔离与安全注入、反馈快照边界、用量滚动聚合与通用设置原子更新
@@ -1049,3 +1053,15 @@ ADR 字段：
 - 影响：每次改动文档多 1 个单测文件、约 2.3 秒；新增 ADR、新增文档、改路径、拆分大文件四类操作一旦漏同步会立刻红。
 - 证据：现状 7/7 通过；故意注入三处故障（失效路径、删一条 ADR 目录行、正文加 `- 版本：v2.0`）后三条对应断言全红且报出精确位置，恢复后回到 7/7。
 - 复审条件：阈值上调必须同步本条与对应 ADR 的复审条件；新增正文（第 9 份）需同时把该文件加入 `BODY_FILES` 与 `docs/README` 登记表。
+
+## ADR-0062：守卫补目录树、原型份数、单行宽度三条断言
+
+- 背景：2026-12-28 复查文档体系，发现 ADR-0061 的 7 条断言全部通过，但仍有四类漂移：`docs/prototype/README.md` 声明「上表 5 份」而表格与磁盘均为 6 份；根 README 目录树漏登 `public/`、`ui-design-runs/`、`.github/`；根 README「当前状态」「数据库基线」两条各写成一整行（9466 / 6287 字符），无法阅读也无法评审 diff；`docs/` 下另有 18 处超过 800 字符的段落行。根因是守卫只校验「文档契约」，不校验「文档与实际、与可读性」的一致性。
+- 决策：在 `tests/unit/docs_structure_guard.test.ts` 增加三条断言（第 8～10 条）：
+  1. 根 README 目录树的 ```` ```text ```` 代码块必须覆盖实际存在的一级目录（双向：漏登红、登记不存在也红）；比对时豁免 `node_modules`、`.next`、`.git`、`coverage`、`dist`、`.tmp-tool-results`、`.idea`、`.vscode` 这些非仓库结构目录。
+  2. `docs/prototype/README.md` 的「上表 N 份」声明、表格反引号路径行数、磁盘 `*.html` 文件数三者必须相等；表内路径必须存在，磁盘上的 html 必须全部登记。
+  3. 正文单行宽度 ≤ 800 字符（`LINE_WIDTH_LIMIT`），代码块内与表格行豁免——命令行与表格列宽天然有长行，段落行超宽直接判为不可读。
+- 备选方案：①只改这四类文档、不写断言——下一次漂移会重现，且本次漂移正是这样产生的；②把行宽门槛设到 1200——仍放过 1000 字符级的段落，收益不足。
+- 影响：守卫单测由 7 条增至 10 条，耗时 +0.3 秒；改文档时多两条纪律（新增一级目录要登记目录树、新增原型要同步份数与表格），都由测试而非评审兜住。
+- 证据：三条断言均做过故障注入——删掉目录树 `public/` 行报 `["public"]`；把「6 份」改成「5 份」报 `{ stated: 5, listed: 6, disk: 6 }`；往 README 塞 900 字符单行报 `README.md:128 900 字符 > 800`。每次恢复后回到 10/10。同批修完四类漂移：README 两条超长行拆成分条列表（事实未删）、其余 18 处软换行、目录树补 3 项、原型份数改 6 并改写「移入 archive」为「直接删除并在历史稿记录」。
+- 复审条件：800 这个阈值如需上调，必须同步本条与 ADR-0061 的复审条件并给出理由；`docs/archive/` 仍整体豁免行宽检查（冻结留档，不回改）。
