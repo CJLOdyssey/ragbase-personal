@@ -1660,10 +1660,6 @@ paths:
                   type: string
                   maxLength: 500
                   nullable: true
-                avatar:
-                  type: string
-                  maxLength: 32
-                  nullable: true
                 embedding_model_id:
                   type: string
                   format: uuid
@@ -1762,10 +1758,6 @@ paths:
                 description:
                   type: string
                   maxLength: 500
-                  nullable: true
-                avatar:
-                  type: string
-                  maxLength: 32
                   nullable: true
                 embedding_model_id:
                   type: string
@@ -2347,8 +2339,63 @@ paths:
                   type: integer
                   minimum: 0
                   maximum: 400
-                  default: 64
-                  description: 分块重叠（字符），必须小于 chunk_size；未提供时读取 RAG_CHUNK_OVERLAP（初始 64）
+                  default: 200
+                  description: 分块重叠（字符），必须小于 chunk_size；custom 未提供时按 chunk_size 的 20% 取整（上限 400），auto 固定 1000/200
+                training_type:
+                  type: string
+                  enum: [chunk, qa]
+                  default: chunk
+                  description: chunk=分块存储；qa=问答对提取（大模型生成 Q/A 对替代原文分块）
+                chunk_setting_mode:
+                  type: string
+                  enum: [auto, custom]
+                  default: auto
+                  description: auto 使用默认 1000/200；custom 使用传入参数
+                chunk_trigger_type:
+                  type: string
+                  enum: [minSize, forceChunk]
+                  default: minSize
+                  description: minSize 低于阈值整篇保留 1 块；forceChunk 强制切分
+                chunk_trigger_min_size:
+                  type: integer
+                  minimum: 100
+                  maximum: 100000
+                  default: 1000
+                index_prefix_title:
+                  type: boolean
+                  default: false
+                  description: 为索引文本添加“# 文档名称”前缀（不改原文块）
+                auto_indexes:
+                  type: boolean
+                  default: false
+                  description: 用文本理解模型为每个分块生成摘要/问题补充索引
+                image_index:
+                  type: boolean
+                  default: false
+                  description: 图片资料使用图片理解模型生成描述并索引
+                chunk_split_mode:
+                  type: string
+                  enum: [auto, paragraph, size, char]
+                  default: auto
+                chunk_splitter:
+                  type: string
+                  maxLength: 100
+                pre_clean_space:
+                  type: boolean
+                  default: true
+                  description: 合并连续空格与换行
+                pre_remove_url:
+                  type: boolean
+                  default: false
+                  description: 移除 URL 与邮箱地址
+                pre_trim_empty:
+                  type: boolean
+                  default: true
+                  description: 移除空行
+                custom_pdf_parse:
+                  type: boolean
+                  default: false
+                  description: PDF 增强解析（断词修复与段落行合并）
                 duplicate_policy:
                   type: string
                   enum: [reject, skip, overwrite, keep]
@@ -2485,7 +2532,62 @@ paths:
                   type: integer
                   minimum: 0
                   maximum: 400
-                  description: 分块重叠字符数；缺省按服务端全局 RAG 配置，且必须小于 chunk_size
+                  description: 分块重叠字符数，必须小于 chunk_size；custom 未提供时按 chunk_size 的 20% 取整（上限 400），auto 固定 1000/200
+                training_type:
+                  type: string
+                  enum: [chunk, qa]
+                  default: chunk
+                  description: chunk=分块存储；qa=问答对提取（大模型生成 Q/A 对替代原文分块）
+                chunk_setting_mode:
+                  type: string
+                  enum: [auto, custom]
+                  default: auto
+                  description: auto 使用默认 1000/200；custom 使用传入参数
+                chunk_trigger_type:
+                  type: string
+                  enum: [minSize, forceChunk]
+                  default: minSize
+                  description: minSize 低于阈值整篇保留 1 块；forceChunk 强制切分
+                chunk_trigger_min_size:
+                  type: integer
+                  minimum: 100
+                  maximum: 100000
+                  default: 1000
+                index_prefix_title:
+                  type: boolean
+                  default: false
+                  description: 为索引文本添加“# 文档名称”前缀（不改原文块）
+                auto_indexes:
+                  type: boolean
+                  default: false
+                  description: 用文本理解模型为每个分块生成摘要/问题补充索引
+                image_index:
+                  type: boolean
+                  default: false
+                  description: 图片资料使用图片理解模型生成描述并索引
+                chunk_split_mode:
+                  type: string
+                  enum: [auto, paragraph, size, char]
+                  default: auto
+                chunk_splitter:
+                  type: string
+                  maxLength: 100
+                pre_clean_space:
+                  type: boolean
+                  default: true
+                  description: 合并连续空格与换行
+                pre_remove_url:
+                  type: boolean
+                  default: false
+                  description: 移除 URL 与邮箱地址
+                pre_trim_empty:
+                  type: boolean
+                  default: true
+                  description: 移除空行
+                custom_pdf_parse:
+                  type: boolean
+                  default: false
+                  description: PDF 增强解析（断词修复与段落行合并）
       responses:
         '202':
           description: 已创建抓取任务（不代表抓取/索引完成）
@@ -2570,7 +2672,62 @@ paths:
                   type: integer
                   minimum: 0
                   maximum: 400
-                  description: 分块重叠字符数；缺省按服务端全局 RAG 配置，且必须小于 chunk_size
+                  description: 分块重叠字符数，必须小于 chunk_size；custom 未提供时按 chunk_size 的 20% 取整（上限 400），auto 固定 1000/200
+                training_type:
+                  type: string
+                  enum: [chunk, qa]
+                  default: chunk
+                  description: chunk=分块存储；qa=问答对提取（大模型生成 Q/A 对替代原文分块）
+                chunk_setting_mode:
+                  type: string
+                  enum: [auto, custom]
+                  default: auto
+                  description: auto 使用默认 1000/200；custom 使用传入参数
+                chunk_trigger_type:
+                  type: string
+                  enum: [minSize, forceChunk]
+                  default: minSize
+                  description: minSize 低于阈值整篇保留 1 块；forceChunk 强制切分
+                chunk_trigger_min_size:
+                  type: integer
+                  minimum: 100
+                  maximum: 100000
+                  default: 1000
+                index_prefix_title:
+                  type: boolean
+                  default: false
+                  description: 为索引文本添加“# 文档名称”前缀（不改原文块）
+                auto_indexes:
+                  type: boolean
+                  default: false
+                  description: 用文本理解模型为每个分块生成摘要/问题补充索引
+                image_index:
+                  type: boolean
+                  default: false
+                  description: 图片资料使用图片理解模型生成描述并索引
+                chunk_split_mode:
+                  type: string
+                  enum: [auto, paragraph, size, char]
+                  default: auto
+                chunk_splitter:
+                  type: string
+                  maxLength: 100
+                pre_clean_space:
+                  type: boolean
+                  default: true
+                  description: 合并连续空格与换行
+                pre_remove_url:
+                  type: boolean
+                  default: false
+                  description: 移除 URL 与邮箱地址
+                pre_trim_empty:
+                  type: boolean
+                  default: true
+                  description: 移除空行
+                custom_pdf_parse:
+                  type: boolean
+                  default: false
+                  description: PDF 增强解析（断词修复与段落行合并）
 
       responses:
         '202':
@@ -2707,7 +2864,7 @@ paths:
     post:
       tags: [document]
       summary: 重新处理资料（重建分块与向量，返回 ImportJob 且 source_type=reindex）
-      description: 需登录并携带同源 Origin 或 Sec-Fetch-Site。请求体省略或空对象时使用默认 chunk_size=1000、chunk_overlap=64，未知字段、非整数或越界返回 400 VALIDATION_FAILED。单事务内锁定用户/资料、保存旧资料状态与旧分块状态快照、将资料置 processing、旧分块置 stale 并从检索排除，再创建 queued 的 ImportJob（stage=parse）并记录可选 Idempotency-Key（24h，请求哈希覆盖 document_id/chunk_size/chunk_overlap）。成功时 Worker 原子替换分块、写新分块配置并恢复 indexed；失败或取消时按快照恢复原分块状态（原资料 indexed 则恢复可检索，无原索引则资料保持 failed），保留任务失败/取消状态与安全错误摘要。资料已有 queued/running 导入或重建任务时返回 409 CONFLICT；同 key 同请求体重放首次 202 响应，不同请求体返回 409 IDEMPOTENCY_CONFLICT；入队失败返回 503 QUEUE_UNAVAILABLE 但保留 queued 行供恢复扫描。
+      description: 需登录并携带同源 Origin 或 Sec-Fetch-Site。请求体省略或空对象时使用默认 chunk_size=1000、chunk_overlap=200（20%），未知字段、非整数或越界返回 400 VALIDATION_FAILED。单事务内锁定用户/资料、保存旧资料状态与旧分块状态快照、将资料置 processing、旧分块置 stale 并从检索排除，再创建 queued 的 ImportJob（stage=parse）并记录可选 Idempotency-Key（24h，请求哈希覆盖 document_id/chunk_size/chunk_overlap）。成功时 Worker 原子替换分块、写新分块配置并恢复 indexed；失败或取消时按快照恢复原分块状态（原资料 indexed 则恢复可检索，无原索引则资料保持 failed），保留任务失败/取消状态与安全错误摘要。资料已有 queued/running 导入或重建任务时返回 409 CONFLICT；同 key 同请求体重放首次 202 响应，不同请求体返回 409 IDEMPOTENCY_CONFLICT；入队失败返回 503 QUEUE_UNAVAILABLE 但保留 queued 行供恢复扫描。
       parameters:
         - $ref: '#/components/parameters/ResourceId'
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -2728,7 +2885,7 @@ paths:
                   type: integer
                   minimum: 0
                   maximum: 400
-                  default: 64
+                  default: 200
       responses:
         '202':
           description: 已提交重建任务
