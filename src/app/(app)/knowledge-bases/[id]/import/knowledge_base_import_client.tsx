@@ -1264,8 +1264,11 @@ export function KnowledgeBaseImportClient({
                 <div className="fgi-prev-col fgi-prev-right">
                   <div className="fgi-prev-head">
                     <span className="fgi-prev-title">分块预览</span>
-                    <span className="fgi-prev-count">
-                      共 {previewData.total} 个分块，最多展示 10 个
+                    <span
+                      className="fgi-prev-count"
+                      title="前端按空行与 20% 重叠估算，实际分块数以入库 chunk_count 为准"
+                    >
+                      共 {previewData.total} 个分块（估算，实际以入库为准），最多展示 10 个
                     </span>
                   </div>
                   <div className="fgi-prev-body">

@@ -423,8 +423,8 @@
 | `eslint`（11 个改动文件，`--max-warnings=0`） | 通过 |
 | `prettier --write`（同 11 个文件） | 通过 |
 | 定向单测 `ui_kb_import` / `document_parser` / `ingestion_validation` | 3 文件 32 例全绿 |
-| 界面截图（改前/改后） | **未完成**：本机无 PostgreSQL/Redis，导入页停在「加载失败」，无法截到真实进度与重复弹窗。需在带数据库的环境（生产实例或 CI 集成环境）补拍后由你拍板 |
-| `next build` | 未跑：本机 3 GB 内存、2 核，按既定分工交给 CI |
+| 界面截图（改前/改后） | 已补拍并获确认（2026-12-28 拍摄，2026-12-29 用户确认）：`output/import_batch2_evidence_20261228/`（改前 6 张 + 改后 12 张 + P04 估算标注预览 1 张 + 探针 JSON）；P04 预览块数验收选「标注估算」，文案已落源码（实际以入库 `chunk_count` 为准；不新增接口、未动 `api_contract.yaml`） |
+| `next build` | 批次 2 收尾在云主机通过（2026-12-29，`NEXT_TELEMETRY_DISABLED=1 npm run build`，退出码 0）；全量 CI 以推送结果为准 |
 
 留待你拍板的两点：① 详情页「处理状态」弹窗仍只列失败明细，若要显示进度需后端给 documents 附带最新 job 或按 document_id 查询 job（新接口）；② `.bmp` 已从前端白名单移除，若你确实要支持 bmp，需要后端补 `bm` magic 检测与图片格式定义，而不是只改前端。
 
