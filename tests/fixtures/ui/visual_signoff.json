@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 2,
+  "by": "用户",
+  "at": "2026-12-28T15:01:29.063Z",
+  "note": "批次 1 实现基线已过目",
+  "fingerprint": "99376b7b3120800cfd9e2b5f73221c9fd7a23f3d0fe374d8e5d183c5e6137ea4",
+  "screensSha256": "2b2871a0e484b5152ad896902bb51acba779f632065578d445a9ce54423e446c",
+  "expectedShotCount": 74,
+  "shotCount": 74,
+  "shotsDigest": "e0d965b30ef5a7339660c4ace07585838f94a9bcb08d4af744314dc4df3f5c80",
+  "implementation": {
+    "sourceHash": "[object Object]",
+    "lockfileHash": "793f5b01de8f881b0f5ce91a7a2937c4d76ecc3caf080a34869674736722e8d2",
+    "configHash": "[object Object]",
+    "buildHash": "[object Object]"
+  }
+}

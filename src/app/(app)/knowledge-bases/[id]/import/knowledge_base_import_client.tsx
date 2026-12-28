@@ -9,6 +9,10 @@ import { ApiError, apiRequest, getApiErrorMessage } from '@/lib/ui/api_client';
 import {
   buildPreviewChunks,
   detectImportDuplicates,
+  IMPORT_DEFAULT_CHUNK_OVERLAP,
+  IMPORT_DEFAULT_CHUNK_SIZE,
+  IMPORT_MAX_CHUNK_SIZE,
+  IMPORT_MIN_CHUNK_SIZE,
   duplicatePolicyForItem,
   formatImportSize,
   importFileFormat,
@@ -61,7 +65,7 @@ interface Params {
 const DEFAULT_PARAMS: Params = {
   trainingType: 'chunk',
   chunkSettingMode: 'auto',
-  chunkSize: 1000,
+  chunkSize: IMPORT_DEFAULT_CHUNK_SIZE,
   conditionLength: 1000,
   includeTitle: false,
   autoIndexes: false,
@@ -429,7 +433,7 @@ export function KnowledgeBaseImportClient({
           const form = new FormData();
           form.append('files', item.file, item.name);
           form.append('chunk_size', String(params.chunkSize));
-          form.append('chunk_overlap', '64');
+          form.append('chunk_overlap', String(IMPORT_DEFAULT_CHUNK_OVERLAP));
           const policy = duplicatePolicyForItem(
             item.duplicateChoice,
             existing.some((d) => d.name.toLowerCase() === item.name.toLowerCase()),
@@ -472,6 +476,8 @@ export function KnowledgeBaseImportClient({
             body: {
               urls: sources.map((item) => item.url ?? item.name),
               ...(selector.trim() ? { selector: selector.trim() } : {}),
+              chunk_size: params.chunkSize,
+              chunk_overlap: IMPORT_DEFAULT_CHUNK_OVERLAP,
             },
             headers: { 'Idempotency-Key': `import-urls-${Date.now().toString(36)}` },
           },
@@ -505,7 +511,12 @@ export function KnowledgeBaseImportClient({
             `/api/v1/knowledge-bases/${kbId}/documents/custom-text`,
             {
               method: 'POST',
-              body: { name: item.name, text: item.text },
+              body: {
+                name: item.name,
+                text: item.text,
+                chunk_size: params.chunkSize,
+                chunk_overlap: IMPORT_DEFAULT_CHUNK_OVERLAP,
+              },
               headers: { 'Idempotency-Key': `import-custom-${item.id}` },
             },
           );
@@ -1185,16 +1196,19 @@ export function KnowledgeBaseImportClient({
                               <input
                                 className="fgi-input fgi-input-sm"
                                 type="number"
-                                min={64}
-                                max={8000}
+                                min={IMPORT_MIN_CHUNK_SIZE}
+                                max={IMPORT_MAX_CHUNK_SIZE}
                                 step={100}
                                 value={params.chunkSize}
                                 onChange={(event) =>
                                   setParams((p) => ({
                                     ...p,
                                     chunkSize: Math.max(
-                                      64,
-                                      Math.min(8000, Number(event.target.value) || 1000),
+                                      IMPORT_MIN_CHUNK_SIZE,
+                                      Math.min(
+                                        IMPORT_MAX_CHUNK_SIZE,
+                                        Number(event.target.value) || IMPORT_DEFAULT_CHUNK_SIZE,
+                                      ),
                                     ),
                                   }))
                                 }

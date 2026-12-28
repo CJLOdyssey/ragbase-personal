@@ -32,7 +32,11 @@
     "signoff:ui": "node scripts/signoff_ui_baseline.mjs",
     "test:e2e": "playwright test --config playwright.config.ts",
     "test:visual": "tsx scripts/verify_visual_baseline.ts",
-    "eval:ai": "NODE_OPTIONS=--conditions=react-server tsx scripts/run_ai_evaluation.ts"
+    "eval:ai": "NODE_OPTIONS=--conditions=react-server tsx scripts/run_ai_evaluation.ts",
+    "visual:sync": "tsx scripts/capture_ui_baseline.ts",
+    "visual:seed": "NODE_OPTIONS=--conditions=react-server tsx scripts/seed_visual_baseline.ts",
+    "test:visual:structure": "tsx scripts/verify_visual_baseline.ts --structure",
+    "visual:ci": "node scripts/visual_ci_diff.mjs"
   },
   "dependencies": {
     "ai": "7.1.17",
@@ -67,6 +71,8 @@
     "eslint": "10.17.0",
     "eslint-config-next": "16.5.3",
     "license-checker-rseidelsohn": "4.4.2",
+    "pixelmatch": "7.1.0",
+    "pngjs": "7.0.0",
     "prettier": "3.10.3",
     "tailwindcss": "4.3.5",
     "tsx": "4.23.16",

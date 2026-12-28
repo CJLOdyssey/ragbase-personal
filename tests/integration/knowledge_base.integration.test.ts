@@ -46,7 +46,6 @@ interface KbBody {
   id: string;
   name: string;
   description: string;
-  avatar: string | null;
   embedding_model_id: string | null;
   status: string;
   deleted_at: string | null;
@@ -460,13 +459,11 @@ describe('knowledge base and collection APIs', () => {
     const created = await createKbOk(user.cookie, {
       name: '  Product Docs  ',
       description: '  核心产品资料  ',
-      avatar: '  docs-icon  ',
       settings: { top_k: 5 },
     });
     expect(created).toMatchObject({
       name: 'Product Docs',
       description: '核心产品资料',
-      avatar: 'docs-icon',
       embedding_model_id: null,
       status: 'active',
       deleted_at: null,
@@ -493,7 +490,6 @@ describe('knowledge base and collection APIs', () => {
     );
     const second = await createKbOk(user.cookie, { name: 'Alpha Notes' });
     expect(second.description).toBe('');
-    expect(second.avatar).toBeNull();
     expect(second.settings).toEqual({});
     const third = await createKbOk(user.cookie, { name: '100% Guide' });
 
@@ -569,7 +565,6 @@ describe('knowledge base and collection APIs', () => {
     const patchResponse = await patchKb(user.cookie, created.id, {
       name: 'Product Docs Updated',
       description: '',
-      avatar: null,
       embedding_model_id: embeddingModelId,
       settings: { top_k: 3, rerank: false },
     });
@@ -579,7 +574,6 @@ describe('knowledge base and collection APIs', () => {
       id: created.id,
       name: 'Product Docs Updated',
       description: '',
-      avatar: null,
       embedding_model_id: embeddingModelId,
       settings: { top_k: 3, rerank: false },
     });

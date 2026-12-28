@@ -37,7 +37,8 @@ const knowledgeBaseRowSchema = z
     id: uuid,
     name: z.string().trim().min(1).max(80),
     description: z.string().nullable(),
-    avatar: z.string().max(32).nullable(),
+    // 0021 起 avatar 列已下线；保留可选字段仅为兼容旧备份包，导入时忽略。
+    avatar: z.string().max(32).nullable().optional(),
     kb_type: z.enum(['dataset', 'website', 'api']),
     status: z.enum(['active', 'deleted']),
     settings_json: z.record(z.string(), z.unknown()),

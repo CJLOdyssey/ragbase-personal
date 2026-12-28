@@ -107,7 +107,7 @@ test:unit、test:integration、test:e2e、test:visual、db:migrate、config:chec
 | `integration` | 服务容器 `pgvector/pgvector:1.0.0-pg19` + Redis 8.12.2（64 DB），创建 `vector` 扩展、迁移并运行全量 `test:integration` |
 | `migration` | 全新官方 PostgreSQL 19 + pgvector 1.0.0 库连续迁移两次，断言 27 张表与 `chunks_embedding_hnsw_idx`（`USING hnsw` + `halfvec_cosine_ops`），再跑迁移集成测试 |
 | `e2e` | 官方数据库 + Redis + Playwright Chromium，迁移、构建并运行 `playwright test` 全量 E2E，失败上传截图/trace artifact |
-| `visual` | 用锁定 Playwright 重新采集 284 张原型基准并运行 `npm run test:visual` 校验原型 SHA-256、PNG 尺寸/字节/哈希与收口报告（若存在） |
+| `visual` | 按 `docs/engineering/visual_testing_strategy.md` 执行：先校验基线完整性（manifest 指纹、PNG 尺寸/字节/哈希、`status=signed`），再对同机 base-vs-head 做差分（CI 不直比入库 golden，避免字体/DPR/时区跨环境假红）；原型资产不入库 |
 | `build` | `npm run build` 并检查 `.next` 不含 `.env*`/私钥文件 |
 | `release-gate` | 仅 PR 目标为 `main` 时运行，依赖以上全部作业 |
 

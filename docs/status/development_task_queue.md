@@ -71,15 +71,14 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 
 | 编号路径 | 任务 | 当前状态 | 真实卡点 | 依赖 |
 |---|---|---|---|---|
-| 01 知识库 > 前端 > 导入页 > 真实进度与状态 | P03 | code_done | 改前/改后截图未拍：本机无 PG/Redis，导入页停在加载失败 | — |
+| 01 知识库 > 前端 > 导入页 > 真实进度与状态 | P03 | code_done | 改前/改后截图未拍（本机 PG/Redis 已于 2026-12-28 恢复，可补拍） | — |
 | 01 知识库 > 前端 > 导入向导 > 预览去估算 | P04 | 部分完成 | F09 假进度已删；F08 预览仍是前端估算，未标注「估算」 | — |
 | 01 知识库 > 前端 > 参数设置页 > 假控件定性 | P01 | pending | 需你决策：F01–F05 逐项「实现」还是「下线」 | — |
-| 01 知识库 > 前后端 > 分块参数 > `chunk_size` 范围统一 | P02 | pending | 前端 64–8000 与后端 200–4000 不一致，越界由后端报 400 | — |
 | 01 知识库 > 前后端 > 重复策略 > 四值语义 | P08 | code_done | 同 P03：截图待拍 | — |
 | 01 知识库 > 前后端 > 上传 > 格式白名单 | P06 | code_done | 同 P03：截图待拍 | — |
 | 01 知识库 > 后端 > URL 导入 > 内容选择器 | P07 | code_done | 同 P03：截图待拍 | — |
 | 01 知识库 > 后端 > 解析分块 > 表格与版面结构 | T45 | pending | 未开工；需评测集证明表格类问题引用准确率提升 | T39 |
-| 01 知识库 > 前后端 > 库级字段 > 装饰字段定性 | P05 | 部分完成 | R02 已修；F06 `chunk_overlap`、F07 `duplicate_policy`、F11、R01 仍需决策 | — |
+| 01 知识库 > 前后端 > 库级字段 > 装饰字段定性 | P05 | 部分完成 | R02 与 F11 已闭环（F11 见 §14）、F22 avatar 已删列；F06 `chunk_overlap`、F07 `duplicate_policy`、R01 仍需决策 | — |
 | 02 检索与问答 > 评测基线 > 评测集 v2 | T39 | pending | 未开工；6 条下游任务的门禁 | — |
 | 02 检索与问答 > 查询理解 > 多轮改写 | T41 | pending | 未开工 | T39 |
 | 02 检索与问答 > 查询理解 > 分类与拆解 | T42 | pending | 未开工 | T39、T41 |
@@ -92,10 +91,34 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 
 | 卡点 | 数量 | 涉及项 | 出路 |
 |---|---|---|---|
-| 本机无 PostgreSQL/Redis，截不到真实态 | 4 | P03、P06、P07、P08 | 恢复本地数据库，或指定生产实例/CI 集成环境补拍后拍板 |
+| 待补截图拍板（数据库已恢复，可立即补拍） | 4 | P03、P06、P07、P08 | 起实现站 + 真实登录态截图 → 你拍板 |
 | 等你决策（实现 or 下线） | 2 | P01、P05 | 各给一张「现状 / 实现代价 / 下线影响」对照表一次拍完 |
 | 等 T39 评测集 | 6 | T40、T41、T42、T44、T45、T46 | 先做 T39，其余按依赖顺序排队 |
-| 可立即开工、无外部依赖 | 2 | P02、T43 | 工程自决项，随时可领 |
+| 可立即开工、无外部依赖 | 2 | P01–P05 残余、T43 | 工程自决项或等你一次拍板 |
+
+### 4.3 窗口批次（一批一窗，2026-12-28 排定）
+
+口径：**一批 = 一个对话窗口 = 一个目标 = 一次推送**。组内子项全做完（含文档写回）、本地全绿才提交；跨批不合并推送。上表 4.1 是「还剩什么」，本节是「按什么顺序、一次做多少」。
+
+| 批次 | 目标（一句话） | 范围（任务 ID） | 出口验收 | 依赖 | 需你拍板 | 状态（2026-12-28） |
+|---|---|---|---|---|---|---|
+| 1 视觉基线改造收口 | 基线从「原型截图」换成「实现截图」并让 CI 只做完整性+同机差分 | B-1、B-2、B-3 | `ui:baseline` 采到实现站图、`manifest.signoff` 非空、`test:visual` 绿、CI `visual` job 绿 | — | 是（B-2 签署） | **已完成并随本批提交推送**：B-1 完成（实现站采集 + 实现指纹 + schemaVersion 2 校验）；B-2 已由用户签署（2026-12-28，74/74 张 signed，指纹 `99376b7b3120`，`test:visual` 绿）；B-3 完成（CI `visual` = 结构校验 + 同机 base-vs-head 差分，HEAD 指纹与签署摘要一致时直接通过）；连同 31 个遗留已改文件一批提交 |
+| 2 导入页截图拍板 | 把 4 个 code_done 的导入能力一次截给你确认 | P03、P04、P06、P07、P08、F10 | 改前/改后截图 + 探针数值，你逐项拍板；预览块数标注「估算」或接真实接口 | 本机 PG/Redis（已恢复） | 是（截图拍板） | 未开始（4 项代码已 code_done，只缺截图与拍板） |
+| 3 假控件与装饰字段定性 | 界面上「看着能配、实际无效」的项一次定性完 | P01（F01–F05）、P05 残余（F06、F07、R01）、F24、F25、F31 | 每项有「实现 or 下线」结论并落地；下线项不再渲染；实现项有单测 | — | 是（定性决策） | 未开始（P05 内的 F11/F22 已另在批次 1 旁的 C 组闭环，见 §14） |
+| 4 列表分页与排序服务端化 | 两个列表不再「只取前 100、前端排」 | F20、F32、F21 | 分页/排序走服务端并有契约与集成测试；前端切换后不再本地排序 | — | 否 | 未开始 |
+| 5 详情页与搜索配置真实性 | 占位与半真实的交互要么做真要么明示 | F12、F13、F15、F16、F17、F29 | 每项有「真实 / 明示占位」结论；保存配置真影响默认检索 | — | 否 | 未开始 |
+| 6 评测集 v2 与基线 | 6 条检索任务的公共门禁先立起来 | T39 | `tests/fixtures/ai_eval_v2.json`（≥3 份 ≥5k 字文档、表格与层级、≥10 题/份 + 无命中题）+ `output/eval_v2_baseline.json` 指标齐全可复跑 | 批次 3 结论（参数解释） | 否 | 未开始 |
+| 7 合规检查 + 后端残留删除 | 输出侧合规独立做完，顺手清掉无入口的后端残留 | T43、`documents?tag=`、`POST /documents/batch` tags | 命中规则有稳定错误码与可见提示（含负向用例）；两处无入口读写彻底删除且契约同步 | — | 否 | 未开始 |
+| 8 重排 + 多轮改写 | 召回质量第一梯队上真实能力 | T40、T41 | 评测集 v2 上 Recall@5 优于基线、`no_hit` 不劣化；超时/失败回落与观测有单测 | 批次 6 | 否（选外部 rerank 需凭据时才问） | 未开始 |
+| 9 分类拆解 + 表格版面 | 复合题与表格类问题的召回补齐 | T42、T45 | 分类误判有统计；复合题召回提升且单跳不被误拆；表格类引用准确率提升、回链不破坏 | 批次 6、8 | 否 | 未开始 |
+| 10 索引增强 + 宜级快速项 | 措辞不一致类召回与四项散点能力 | T44、T46 | 每项「入→出→验收」记录齐全；评测指标不降 | 批次 6 | 否 | 未开始 |
+
+排期说明：
+- 批次 1 已完成并推送（2026-12-28，用户已签署 74 张实现基线，`test:visual` 绿，CI `visual` 走签署摘要快速通过）。
+- 批次 2、3 都只需一次人工拍板，适合各自独占一窗，避免「决策夹在大量代码改动里」。
+- 批次 4、5 无外部依赖、无决策，可按空闲插队。
+- 批次 6 一旦完成，7 可并行、8→9→10 按依赖串行；每批都保持「一次推送」。
+- 组件层 Showcase（≈10 张）与 L4 AI triage 仍标「待排期」，不进本表。
 
 ## 5. 任务清单
 
@@ -172,7 +195,7 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 | ID | 任务/交付 | 验收标准 | 人类操作 | 依赖 | 状态 |
 |---|---|---|---|---|---|
 | P01 | 参数设置页假控件定性（F01–F05）：逐项决定「实现」或「下线」，不允许「看着能配、实际无效」 | 界面每个控件都能对应到后端字段与落库列；下线项不再渲染；实现项有单测证明生效 | **决策：实现 or 下线** | — | pending |
-| P02 | `chunk_size` 前后端范围对齐（前端 64–8000 vs 后端 200–4000） | 越界值在界面即被拦并给可读提示；不再出现「界面放行 → 提交 400」 | 无 | — | pending |
+| P02 | `chunk_size` 前后端范围对齐（前端 64–8000 vs 后端 200–4000） | 越界值在界面即被拦并给可读提示；不再出现「界面放行 → 提交 400」 | 无 | — | done（2026-12-28）：前端输入框改为引用 `IMPORT_MIN/MAX/DEFAULT_CHUNK_SIZE`，守卫断言等于后端边界；同批补齐两个导入端点的分块入参（ADR-0065） |
 | P03 | 导入页接真实任务反馈（F10/R06）：接 `GET /api/v1/import-jobs/{id}`，展示 `stage`/`progress`，`documents.status='indexed'` 才算完成 | 失败可见且可重试；不再以接口 200 冒充入库成功；`indexed` 前不得显示「导入成功」 | 无 | — | code_done（截图待补，见登记表 10.5） |
 | P04 | 预览与进度去伪（F08、F09）：改为真实分块预览接口，或明确标注「估算」 | 预览块数与真实 `chunk_count` 的关系有明确说明；进度不再用定时器模拟 | 无 | — | 部分完成：F09 假进度已删（真实 stage/progress），F08 预览仍为前端估算 |
 | P05 | 库级装饰字段与三来源能力定性（F06、F07、F11、R01、R02）：决定下线或补齐 | 界面/文档与实际行为一致；`chunk_overlap`、`duplicate_policy` 四值、三来源参数差异有结论 | **决策：下线 or 补齐** | — | R02 已随 F27 修复闭环；F06/F07/F11/R01 仍待决策 |
@@ -500,3 +523,14 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 - 修复：① 采集脚本清空 state 前留底 `psAi`、注入后补回；② 补回 `case 'ai_service_selected'`；③ 原型加 `psDefaultAi()` + `window.psEnsureAi()` 懒重建，`psAllModels` / `psActiveModel` 走 ensure（默认值逐字未变，无标记/样式改动）。
 - 验证：全量采集 `--force` 结果 `0 errors / 234 shots`；`test:visual` 通过（234 shots，原型 SHA-256 绑定、PNG 尺寸校验）；`tsc`、`eslint`、`prettier --check` 通过；单测 68 文件全绿。
 - 状态：**已改未提交**，等拍板后与上批一并推送。
+
+### 2026-12-28 批次 1 视觉基线改造收口（B-1 / B-2 / B-3）
+
+- 口径（B-1）：视觉基线从「原型截图」换成「实现站截图」——`scripts/capture_ui_baseline.ts` 对真实实现站（登录态、Playwright Chromium 1.66.1）逐锚点采集；`tests/fixtures/ui/screens.json`（schemaVersion 2）定义 10 屏×3 视口 + 22 状态×2 视口 = **74 张**，每屏/状态的展开动作在 `scripts/visual_states.mjs` 注册；实现指纹 `scripts/visual_fingerprint.mjs` = sha256(`src/**` + `package-lock.json` + 渲染配置/`screens.json`/`visual_states.mjs` + `.next` 路由清单)，另记 `buildId`；确定性种子 `scripts/seed_visual_baseline.ts`（固定账号、固定 UUID、固定 `VISUAL_SEED_ANCHOR`，幂等）；`output/ui_acceptance/baseline/manifest.json` 记 `schemaVersion 2`、`signoff`、`screens`、`implementation`、`shots[]`（sha256/bytes/status）。
+- 采集（B-2 待拍板）：云主机从源码构建 PostgreSQL 19.0 + pgvector 1.0.0 + pg_trgm，启动 Redis 与 `next start -p 3121`，清空 `output/ui_acceptance/baseline/` 后灌种重采，结果 **74/74 张、missing 0、errors 0、signoff=null、指纹 `99376b7b3120`**；结构校验 `npm run test:visual:structure` 通过；`npm run test:visual` 当前预期红（75 errors = signoff 为空 + 74 张 pending），等用户看截图拍板后 `npm run signoff:ui -- --by "用户" --shots …` 签署（写入 manifest.signoff + 仓库侧 `tests/fixtures/ui/visual_signoff.json`），签署后不再改 `src/**`、`screens.json`、`visual_states.mjs`、令牌等指纹输入。
+- 门禁（B-3）：`scripts/visual_ci_diff.mjs`（`npm run visual:ci`）先跑结构校验；若仓库侧签署摘要指纹与 HEAD 实现指纹一致则直接通过；否则按视觉相关改动路径筛选后，在同机用 `git worktree` 检出 base 构建+灌种+采集，再对 head 构建+灌种+采集，pngjs+pixelmatch（threshold 0.2，页级差异像素比 ≤0.1%）逐张比对，超阈值输出差异图与 `output/ui_acceptance/diff/ci_report.json`。`.github/workflows/ci.yml` 的 `visual` job 改为 `fetch-depth: 0` + pgvector/Redis service + 迁移 + Playwright + 结构校验 + `visual:ci`（`VISUAL_BASE_REF` 取 PR base.sha / push before），失败上传差异产物；旧原型基线缓存删除。
+- 截图核对：home/chat/knowledge_bases/knowledge_base_detail/ai_services/usage/settings 各屏与 22 个状态（浮层、菜单、确认、空态、检索结果）逐张实拍通过，浏览器零 pageerror；同一实现连采两次字节级一致（usage 桌面与检索结果桌面仅耗时/计数文本差 <0.01% 像素，阈值内）。
+- 质量门禁：`npm run typecheck`、`npm run lint`、`npm run format:check` 通过；`tests/unit/visual_screens_guard.test.ts` 6 例通过。
+- 文档：`docs/engineering/visual_testing_strategy.md` §9、`README.md`、`docs/ui/ui.md` §4.2/§4.3、本文件 §4.2/§4.3 已同步为「实现基线」口径。
+- 签署：2026-12-28 用户过目截图后拍板，`npm run signoff:ui -- --by "用户" --shots home/desktop_1440x900,chat/desktop_1440x900 --note "批次 1 实现基线已过目"`；`manifest.signoff` 非空、74 张 `signed`，仓库侧签署摘要 `tests/fixtures/ui/visual_signoff.json`；`npm run test:visual` 通过（74 shots signed，fingerprint `99376b7b3120`）。
+- 状态：**已随本批提交推送**（连同 31 个前批遗留已改文件，一批一次推送）；CI 结果以该次推送的 GitHub Actions 为准。

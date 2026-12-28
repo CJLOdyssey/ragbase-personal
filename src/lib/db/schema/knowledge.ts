@@ -29,7 +29,6 @@ export const knowledgeBases = pgTable(
       .references(() => users.id, { onDelete: 'restrict' }),
     name: varchar('name', { length: 80 }).notNull(),
     description: text('description'),
-    avatar: varchar('avatar', { length: 32 }),
     embeddingModelId: uuid('embedding_model_id').references(() => models.id, {
       onDelete: 'set null',
     }),

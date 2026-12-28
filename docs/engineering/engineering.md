@@ -502,7 +502,7 @@ PR 标题使用与提交相同的 `<type>(<scope>): <subject>` 格式，正文�
 
 - E2E 使用真实构建产物与测试数据库/Redis，不启动纯前端静态假后端；登录必须经过真实验证码流程（测试邮件 sink 提供验证码）。
 - 每个 E2E 用例自己准备和清理测试用户/知识库，失败保留 trace、截图、视频（如启用）和网络日志；不得用截图覆盖真实失败。
-- 视觉验收按 `docs/ui/ui.md` 执行：先采集原型基准，再采集正式版，固定 1440×900 与 390×844，以及 1280×800、760×900、360×800 加验。
+- 视觉验收按 `docs/engineering/visual_testing_strategy.md` 与 `docs/ui/ui.md` 执行：**视觉回归基线只收当前实现**（原型只作设计与交互基线，照片基线整体出库）；采集在云主机固定 1440×900 与 390×844，以及 1280×800、760×900、360×800 加验；CI 只做同机 base-vs-head 差分，不跨环境直比入库基线。
 - 差异阈值固定：桌面非 mask 差异 ≤1.0%，移动 ≤1.5%，关键容器尺寸/位置误差 ≤2px，P0/P1 清零；禁止为通过而修改阈值、扩大 mask 或更换基准状态。
 - 遮罩区域必须有明确理由并登记（如动态时间、真实用户头像、流式光标），不得用 mask 遮盖布局差异。
 - 页面必须覆盖加载、空态、错误、无命中、流式、弹窗、菜单、Toast、禁用、长文本和移动端溢出状态（按页面清单）。
@@ -542,7 +542,7 @@ npm run typecheck && npm run lint
 | `tests/integration/{models,retrieval}` | 模型 CRUD 与绑定、密钥脱敏、混合检索排序/阈值/降级、检索日志 |
 | `tests/integration/{trash,memory,account_data,backup}` | 回收站与彻底删除、记忆与用量、备份导出/导入重映射、账号注销 |
 | `tests/e2e/full_flow.spec.ts` | 真实浏览器全流程（登录→建库→导入→检索→对话） |
-| `scripts/capture_ui_baseline.ts` | 原型基准截图与 computed token（`npm run ui:baseline`，详见 `docs/ui/ui.md`） |
+| `scripts/capture_ui_baseline.ts` | 页面/状态截图与 computed token 采集（`npm run ui:baseline`，采集目标与张数按 `docs/engineering/visual_testing_strategy.md`，旧原型采集模式已废止） |
 
 - 未联调的外部依赖（真实阿里云 OSS、真实模型仅在探针中验证）不得把本地适配器结果记为外部通过。
 - 推送到 `develop`、PR 或发布前由 GitHub Actions 跑全量检查（`npm ci`、锁定版本服务、保存报告与失败日志）；CI 红不得把任务标 `done`，修复后重跑，与本次改动无关的失败需给出证据并单独登记。

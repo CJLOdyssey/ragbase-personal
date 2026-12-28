@@ -26,21 +26,18 @@ describe('knowledge base and collection validation', () => {
       parseCreateKnowledgeBase({
         name: '  Product Docs  ',
         description: '  技术资料  ',
-        avatar: '  docs-icon  ',
         embedding_model_id: 'AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA',
         settings: { top_k: 5 },
       }),
     ).toEqual({
       name: 'Product Docs',
       description: '技术资料',
-      avatar: 'docs-icon',
       embedding_model_id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
       settings: { top_k: 5 },
     });
     expect(parseCreateKnowledgeBase({ name: 'Only Name', description: '   ' })).toEqual({
       name: 'Only Name',
       description: null,
-      avatar: null,
       embedding_model_id: null,
       settings: {},
     });
@@ -50,7 +47,8 @@ describe('knowledge base and collection validation', () => {
     expectValidationFailed(() =>
       parseCreateKnowledgeBase({ name: 'ok', description: 'x'.repeat(501) }),
     );
-    expectValidationFailed(() => parseCreateKnowledgeBase({ name: 'ok', avatar: 'x'.repeat(33) }));
+    // avatar 已于 0021 下线：schema 为 strict，旧客户端再传该字段会被明确拒绝而不是静默写入。
+    expectValidationFailed(() => parseCreateKnowledgeBase({ name: 'ok', avatar: 'docs-icon' }));
     expectValidationFailed(() =>
       parseCreateKnowledgeBase({ name: 'ok', embedding_model_id: 'not-a-uuid' }),
     );
@@ -68,14 +66,12 @@ describe('knowledge base and collection validation', () => {
       parseUpdateKnowledgeBasePatch({
         name: ' Renamed ',
         description: '',
-        avatar: null,
         embedding_model_id: null,
         settings: { top_k: 8 },
       }),
     ).toEqual({
       name: 'Renamed',
       description: null,
-      avatar: null,
       embedding_model_id: null,
       settings: { top_k: 8 },
     });

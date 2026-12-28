@@ -5,8 +5,8 @@
 > **读法**：做页面前读 §2 视觉基线与 §3 页面范围；验收读 §4 环境基准、§5 方法、§7 门禁。逐轮验收流水已移档，不做依据。
 >
 > **红线（不可违反）**：
-> 1. 原型 `docs/prototype/` 是唯一视觉基线，禁止另建副本。
-> 2. diff 阈值：桌面 ≤1.0%、移动 ≤1.5%，关键几何 ≤2px。
+> 1. 原型 `docs/prototype/` 是唯一**设计与交互**基线，禁止另建副本；**视觉回归基线**只收当前实现、须人工签署（见 `engineering/visual_testing_strategy.md` §0.2 / §6）。
+> 2. diff 阈值（页面层）：桌面 ≤1.0%、移动 ≤1.5%，关键几何 ≤2px；组件层阈值按 `engineering/visual_testing_strategy.md` §6.6（`threshold 0.1 / maxDiffPixels 0`），两层不互相替代。
 > 3. P0/P1 清零才算通过；不得靠 mask 或宽松阈值作弊。
 
 
@@ -62,11 +62,11 @@
 
 | 项目 | 基线值（通用 token；页面级样式可覆盖） |
 |---|---|
-| 默认主题 | 深色对话外壳；内容页/设置页/模型服务页以原型实际浅色样式为准 |
-| 主背景 | 深色 `#0f1117`，侧栏 `#0f1117`，卡片 `#1c1e24`，浮层 `#24252d`；浅色页面按 `fg-light-scope` / 页面 CSS 取值 |
+| 默认主题 | **light 为默认且权威基准**（2026-12-28 实测原型与实现 body/侧栏均为 `#ffffff`）；dark 由设置页开关切换 |
+| 主背景 | light：`#ffffff`（页面/侧栏/卡片主底）；dark：body 与侧栏 `#0f1117`、卡片 `#1c1e24`、浮层 `#24252d`（实测 `data-theme=dark` 时 body = `rgb(15,17,23)`）；浅色页面按 `fg-light-scope` / 页面 CSS 取值 |
 | 主色 | `--color-accent` `#1c4fc2`；悬停 `--color-accent-hover` `#17439f`；弱化 `--color-accent-muted` `#9db9f2`；强调文字 `--color-accent-soft`；强调容器 `--color-accent-container`（`color-mix(in srgb, #1c4fc2 16%, transparent)`） |
-| 文字颜色 | 深色区域：主文字 `#f1f1f1`；次级 `#c7ccd6`；弱化 `#9aa1ad`；更弱 `#858c9a` |
-| 边框 | 深色区域默认 `rgba(255,255,255,.12)`；弱 `rgba(255,255,255,.08)`；强 `rgba(255,255,255,.2)` |
+| 文字颜色 | light：主文字 `#111827` 级深色（取 `docs/ui/design_tokens.json`）；dark：主文字 `#f1f1f1`、次级 `#c7ccd6`、弱化 `#9aa1ad`、更弱 `#858c9a` |
+| 边框 | dark：默认 `rgba(255,255,255,.12)`、弱 `.08`、强 `.2`；light：按 `--color-border*` 令牌 |
 | 状态色 | 成功 `#4cc38a`；警告 `#f5c451`；危险 `#ff9d99`；危险容器 `#3a1d1e` |
 | 字体 | `"Geist","PingFang SC","Microsoft YaHei","Noto Sans SC",-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif`；等宽 `"JetBrains Mono","SF Mono","Consolas",monospace` |
 | 圆角 | xs 4px / sm 6px / md 8px / lg 12px / xl 16px / modal 20px / btn 8px |
@@ -125,7 +125,7 @@
 
 每页至少在 1440、390 两个视口做截图 diff；响应式规则有改动的页面加测 1280、760、360 及对应临界宽度。
 
-#### 4.2 基准数据（2026-12-22 已锁定）
+#### 4.2 基准数据（原型采集期历史口径，2026-12-28 起实现基线种子为 `scripts/seed_visual_baseline.ts`）
 
 - 两套确定性数据夹具保存于仓库，页面固定时钟为 `2026-12-22T12:00:00+08:00`，所有 ISO 时间固定：
   - `tests/fixtures/ui/visual_baseline_dataset_a.json`：空态/首次使用（无知识库、资料、会话、记忆、回收站、用量与模型服务；sha256 `53f5e339dfc5e8ce525c9fe754708d9e33d4d17ff7fe1ace55db84c35336ba5e`）
@@ -136,14 +136,14 @@
 
 #### 4.3 基准采集（2026-12-22 已执行）
 
-1. 使用 Playwright 1.66.1 加载 `docs/prototype/ragbase_personal.html`，按页面清单采集基准截图，保存到 `output/ui_acceptance/baseline/<route>/<viewport>/<caseId>__<theme>__<viewport>.png`。脚本为 `scripts/capture_ui_baseline.ts`，命令 `npm run ui:baseline`（支持 `--force`、`--only <caseId|slug>`、`--out <dir>`；本地 `PLAYWRIGHT_BROWSERS_PATH` 缺失时自动回退 `~/.cache/ms-playwright`）。
-2. 采集结果：共 67 个用例、284 张基准图、60 组最终渲染 computed style token，全部用例 0 console/page error、0 遗漏、PNG 尺寸与视口一致、文件 SHA-256 与 `manifest.json` 一致：
-   - 15 个主路由（home、chat、kb-list、kb-detail、kb-import、items、item-detail、item-reindex、ai-services、usage、settings-general、settings-memory、settings-data、about、not-found）× 6 视口（1440×900、1280×800、980×900、760×900、390×844、360×800）× light+forced dark = 180 张；
-   - 4 个兼容别名（`/models`、`/settings/ai`、`/trash`、`/memories`）× 1440/390 × light = 8 张；
-   - 9 个空态/首次使用用例 × 1440/390 × light = 18 张；
-   - 39 个组件与页面状态用例（无模型、浮层/抽屉/确认/Toast、空库/失败/检索测试、导入各步骤/重复文件、筛选/卡片/重建、模型默认/全部、设置/记忆/数据/重置/加密弹窗、登录/注册/错误等）× 1440/390 × light = 78 张。
+0. **2026-12-28 口径变更（ADR-0064 / ADR-0065 同批）**：视觉回归基线只收**当前实现**；原本按原型采的 234 张已于 2026-12-28 整体出库，`output/ui_acceptance/baseline/` 已于 2026-12-28 用实现站点重采 **74 张**（10 屏×3 视口 + 22 状态×2 视口，确定性种子 `scripts/seed_visual_baseline.ts`），待用户拍板签署（`manifest.signoff` 非空后 `npm run test:visual` 才绿）。下文第 1–3 条保留为**原型采集期的历史口径**，不再代表现行基线。
+1. （历史口径）使用 Playwright 1.66.1 加载 `docs/prototype/ragbase_personal.html`，按页面清单采集基准截图，保存到 `output/ui_acceptance/baseline/<route>/<viewport>/<caseId>__<theme>__<viewport>.png`。脚本为 `scripts/capture_ui_baseline.ts`，命令 `npm run ui:baseline`（支持 `--force`、`--only <caseId|slug>`、`--out <dir>`；本地 `PLAYWRIGHT_BROWSERS_PATH` 缺失时自动回退 `~/.cache/ms-playwright`）。
+2. （历史口径）采集结果：共 **57 个用例、234 张原型基准图**、60 组最终渲染 computed style token，全部用例 0 console/page error、0 遗漏、PNG 尺寸与视口一致、文件 SHA-256 与 `manifest.json` 一致：
+   - 12 个核心页（`/`、`/chat/{id}`、`/knowledge-bases`、`/knowledge-bases/{id}`、`/knowledge-bases/{id}/import`、`/ai-services`、`/usage`、`/settings/general`、`/settings/memory`、`/settings/data`、`/about`、未知路由 404）× 6 视口（1440×900、1280×800、980×900、760×900、390×844、360×800）× light+forced dark = 144 张；
+   - 45 个组件与页面状态用例（无模型、浮层/抽屉/确认/Toast、空库/失败/检索测试、导入各步骤/重复文件、筛选/卡片/重建、模型默认/全部、设置/记忆/数据/重置/加密弹窗、登录/注册/错误等）× 1440/390 × light = 90 张。
+   - 历史 T17 口径为「15 主路由 / 284 张」，其中 `items`、`item-detail`、`item-reindex` 随资料管理簇删除、4 个兼容别名并入路由跳转，均不再采集；`output/ui_acceptance/baseline/` 下残留的 50 张 `knowledge_item_detail/*` 已作为孤儿清理。
 3. 采集脚本输出：`output/ui_acceptance/baseline/manifest.json`（原型 SHA-256、数据集 SHA-256、视口/主题/用例清单、每张截图 SHA-256、原型缺口与 UI-01~UI-17 状态覆盖矩阵）、`tokens.json`、`coverage.json`；这些产物与截图均在 gitignored 的 `output/`，可重复生成，仓库只提交夹具、token 摘要与脚本。
-4. 正式版实现后，用同一脚本/视口/数据集采集正式版截图，路径为 `output/ui_acceptance/current/<route>/<viewport>/<state>.png`。
+4. **现行**：用 `scripts/capture_ui_baseline.ts`（B-1 改造后目标改为实现站点）采集**实现**截图写入 `output/ui_acceptance/baseline/`；`current/` 只放本次运行产物。
 5. 生成并排对比图与 diff 图，路径为 `output/ui_acceptance/diff/`，同时保存检查结果 JSON。
 6. 基准截图一旦确认，后续如原型未变不得重拍覆盖；脚本默认跳过已存在截图并比对原型 SHA-256，原型变化或确需重拍时必须使用 `--force` 并记录变更原因后重新验收。
 7. 确定性措施：每个截图用例独立 browser context（空存储，禁用原型 localStorage/IndexedDB 持久化）、冻结页面时钟、禁用过渡/动画与 caret、浏览器 `reducedMotion=reduce`、`deviceScaleFactor=1`；导航后等待原型 `hashchange` 处理完毕再注入瞬时界面状态并渲染，避免原型 hashchange 清空 `ui.kbTab`/`ui.kbTest`/`ui.chatMemoriesOpen` 等状态。
@@ -168,7 +168,7 @@
 |---|---|---|
 | 结构检查 | 自动化 DOM/几何对比 + AI 自检核对 | 页面区块、导航、组件数量与层级一致；无缺失、无多出、无错位 |
 | 样式检查 | 计算样式与几何检查 | 关键容器尺寸/位置误差 ≤ 2px；颜色、字体、字号、字重、行高、圆角、边框与原型一致 |
-| 截图对比 | 同条件截图 + 像素 diff | 非 mask 区域差异像素占比 ≤ 1.0%（桌面）/ ≤ 1.5%（移动）；无可见错位、裁切、重叠、溢出 |
+| 截图对比 | 同条件截图 + 像素 diff | 页面层：非 mask 区域差异像素占比 ≤ 1.0%（桌面）/ ≤ 1.5%（移动）；组件层按 strategy §6.6 分档（0.1 / 0 diff pixels）；无可见错位、裁切、重叠、溢出 |
 
 阈值放宽必须由用户书面确认；开发者不得为了让结果通过而调高阈值、扩大 mask 或修改基准截图。
 

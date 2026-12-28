@@ -9,7 +9,6 @@ export interface KnowledgeBaseDto {
   id: string;
   name: string;
   description: string;
-  avatar: string | null;
   embedding_model_id: string | null;
   status: KnowledgeBaseStatus;
   deleted_at: string | null;
@@ -47,7 +46,6 @@ export interface KnowledgeBaseListQuery {
 export interface CreateKnowledgeBaseInput {
   name: string;
   description: string | null;
-  avatar: string | null;
   embedding_model_id: string | null;
   settings: Record<string, unknown>;
 }
@@ -55,7 +53,6 @@ export interface CreateKnowledgeBaseInput {
 export interface UpdateKnowledgeBasePatch {
   name?: string;
   description?: string | null;
-  avatar?: string | null;
   embedding_model_id?: string | null;
   settings?: Record<string, unknown>;
 }
@@ -72,7 +69,6 @@ export interface UpdateCollectionPatch {
 
 export const MAX_KB_NAME_LENGTH = 80;
 export const MAX_KB_DESCRIPTION_LENGTH = 500;
-export const MAX_KB_AVATAR_LENGTH = 32;
 export const MAX_COLLECTION_NAME_LENGTH = 120;
 export const MAX_SETTINGS_BYTES = 16_384;
 export const MAX_QUERY_LENGTH = 80;
@@ -110,11 +106,6 @@ const kbDescriptionSchema = nullableTrimmedString(
   `知识库描述不能超过 ${MAX_KB_DESCRIPTION_LENGTH} 个字符`,
 );
 
-const kbAvatarSchema = nullableTrimmedString(
-  MAX_KB_AVATAR_LENGTH,
-  `知识库图标标识不能超过 ${MAX_KB_AVATAR_LENGTH} 个字符`,
-);
-
 const embeddingModelIdSchema = z
   .union([uuidSchema, z.null()])
   .transform((value) => (value === null ? null : value.toLowerCase()));
@@ -123,7 +114,6 @@ const createKnowledgeBaseSchema = z
   .object({
     name: kbNameSchema,
     description: kbDescriptionSchema.optional(),
-    avatar: kbAvatarSchema.optional(),
     embedding_model_id: embeddingModelIdSchema.optional(),
     settings: settingsSchema.optional(),
   })
@@ -133,7 +123,6 @@ const updateKnowledgeBaseSchema = z
   .object({
     name: kbNameSchema.optional(),
     description: kbDescriptionSchema.optional(),
-    avatar: kbAvatarSchema.optional(),
     embedding_model_id: embeddingModelIdSchema.optional(),
     settings: settingsSchema.optional(),
   })
@@ -242,7 +231,6 @@ export function parseCreateKnowledgeBase(raw: unknown): CreateKnowledgeBaseInput
   return {
     name: result.data.name,
     description: result.data.description ?? null,
-    avatar: result.data.avatar ?? null,
     embedding_model_id: result.data.embedding_model_id ?? null,
     settings: result.data.settings ?? {},
   };

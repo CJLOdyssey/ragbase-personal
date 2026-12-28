@@ -55,6 +55,9 @@ export function buildImportUrlRequestHash(input: {
   kbId: string;
   urls: string[];
   selector?: string;
+  /** 幂等指纹需覆盖分块参数，否则同 URL 不同分块会被误判为重放（P02）。 */
+  chunkSize?: number | null;
+  chunkOverlap?: number | null;
 }): string {
   return createHash('sha256')
     .update(
@@ -62,6 +65,8 @@ export function buildImportUrlRequestHash(input: {
         kb_id: input.kbId,
         urls: input.urls,
         selector: input.selector ?? null,
+        chunk_size: input.chunkSize ?? null,
+        chunk_overlap: input.chunkOverlap ?? null,
       }),
     )
     .digest('hex');
@@ -145,6 +150,9 @@ export async function createUrlImports(input: {
   kbId: string;
   urls: string[];
   selector: string | null;
+  /** 可选分块参数（P02）；缺省回落到全局 RAG 配置。 */
+  chunkSize?: number;
+  chunkOverlap?: number;
   idempotencyKey: string | null;
   requestHash: string;
 }): Promise<ImportUrlResult> {
@@ -209,8 +217,8 @@ export async function createUrlImports(input: {
           contentHash: null,
           rawText: null,
           parseConfigJson: {
-            chunk_size: config.rag.chunkSize,
-            chunk_overlap: config.rag.chunkOverlap,
+            chunk_size: input.chunkSize ?? config.rag.chunkSize,
+            chunk_overlap: input.chunkOverlap ?? config.rag.chunkOverlap,
             ...(input.selector ? { web_selector: input.selector } : {}),
           },
           status: 'pending',

@@ -158,9 +158,6 @@ components:
           type: string
         description:
           type: string
-        avatar:
-          type: string
-          nullable: true
         embedding_model_id:
           type: string
           format: uuid
@@ -2438,8 +2435,8 @@ paths:
       tags: [import]
       summary: 导入网页 URL
       description: >-
-        要求登录与显式同源 Origin。严格接收 `{urls}`（1–10 个去重后的 http/https URL，单个最长 2048 字符，拒绝用户名密码、空白/控制字符、本机/内网/云元数据主机与字面量私网或保留 IP）。
-        在单事务内校验知识库归属、资料数量配额、幂等账本（24h，请求哈希覆盖 kb_id 与规范化 URL 列表）并为每个 URL 创建一条 `documents(source=url, doc_type=website, format=html, status=pending)` 与一条 `import_jobs(source_type=url, stage=parse, status=queued)`，提交后入队并返回 202 与 `{jobs}`。
+        要求登录与显式同源 Origin。严格接收 `{urls, selector?, chunk_size?, chunk_overlap?}`（urls 为 1–10 个去重后的 http/https URL，单个最长 2048 字符，拒绝用户名密码、空白/控制字符、本机/内网/云元数据主机与字面量私网或保留 IP；chunk_size 200–4000、chunk_overlap 0–400 且必须小于 chunk_size，缺省时按服务端全局 RAG 配置）。
+        在单事务内校验知识库归属、资料数量配额、幂等账本（24h，请求哈希覆盖 kb_id、规范化 URL 列表、selector 与分块参数）并为每个 URL 创建一条 `documents(source=url, doc_type=website, format=html, status=pending)` 与一条 `import_jobs(source_type=url, stage=parse, status=queued)`，提交后入队并返回 202 与 `{jobs}`。
         URL 抓取在服务端 Worker 执行而非浏览器跨域：每一跳重定向都重新做 DNS 公网 IP 校验并固定连接已校验 IP，限制 3 次重定向、响应体 10MB、总超时 15 秒；仅接受 HTML/XHTML。DNS 解析、重定向或其后的失败记录在任务的 `error_code`/`error_message` 中（`URL_FORBIDDEN`、`URL_FETCH_FAILED`、`URL_TOO_LARGE`、`URL_TIMEOUT`），不同步返回抓取结果。
         同 Idempotency-Key 同请求体重放首次 202 响应，同 key 异体返回 409 IDEMPOTENCY_CONFLICT。
       parameters:
@@ -2467,6 +2464,20 @@ paths:
                     type: string
                     format: uri
                     maxLength: 2048
+                selector:
+                  type: string
+                  maxLength: 200
+                  description: 可选 CSS 选择器，只取该元素内部正文
+                chunk_size:
+                  type: integer
+                  minimum: 200
+                  maximum: 4000
+                  description: 分块字符数；缺省按服务端全局 RAG 配置
+                chunk_overlap:
+                  type: integer
+                  minimum: 0
+                  maximum: 400
+                  description: 分块重叠字符数；缺省按服务端全局 RAG 配置，且必须小于 chunk_size
       responses:
         '202':
           description: 已创建抓取任务（不代表抓取/索引完成）
@@ -2534,6 +2545,7 @@ paths:
             schema:
               type: object
               required: [name, text]
+              additionalProperties: false
               properties:
                 name:
                   type: string
@@ -2541,6 +2553,17 @@ paths:
                 text:
                   type: string
                   maxLength: 500000
+                chunk_size:
+                  type: integer
+                  minimum: 200
+                  maximum: 4000
+                  description: 分块字符数；缺省按服务端全局 RAG 配置
+                chunk_overlap:
+                  type: integer
+                  minimum: 0
+                  maximum: 400
+                  description: 分块重叠字符数；缺省按服务端全局 RAG 配置，且必须小于 chunk_size
+
       responses:
         '202':
           description: 已创建导入任务

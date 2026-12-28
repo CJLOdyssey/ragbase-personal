@@ -12,6 +12,15 @@ export const IMPORT_STEP_LABELS = ['选择文件', '参数设置', '数据预览
 export const IMPORT_MAX_FILES = 5;
 export const IMPORT_MAX_FILE_BYTES = 20 * 1024 * 1024;
 export const IMPORT_MAX_URLS = 10;
+/** 导入向导允许的分块大小范围（P02）；必须与后端 `MIN/MAX_CHUNK_SIZE` 一致，由守卫测试钉死。 */
+export const IMPORT_MIN_CHUNK_SIZE = 200;
+export const IMPORT_MAX_CHUNK_SIZE = 4000;
+export const IMPORT_DEFAULT_CHUNK_SIZE = 1000;
+/**
+ * 导入向导提交的分块重叠默认值（P02）。
+ * 必须与后端 `DEFAULT_CHUNK_OVERLAP` 相等，由 `tests/unit/kb_import_chunk_guard.test.ts` 守住。
+ */
+export const IMPORT_DEFAULT_CHUNK_OVERLAP = 64;
 /**
  * 与后端 SUPPORTED_DOCUMENT_FORMATS + EXTENSION_ALIASES 必须一一对应：
  * backend/src/lib/ingestion/file_validation.ts。tests/unit 有一条守卫用例

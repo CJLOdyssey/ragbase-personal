@@ -26,7 +26,7 @@
 
 数据库：PostgreSQL 19.0 + pgvector 1.0.0（版本核验日期 2026-12-22）。ORM：Drizzle。所有表主键默认 `uuid`（`gen_random_uuid()`），时间默认 `timestamptz`。字段名使用 `snake_case`，接口 JSON 也保持 `snake_case`。
 
-实现与迁移基线（2026-12-22）：Drizzle schema 位于 `src/lib/db/schema/`（按 domain 分模块，由 `index.ts` 聚合），迁移文件位于 `src/lib/db/migrations/`，Drizzle 配置为 `drizzle.config.ts`。当前已落地 10 个迁移（`0000_enable_pgvector`、`0001_init_schema`、`0002_add_updated_at_triggers`、`0003_auth_tables`、`0004_auth_updated_at_triggers`、`0005_fix_collections_parent_name_unique`、`0006_add_idempotency_response_json`、`0007_add_import_jobs_reindex_snapshot`、`0008_create_cleanup_jobs`、`0009_add_chat_run_memory_refs`），在全新 PostgreSQL 19.0 + pgvector 1.0.0 上创建 26 张表（21 张业务表 + 4 张认证/注销验证码表 + `cleanup_jobs` 清理任务表）、52 个显式索引、全部命名 CHECK 约束与 20 个 `updated_at` 触发器。Better Auth 1.7.31 认证表与独立的注销验证码表 `account_deletion_codes` 已在 T03 随迁移落地；`0005` 修正文件夹同父目录唯一索引，物理字段与逻辑契约的映射见第 2 节及第 9 节。
+实现与迁移基线（2026-12-28 复核）：Drizzle schema 位于 `src/lib/db/schema/`（按 domain 分模块，由 `index.ts` 聚合），迁移文件位于 `src/lib/db/migrations/`，Drizzle 配置为 `drizzle.config.ts`。当前已落地 **22 个迁移**（`0000_enable_pgvector` … `0021_drop_kb_avatar`），在全新 PostgreSQL 19.0 + pgvector 1.0.0 上创建 **27 张表**（`pg_tables` 实测，含 `audit_logs`）、**56 个显式索引**（`pg_indexes` 排除主键实测）、全部命名 CHECK 约束与 20 个 `updated_at` 触发器。Better Auth 1.7.31 认证表与独立的注销验证码表 `account_deletion_codes` 已在 T03 随迁移落地；`0005` 修正文件夹同父目录唯一索引，物理字段与逻辑契约的映射见第 2 节及第 9 节。
 
 ### 1. 通用约束
 
@@ -169,7 +169,6 @@
 | user_id | uuid | FK users.id NOT NULL | 所有者 |
 | name | varchar(80) | NOT NULL | 同用户内大小写不敏感唯一 |
 | description | text | NULL | |
-| avatar | varchar(32) | NULL | 图标 key |
 | embedding_model_id | uuid | FK models.id NULL | 为空表示跟随默认绑定 |
 | kb_type | varchar(20) | NOT NULL DEFAULT 'dataset' | P0 固定 `dataset`；`website` / `api` 不在 P0 创建入口出现，启用前必须更新业务规则 |
 | status | varchar(20) | NOT NULL DEFAULT 'active' | `active` / `deleting` / `deleted` |
@@ -565,9 +564,9 @@ API 语义：`GET/PATCH /api/v1/settings/general` 仅读写本人行，缺失时
 
 #### 9.1 迁移链
 
-迁移链（`0000`～`0008`，含各迁移目的、锁风险与前滚/回滚说明）与运行器行为见本文件卷二 §9.1；本节只列对象清单（索引、CHECK、外键、触发器），不重复迁移叙述。
+迁移链（`0000`～`0021`，共 22 个，含各迁移目的、锁风险与前滚/回滚说明）与运行器行为见本文件卷二 §9.1；本节只列对象清单（索引、CHECK、外键、触发器），不重复迁移叙述。
 
-#### 9.2 显式索引（52 个）
+#### 9.2 显式索引（56 个，2026-12-28 实测）
 
 | 表 | 显式索引 |
 |---|---|
@@ -736,12 +735,14 @@ API 语义：`GET/PATCH /api/v1/settings/general` 仅读写本人行，缺失时
   7. `0006_add_idempotency_response_json.sql`：为 `idempotency_keys` 增加可空 `response_json jsonb`，保存异步创建接口首次成功响应快照（如批量上传的 `jobs`/`skipped`）；元数据级加列，无既有行重写，旧代码忽略新列可兼容回滚。
   8. `0007_add_import_jobs_reindex_snapshot.sql`：为 `import_jobs` 增加可空 `reindex_snapshot_json jsonb`，由 T10 文档/分块重建保存重建前资料与分块状态、目标参数用于失败/取消原子恢复；仅新增可空列、默认无回填，属元数据级加列，旧代码忽略新列可兼容前滚/回滚。
   9. `0008_create_cleanup_jobs.sql`：新增 `cleanup_jobs` 表（13 列、1 个外键、3 个显式索引含活动任务部分唯一索引、3 个 CHECK 约束）与 `trg_cleanup_jobs_updated_at` 触发器，供 T12 回收站彻底删除持久化异步 OSS/数据库清理任务与失败重试状态；仅新建空表与索引，属 Expand 变更，不锁定既有业务表，旧代码忽略新表可兼容前滚/回滚（生产回滚优先保留空表，必要时备份后 `DROP TABLE cleanup_jobs CASCADE`）。
+  10. `0009`～`0020`：任务队列/用量计量/模型与绑定/会话模型与运行来源/图片模型等增量演进，逐条目的、锁风险与回滚说明见各迁移文件头部注释，本节不重复抄录。
+  11. `0021_drop_kb_avatar.sql`：删除 `knowledge_bases.avatar`（无任何读取方，前端库图标为固定组件而非字段）。`DROP COLUMN IF EXISTS` 幂等；回滚需重建可空列（历史值不恢复，备份包中的 `avatar` 字段已改为可选并忽略）。
 - `npm run db:migrate` 读取 `config/.env.local`（非生产环境，或 `CONFIG_ENV_FILE` 指定文件）中的校验后配置；连接后校验 PostgreSQL 主版本必须为 19，获取会话级 advisory lock `842736251` 防止并发迁移竞争，调用 Drizzle 迁移器记录到 `drizzle.__drizzle_migrations`，最后校验 `vector` 扩展版本为 `1.0.0`。重复执行由迁移表保护，不重复建对象。
 - 每个迁移文件头部均写有目的、影响对象、锁风险、回滚/前滚说明、验证查询与数据字典更新说明；已提交或已应用迁移不可修改/删除，只能追加前向迁移（即使是注释变更也会改变迁移哈希，禁止对已发布文件做“只改注释”的修改）。
 
 #### 9.2 验证、回滚与前滚
 
-- 全新环境验证：准备 PostgreSQL 19 空库并安装 pgvector 1.0.0，执行 `npm run db:migrate`，应输出 `9/9 applied`（26 张表、52 个显式索引、20 个 `updated_at` 触发器）；再次执行仍输出 `9/9 applied` 且对象数量不变。
+- 全新环境验证：准备 PostgreSQL 19 空库并安装 pgvector 1.0.0，执行 `npm run db:migrate`，应输出 `22/22 applied`（27 张表、56 个显式索引、20 个 `updated_at` 触发器）；再次执行仍输出 `22/22 applied` 且对象数量不变。
 - 独立集成测试：`TEST_DATABASE_URL` 必须指向数据库名包含 `test` 的专用测试库；`npm run test:integration` 会清理专用库后验证迁移、表/索引/触发器目录（含 T03 认证表与注销验证码表）、约束/部分唯一索引、`updated_at` 触发器、2048 维 `halfvec` 读写与 HNSW/GIN 查询计划、重复迁移幂等；认证集成测试另在同一测试库验证真实迁移、Redis 限流与本地 SMTP sink 的完整验证码登录链路。测试前需由管理员在测试库预先 `CREATE EXTENSION vector`。
 - 前滚（首选）：对已运行环境的修正，使用新序号迁移文件，先备份，再执行 `npm run db:migrate`；结构加列/加索引优先可空/带默认值/非阻塞方式，长回填拆后台任务。
 - 回滚：禁止直接删除已写入业务数据来逆向迁移；优先回滚应用代码并保留兼容结构，或恢复迁移前备份并评估数据丢失范围。仅在一次性开发/测试环境可按 `docs/data/data.md` 第 9 节清理 public 对象与 `drizzle` schema 后重跑完整迁移链。

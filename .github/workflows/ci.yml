@@ -299,13 +299,59 @@ jobs:
   visual:
     name: visual
     runs-on: ubuntu-24.04
+    env:
+      DATABASE_URL: postgresql://ragbase:ci_test_password@127.0.0.1:5432/ragbase_ci_test
+      TEST_DATABASE_URL: postgresql://ragbase:ci_test_password@127.0.0.1:5432/ragbase_ci_test
+      REDIS_URL: redis://127.0.0.1:6379/0
+      NODE_ENV: test
+    services:
+      postgres:
+        image: pgvector/pgvector:1.0.0-pg19
+        env:
+          POSTGRES_DB: ragbase_ci_test
+          POSTGRES_USER: ragbase
+          POSTGRES_PASSWORD: ci_test_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ragbase -d ragbase_ci_test"
+          --health-interval 2s
+          --health-timeout 2s
+          --health-retries 40
+      redis:
+        image: redis:8.12.2
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 2s
+          --health-timeout 2s
+          --health-retries 30
     steps:
       - uses: actions/checkout@v4
+        with:
+          # 同机 base-vs-head 差分需要拿到 base 提交（push: github.event.before / PR: base.sha）
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: 22.24.0
           cache: npm
       - run: npm ci
+      - name: Enable pgvector and write ephemeral test config
+        run: |
+          docker exec "${{ job.services.postgres.id }}" \
+            psql -U ragbase -d ragbase_ci_test -c "CREATE EXTENSION IF NOT EXISTS vector;"
+          cat > config/.env.local <<'EOF'
+          NODE_ENV=test
+          PUBLIC_BASE_URL=http://127.0.0.1:3121
+          DATABASE_URL=postgresql://ragbase:ci_test_password@127.0.0.1:5432/ragbase_ci_test
+          TEST_DATABASE_URL=postgresql://ragbase:ci_test_password@127.0.0.1:5432/ragbase_ci_test
+          REDIS_URL=redis://127.0.0.1:6379/0
+          SESSION_SECRET=ci-only-session-secret-0123456789abcdef0123456789abcdef
+          APP_ENCRYPTION_KEY=BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=
+          EOF
+          chmod 600 config/.env.local
+      - run: npm run db:migrate
       - name: Cache Playwright browsers
         uses: actions/cache@v4
         with:
@@ -313,17 +359,24 @@ jobs:
           key: ms-playwright-${{ runner.os }}-${{ runner.arch }}-1.66.1-${{ hashFiles('package-lock.json') }}
       - name: Install Playwright chromium
         run: npx playwright install chromium
-      # 基准图缓存：原型/令牌/采集脚本/校验脚本/依赖任一变化都会换 key，从而强制重采，
-      # 保证「缓存命中即跳过采集」不会掩盖采集脚本或依赖升级导致的失败。
-      - name: Cache visual baseline
-        uses: actions/cache@v4
+      # 基线完整性与签名校验的仓库侧部分：锚层清单 + 触发注册表结构。
+      # 用户签署的本地基线在云主机 output/（gitignored），CI 不依赖它；
+      # 视觉回归由下面的同机 base-vs-head 差分负责（不直比入库 golden）。
+      - name: Baseline structure check
+        run: npm run test:visual:structure
+      - name: Same-machine base-vs-head visual diff
+        env:
+          VISUAL_BASE_REF: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+        run: npm run visual:ci
+      - name: Upload visual diff artifacts
+        if: failure()
+        uses: actions/upload-artifact@v4
         with:
-          path: output/ui_acceptance/baseline
-          key: visual-baseline-${{ hashFiles('docs/prototype/*.html', 'docs/ui/design_tokens.json', 'scripts/capture_ui_baseline.ts', 'scripts/verify_visual_baseline.ts', 'package-lock.json') }}
-      # 不带 --force：缓存命中时脚本跳过已存在的基准图，仅补齐新增用例；
-      # 缓存未命中（含原型/脚本变更）时自动全量采集。
-      - run: npm run ui:baseline
-      - run: npm run test:visual
+          name: visual-diff
+          path: |
+            output/ui_acceptance/diff/
+            tmp/visual_ci/server_*.log
+          retention-days: 7
 
   build:
     name: build

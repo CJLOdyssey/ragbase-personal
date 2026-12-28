@@ -1,0 +1,252 @@
+{
+  "schemaVersion": 2,
+  "title": "RagBase 个人版页面锚层（L2）",
+  "notes": "一态一条；screens 走三档视口、states 走桌面/手机两档视口。触发实现见 scripts/visual_states.mjs；采集脚本 scripts/capture_ui_baseline.ts。",
+  "viewports": {
+    "desktop_1440x900": {
+      "width": 1440,
+      "height": 900,
+      "label": "桌面标准"
+    },
+    "laptop_1280x800": {
+      "width": 1280,
+      "height": 800,
+      "label": "桌面笔记本"
+    },
+    "mobile_390x844": {
+      "width": 390,
+      "height": 844,
+      "label": "手机主验收"
+    }
+  },
+  "screenViewports": ["desktop_1440x900", "laptop_1280x800", "mobile_390x844"],
+  "stateViewports": ["desktop_1440x900", "mobile_390x844"],
+  "screens": [
+    {
+      "id": "home",
+      "kind": "screen",
+      "route": "/",
+      "trigger": "default",
+      "notes": "默认首页（对话输入区）"
+    },
+    {
+      "id": "chat",
+      "kind": "screen",
+      "route": "/chat/00000000-0000-4000-8000-000000000301",
+      "trigger": "default",
+      "notes": "已有会话（含引用、长期记忆与无命中回答）"
+    },
+    {
+      "id": "knowledge_bases",
+      "kind": "screen",
+      "route": "/knowledge-bases",
+      "trigger": "default",
+      "notes": "知识库列表"
+    },
+    {
+      "id": "knowledge_base_detail",
+      "kind": "screen",
+      "route": "/knowledge-bases/00000000-0000-4000-8000-000000000201",
+      "trigger": "default",
+      "notes": "知识库详情（资料列表 + 右侧设置）"
+    },
+    {
+      "id": "knowledge_base_import",
+      "kind": "screen",
+      "route": "/knowledge-bases/00000000-0000-4000-8000-000000000201/import",
+      "trigger": "default",
+      "notes": "导入向导"
+    },
+    {
+      "id": "ai_services",
+      "kind": "screen",
+      "route": "/ai-services",
+      "trigger": "default",
+      "notes": "模型服务"
+    },
+    {
+      "id": "usage",
+      "kind": "screen",
+      "route": "/usage",
+      "trigger": "default",
+      "notes": "用量"
+    },
+    {
+      "id": "settings_general",
+      "kind": "screen",
+      "route": "/settings/general",
+      "trigger": "default",
+      "notes": "通用设置"
+    },
+    {
+      "id": "settings_memory",
+      "kind": "screen",
+      "route": "/settings/memory",
+      "trigger": "default",
+      "notes": "长期记忆"
+    },
+    {
+      "id": "settings_data",
+      "kind": "screen",
+      "route": "/settings/data",
+      "trigger": "default",
+      "notes": "数据与备份"
+    }
+  ],
+  "states": [
+    {
+      "id": "home_plus_menu",
+      "kind": "state",
+      "route": "/",
+      "trigger": "home_plus_menu",
+      "notes": "首页输入区 ＋ 面板展开"
+    },
+    {
+      "id": "home_kb_menu",
+      "kind": "state",
+      "route": "/",
+      "trigger": "home_kb_menu",
+      "notes": "首页 ＋ → 选择知识库二级面板"
+    },
+    {
+      "id": "home_model_menu",
+      "kind": "state",
+      "route": "/",
+      "trigger": "home_model_menu",
+      "notes": "首页模型选择面板展开"
+    },
+    {
+      "id": "chat_plus_menu",
+      "kind": "state",
+      "route": "/chat/00000000-0000-4000-8000-000000000301",
+      "trigger": "chat_plus_menu",
+      "notes": "会话输入区 ＋ 面板展开"
+    },
+    {
+      "id": "chat_model_menu",
+      "kind": "state",
+      "route": "/chat/00000000-0000-4000-8000-000000000301",
+      "trigger": "chat_model_menu",
+      "notes": "会话模型选择面板展开"
+    },
+    {
+      "id": "chat_sources_modal",
+      "kind": "state",
+      "route": "/chat/00000000-0000-4000-8000-000000000301",
+      "trigger": "chat_sources_modal",
+      "notes": "引用来源查看弹窗"
+    },
+    {
+      "id": "chat_memory_modal",
+      "kind": "state",
+      "route": "/chat/00000000-0000-4000-8000-000000000301",
+      "trigger": "chat_memory_modal",
+      "notes": "长期记忆弹窗"
+    },
+    {
+      "id": "kb_list_search_empty",
+      "kind": "state",
+      "route": "/knowledge-bases",
+      "trigger": "kb_list_search_empty",
+      "notes": "知识库搜索无结果"
+    },
+    {
+      "id": "kb_list_batch_mode",
+      "kind": "state",
+      "route": "/knowledge-bases",
+      "trigger": "kb_list_batch_mode",
+      "notes": "知识库批量管理模式"
+    },
+    {
+      "id": "kb_list_create_modal",
+      "kind": "state",
+      "route": "/knowledge-bases",
+      "trigger": "kb_list_create_modal",
+      "notes": "新建知识库弹窗"
+    },
+    {
+      "id": "kb_list_more_menu",
+      "kind": "state",
+      "route": "/knowledge-bases",
+      "trigger": "kb_list_more_menu",
+      "notes": "知识库卡片更多菜单"
+    },
+    {
+      "id": "kb_list_delete_confirm",
+      "kind": "state",
+      "route": "/knowledge-bases",
+      "trigger": "kb_list_delete_confirm",
+      "notes": "删除知识库确认弹窗"
+    },
+    {
+      "id": "kb_detail_doc_more_menu",
+      "kind": "state",
+      "route": "/knowledge-bases/00000000-0000-4000-8000-000000000201",
+      "trigger": "kb_detail_doc_more_menu",
+      "notes": "资料行更多菜单"
+    },
+    {
+      "id": "kb_detail_rename_modal",
+      "kind": "state",
+      "route": "/knowledge-bases/00000000-0000-4000-8000-000000000201",
+      "trigger": "kb_detail_rename_modal",
+      "notes": "重命名资料弹窗"
+    },
+    {
+      "id": "kb_detail_edit_info_modal",
+      "kind": "state",
+      "route": "/knowledge-bases/00000000-0000-4000-8000-000000000201",
+      "trigger": "kb_detail_edit_info_modal",
+      "notes": "编辑知识库信息弹窗"
+    },
+    {
+      "id": "kb_detail_search_results",
+      "kind": "state",
+      "route": "/knowledge-bases/00000000-0000-4000-8000-000000000201",
+      "trigger": "kb_detail_search_results",
+      "notes": "搜索测试有结果"
+    },
+    {
+      "id": "kb_detail_search_empty",
+      "kind": "state",
+      "route": "/knowledge-bases/00000000-0000-4000-8000-000000000201",
+      "trigger": "kb_detail_search_empty",
+      "notes": "搜索测试无结果"
+    },
+    {
+      "id": "ai_services_add_model_modal",
+      "kind": "state",
+      "route": "/ai-services",
+      "trigger": "ai_services_add_model_modal",
+      "notes": "添加模型弹窗"
+    },
+    {
+      "id": "ai_services_default_models",
+      "kind": "state",
+      "route": "/ai-services",
+      "trigger": "ai_services_default_models",
+      "notes": "默认模型视图"
+    },
+    {
+      "id": "settings_data_clear_trash_confirm",
+      "kind": "state",
+      "route": "/settings/data",
+      "trigger": "settings_data_clear_trash_confirm",
+      "notes": "清空回收站确认弹窗"
+    },
+    {
+      "id": "settings_data_export_modal",
+      "kind": "state",
+      "route": "/settings/data",
+      "trigger": "settings_data_export_modal",
+      "notes": "导出加密备份弹窗"
+    },
+    {
+      "id": "shell_user_menu",
+      "kind": "state",
+      "route": "/knowledge-bases",
+      "trigger": "shell_user_menu",
+      "notes": "账户菜单展开"
+    }
+  ]
+}

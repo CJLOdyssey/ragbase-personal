@@ -1,0 +1,72 @@
+import { describe, expect, it } from 'vitest';
+import { DEFAULT_CHUNK_OVERLAP, DEFAULT_CHUNK_SIZE } from '@/lib/ingestion/chunking';
+import {
+  MAX_CHUNK_OVERLAP,
+  MAX_CHUNK_SIZE,
+  MIN_CHUNK_SIZE,
+  parseCustomTextInput,
+  parseImportUrlInput,
+} from '@/lib/ingestion/validation';
+import { buildCustomTextRequestHash } from '@/lib/ingestion/custom_text';
+import { buildImportUrlRequestHash } from '@/lib/ingestion/url_import';
+import {
+  IMPORT_DEFAULT_CHUNK_OVERLAP,
+  IMPORT_DEFAULT_CHUNK_SIZE,
+  IMPORT_MAX_CHUNK_SIZE,
+  IMPORT_MAX_URLS,
+  IMPORT_MIN_CHUNK_SIZE,
+} from '@/lib/ui/kb_import';
+
+describe('import chunk parameters (P02)', () => {
+  it('keeps the client overlap default and size range equal to the server boundary', () => {
+    expect(IMPORT_DEFAULT_CHUNK_OVERLAP).toBe(DEFAULT_CHUNK_OVERLAP);
+    // 前端输入框的 min/max 直接引这三个常量，越界不再「界面放行 → 提交 400」。
+    expect(IMPORT_MIN_CHUNK_SIZE).toBe(MIN_CHUNK_SIZE);
+    expect(IMPORT_MAX_CHUNK_SIZE).toBe(MAX_CHUNK_SIZE);
+    expect(IMPORT_DEFAULT_CHUNK_SIZE).toBe(DEFAULT_CHUNK_SIZE);
+  });
+
+  it('passes explicit chunk parameters through url import', () => {
+    const parsed = parseImportUrlInput({
+      urls: ['https://example.com/a'],
+      chunk_size: 800,
+      chunk_overlap: 80,
+    });
+    expect(parsed).toEqual({ urls: ['https://example.com/a'], chunk_size: 800, chunk_overlap: 80 });
+  });
+
+  it('passes explicit chunk parameters through custom text import', () => {
+    const parsed = parseCustomTextInput({ name: 'notes', text: '正文', chunk_size: 2000 });
+    expect(parsed.chunk_size).toBe(2000);
+    // 只给 chunk_size 时不补 chunk_overlap，交由服务端全局配置兜底。
+    expect(parsed.chunk_overlap).toBeUndefined();
+  });
+
+  it('rejects out-of-range and contradictory chunk parameters', () => {
+    expect(() =>
+      parseImportUrlInput({ urls: ['https://example.com'], chunk_size: MIN_CHUNK_SIZE - 1 }),
+    ).toThrow();
+    expect(() =>
+      parseImportUrlInput({ urls: ['https://example.com'], chunk_size: MAX_CHUNK_SIZE + 1 }),
+    ).toThrow();
+    expect(() =>
+      parseCustomTextInput({ name: 'n', text: 'x', chunk_overlap: MAX_CHUNK_OVERLAP + 1 }),
+    ).toThrow();
+    expect(() =>
+      parseCustomTextInput({ name: 'n', text: 'x', chunk_size: 500, chunk_overlap: 500 }),
+    ).toThrow();
+  });
+
+  it('folds chunk parameters into the idempotency fingerprint', () => {
+    const base = { kbId: 'kb_1', urls: ['https://example.com'], selector: undefined };
+    expect(buildImportUrlRequestHash({ ...base, chunkSize: 500 })).not.toBe(
+      buildImportUrlRequestHash({ ...base, chunkSize: 1000 }),
+    );
+    const text = { kbId: 'kb_1', name: 'n', text: 'body' };
+    expect(buildCustomTextRequestHash({ ...text, chunkOverlap: 64 })).not.toBe(
+      buildCustomTextRequestHash({ ...text, chunkOverlap: 128 }),
+    );
+    expect(DEFAULT_CHUNK_SIZE).toBeGreaterThan(MIN_CHUNK_SIZE - 1);
+    expect(IMPORT_MAX_URLS).toBeGreaterThan(0);
+  });
+});

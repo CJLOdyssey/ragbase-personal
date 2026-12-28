@@ -148,6 +148,13 @@
       "when": 1798419452101,
       "tag": "0020_model_type_image",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1798464854800,
+      "tag": "0021_drop_kb_avatar",
+      "breakpoints": true
     }
   ]
 }

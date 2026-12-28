@@ -82,6 +82,8 @@
 | ADR-0061 | 文档结构加入机器守卫（docs_structure_guard） |
 | ADR-0062 | 守卫补目录树、原型份数、单行宽度三条断言 |
 | ADR-0063 | 契约 YAML 补齐 4 条并由守卫与路由互校 |
+| ADR-0064 | 视觉回归基线只收当前实现、CI 改同机 base-vs-head、张数按态收敛 |
+| ADR-0065 | 导入分块参数三链路对齐（含幂等指纹），`knowledge_bases.avatar` 列下线 |
 
 已接受条目不可改写；被取代的条目在其「复审条件」中注明后仍保留。
 
@@ -153,6 +155,7 @@
 | 安全/权限/隐私/合规 | `docs/platform/architecture.md` | 安全检查清单与人类合规确认 |
 | 验收/发布/故障处理 | `docs/platform/delivery.md`（卷一发布、卷二验收运维） | 明确门禁、证据与责任人 |
 | 视觉/交互/阈值 | `docs/ui/ui.md` | 原型基准、截图与逐页记录 |
+| 视觉回归基线取舍/CI 比对方式/签名 | `docs/engineering/visual_testing_strategy.md`（总纲，冲突时优先） | 只收实现、同机差分、张数预算 |
 | Git/代码/配置/依赖/日志 | 对应工程规范 | 更新检查清单与 CI/脚本 |
 | 版本基线/技术栈 | `README.md`、`docs/platform/architecture.md` | 记录核验日期、来源、兼容性与升级验证 |
 | 任务拆分/状态/阻塞 | `docs/status/development_task_queue.md` | 写实际命令、证据、人类动作；禁止预填结果 |
@@ -1078,3 +1081,31 @@ AMD `DeepSeek-V4.1-Flash` 真实流式成功（首事件/首内容 9884ms、总 
 - 影响：接口新增/删除/改方法从「靠记性」变成红灯；改路由必须同一提交改 YAML，契约与实现从此互为看门人。守卫 2 条断言、约 70 行，跑一次约 1.5 秒。
 - 证据：双向都做了故障注入——给 `health/route.ts` 注入未登记的 `POST` 报 `漂移：实现有 POST /health，契约未登记该方法`；从 YAML 删掉 `/usage/report` 段报 `漂移：实现有 /usage/report，契约未登记`。恢复后 2/2 绿。首次实现曾因归一化只去 `/api/v1` 而实现侧仍是 `/v1/...`，导致 64 条全部误报，已修为分段去前缀。
 - 复审条件：引入 OpenAPI 校验库（如 `@apidevtools/swagger-parser`）校验 schema 完整性时，本条守卫保留为「路径/方法一致性」层，不与之合并；若未来路由数超过 200，可比对开销改为只校验变更文件。
+
+## ADR-0064：视觉回归基线改为只收当前实现，CI 改同机 base-vs-head
+
+- 背景：2026-12-28 实测基线现状——`output/ui_acceptance/baseline/` 234 张 PNG 全部是**原型**截图（`capture_ui_baseline.ts:1825` 固定 `page.goto('file://…')`），`signoff: null` 从未签署；
+  同期 `verify_visual_baseline.ts` 只校验原型 SHA-256 与 PNG 哈希，CI `visual` job 只守护原型资产，不比对实现；最后一次「实现 vs 原型」全量 diff 是 2026-12-23 的 T35 报告。
+  用户提供飞书云盘原生 Markdown `visual_testing_strategy.md`（2026-12 检索、A/B 分级），其中记录本项目同类问题的实测结论：CI runner 缺 CJK 字体导致同页假红 27/30（ratio 1.36%–6.12%）、原型截图不得当实现基线（98 张 `prototype_*.png` 已出库）、无人读 diff 的基线必然失效。
+- 决策：
+  1. 全文导入该文件为 `docs/engineering/visual_testing_strategy.md`，并加 §9「本项目适配」（`apps/web`→`src/app`、张数不沿用 84、L1 需新增 `@vitest/browser`、批次映射 B-1/B-2/B-3）。它是视觉回归治理的**唯一总纲**，与 `ui.md`、`delivery.md` 冲突时优先。
+  2. 基线只收当前实现：原型图整体出库，原型退为设计与交互基线；入库条件 = 采集脚本随代码维护 + 能对 HEAD 重采。
+  3. CI 不再跨环境直比入库 golden，改为同机 base-vs-head 差分；`visual` job 降级为基线完整性（指纹、尺寸、字节、哈希）与 `status=signed` 校验。
+  4. 张数从「视口×主题叠乘」改为「按态收敛」：10 屏×3 档默认态 + 22 关键态×2 档，广度交由组件层（Showcase）。
+  5. 未签署基线不得用于判定回归；AI 只做 triage（描述、排序、识别不可比图），不做回归判定。
+- 备选方案：①维持双轨（实现基线 + 保留 234 张原型基线）——两套图长期并存，判定时「哪张才算真」无解，且原型会持续改动，必然过期，拒绝；②只换 diff 机制、不动张数与对象——仍留着原型图与跨环境直比两个坑，等于没解决，拒绝。
+- 影响：文档口径统一 7 处（`AGENTS.md` 第 8 条与文档分工表、`README.md` 基准段、`docs/ui/ui.md` 红线 1、`docs/platform/delivery.md` `visual` 行、`docs/engineering/engineering.md` 验收与脚本表、`docs/engineering/decisions.md` 分工表、新总纲）；历史留档（`docs/archive/history.md`、ADR-0031/0050 相关条目、`development_task_queue.md` T17 行）按冻结规范不回改。
+- 证据：本机已恢复 PostgreSQL 19（`127.0.0.1:55432`，27 张表）与 Redis 7.2.5（`6379`，PONG），`next build` + `next start -p 3121` 起站成功，真实登录态（`baseline@example.com`）下 Playwright 采到 `/knowledge-bases`、`/ai-services` 200 截图；文档守卫 `docs_structure_guard` 10/10、`design_tokens_guard` 3/3 通过。
+- 复审条件：若组件层（L1）引入后页面锚层张数仍不足以拦住真实回归，再评估是否恢复多视口叠乘；若 CI 侧能锁定与采集机完全一致的字体与 DPR（自建 runner 镜像），才允许重新评估「CI 直比入库基线」。
+
+## ADR-0065：导入分块参数三链路对齐，`knowledge_bases.avatar` 列下线
+
+- 背景：知识库导入的三个入口能力不对等 —— 上传带 `chunk_size`/`chunk_overlap`，URL 导入与自定义文本只能吃服务端全局配置（F11）；`knowledge_bases.avatar` 无任何读取方（列表/详情图标是固定组件），只在备份里被搬运（F22）。
+- 决定：
+  1. 两个导入端点接受可选 `chunk_size`（200–4000）与 `chunk_overlap`（0–400），`overlap` 必须小于 `size`，两者缺省时回落全局 RAG 配置；前端三条提交链路统一带参，前端重叠默认值 `IMPORT_DEFAULT_CHUNK_OVERLAP` 由守卫断言等于后端 `DEFAULT_CHUNK_OVERLAP`。
+  2. 幂等指纹纳入分块参数，避免「同文档不同分块」被误判为同请求重放。
+  3. 用 `0021_drop_kb_avatar.sql` 删列；备份校验把 `avatar` 降为可选并忽略（旧备份包继续可导入）；建/改知识库 schema 保持 strict，旧客户端再传该字段会被明确拒绝而不是静默写入。
+- 备选方案：①只给自定义文本补参（F11 声称的是两个页签）——留下 URL 链路不对等，拒绝；②保留 avatar 列只从响应里隐藏——留死列继续被备份搬运，拒绝；③删除时对旧备份做严格拒绝——会让历史备份包直接不可导入，拒绝。
+- 影响：`src/lib/ingestion/{validation,custom_text,url_import}.ts`、两个导入路由、导入页客户端、`src/lib/knowledge/{service,validation}.ts`、`src/lib/backup/{processor,validation}.ts`、`src/lib/db/schema/knowledge.ts`、迁移 `0021`、`docs/api/api_contract.yaml`、`docs/data/data.md`、`docs/status/gaps_and_plans.md` §14。
+- 证据：`tsc --noEmit` 通过；单测 32/32（含新守卫 5 条、契约守卫 2 条、文档守卫 10 条）；`next build` 成功；实现站端到端实测 `chunk_size=800/80` 与 `600/60` 均正确落库，越界与 `overlap>=size` 均 400；本地库执行 `0021` 后列清单已无 `avatar`，27 表/56 索引不变。
+- 复审条件：若后续要把「分块重叠」在导入向导里做成可编辑控件（而非固定 64），需同步扩 UI 并补截图拍板；若外部消费者出现依赖 `avatar` 的读取，改回新增独立字段而不是复活该列。

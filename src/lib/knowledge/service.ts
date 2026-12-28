@@ -34,7 +34,6 @@ interface KnowledgeBaseRow {
   id: string;
   name: string;
   description: string | null;
-  avatar: string | null;
   embeddingModelId: string | null;
   status: string;
   settingsJson: unknown;
@@ -51,7 +50,6 @@ const kbSelection = {
   id: knowledgeBases.id,
   name: knowledgeBases.name,
   description: knowledgeBases.description,
-  avatar: knowledgeBases.avatar,
   embeddingModelId: knowledgeBases.embeddingModelId,
   status: knowledgeBases.status,
   settingsJson: knowledgeBases.settingsJson,
@@ -136,7 +134,6 @@ export function toKnowledgeBaseDto(row: KnowledgeBaseRow): KnowledgeBaseDto {
     id: row.id,
     name: row.name,
     description: row.description ?? '',
-    avatar: row.avatar ?? null,
     embedding_model_id: row.embeddingModelId ?? null,
     status: row.status as KnowledgeBaseStatus,
     deleted_at: row.deletedAt ? row.deletedAt.toISOString() : null,
@@ -428,7 +425,6 @@ export async function createKnowledgeBase(
           userId,
           name: input.name,
           description: input.description,
-          avatar: input.avatar,
           embeddingModelId: input.embedding_model_id,
           settingsJson: input.settings,
         })
@@ -497,9 +493,6 @@ export async function updateKnowledgeBase(
       }
       if (patch.description !== undefined) {
         updates.description = patch.description;
-      }
-      if (patch.avatar !== undefined) {
-        updates.avatar = patch.avatar;
       }
       if (patch.embedding_model_id !== undefined) {
         updates.embeddingModelId = patch.embedding_model_id;

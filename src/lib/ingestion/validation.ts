@@ -92,6 +92,9 @@ export interface ImportUrlInput {
   urls: string[];
   /** 可选 CSS 选择器：抓取后只取该元素内部的正文（F26）。 */
   selector?: string;
+  /** 可选分块参数（P02）：缺省时按服务端全局 RAG 配置。 */
+  chunk_size?: number;
+  chunk_overlap?: number;
 }
 
 export interface DocumentSkippedDto {
@@ -569,6 +572,18 @@ const importUrlSchema = z
       .min(1, '至少需要提供一个 URL')
       .max(MAX_IMPORT_URLS, `单次最多导入 ${MAX_IMPORT_URLS} 个 URL`),
     selector: z.string().trim().min(1, '内容选择器不能为空').max(200, '内容选择器过长').optional(),
+    chunk_size: z
+      .number()
+      .int('分块大小必须为整数')
+      .min(MIN_CHUNK_SIZE, `分块大小不能小于 ${MIN_CHUNK_SIZE}`)
+      .max(MAX_CHUNK_SIZE, `分块大小不能超过 ${MAX_CHUNK_SIZE}`)
+      .optional(),
+    chunk_overlap: z
+      .number()
+      .int('分块重叠必须为整数')
+      .min(0, '分块重叠不能小于 0')
+      .max(MAX_CHUNK_OVERLAP, `分块重叠不能超过 ${MAX_CHUNK_OVERLAP}`)
+      .optional(),
   })
   .strict();
 
@@ -580,14 +595,49 @@ const importUrlSchema = z
 export interface CustomTextInput {
   name: string;
   text: string;
+  /** 可选分块参数（P02）：缺省时按服务端全局 RAG 配置。 */
+  chunk_size?: number;
+  chunk_overlap?: number;
 }
 
 const customTextSchema = z
   .object({
     name: z.string().trim().min(1, '资料名称不能为空').max(255, '资料名称最多 255 个字符'),
     text: z.string().min(1, '资料内容不能为空').max(500000, '资料内容最多 500000 个字符'),
+    chunk_size: z
+      .number()
+      .int('分块大小必须为整数')
+      .min(MIN_CHUNK_SIZE, `分块大小不能小于 ${MIN_CHUNK_SIZE}`)
+      .max(MAX_CHUNK_SIZE, `分块大小不能超过 ${MAX_CHUNK_SIZE}`)
+      .optional(),
+    chunk_overlap: z
+      .number()
+      .int('分块重叠必须为整数')
+      .min(0, '分块重叠不能小于 0')
+      .max(MAX_CHUNK_OVERLAP, `分块重叠不能超过 ${MAX_CHUNK_OVERLAP}`)
+      .optional(),
   })
   .strict();
+
+/** 显式传入分块参数时做交叉校验；两者都缺省则交给服务端全局配置（P02）。 */
+function resolveImportChunkParams(input: { chunk_size?: number; chunk_overlap?: number }): {
+  chunk_size?: number;
+  chunk_overlap?: number;
+} {
+  if (
+    input.chunk_size !== undefined &&
+    input.chunk_overlap !== undefined &&
+    input.chunk_overlap >= input.chunk_size
+  ) {
+    throw validationError([
+      { field: 'chunk_overlap', message: 'chunk_overlap 必须小于 chunk_size' },
+    ]);
+  }
+  const resolved: { chunk_size?: number; chunk_overlap?: number } = {};
+  if (input.chunk_size !== undefined) resolved.chunk_size = input.chunk_size;
+  if (input.chunk_overlap !== undefined) resolved.chunk_overlap = input.chunk_overlap;
+  return resolved;
+}
 
 /** Validates a custom-text import body; whitespace-only content is rejected. */
 export function parseCustomTextInput(raw: unknown): CustomTextInput {
@@ -601,7 +651,7 @@ export function parseCustomTextInput(raw: unknown): CustomTextInput {
   if (!parsed.data.text.trim()) {
     throw validationError([{ field: 'text', message: '资料内容不能为空' }]);
   }
-  return parsed.data;
+  return { ...parsed.data, ...resolveImportChunkParams(parsed.data) };
 }
 
 export function parseImportUrlInput(raw: unknown): ImportUrlInput {
@@ -637,5 +687,6 @@ export function parseImportUrlInput(raw: unknown): ImportUrlInput {
     urls.push(normalized.href);
   }
   const selector = parsed.data.selector?.trim();
-  return selector ? { urls, selector } : { urls };
+  const chunk = resolveImportChunkParams(parsed.data);
+  return selector ? { urls, selector, ...chunk } : { urls, ...chunk };
 }

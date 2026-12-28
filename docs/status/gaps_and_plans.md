@@ -55,7 +55,7 @@
 | F08 | 数据预览分块算法（20% 重叠） | 导入页数据预览 | 前端模拟 | 中 |
 | F09 | 上传进度条（定时器递增） | 导入页确认上传 | 前端模拟 | 中 |
 | F10 | 上传结果不回显 stage/progress/indexed | 导入页确认上传 | 反馈缺失 | 高 |
-| F11 | 自定义文本 / URL 导入无分块参数 | 导入页另两页签 | 能力不对等 | 中 |
+| F11 | 自定义文本 / URL 导入无分块参数 | 导入页另两页签 | 能力不对等 → **已修复**（§14） | 中 |
 | F12 | 详情页「评测」tab | 详情页 | 诚实占位（可点，仅 toast） | 低 |
 | F13 | 搜索结果卡「编辑数据」 | 详情页搜索 | 诚实占位（仅 toast） | 中 |
 | F14 | 分块页「插入」按钮 | 条目详情页 | 诚实占位（disabled） | 低 · **已作废**（页已删，见 §11） |
@@ -66,7 +66,7 @@
 | F19 | 分块页「N 组数据，N 组索引」 | 条目详情页 | 假统计 | 中 · **已作废**（页已删，见 §11） |
 | F20 | 资料列表固定取前 100 条、无翻页 | 详情页数据集 | 分页缺失 | 高 |
 | F21 | 知识库 / 资料列表排序为前端本地排序 | 列表页 | 半真实（仅当前页） | 中 |
-| F22 | 知识库 `avatar` 死字段 | 列表/详情/表单 | 死字段 | 低 |
+| F22 | 知识库 `avatar` 死字段 | 列表/详情/表单 | 死字段 → **已修复**（§14，列已删） | 低 |
 | F23 | 分块页搜索为本地过滤 | 条目详情页 | 半真实（仅当前页） | 低 · **已作废**（页已删，见 §11） |
 | F24 | 「分块上限」恒显示 8000、无设置入口 | 详情页库信息 | 假展示 | 中 |
 | F25 | 「索引模型」控件看似可选、实为跳转 | 详情页库信息 | 假控件 | 高 |
@@ -511,6 +511,24 @@ F14 / F18 / F19 / F23 / F30 / F33 / F36 与 R04 中「条目页」那一半随�
 | 知识库侧校验 | `settings.dataset_text_model_id` 必须是 chat、`dataset_image_model_id` 必须是 image（`VALIDATION_FAILED`）；模型占用判定覆盖 `settings_json` 两个键 | `tests/unit/knowledge_validation.test.ts` |
 
 保留说明：`documents?tag=` 与 `POST /documents/batch {add_tags/remove_tags}` 仍在（前端无入口），按「删就删彻底」仍待下一批评估删除。
+
+### 14. 2026-12-28 导入分块参数与 avatar 下线（F11/F22 闭环）
+
+用户口径：C 组两项按建议执行 —— ① 给 URL 导入与自定义文本补齐 `chunk_size`/`chunk_overlap`（不只补单值，按 P02 完整做）；② 删除无人使用的 `knowledge_bases.avatar` 列，删前先验证旧备份导入兼容性。
+
+| 项 | 实现 | 证据 |
+| --- | --- | --- |
+| F11 入参 | `ImportUrlInput`/`CustomTextInput` 增加 `chunk_size?`/`chunk_overlap?`；schema 复用 `MIN/MAX_CHUNK_SIZE`（200–4000）与 `MAX_CHUNK_OVERLAP`（400），并由 `resolveImportChunkParams` 做「overlap 必须小于 size」交叉校验，两项都缺省时回落全局 RAG 配置 | `tests/unit/kb_import_chunk_guard.test.ts` 5 条 |
+| F11 服务层 | `createUrlImports` / `createCustomTextImport` 用 `input.chunkSize ?? config.rag.chunkSize` 写 `documents.parse_config_json` | 端到端实测：请求 `chunk_size=800, chunk_overlap=80` → 落库 `{"chunk_size":800,"chunk_overlap":80}`；URL 请求 `600/60` → 落库一致 |
+| F11 幂等指纹 | `buildImportUrlRequestHash` / `buildCustomTextRequestHash` 纳入分块参数，避免「同文档不同分块」被误判为重放 | 单测断言两两 hash 不等 |
+| F11 前端 | 三条提交链路（上传 / URL / 自定义文本）统一带 `chunk_size=params.chunkSize` 与 `IMPORT_DEFAULT_CHUNK_OVERLAP`（=64，由守卫断言等于后端 `DEFAULT_CHUNK_OVERLAP`），移除硬编码字面值 | `tests/unit/kb_import_chunk_guard.test.ts` 首条 |
+| F11 越界 | 400 VALIDATION_FAILED：`chunk_size=100`、`chunk_size=500 & chunk_overlap=500` 实测均 400 | curl 实测两条 |
+| F22 迁移 | `0021_drop_kb_avatar.sql`：`ALTER TABLE knowledge_bases DROP COLUMN IF EXISTS avatar`；本地库实跑后 `information_schema` 已无该列，27 表/56 索引不变 | 迁移文件 + 列清单实测 |
+| F22 代码 | 删 schema 字段、service 的选择列与 patch 分支、`MAX_KB_AVATAR_LENGTH`/`kbAvatarSchema`、备份导出的 `avatar` 搬运；`knowledge_bases` 建/改 schema 为 strict，旧客户端再传 `avatar` 会被明确拒绝 | `tests/unit/knowledge_validation.test.ts` |
+| F22 旧备份兼容 | 备份校验里 `avatar` 改为可选并注明「0021 起下线、导入忽略」——含该字段的旧备份包仍可导入 | `tests/unit/backup_validation.test.ts` 新增「legacy backups」用例 |
+| 契约 | `docs/api/api_contract.yaml`：两个导入端点补 `chunk_size`/`chunk_overlap`（含范围与交叉约束说明），`KnowledgeBase` 删 `avatar` | `tests/unit/api_contract_guard.test.ts` 2/2 |
+
+**保留说明**：`documents?tag=` 与 `POST /documents/batch {add_tags/remove_tags}` 仍在（前端无入口），按「删就删彻底」仍待下一批评估删除。
 
 <!-- source: docs/status/gaps_and_plans.md -->
 ## 2. 模型服务页 Cherry Studio v2 对齐改造方案（原 status/gaps_and_plans.md）

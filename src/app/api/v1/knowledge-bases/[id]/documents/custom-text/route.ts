@@ -45,6 +45,8 @@ export async function POST(request: Request, context: CustomTextRouteContext): P
         kbId,
         name: input.name,
         text: input.text,
+        chunkSize: input.chunk_size ?? null,
+        chunkOverlap: input.chunk_overlap ?? null,
       });
       const result = await createCustomTextImport({
         requestId,
@@ -52,6 +54,8 @@ export async function POST(request: Request, context: CustomTextRouteContext): P
         kbId,
         name: input.name,
         text: input.text,
+        chunkSize: input.chunk_size,
+        chunkOverlap: input.chunk_overlap,
         idempotencyKey,
         requestHash,
       });

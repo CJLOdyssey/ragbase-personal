@@ -172,6 +172,29 @@ describe('backup export/import validation', () => {
       expectCode(error, 'BACKUP_INVALID_FILE');
     }
   });
+
+  it('accepts legacy backups that still carry the retired knowledge base avatar', () => {
+    // 0021 下线 avatar 列；旧备份包里可能仍是任意字符串或 null，导入必须照旧可解析。
+    const patchAvatar = (payload: ReturnType<typeof minimalPayload>, avatar: string | null) => {
+      (payload.data.knowledge_bases[0] as unknown as { avatar: string | null }).avatar = avatar;
+    };
+
+    const withAvatar = minimalPayload();
+    patchAvatar(withAvatar, 'docs-icon');
+    expect(() => parseBackupPayloadBuffer(Buffer.from(JSON.stringify(withAvatar)))).not.toThrow();
+
+    const withNullAvatar = minimalPayload();
+    patchAvatar(withNullAvatar, null);
+    expect(() =>
+      parseBackupPayloadBuffer(Buffer.from(JSON.stringify(withNullAvatar))),
+    ).not.toThrow();
+
+    const withoutAvatar = minimalPayload();
+    delete (withoutAvatar.data.knowledge_bases[0] as unknown as { avatar?: string | null }).avatar;
+    expect(() =>
+      parseBackupPayloadBuffer(Buffer.from(JSON.stringify(withoutAvatar))),
+    ).not.toThrow();
+  });
 });
 
 describe('backup encryption and password protection', () => {
