@@ -103,7 +103,7 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 | 5 详情页与搜索配置真实性 | 占位与半真实的交互要么做真要么明示 | F12、F13、F15、F16、F17、F29 | 每项有「真实 / 明示占位」结论；保存配置真影响默认检索 | — | 否 | 未开始 |
 | 6 评测集 v2 与基线 | 6 条检索任务的公共门禁先立起来 | T39 | `tests/fixtures/ai_eval_v2.json`（≥3 份 ≥5k 字文档、表格与层级、≥10 题/份 + 无命中题）+ `output/eval_v2_baseline.json` 指标齐全可复跑 | 批次 3 结论（参数解释）——**已先于 3 执行**；若 3 改变参数解释需按 `npm run eval:ai:v2` 复跑基线 | 否 | **已完成（2026-12-28）**：4 份文档（汉字 5,005–5,310，含表格与层级）× 44 题（表格 16、层级 16、跨文档 4、无命中 6、注入 2），38 分块；真实基线 Recall@1/3/5=0.9474/0.9737/0.9868、MRR=1、Top5 命中率=1、`no_hit` 0.5、自动引用代理 0.8684、有用性代理 0.9474、流式失败 0、上游首包 P95 1748ms；自动门禁未全过（`no_hit`、引用代理、注入 0.5），如实记录不补分；`npm run eval:ai:v2` 可复跑 |
 | 7 合规检查 + 后端残留删除 | 输出侧合规独立做完，顺手清掉无入口的后端残留 | T43、`documents?tag=`、`POST /documents/batch` tags | 命中规则有稳定错误码与可见提示（含负向用例）；两处无入口读写彻底删除且契约同步 | — | 否 | 未开始 |
-| 8 重排 + 多轮改写 | 召回质量第一梯队上真实能力 | T40、T41 | 评测集 v2 上 Recall@5 优于基线、`no_hit` 不劣化；超时/失败回落与观测有单测 | 批次 6（已完成） | 否（选外部 rerank 需凭据时才问；实际未选外部 provider） | **已完成（2026-12-29）**：重排全量 `output/eval_v2_rerank.json` Recall@5 0.9868→1.0、`no_hit` 0.5→1.0；多轮 `output/eval_v2_multiturn.json` Recall@5 0.5833→1.0；契约 rerank 字段按约束留待批次 3 后补；随本批提交推送 |
+| 8 重排 + 多轮改写 | 召回质量第一梯队上真实能力 | T40、T41 | 评测集 v2 上 Recall@5 优于基线、`no_hit` 不劣化；超时/失败回落与观测有单测 | 批次 6（已完成） | 否（选外部 rerank 需凭据时才问；实际未选外部 provider） | **已完成（2026-12-29）**：重排全量 `output/eval_v2_rerank.json` Recall@5 0.9868→1.0、`no_hit` 0.5→1.0；多轮 `output/eval_v2_multiturn.json` Recall@5 0.5833→1.0；契约 rerank/rewrite 字段与 API 文档旧口径已补齐（e7fe477 及随后的契约口径补丁，守卫新增 RetrievalLog 字段双向断言）；随本批提交推送 |
 | 9 分类拆解 + 表格版面 | 复合题与表格类问题的召回补齐 | T42、T45 | 分类误判有统计；复合题召回提升且单跳不被误拆；表格类引用准确率提升、回链不破坏 | 批次 6（已完成）、8 | 否 | 未开始 |
 | 10 索引增强 + 宜级快速项 | 措辞不一致类召回与四项散点能力 | T44、T46 | 每项「入→出→验收」记录齐全；评测指标不降 | 批次 6（已完成） | 否 | 未开始 |
 
@@ -555,7 +555,7 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 
 ### 2026-12-29 批次 8 重排 + 多轮改写（T40、T41）
 
-- 范围：T40 精准重排、T41 多轮查询改写；按 §4.3 批次 8 执行，一批一窗一推送；**未改 `docs/api/api_contract.yaml`/`docs/api/api.md`**（rerank 契约字段等批次 3 推完再补），代码与提交信息不引任务编号。
+- 范围：T40 精准重排、T41 多轮查询改写；按 §4.3 批次 8 执行，一批一窗一推送；本批未改 `docs/api/api_contract.yaml`/`docs/api/api.md`（契约字段后于 2026-12-29 以 e7fe477 补齐），代码与提交信息不引任务编号。
 - 实现：
   - 重排：`src/lib/retrieval/rerank.ts`（绑定 chat 模型零样本打分 0–10 归一 0–1；多子问任一可答即高相关、仅话题相近但未答所问评 0–3 分；候选摘录上限 1200 字符避免 1000 字分块后半段答案被截断；需 ≥50% 候选有分才生效），`service.ts` 融合分粗排池前 `RAG_RERANK_CANDIDATE_LIMIT`（默认 20）→重排→阈值过滤/排序；超时/上游失败/非法响应/不可用回落融合分（排序与阈值同未开启）并记 `retrieval.rerank_fallback`；`retrieval.search` 增 `threshold_mode/query_rewritten/rerank_requested/rerank_applied/rerank_fallback_reason/rerank_latency_ms/rerank_candidate_count`；重排/改写调用记 `usage_events`。
   - 改写：`src/lib/retrieval/query_rewrite.ts`（有历史才调；近 4 轮、问题 400 字/回答 160 字、单行 ≤500 字；800ms 总预算；超时/失败/空/非法/未变化回落原句；取消不回落）；`chat/service.ts` 检索前改写；`chat_runs.question` 与原句入 `retrieval_logs.query`、改写句入 `retrieval_logs.rewritten_query`；日志 `chat.query_rewrite` 不记文本。
@@ -567,3 +567,4 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 - 验证：定向单测 `retrieval_rerank`(11)/`query_rewrite`(9)/`config`(12) 共 32 例通过；集成 `chat`(9)/`retrieval`(4)/`memory`(4)/`database_migration`(4) 共 21 例通过（含改写观测、重排回落与迁移计数 23）；`docs_structure_guard` 通过；typecheck/lint/prettier 结果见提交前验证。
 - 文档同步：`docs/engineering/decisions.md` ADR-0066、`docs/product/product.md` 卷三 §4.1 / 卷四 §5.2/§5.3/§6/§7.1、`docs/data/data.md`、`docs/platform/architecture.md` §3.4、`docs/reference/gb_z_rag_capabilities_2026.md` §1/§6/§7/§8 与宜级 7.1.1 c、`config/.env.example`、本文件 §4.1/§4.2/§4.3/§5。
 - 状态：已完成并随本批提交推送 `develop`；后续批次 9/10 按原排期。
+- 遗留补齐（2026-12-29，单独提交）：`e7fe477` 补 `docs/api/api_contract.yaml` 的 `RetrievalLog.rewritten_query` 及 query/threshold/rerank_enabled 语义、检索与问答接口描述，`RetrievalLogDto` 同步返回 `rewritten_query`，`api_contract_guard` 增 RetrievalLog 字段双向断言；随后的文档提交同步 `docs/api/api.md`、`docs/product/product.md`、`docs/platform/architecture.md` 中「rerank_enabled=false / 检索服务不调用任何对话模型 / 不改变 API 契约」等旧口径及本文件批次 8 行。

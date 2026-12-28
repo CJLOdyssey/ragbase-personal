@@ -383,7 +383,7 @@ DNS、重定向与响应体读取共享 15 秒总预算，最多跟随 3 次重�
 - `Idempotency-Key`（可选，1–128 可打印字符）以用户+端点+键在 `idempotency_keys` 保存 24 小时（`resource_type='chat_run'`）：同键同内容重放返回原 run 的 SSE（`meta.replay=true`，不新建 run、不重复调用模型）；同键异内容返回 409 `IDEMPOTENCY_CONFLICT`；原 run 仍在进行时重放返回 409 `CHAT_RUN_IN_PROGRESS`。
 - 引用：回答生成完成后按正则提取 `[编号]`，仅保留编号在 1..本次检索引用数范围内且实际出现在回答中的引用；`citations_json` 保存知识库 ID、资料 ID、分块 ID、资料名、分块序号、相似度、片段文本快照、metadata 快照与 `document_deleted` 标记；资料删除后引用快照仍可展示，但展示时动态标记 `document_deleted=true` 并提示原资料已删除。
 - 历史回答不可被模型静默覆盖；编辑/重新生成必须明确记录新 run。会话历史只把先前 `completed`/`partial` 且回答非空的 runs 按时间顺序在 Token 预算内注入提示词。`provider_fallback=true` 表示本次 run 使用了备用对话模型。
-- 多轮查询改写：检索前若会话存在 `completed`/`partial` 且回答非空的历史轮次且 `RAG_QUERY_REWRITE_ENABLED=true`（默认），先调用用户绑定的主对话模型把追问改写为独立可检索问题（取最近 4 轮历史，问题截 400 字、回答截 160 字，只输出一行 ≤500 字符的改写句）；总预算 800ms，超时、上游失败、空响应、格式非法、与原句相同或拒绝式回答一律回落原句继续检索；用户取消（停止/断开）不回落而按取消终止。改写调用记 `usage_events`（`operation='chat'`）与 `chat.query_rewrite` 结构化日志（run_id/session_id/rewritten/reason/history_turns/latency_ms，不记问题文本）；`chat_runs.question` 与原句写入 `retrieval_logs.query`，改写句写入 `retrieval_logs.rewritten_query`；不改变 API 契约。
+- 多轮查询改写：检索前若会话存在 `completed`/`partial` 且回答非空的历史轮次且 `RAG_QUERY_REWRITE_ENABLED=true`（默认），先调用用户绑定的主对话模型把追问改写为独立可检索问题（取最近 4 轮历史，问题截 400 字、回答截 160 字，只输出一行 ≤500 字符的改写句）；总预算 800ms，超时、上游失败、空响应、格式非法、与原句相同或拒绝式回答一律回落原句继续检索；用户取消（停止/断开）不回落而按取消终止。改写调用记 `usage_events`（`operation='chat'`）与 `chat.query_rewrite` 结构化日志（run_id/session_id/rewritten/reason/history_turns/latency_ms，不记问题文本）；`chat_runs.question` 与原句写入 `retrieval_logs.query`，改写句写入 `retrieval_logs.rewritten_query`；检索日志接口 `GET /api/v1/retrieval-logs` 同步返回 `rewritten_query`（未改写为 null），重排与改写字段已落 `docs/api/api_contract.yaml`。
 
 #### 5.3 检索日志与用量
 

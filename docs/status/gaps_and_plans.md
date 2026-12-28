@@ -153,7 +153,7 @@
 
 **F13 编辑数据**：搜索结果卡按钮 `showToast('资料详情与分块编辑将在后续版本开放')`（L1571），无跳转。
 
-**F15 / F16 重排与问题优化**：页签 `['rerank','结果重排']`、`['optimize','问题优化']`（L2201–2203）；面板为 `<input type="checkbox" disabled>` + 「当前版本未配置 Rerank 能力 / 未开放」（L2300–2311）；结果「测试参数」表两列硬编码「关闭」（L1533–1545）。与后端 `RAG_RERANK_ENABLED` 启动强制 false 一致 → 诚实占位。
+**F15 / F16 重排与问题优化**：页签 `['rerank','结果重排']`、`['optimize','问题优化']`（L2201–2203）；面板为 `<input type="checkbox" disabled>` + 「当前版本未配置 Rerank 能力 / 未开放」（L2300–2311）；结果「测试参数」表两列硬编码「关闭」（L1533–1545）。后端 `RAG_RERANK_ENABLED` 现已可开（默认 false，2026-12-29 起生效）、多轮改写默认开启，但本页签仍为禁用占位、未接入配置项 → 诚实占位定性待 P05 残余（批次 3）随「实现 or 下线」拍板。
 
 **F17 保存配置**：`saveSearchConfig`（L757–780）PATCH `{settings: {...kb.settings, search}}`；读回 `effectiveSearchConfig`（`kb_detail.ts:139`）。检索接口每次要求显式传 `top_k/threshold/search_mode`（`buildSearchRequestBody`，`kb_detail.ts:199`），聊天问答用 env 默认 → 保存值只作面板初值。
 
