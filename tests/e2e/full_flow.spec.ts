@@ -557,8 +557,10 @@ test('runs the full product flow through the real UI and backing services', asyn
     await page.click('#fgAiNavDefault');
     await page.waitForSelector('#fgAiPanelDefault');
     await page.locator('.fg-ai-bindadd').filter({ hasText: '添加向量模型' }).click();
-    await page.waitForSelector('#paEmbeddingModel');
-    await page.fill('#paEmbeddingModel', 'e2e-embedding');
+    // 绑定角色改为统一「新建模型」弹窗（fgAiModelEditor），模型 ID 字段为 #paModelName
+    await page.waitForSelector('#fgAiModelEditor');
+    await page.waitForSelector('#paModelName');
+    await page.fill('#paModelName', 'e2e-embedding');
     const embedPromise = page.waitForResponse(
       (response) =>
         response.url().endsWith('/api/v1/models') && response.request().method() === 'POST',
