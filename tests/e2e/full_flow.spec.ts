@@ -18,6 +18,7 @@ const KB_NAME = `E2E全流程库-${RUN_ID}`;
 const DOC_NAME = 'E2E校验资料.md';
 const MARKER = `ragbase-t35-${RUN_ID}`;
 const API_KEY = `sk-e2e-flow-${RUN_ID.slice(-8)}`;
+const EMBED_MODEL_NAME = 'e2e-embedding';
 const ARTIFACT_DIR = resolve(process.cwd(), 'output/t35_e2e');
 
 let server: ChildProcess | undefined;
@@ -560,7 +561,7 @@ test('runs the full product flow through the real UI and backing services', asyn
     // 绑定角色改为统一「新建模型」弹窗（fgAiModelEditor），模型 ID 字段为 #paModelName
     await page.waitForSelector('#fgAiModelEditor');
     await page.waitForSelector('#paModelName');
-    await page.fill('#paModelName', 'e2e-embedding');
+    await page.fill('#paModelName', EMBED_MODEL_NAME);
     const embedPromise = page.waitForResponse(
       (response) =>
         response.url().endsWith('/api/v1/models') && response.request().method() === 'POST',
@@ -588,11 +589,10 @@ test('runs the full product flow through the real UI and backing services', asyn
     await page.goto(`${ORIGIN}/knowledge-bases`, { waitUntil: 'networkidle' });
     await page.click('.fg-kb-head .fg-btn-primary');
     await page.waitForSelector('[role="dialog"]');
-    await page.fill('[role="dialog"] input', KB_NAME);
-    await page.fill(
-      '[role="dialog"] textarea',
-      'E2E 全流程：登录、模型、建库、导入、问答、回收站与 Logo。',
-    );
+    await page.fill('#kbNameInput', KB_NAME);
+    // 创建弹窗已改为四段（名称 + 索引/文本/图片模型），不再收「介绍」，文本模型必填
+    await page.locator('#kbIndexModelSelect').selectOption({ label: EMBED_MODEL_NAME });
+    await page.locator('#kbTextModelSelect').selectOption({ index: 1 });
     await page.locator('[role="dialog"] button.btn-primary').click();
     await page.waitForSelector('[role="dialog"]', { state: 'detached' });
     await page.waitForFunction(
