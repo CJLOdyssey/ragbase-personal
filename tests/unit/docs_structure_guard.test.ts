@@ -59,6 +59,9 @@ const DEFAULT_BODY_LIMIT = 1300;
 /** 单行宽度上限（字符）：超过即不可读，且会让 diff 无法审阅（ADR-0062）。 */
 const LINE_WIDTH_LIMIT = 800;
 
+/** 干净 checkout（CI）下不存在的本地产物目录：允许登记，但本地未生成时不算失效。 */
+const LOCAL_ARTIFACT_DIRS = new Set(['tmp', 'output', 'ui-design-runs']);
+
 /** 目录树比对时豁免的本地产物/依赖目录（gitignored，不属于仓库结构）。 */
 const IGNORED_TOP_DIRS = new Set([
   'node_modules',
@@ -245,7 +248,10 @@ describe('文档结构单一来源', () => {
     ).toEqual([]);
 
     const stale = [...registered].filter(
-      (dir) => !existsSync(join(ROOT, dir)) && !existsSync(join(ROOT, `${dir}/`)),
+      (dir) =>
+        !LOCAL_ARTIFACT_DIRS.has(dir) &&
+        !existsSync(join(ROOT, dir)) &&
+        !existsSync(join(ROOT, `${dir}/`)),
     );
     expect(stale, `README 目录树登记了不存在的目录：\n${stale.join('\n')}`).toEqual([]);
   });
