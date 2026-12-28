@@ -23,7 +23,7 @@
 
 | 文件 | 内容 |
 |---|---|
-| `api/api_contract.yaml` | OpenAPI 3.1 接口契约，路径/字段/状态码以此为准 |
+| `api/api_contract.yaml` | OpenAPI 3.1 接口契约，路径/字段/状态码以此为准；改路由必须同提交改它，`tests/unit/api_contract_guard.test.ts` 与实现双向比对（ADR-0063） |
 | `ui/design_tokens.json` | 设计令牌登记簿，**色值唯一来源**；改后跑 `node scripts/generate_tokens.mjs --write-css`，守卫见 `tests/unit/design_tokens_guard.test.ts` |
 
 ## 三、参考基准与生成物（2 份）

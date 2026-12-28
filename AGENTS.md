@@ -139,6 +139,7 @@ Skill 根目录：当前环境为 `/home/user/.doubao/agent_mode/workspace/.skil
 | 历史验收流水、复盘、合规底稿 | `docs/archive/history.md`（只追溯，不作依据） |
 
 文档结构的机器约束由 `tests/unit/docs_structure_guard.test.ts` 执行（ADR-0061）：新增/删除文档、改路径、加 ADR、拆分大文件后必须让该测试保持绿。
+接口契约的机器约束由 `tests/unit/api_contract_guard.test.ts` 执行（ADR-0063）：新增/删除路由或改 HTTP 方法后，必须同提交同步 `docs/api/api_contract.yaml`，否则双向比对报红。
 
 ## 禁止事项
 

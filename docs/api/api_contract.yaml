@@ -2782,6 +2782,39 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /documents/{id}/chunks/export:
+    get:
+      tags: [document]
+      summary: 导出资料分块为 XLSX
+      description: 导出本人未删除资料中「启用」的分块，列固定为 q 与 a（本产品分块是纯文本，q 留空、a 写正文），最多 5000 条；没有启用分块时返回只有表头的文件。响应是二进制附件而非 JSON。
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      responses:
+        '200':
+          description: XLSX 附件（content-type application/vnd.openxmlformats-officedocument.spreadsheetml.sheet，content-disposition 附件名取资料名，cache-control no-store）
+          content:
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema:
+                type: string
+                format: binary
+        '400':
+          description: ID 非法（VALIDATION_FAILED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: 未登录（UNAUTHENTICATED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: 资料不存在、已删除或属于他人（DOCUMENT_NOT_FOUND）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /chunks/{id}:
     parameters:
       - $ref: '#/components/parameters/ResourceId'
@@ -3695,6 +3728,52 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /model-services/{id}/references:
+    get:
+      tags: [model]
+      summary: 查询阻止停用/删除服务商的引用
+      description: 返回引用该服务商下模型的默认绑定键，以及钉住这些模型的知识库列表；界面用它解释停用/删除被 409 阻止的原因并给出跳转，而不是只弹一条失败提示。
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      responses:
+        '200':
+          description: 引用清单
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  binding_keys:
+                    type: array
+                    items:
+                      type: string
+                  knowledge_bases:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                        name:
+                          type: string
+        '400':
+          description: ID 非法（VALIDATION_FAILED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: 未登录（UNAUTHENTICATED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: 服务商不存在、已删除或属于他人（MODEL_SERVICE_NOT_FOUND）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /models:
     get:
       tags: [model]
@@ -3867,6 +3946,52 @@ paths:
                 $ref: '#/components/schemas/Error'
         '409':
           description: 模型仍被默认绑定或知识库引用，需先解除引用（MODEL_IN_USE）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /models/{id}/references:
+    get:
+      tags: [model]
+      summary: 查询阻止停用/删除模型的引用
+      description: 返回引用该模型的默认绑定键与钉住它的知识库列表；语义与服务商版一致，仅对象换成单个模型。
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      responses:
+        '200':
+          description: 引用清单
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  binding_keys:
+                    type: array
+                    items:
+                      type: string
+                  knowledge_bases:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                        name:
+                          type: string
+        '400':
+          description: ID 非法（VALIDATION_FAILED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: 未登录（UNAUTHENTICATED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: 模型不存在、已删除或属于他人（MODEL_NOT_FOUND）
           content:
             application/json:
               schema:
@@ -4139,6 +4264,67 @@ paths:
                 $ref: '#/components/schemas/UsageSummary'
         '400':
           description: window 非法（VALIDATION_FAILED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: 未登录（UNAUTHENTICATED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /usage/report:
+    get:
+      tags: [usage]
+      summary: 用量报告（热力图与明细）
+      description: 仅统计本人 usage_events。range 缺省 30d，越界或非法值返回 400。热力图固定覆盖最近 365 天；单次返回的请求明细最多 200 条，按最近调用倒序，不返回他人数据。
+      parameters:
+        - name: range
+          in: query
+          required: false
+          description: 统计窗口
+          schema:
+            type: string
+            enum: ['30d', '90d', '1y']
+            default: '30d'
+      responses:
+        '200':
+          description: 用量报告
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  range:
+                    type: string
+                    enum: ['30d', '90d', '1y']
+                  totals:
+                    type: object
+                    description: 窗口内汇总（请求数、失败数、各类 token 与缓存命中）
+                  heatmap:
+                    type: array
+                    description: 最近 365 天每日计数
+                    items:
+                      type: object
+                      properties:
+                        date:
+                          type: string
+                        requests:
+                          type: integer
+                  requests:
+                    type: array
+                    description: 最近请求明细，最多 200 条
+                    items:
+                      type: object
+        '400':
+          description: range 非法（VALIDATION_FAILED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: 未登录（UNAUTHENTICATED）
           content:
             application/json:
               schema:
