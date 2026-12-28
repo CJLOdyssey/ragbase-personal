@@ -23,7 +23,7 @@ writeFileSync(
 );
 
 const report = renderLicenseReport(root, entries, verificationDate);
-writeFileSync(resolve(process.cwd(), 'docs/dependency_license_report.md'), report);
+writeFileSync(resolve(process.cwd(), 'docs/reference/dependency_license_report.md'), report);
 
 const thirdParty = entries.filter((entry) => !entry.isProjectPackage);
 process.stdout.write(

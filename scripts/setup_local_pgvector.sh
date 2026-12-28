@@ -3,7 +3,7 @@
 #
 # 背景：@embedded-postgres 只带运行期二进制，没有 server headers 与 pg_config，
 # 因此需要从同版本 PostgreSQL 源码生成头文件，再借源码树的 PGXS 编译扩展。
-# 目标版本与 docs/architecture_and_deployment.md 锁定的一致：PostgreSQL 19.0 + pgvector 1.0.0。
+# 目标版本与 docs/platform/architecture.md 锁定的一致：PostgreSQL 19.0 + pgvector 1.0.0。
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

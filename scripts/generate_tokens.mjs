@@ -2,7 +2,7 @@
 /**
  * 设计令牌单一来源工具
  *
- * 模型：`docs/design_tokens.json` 是**可编辑的令牌登记簿（源）**，
+ * 模型：`docs/ui/design_tokens.json` 是**可编辑的令牌登记簿（源）**，
  * `src/app/globals.css` 的 `:root`（浅色）与 `:root[data-theme='dark']`（深色）
  * 两个块里的 `--color-*` 声明是它的**生成产物**。
  *
@@ -19,7 +19,7 @@ import { resolve } from 'node:path';
 
 const ROOT = process.cwd();
 const CSS_PATH = resolve(ROOT, 'src/app/globals.css');
-const JSON_PATH = resolve(ROOT, 'docs/design_tokens.json');
+const JSON_PATH = resolve(ROOT, 'docs/ui/design_tokens.json');
 
 const LIGHT_START = /^\s*:root\s*\{\s*$/;
 const DARK_START = /^\s*:root\[data-theme='dark'\]\s*\{\s*$/;
@@ -99,7 +99,7 @@ function bootstrap() {
   const parsed = parseTokens(css);
   const doc = {
     schemaVersion: 2,
-    registry: 'docs/design_tokens.json',
+    registry: 'docs/ui/design_tokens.json',
     generatedInto: 'src/app/globals.css',
     rule: '色值只允许出现在令牌定义文件与品牌位图常量中；改色只改本文件再跑 --write-css。',
     counts: { light: parsed.lightCount, dark: parsed.darkCount },
@@ -158,7 +158,7 @@ function main() {
     for (const name of unregistered.slice(0, 20))
       console.error(`  - CSS 有但登记簿没有：${name}（先跑采样式写入）`);
     console.error(
-      '  修复：改 docs/design_tokens.json 后跑 node scripts/generate_tokens.mjs --write-css。',
+      '  修复：改 docs/ui/design_tokens.json 后跑 node scripts/generate_tokens.mjs --write-css。',
     );
     process.exit(1);
   }

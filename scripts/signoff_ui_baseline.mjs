@@ -2,7 +2,7 @@
 /**
  * 视觉基线用户拍板签署
  *
- * 口径（docs/ui_fidelity_and_acceptance.md）：阈值达标只是拍板的前置条件。
+ * 口径（docs/ui/ui.md）：阈值达标只是拍板的前置条件。
  * 用户看过改前/改后截图（已上线再加线上截图）并确认通过后，跑本脚本把签署写进
  * `output/ui_acceptance/baseline/manifest.json` 的 `signoff` 字段；未签署即
  * `signoff: null`，不得宣称验收通过、不得合入。
@@ -62,7 +62,7 @@ function main() {
     online: online.map((p) => ({ path: p, bytes: statSync(resolve(process.cwd(), p)).size })),
     note,
     prototypeSha256: prototypeSha,
-    basis: 'docs/ui_fidelity_and_acceptance.md 用户拍板口径',
+    basis: 'docs/ui/ui.md 用户拍板口径',
   };
   writeFileSync(MANIFEST, `${JSON.stringify(manifest, null, 2)}\n`);
   console.log(

@@ -1,6 +1,6 @@
 # AGENTS.md
 
-本文件是 AI 参与本项目开发时的硬规则。开始任务前必须阅读本文件、`README.md` 以及 README 文档索引中与当前任务相关的全部规范；跨文档冲突按 `docs/documentation_and_decision_records.md` 处理。
+本文件是 AI 参与本项目开发时的硬规则。开始任务前必须阅读本文件、`README.md` 以及 README 文档索引中与当前任务相关的全部规范；跨文档冲突按 `docs/engineering/decisions.md` 处理。
 
 ## 项目目标
 
@@ -15,7 +15,7 @@
 5. **遇到问题先写文档**：发现需求冲突、接口变化、数据迁移风险、外部服务异常或实现取舍时，先更新对应文档并记录依据，再改代码。
 6. **不隐藏失败**：错误必须返回明确错误码和用户可理解的提示；禁止静默吞掉异常或伪造成功。模型失败、解析失败、邮件失败要有状态和重试记录。
 7. **不做假成功**：按钮必须触发真实逻辑；未实现能力返回明确的“暂未开放”或隐藏，不能用 toast 伪装完成。
-8. **前端界面必须与原型一致**：以 `docs/prototype/ragbase_personal.html` 为唯一视觉与交互基线，按 `docs/ui_fidelity_and_acceptance.md` 逐页截图 diff、状态检查并自动修正到阈值达标；**视觉变化必须给出改前/改后截图并由用户拍板，未拍板不算验收、不合入**（阈值达标只是拍板的前置条件，不能替代拍板）。禁止用简化设计、通用组件默认样式或“风格接近”代替还原验收。允许的差异仅限于站点配置/品牌/真实数据/备案合规内容。
+8. **前端界面必须与原型一致**：以 `docs/prototype/ragbase_personal.html` 为唯一视觉与交互基线，按 `docs/ui/ui.md` 逐页截图 diff、状态检查并自动修正到阈值达标；**视觉变化必须给出改前/改后截图并由用户拍板，未拍板不算验收、不合入**（阈值达标只是拍板的前置条件，不能替代拍板）。禁止用简化设计、通用组件默认样式或“风格接近”代替还原验收。允许的差异仅限于站点配置/品牌/真实数据/备案合规内容。
 9. **与时俱进但不浮动**：以 `README.md` 的“版本基线与与时俱进规则”为准；每个里程碑开始、每月第一周、发布前和安全公告后复查 npm registry 与官方发布页。先更新文档、锁文件和部署镜像并跑定向测试，再升级。禁止使用 `latest` 浮动标签、禁止把未核验版本写成最新、禁止静默升级。
 
 ## 项目事实（现网与模型链，2026-12-27 实测）
@@ -24,7 +24,7 @@
 
 - **定位**：RagBase 是企业知识库问答站（导入 → 分块/向量化 → 混合检索 → 带引用回答），个人版单机上线；同类参照豆包 / Kimi / Cherry Studio。
 - **仓库与分支**：`ragbase-personal`，开发分支 `develop`，CI 见 `.github/workflows/ci.yml`。
-- **上线方式**：CI 出 `next-build.tgz` → `scripts/deploy_prod.sh` 取 artifact 发布（不在服务器上 build）。命令与现网布局见 `docs/architecture_and_deployment.md` §8、§8.1。
+- **上线方式**：CI 出 `next-build.tgz` → `scripts/deploy_prod.sh` 取 artifact 发布（不在服务器上 build）。命令与现网布局见 `docs/platform/architecture.md` §8、§8.1。
 - **现网**：`https://ragbase.odopen.top`；`BUILD_ID` 以 `/api/v1/health` 返回为准（本文写作时 `41YB7Xm_uD4-qLpeghZBm`，2026-12-27 一键发布（文案 v2.1））；已应用迁移 20。
 - **模型链**：全部走 `provider_key=amd` 同一把密钥；chat 有 `DeepSeek-V4.1-Flash`、`Qwen3.8-Flash-Next`、`GLM-5.3-Flash`，embedding 为 `Qwen3-Embedding-8B`。`fallback_chat` 未配置——模型不可用即返回 `MODEL_UNAVAILABLE`，禁止静默顶替。
 - **选模型策略**：用户在输入框按会话/按次选择（`model_source=session`），不是账户级默认绑定；知识库默认不选，空选不等于全选。
@@ -65,12 +65,12 @@ Skill 根目录：当前环境为 `/home/user/.doubao/agent_mode/workspace/.skil
 
 ## Git 规范
 
-完整细则见 `docs/git_workflow.md`；以下为不可违反的摘要。
+完整细则见 `docs/engineering/engineering.md`；以下为不可违反的摘要。
 
 1. 分支：`main` 仅用于可发布版本；`develop` 为日常集成分支；较大改动从 `develop` 拉出 `feature/<slug>`、修复用 `fix/<slug>`、文档用 `docs/<slug>`、测试用 `test/<slug>`、工程/依赖用 `chore/<slug>`、紧急修复用 `hotfix/<slug>`，通过 PR 回到 `develop`（`hotfix` 合并后按发布流程进入 `main`）。AI 定时任务在单一执行者且无并行人类改动时，完成同等自检后可直接推送 `develop`，不得直接推 `main`。`slug` 只使用小写字母、数字、连字符，2–5 个英文词，不含中文、空格、人名、里程碑或任务编号。
 2. 提交信息统一使用 Conventional Commits：`<type>(<scope>): <subject>`。`type` 仅用 `feat`、`fix`、`refactor`、`perf`、`test`、`docs`、`chore`、`build`、`ci`、`style`、`revert`；`scope` 用模块名（如 `auth`、`kb`、`documents`、`chat`、`models`、`ui`、`db`、`infra`）；`subject` 用祈使句说明实际变化，不超过 72 个字符，不以句号结尾。破坏性变更在 type/scope 后加 `!`，并在 footer 写 `BREAKING CHANGE: 具体影响`。
 3. 正文按需写“为什么改、影响范围、如何验证”，每行不超过 72 个字符。提交信息必须自洽，不打开任务队列也能理解；禁止只写 `update`、`fix bug`、`完成任务` 等空泛描述。
-4. 外部标识：里程碑编号（`M0`–`M4`）、任务编号（`T00`–`T38`）、对话/定时任务/工具运行 ID 只存在于 `docs/development_task_queue.md` 等项目管理文档，不写进分支名、提交标题或正文、PR 标题或正文、代码注释、TODO 和测试名。追踪关系由任务队列的执行记录主动引用提交 hash，Git 历史不反向依赖任务编号。确实需要关联外部 Issue 时可在 footer 写 `Refs: #123`，但标题仍须自述变更。
+4. 外部标识：里程碑编号（`M0`–`M4`）、任务编号（`T00`–`T38`）、对话/定时任务/工具运行 ID 只存在于 `docs/status/development_task_queue.md` 等项目管理文档，不写进分支名、提交标题或正文、PR 标题或正文、代码注释、TODO 和测试名。追踪关系由任务队列的执行记录主动引用提交 hash，Git 历史不反向依赖任务编号。确实需要关联外部 Issue 时可在 footer 写 `Refs: #123`，但标题仍须自述变更。
 5. 一次提交只包含一个逻辑改动；不得提交密钥、`config/.env.local`、`tmp/`、构建产物或无关格式改动；提交前完成改动相关的定向检查。已推送的共享历史禁止 rebase 或 force push。
 6. 发布：里程碑完成后通过 `develop → main` PR 合并，远程 CI 通过后由用户合并；版本标签使用 `vMAJOR.MINOR.PATCH`，仅在用户批准发布时创建。
 
@@ -86,7 +86,7 @@ Skill 根目录：当前环境为 `/home/user/.doubao/agent_mode/workspace/.skil
 
 ## 注释规范
 
-详细格式与代码规则见 `docs/coding_standards.md`；以下为不可违反的摘要。
+详细格式与代码规则见 `docs/engineering/engineering.md`；以下为不可违反的摘要。
 
 - 导出函数、组件 Props、复杂数据结构、状态机、兼容逻辑必须写 JSDoc/TSDoc。
 - 注释解释“为什么”和边界条件，不逐行翻译代码；同一文件内注释语言保持一致，标识符、错误码、API 字段和 SQL 保持原文。
@@ -97,7 +97,7 @@ Skill 根目录：当前环境为 `/home/user/.doubao/agent_mode/workspace/.skil
 
 ## 代码质量要求
 
-实施细则见 `docs/coding_standards.md`、`docs/api_design_and_error_catalog.md`、`docs/database_change_standards.md`、`docs/observability_and_logging_standard.md`。
+实施细则见 `docs/engineering/engineering.md`、`docs/api/api.md`、`docs/data/data.md`、`docs/platform/architecture.md`。
 
 - TypeScript 严格模式；禁止无理由 `any`。
 - 每个接口必须有请求/响应 schema、错误码、权限检查和日志上下文（request_id、user_id）。
@@ -109,40 +109,36 @@ Skill 根目录：当前环境为 `/home/user/.doubao/agent_mode/workspace/.skil
 
 ## 测试与完成标准
 
-测试设计与执行规范见 `docs/testing_standards.md`，CI 与发布门禁见 `docs/ci_cd_and_release_standard.md`。
+测试设计与执行规范见 `docs/engineering/engineering.md`，CI 与发布门禁见 `docs/platform/delivery.md`。
 
 每次改动至少完成：
 
 1. 新增/修改代码的类型检查与 lint；
 2. 相关单元或接口测试；
 3. 受影响页面或流程的定向 E2E 测试（如果改动 UI/交互）；
-4. UI 页面按 `docs/ui_fidelity_and_acceptance.md` 完成基准截图、正式截图、diff 图和状态核对，AI 自动修正到 P0/P1 缺陷清零且阈值达标；
+4. UI 页面按 `docs/ui/ui.md` 完成基准截图、正式截图、diff 图和状态核对，AI 自动修正到 P0/P1 缺陷清零且阈值达标；
 5. 更新对应文档和变更记录（必要时更新决策记录）。
 
 **完成定义**：入口可用 → 操作触发真实后端 → 数据持久化 → 权限隔离正确 → 失败可恢复 → 界面还原验收通过 → 测试通过 → 文档同步。缺一项不算完成。
 
 ## 文档维护
 
-- 需求范围变化 → 更新 `docs/prd_personal.md`。
-- 状态、计数、删除关联变化 → 更新 `docs/business_rules_and_states.md`。
-- 字段、表、索引、迁移变化 → 更新 `docs/data_dictionary.md`。
-- 接口变化 → 更新 `docs/api_contract.yaml`。
-- 架构、部署、环境变量变化 → 更新 `docs/architecture_and_deployment.md`。
-- 模型、RAG、提示词、评测变化 → 更新 `docs/ai_rag_and_model_spec.md`。
-- 权限、安全、隐私、合规变化 → 更新 `docs/security_privacy_compliance.md`。
-- 测试、发布、回滚、故障处理变化 → 更新 `docs/test_acceptance_and_runbook.md`。
-- 界面还原、视觉基线、截图验收、允许差异变化 → 更新 `docs/ui_fidelity_and_acceptance.md`。
-- Git 分支/提交/PR/标签/外部标识 → 更新 `docs/git_workflow.md` 与 README 摘要。
-- 编码、目录、框架用法、错误处理 → 更新 `docs/coding_standards.md`。
-- 错误码/API 设计/SSE 约定 → 更新 `docs/api_contract.yaml` 与 `docs/api_design_and_error_catalog.md`。
-- 环境变量、密钥生命周期、启动校验 → 更新 `config/.env.example`、`docs/configuration_and_secrets_standard.md`。
-- 测试分层、fixture、mock、CI 测试门禁 → 更新 `docs/testing_standards.md`。
-- 迁移、兼容演进、查询/事务、向量索引 → 更新 `docs/database_change_standards.md` 与 `docs/data_dictionary.md`。
-- CI 流水线、发布流程、版本标签、回滚 → 更新 `docs/ci_cd_and_release_standard.md`。
-- 日志字段、指标、告警、保留期 → 更新 `docs/observability_and_logging_standard.md`。
-- 文档结构、规范冲突、关键决策 → 更新 `docs/documentation_and_decision_records.md`。
-- 依赖版本、升级、许可证、漏洞处理 → 更新 `docs/dependency_and_license_policy.md` 与 README 版本基线。
-- 任务拆分、验收、阻塞、进度 → 更新 `docs/development_task_queue.md`。
+| 变化类型 | 必须更新的文档 |
+|---|---|
+| 需求范围、状态/计数/删除、模型·RAG·检索口径 | `docs/product/product.md`（按卷：一 PRD／二 规则／三 模型／四 检索） |
+| 架构、部署、安全隐私、日志、配置与密钥 | `docs/platform/architecture.md`（按卷：一 架构／二 安全／三 可观测／四 配置） |
+| 接口路径、字段、错误码、SSE | `docs/api/api_contract.yaml` + `docs/api/api.md` |
+| 字段、表、索引、迁移、查询事务 | `docs/data/data.md`（卷一 字段／卷二 迁移） |
+| 编码、目录、Git、依赖许可、测试策略与门禁 | `docs/engineering/engineering.md`（按卷） |
+| CI 流水线、发布、回滚、验收场景、用例 | `docs/platform/delivery.md`（按卷） |
+| 界面还原、视觉基线、截图阈值 | `docs/ui/ui.md` |
+| 文档结构、规范冲突、关键决策 | `docs/engineering/decisions.md` |
+| 任务拆分、验收、阻塞、进度 | `docs/status/development_task_queue.md` |
+| 前后端差距登记、待执行改造方案 | `docs/status/gaps_and_plans.md` |
+| 标准条款（GB/Z 253 应·宜级）、依赖许可 | `docs/reference/gb_z_rag_capabilities_2026.md`、`docs/reference/dependency_license_report.md` |
+| 历史验收流水、复盘、合规底稿 | `docs/archive/history.md`（只追溯，不作依据） |
+
+文档结构的机器约束由 `tests/unit/docs_structure_guard.test.ts` 执行（ADR-0061）：新增/删除文档、改路径、加 ADR、拆分大文件后必须让该测试保持绿。
 
 ## 禁止事项
 

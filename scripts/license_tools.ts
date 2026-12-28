@@ -254,7 +254,7 @@ export function renderLicenseReport(
     `- 生成工具：\`license-checker-rseidelsohn@4.4.2\`（锁定精确版本；5.x 要求 Node.js ≥24，与项目 Node.js 22.24.0 不兼容）`,
     '- 生成命令：`npm run license:report`',
     '- 机器可读结果：`output/dependency_report/licenses.json`（本地证据，不入库）',
-    '- 策略依据：`docs/dependency_and_license_policy.md`；例外与复核记录见 `docs/documentation_and_decision_records.md` 的 ADR-0015',
+    '- 策略依据：`docs/engineering/engineering.md`；例外与复核记录见 `docs/engineering/decisions.md` 的 ADR-0015',
     '',
     '## 汇总',
     '',

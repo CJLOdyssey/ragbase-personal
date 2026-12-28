@@ -319,7 +319,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: output/ui_acceptance/baseline
-          key: visual-baseline-${{ hashFiles('docs/prototype/*.html', 'docs/design_tokens.json', 'scripts/capture_ui_baseline.ts', 'scripts/verify_visual_baseline.ts', 'package-lock.json') }}
+          key: visual-baseline-${{ hashFiles('docs/prototype/*.html', 'docs/ui/design_tokens.json', 'scripts/capture_ui_baseline.ts', 'scripts/verify_visual_baseline.ts', 'package-lock.json') }}
       # 不带 --force：缓存命中时脚本跳过已存在的基准图，仅补齐新增用例；
       # 缓存未命中（含原型/脚本变更）时自动全量采集。
       - run: npm run ui:baseline
