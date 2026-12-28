@@ -31,6 +31,7 @@ import {
 import { ModelGateway, type ChatBindingInfo } from '@/lib/model/gateway';
 import type { ReasoningEffort } from '@/lib/model/validation';
 import { recordUsageEvent } from '@/lib/usage/record';
+import { rewriteRetrievalQuery } from '@/lib/retrieval/query_rewrite';
 import { searchKnowledgeChunks, type RetrievalCitation } from '@/lib/retrieval/service';
 import {
   buildChatPrompt,
@@ -1466,12 +1467,44 @@ export async function startPreparedRun(input: {
     .set({ status: 'retrieving', updatedAt: new Date() })
     .where(eq(chatRuns.id, run.id));
 
+  const history = await loadHistoricalRuns(db, input.userId, run.sessionId, run.id);
+  // 多轮改写：仅在本次有知识库检索范围且存在历史轮次时尝试；800ms 内没结果就回落原句。
+  let retrievalQuery = run.question;
+  let rewrittenQuery: string | null = null;
+  if (config.rag.queryRewriteEnabled && run.kbIds.length > 0 && history.length > 0) {
+    const rewrite = await rewriteRetrievalQuery({
+      userId: input.userId,
+      question: run.question,
+      history,
+      requestId: input.requestId,
+      signal: input.signal,
+    });
+    if (rewrite.rewritten) {
+      retrievalQuery = rewrite.query;
+      rewrittenQuery = rewrite.query;
+    }
+    getLogger().info({
+      event: 'chat.query_rewrite',
+      msg: rewrite.rewritten
+        ? 'multi-turn query rewritten for retrieval'
+        : 'multi-turn query rewrite fell back to original question',
+      run_id: run.id,
+      session_id: run.sessionId,
+      rewritten: rewrite.rewritten,
+      reason: rewrite.reason,
+      history_turns: rewrite.historyTurns,
+      latency_ms: rewrite.latencyMs,
+    });
+  }
+
   let retrieval: Awaited<ReturnType<typeof searchKnowledgeChunks>>;
   try {
     retrieval = await searchKnowledgeChunks({
       userId: input.userId,
       kbIds: run.kbIds,
-      query: run.question,
+      query: retrievalQuery,
+      originalQuery: run.question,
+      rewrittenQuery,
       topK: config.rag.topK,
       threshold: config.rag.similarityThreshold,
       searchMode: 'hybrid',
@@ -1481,6 +1514,12 @@ export async function startPreparedRun(input: {
       signal: input.signal,
       sessionId: run.sessionId,
       runId: run.id,
+      rerank: {
+        enabled: config.rag.rerankEnabled,
+        threshold: config.rag.rerankThreshold,
+        timeoutMs: config.rag.rerankTimeoutMs,
+        candidateLimit: config.rag.rerankCandidateLimit,
+      },
     });
   } catch (error) {
     const cancelled = input.signal.aborted || isCancelledError(error);
@@ -1689,7 +1728,6 @@ export async function startPreparedRun(input: {
     })
     .where(eq(chatRuns.id, run.id));
 
-  const history = await loadHistoricalRuns(db, input.userId, run.sessionId, run.id);
   const attachmentExcerpts = await loadAttachmentExcerpts(
     db,
     input.userId,

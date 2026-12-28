@@ -396,6 +396,7 @@ beforeAll(async () => {
   process.env.RAG_HYBRID_KEYWORD_WEIGHT = '0.35';
   process.env.RAG_HYBRID_VECTOR_WEIGHT = '0.65';
   process.env.RAG_RERANK_ENABLED = 'false';
+  process.env.RAG_QUERY_REWRITE_ENABLED = 'false';
 
   clearAiPresetEnvForTests();
   resetServerConfigCacheForTests();
@@ -429,6 +430,7 @@ beforeEach(async () => {
   process.env.RAG_HYBRID_KEYWORD_WEIGHT = '0.35';
   process.env.RAG_HYBRID_VECTOR_WEIGHT = '0.65';
   process.env.RAG_RERANK_ENABLED = 'false';
+  process.env.RAG_QUERY_REWRITE_ENABLED = 'false';
   clearAiPresetEnvForTests();
   resetServerConfigCacheForTests();
   resetLoggerForTests();

@@ -121,6 +121,8 @@ export const retrievalLogs = pgTable(
     sessionId: uuid('session_id'),
     runId: uuid('run_id'),
     query: text('query').notNull(),
+    /** 多轮改写生效时实际用于检索的改写句；未改写为 NULL（原句仍在 query 列）。 */
+    rewrittenQuery: text('rewritten_query'),
     kbIds: uuid('kb_ids')
       .array()
       .notNull()
@@ -156,7 +158,10 @@ export const retrievalLogs = pgTable(
       sql`${table.minScore} IS NULL OR ${table.maxScore} IS NULL OR ${table.minScore} <= ${table.maxScore}`,
     ),
     check('retrieval_logs_latency_ms_check', sql`${table.latencyMs} >= 0`),
-    check('retrieval_logs_rerank_disabled_check', sql`${table.rerankEnabled} = false`),
+    check(
+      'retrieval_logs_rewritten_query_check',
+      sql`${table.rewrittenQuery} IS NULL OR (char_length(btrim(${table.rewrittenQuery})) > 0 AND char_length(${table.rewrittenQuery}) <= 500)`,
+    ),
   ],
 );
 

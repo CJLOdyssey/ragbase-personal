@@ -50,6 +50,12 @@ export async function POST(
         vectorWeight: rag.hybridVectorWeight,
         requestId,
         signal: request.signal,
+        rerank: {
+          enabled: rag.rerankEnabled,
+          threshold: rag.rerankThreshold,
+          timeoutMs: rag.rerankTimeoutMs,
+          candidateLimit: rag.rerankCandidateLimit,
+        },
       });
 
       return createJsonResponse({

@@ -37,6 +37,10 @@ describe('server configuration', () => {
       hybridKeywordWeight: 0.35,
       hybridVectorWeight: 0.65,
       rerankEnabled: false,
+      rerankThreshold: 0.5,
+      rerankTimeoutMs: 5000,
+      rerankCandidateLimit: 20,
+      queryRewriteEnabled: true,
     });
     expect(config.quota).toEqual({
       maxFileMb: 20,
@@ -115,7 +119,7 @@ describe('server configuration', () => {
     expect(smtpError.message).toContain('ALIYUN_SMTP_HOST');
   });
 
-  it('rejects invalid RAG cross-field relationships and unsupported reranking', () => {
+  it('rejects invalid RAG cross-field relationships and validates rerank/rewrite knobs', () => {
     const overlapError = expectConfigError(
       makeValidDevEnv({ RAG_CHUNK_SIZE: '500', RAG_CHUNK_OVERLAP: '500' }),
     );
@@ -126,8 +130,38 @@ describe('server configuration', () => {
     );
     expect(weightError.message).toContain('RAG_HYBRID_KEYWORD_WEIGHT');
 
-    const rerankError = expectConfigError(makeValidDevEnv({ RAG_RERANK_ENABLED: 'true' }));
-    expect(rerankError.message).toContain('RAG_RERANK_ENABLED');
+    // 重排与改写可经评审开启；阈值/超时/候选数越界必须启动即拒绝
+    const rerankConfig = parseServerEnv(
+      makeValidDevEnv({
+        RAG_RERANK_ENABLED: 'true',
+        RAG_RERANK_THRESHOLD: '0.6',
+        RAG_RERANK_TIMEOUT_MS: '2500',
+        RAG_RERANK_CANDIDATE_LIMIT: '30',
+        RAG_QUERY_REWRITE_ENABLED: 'false',
+      }),
+    ).rag;
+    expect(rerankConfig).toMatchObject({
+      rerankEnabled: true,
+      rerankThreshold: 0.6,
+      rerankTimeoutMs: 2500,
+      rerankCandidateLimit: 30,
+      queryRewriteEnabled: false,
+    });
+    expect(expectConfigError(makeValidDevEnv({ RAG_RERANK_THRESHOLD: '1.5' })).message).toContain(
+      'RAG_RERANK_THRESHOLD',
+    );
+    expect(expectConfigError(makeValidDevEnv({ RAG_RERANK_TIMEOUT_MS: '50' })).message).toContain(
+      'RAG_RERANK_TIMEOUT_MS',
+    );
+    expect(
+      expectConfigError(makeValidDevEnv({ RAG_RERANK_TIMEOUT_MS: '60001' })).message,
+    ).toContain('RAG_RERANK_TIMEOUT_MS');
+    expect(
+      expectConfigError(makeValidDevEnv({ RAG_RERANK_CANDIDATE_LIMIT: '51' })).message,
+    ).toContain('RAG_RERANK_CANDIDATE_LIMIT');
+    expect(
+      expectConfigError(makeValidDevEnv({ RAG_QUERY_REWRITE_ENABLED: 'yes' })).message,
+    ).toContain('RAG_QUERY_REWRITE_ENABLED');
 
     expect(expectConfigError(makeValidDevEnv({ RAG_EMBEDDING_BATCH_SIZE: '0' })).message).toContain(
       'RAG_EMBEDDING_BATCH_SIZE',

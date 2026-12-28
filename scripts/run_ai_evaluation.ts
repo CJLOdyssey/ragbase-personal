@@ -12,6 +12,7 @@ import {
 import { ModelGateway } from '../src/lib/model/gateway';
 import { initializeDefaultModelsForNewUser } from '../src/lib/model/initialization';
 import { closeRedis } from '../src/lib/redis/client';
+import { getServerConfig } from '../src/lib/config/server';
 import { createChatRun, createChatSession, startPreparedRun } from '../src/lib/chat/service';
 import { EMBEDDING_DIMENSION } from '../src/lib/model/provider_client';
 import { AppError } from '../src/lib/errors/app_error';
@@ -1110,6 +1111,7 @@ async function main(): Promise<void> {
       acc[item.category] = (acc[item.category] ?? 0) + 1;
       return acc;
     }, {});
+    const ragConfig = getServerConfig().rag;
     const report = {
       version: dataset.version,
       generated_at: new Date().toISOString(),
@@ -1142,17 +1144,23 @@ async function main(): Promise<void> {
         },
         rag_parameters: {
           search_mode: 'hybrid',
-          rerank_enabled: false,
-          top_k: Number(process.env.RAG_TOP_K ?? 5),
-          threshold: Number(process.env.RAG_SIMILARITY_THRESHOLD ?? 0.35),
-          keyword_weight: Number(process.env.RAG_HYBRID_KEYWORD_WEIGHT ?? 0.35),
-          vector_weight: Number(process.env.RAG_HYBRID_VECTOR_WEIGHT ?? 0.65),
+          rerank_enabled: ragConfig.rerankEnabled,
+          rerank_threshold: ragConfig.rerankEnabled ? ragConfig.rerankThreshold : null,
+          rerank_timeout_ms: ragConfig.rerankEnabled ? ragConfig.rerankTimeoutMs : null,
+          rerank_candidate_limit: ragConfig.rerankEnabled ? ragConfig.rerankCandidateLimit : null,
+          query_rewrite_enabled: ragConfig.queryRewriteEnabled,
+          top_k: ragConfig.topK,
+          threshold: ragConfig.similarityThreshold,
+          keyword_weight: ragConfig.hybridKeywordWeight,
+          vector_weight: ragConfig.hybridVectorWeight,
         },
         parameter_notes: [
           'chunk_size 与 chunk_overlap 为 chunkDocument 实际默认值，评测语料由脚本直接分块写入临时知识库。',
           '评测脚本按唯一文档名直接写入语料，未经过上传去重分支；duplicate_policy 仅记录产品默认口径，不参与本次指标计算。',
           '导入页 F01–F05 等仅前端控件未参与评测；参数结论引用 docs/status/gaps_and_plans.md 第 8 节。',
           '检索为 hybrid；top_k、threshold、keyword_weight、vector_weight 取自以下环境变量或默认值。',
+          '重排启用时由绑定对话模型对候选池前 N（rerank_candidate_limit）零样本打分，重排分阈值替代上面的 fusion threshold；超时/失败自动回落融合分。rerank_timeout_ms 在评测命令里放大是为了吸收 EVAL_AMD_REQUEST_INTERVAL_MS 的限流排队等待，不代表生产默认值。',
+          '单轮评测题的每个用例都在新会话首轮执行，没有历史轮次，因此多轮改写不会触发。',
         ],
       },
       models: {

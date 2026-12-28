@@ -84,6 +84,7 @@
 | ADR-0063 | 契约 YAML 补齐 4 条并由守卫与路由互校 |
 | ADR-0064 | 视觉回归基线只收当前实现、CI 改同机 base-vs-head、张数按态收敛 |
 | ADR-0065 | 导入分块参数三链路对齐（含幂等指纹），`knowledge_bases.avatar` 列下线 |
+| ADR-0066 | 检索接入零样本重排与多轮查询改写（重排默认关、改写默认开），评测集 v2 对照达标 |
 
 已接受条目不可改写；被取代的条目在其「复审条件」中注明后仍保留。
 
@@ -1109,3 +1110,17 @@ AMD `DeepSeek-V4.1-Flash` 真实流式成功（首事件/首内容 9884ms、总 
 - 影响：`src/lib/ingestion/{validation,custom_text,url_import}.ts`、两个导入路由、导入页客户端、`src/lib/knowledge/{service,validation}.ts`、`src/lib/backup/{processor,validation}.ts`、`src/lib/db/schema/knowledge.ts`、迁移 `0021`、`docs/api/api_contract.yaml`、`docs/data/data.md`、`docs/status/gaps_and_plans.md` §14。
 - 证据：`tsc --noEmit` 通过；单测 32/32（含新守卫 5 条、契约守卫 2 条、文档守卫 10 条）；`next build` 成功；实现站端到端实测 `chunk_size=800/80` 与 `600/60` 均正确落库，越界与 `overlap>=size` 均 400；本地库执行 `0021` 后列清单已无 `avatar`，27 表/56 索引不变。
 - 复审条件：若后续要把「分块重叠」在导入向导里做成可编辑控件（而非固定 64），需同步扩 UI 并补截图拍板；若外部消费者出现依赖 `avatar` 的读取，改回新增独立字段而不是复活该列。
+
+## ADR-0066：检索接入零样本重排与多轮查询改写（重排默认关、改写默认开）
+
+- 背景：评测集 v2 基线（`output/eval_v2_baseline.json`，44 题 / 38 分块，2026-12-28）Recall@5=0.9868、MRR=1、`no_hit`=0.5，唯一召回缺口为跨文档题 `cd_02`（期望 `doc02`+`doc03`，融合 top5 全为 `doc02`/`doc04`）；多轮追问把指代原句直接送去检索没有上下文改写。GB/Z 253—2026 的 7.1.1 a/b/c 与 7.3.2 a/b 是本次要补的「应」级能力。
+- 决定：
+  1. 新增 `src/lib/retrieval/rerank.ts`：融合分粗排取候选池前 `RAG_RERANK_CANDIDATE_LIMIT`（默认 20）个分块，由用户绑定 chat 模型零样本打分 0–10 归一 0–1；提示词要求多子问题任一可答即评高相关、仅话题相近但未给出所问事项评 0–3 分；候选摘录上限 1200 字符（原 280 字符会把 1000 字分块后半段答案截掉，导致 `doc03#3` 误判无关）。
+  2. 新增 `src/lib/retrieval/query_rewrite.ts`：会话有历史轮次且 `RAG_QUERY_REWRITE_ENABLED=true`（默认开）时，把追问改写为独立检索问题；只取近 4 轮历史，问题 400 字/回答 160 字截断，输出单行 ≤500 字符；总预算 800ms，超时/失败/空/非法/未变化回落原句，取消不回落。
+  3. 重排默认关闭（`RAG_RERANK_ENABLED=false`），配套 `RAG_RERANK_THRESHOLD`（默认 0.5）、`RAG_RERANK_TIMEOUT_MS`（默认 5000）、`RAG_RERANK_CANDIDATE_LIMIT`（默认 20）；重排超时/上游失败/非法响应/模型不可用时回落融合分（排序与阈值完全同未开启），记告警 `retrieval.rerank_fallback` 与 `retrieval.search` 字段；重排生效时阈值与 `retrieval_logs.threshold` 改用重排分阈值，引用 `similarity` 记重排分。
+  4. 迁移 `0022_rerank_and_rewrite.sql`：移除 `retrieval_logs_rerank_disabled_check`，新增 `rewritten_query text` 与长度 1–500 约束；`retrieval_logs.query` 记原句、`rewritten_query` 记改写句，`chat_runs.question` 不变。
+  5. 本次不改 `docs/api/api_contract.yaml` 与 `docs/api/api.md`（rerank 契约字段等批次 3 完成后补），前端不新增开关。
+- 备选方案：①接入外部 rerank provider/交叉编码器——需凭据与费用、离线不可验证，先用绑定 chat 模型零样本重排并在代码留出替换点；②只扩大候选池/只做排序不做阈值过滤——`nohit_05` 与答案块分数区间会重叠，且未修复摘录截断前 `cd_02` 仍进不了前 5，拒绝；③改写固定 800ms 但对所有请求先调模型——会拖慢单轮问答，限定「有历史才调」。
+- 影响：`src/lib/retrieval/{rerank,query_rewrite,service}.ts`、`src/lib/chat/service.ts`、知识库搜索路由、`src/lib/config/schema.ts`、`src/lib/db/{schema/chat.ts,migrations/0022*.sql,meta/_journal.json}`、`config/.env.example`、评测脚本与多轮评测夹具、单测/集成测试；`docs/data/data.md`、`docs/platform/architecture.md`、`docs/product/product.md`、`docs/reference/gb_z_rag_capabilities_2026.md`。
+- 证据：`output/eval_v2_rerank.json`（2026-12-29，`RAG_RERANK_ENABLED=true`、阈值 0.5、候选池 20）：Recall@1/3/5=0.9474/1/1、MRR=1、`no_hit`=1.0、自动引用代理 0.9737、有用性 0.9737、检索降级 0、流式失败 0；对比基线 Recall@5 0.9868→1.0、`no_hit` 0.5→1.0，提示词注入安全 0.5 仍未过、人工抽检 pending。`output/eval_v2_multiturn.json`（12 条多轮追问，两臂均关重排）：改写关 Recall@5=0.5833/MRR=0.4653，改写开 Recall@5=1/MRR=1，改写生效 12/12；改写超时在评测中放大至 60000ms 以吸收 AMD 15.1s 限流排队，生产 800ms 预算下真实改写成功率未单独量化。单测 `tests/unit/{retrieval_rerank,query_rewrite,config}.test.ts` 32 例、集成测试 chat/memory/retrieval/迁移 21 例通过。
+- 复审条件：若生产开启重排后延迟或用量超出预算、或换成外部 rerank provider，需重标阈值并重写延迟口径；若 800ms 预算下真实模型改写命中率过低，需评估放宽预算或改用更快模型（不得静默改为超时仍改写）；契约字段待批次 3 后补齐。

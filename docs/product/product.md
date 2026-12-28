@@ -383,12 +383,14 @@ DNS、重定向与响应体读取共享 15 秒总预算，最多跟随 3 次重�
 - `Idempotency-Key`（可选，1–128 可打印字符）以用户+端点+键在 `idempotency_keys` 保存 24 小时（`resource_type='chat_run'`）：同键同内容重放返回原 run 的 SSE（`meta.replay=true`，不新建 run、不重复调用模型）；同键异内容返回 409 `IDEMPOTENCY_CONFLICT`；原 run 仍在进行时重放返回 409 `CHAT_RUN_IN_PROGRESS`。
 - 引用：回答生成完成后按正则提取 `[编号]`，仅保留编号在 1..本次检索引用数范围内且实际出现在回答中的引用；`citations_json` 保存知识库 ID、资料 ID、分块 ID、资料名、分块序号、相似度、片段文本快照、metadata 快照与 `document_deleted` 标记；资料删除后引用快照仍可展示，但展示时动态标记 `document_deleted=true` 并提示原资料已删除。
 - 历史回答不可被模型静默覆盖；编辑/重新生成必须明确记录新 run。会话历史只把先前 `completed`/`partial` 且回答非空的 runs 按时间顺序在 Token 预算内注入提示词。`provider_fallback=true` 表示本次 run 使用了备用对话模型。
+- 多轮查询改写：检索前若会话存在 `completed`/`partial` 且回答非空的历史轮次且 `RAG_QUERY_REWRITE_ENABLED=true`（默认），先调用用户绑定的主对话模型把追问改写为独立可检索问题（取最近 4 轮历史，问题截 400 字、回答截 160 字，只输出一行 ≤500 字符的改写句）；总预算 800ms，超时、上游失败、空响应、格式非法、与原句相同或拒绝式回答一律回落原句继续检索；用户取消（停止/断开）不回落而按取消终止。改写调用记 `usage_events`（`operation='chat'`）与 `chat.query_rewrite` 结构化日志（run_id/session_id/rewritten/reason/history_turns/latency_ms，不记问题文本）；`chat_runs.question` 与原句写入 `retrieval_logs.query`，改写句写入 `retrieval_logs.rewritten_query`；不改变 API 契约。
 
 #### 5.3 检索日志与用量
 
-- 检索日志记录：查询、实际有效知识库 ID、实际检索模式（`keyword`/`vector`/`hybrid`）、TopK、阈值、命中数、最低/最高最终分数（无命中为 null）、延迟、`rerank_enabled=false` 与引用摘要列表（知识库/资料/分块 ID、资料名、分块序号、最终相似度、metadata、`document_deleted`；不保存分块正文快照）。无论有命中还是 `answer_type=no_hit`，成功完成的检索都必须写入一条日志；认证、校验、归属或 Embedding 调用失败不写假日志。仅所属用户可见，默认分页 20、最大 100，按创建时间倒序；检索日志不是审计日志，用户自助检索不写 `audit_logs`。
+- 检索日志记录：查询（多轮改写时仍记原句）、改写句（`rewritten_query`，未改写为 NULL）、实际有效知识库 ID、实际检索模式（`keyword`/`vector`/`hybrid`）、TopK、实际生效阈值（重排生效时为重排分阈值，否则为融合阈值）、命中数、最低/最高最终分数（无命中为 null）、延迟、`rerank_enabled`（本次重排是否实际生效）与引用摘要列表（知识库/资料/分块 ID、资料名、分块序号、最终相似度、metadata、`document_deleted`；不保存分块正文快照）。无论有命中还是 `answer_type=no_hit`，成功完成的检索都必须写入一条日志；认证、校验、归属或 Embedding 调用失败不写假日志。仅所属用户可见，默认分页 20、最大 100，按创建时间倒序；检索日志不是审计日志，用户自助检索不写 `audit_logs`。
+- 重排与改写观测（2026-12-29）：`RAG_RERANK_ENABLED=true` 时，融合分粗排取候选池前 `RAG_RERANK_CANDIDATE_LIMIT`（默认 20）个分块，由绑定 chat 模型零样本打分 0–10 并归一 0–1，按 `RAG_RERANK_THRESHOLD`（0–1）过滤、按重排分降序取 TopK，引用 `similarity` 为重排分；生效时 `retrieval_logs.threshold` 记重排阈值、`rerank_enabled=true`。重排超时（`RAG_RERANK_TIMEOUT_MS`，默认 5000ms）/上游失败/非法响应/模型不可用时回落融合分：排序、阈值与未开启时完全一致，`rerank_enabled=false`，记告警 `retrieval.rerank_fallback`（`reason=timeout|error|invalid_response|unavailable`）。`retrieval.search` 日志增加 `threshold_mode`（`rerank|fusion`）、`query_rewritten`、`rerank_requested`、`rerank_applied`、`rerank_fallback_reason`、`rerank_latency_ms`、`rerank_candidate_count`；不记问题文本与分块正文。重排与改写调用均记 `usage_events`。
 - T13 检索服务已实现关键词（Latin 整词 + CJK bigram 词项覆盖率，PostgreSQL `simple` 全文索引不足时以同过滤谓词的 bigram 子串补足）、向量（`pgvector` cosine similarity clamp 到 0–1）与混合加权融合（权重默认 0.35/0.65 并按权重和归一，阈值对最终分数含边界过滤，确定性排序后取 TopK，单次候选池最多 200）。候选过滤必须同时满足当前用户、未删除 active 知识库、未删除且 `status=indexed` 且 `is_disabled=false` 的资料、未删除且 `enabled=true` 且 `index_status='indexed'` 的分块，因此 stale/failed/禁用/软删/跨用户内容不参与关键词与向量检索。
-- 模式与降级：`keyword` 不调用 Embedding；`vector` 调用当前用户绑定的 Embedding，未配置返回 503 `MODEL_NOT_CONFIGURED`，超时/上游失败/非法响应返回 503 `MODEL_UNAVAILABLE` 且不写检索日志；`hybrid` 默认同时执行关键词与向量，仅当 Embedding 未配置/配置无效/不可用且非取消时降级为 keyword，响应 `search_mode='keyword'`、`degraded=true` 并记录告警日志，持久化日志的实际模式也为 keyword。混合/向量检索的 Embedding 调用仅发送当前查询文本，不发送整个知识库；检索服务不调用对话模型，无命中以 `answer_type=no_hit` 返回给 T14 跳过对话模型。
+- 模式与降级：`keyword` 不调用 Embedding；`vector` 调用当前用户绑定的 Embedding，未配置返回 503 `MODEL_NOT_CONFIGURED`，超时/上游失败/非法响应返回 503 `MODEL_UNAVAILABLE` 且不写检索日志；`hybrid` 默认同时执行关键词与向量，仅当 Embedding 未配置/配置无效/不可用且非取消时降级为 keyword，响应 `search_mode='keyword'`、`degraded=true` 并记录告警日志，持久化日志的实际模式也为 keyword。混合/向量检索的 Embedding 调用仅发送当前查询文本，不发送整个知识库；未开启重排且未触发多轮改写时，检索服务不调用对话模型，无命中以 `answer_type=no_hit` 返回给 T14 跳过对话模型；开启重排/触发改写时只调用用户绑定的 chat 模型（重排/改写），调用记入 `usage_events`。
 - 用量按每次模型调用记录 `provider`、`model`、`prompt_tokens`、`completion_tokens`、`reasoning_tokens`、`estimated_cost`、`latency_ms`、`status`；失败调用记录错误但费用按实际返回为准。
 - 用量统计仅统计本人数据，不包含管理员查看。`GET /api/v1/usage/summary` 支持 `24h`/`7d`/`30d` 相对当前时间的滚动窗口（默认 `7d`）；`requests` 含成功与失败调用，Token/成本为合计，`avg_latency_ms` 仅平均非空延迟（无记录 0），`error_rate=failed/requests`（无请求 0），比例保留 4 位小数、延迟 2 位、成本 6 位；`breakdown` 按 `operation + model_name` 聚合调用次数、输入/输出 Token 与最近调用时间，用于本人用量页的模型明细，不返回逐条事件或他人数据；检索日志与用量均按 `user_id` 隔离，跨用户不可见。
 
@@ -560,8 +562,8 @@ P0：PDF、DOCX、TXT、MD、CSV、JSON、HTML、XLSX、PPTX、网页 URL、自�
 - 检索默认 `top_k=5`、相似度阈值 0.35（初始值，需评测校准），按用户配置覆盖；最多返回 20 条。
 - 多知识库联合检索：按知识库分别过滤后合并排序，不跨用户。
 - 向量存储：AMD `Qwen3-Embedding-8B` 默认输出 4096 维，但实测支持 `dimensions=2048` 并返回 2048 维；pgvector `vector` 的 HNSW 上限 2000 维、`halfvec` 的 HNSW 上限 4000 维，4096 维超出 HNSW 上限。P0 固定请求 `dimensions=2048`，统一存为 `halfvec(2048)` 并建 `halfvec_cosine_ops` HNSW 索引，锁定 pgvector 1.0.0（支持 PostgreSQL 15+，要求 ≥0.7 能力基线）。上线前用评测集核对半精度召回率，召回下降超过 5 个百分点时评估量化/降维方案，不得静默忽略。
-- 不启用 Rerank：`rerank_enabled=false`，前端不展示 Rerank 开关或仅展示“未配置”。
-- 查询扩展/改写作为 P1，不在 P0 引入额外模型调用，避免成本不可控。
+- 重排默认关闭：`RAG_RERANK_ENABLED` 默认 `false`，评测集 v2 已评审通过（Recall@5 0.9868→1.0、`no_hit` 0.5→1.0，报告 `output/eval_v2_rerank.json`），可按需开启——用用户绑定的 chat 模型对融合分粗排候选池前 `RAG_RERANK_CANDIDATE_LIMIT` 个分块零样本打分（0–10 归一 0–1，分块摘录上限 1200 字符避免长块答案被截断），按 `RAG_RERANK_THRESHOLD`（标定默认 0.5）过滤后取 TopK；超时/失败回落融合分；前端不展示 Rerank 开关或仅展示“未配置”。
+- 多轮查询改写已实现（`RAG_QUERY_REWRITE_ENABLED` 默认 `true`）：只在会话有历史轮次时由绑定 chat 模型消解指代，把追问改写为独立检索问题；800ms 总预算，超时/失败回落原句，详见卷四 §3/§5。单轮查询扩展/关键词扩展仍属 P1，不做。
 
 T13 已落地的检索语义见本文件卷四「检索与回答策略（v2.1，现行）」；本节不再重复描述，两者冲突以卷四为准。
 
@@ -644,6 +646,10 @@ Token 估算采用保守混合规则：CJK/全角字符按 1 token/字符，其�
 至少准备 30–50 条真实问题（脱敏），覆盖：直接命中、需要跨文档综合、无命中、资料冲突、长文档、格式噪声、提示词注入。每条标注期望答案要点、应引用资料、是否应拒答。
 
 v2 评测集（2026-12-28，`tests/fixtures/ai_eval_v2.json`）为 4 份各 ≥5,000 汉字的虚构脱敏文档 + 44 条问题（每份 10–12 条，另有 6 条无命中、2 条注入），机器基线落在 `output/eval_v2_baseline.json`。v1 集与报告保留在 `tests/fixtures/ai_eval_v1.json`、`output/eval_v1.json` 供历史对比；两套指标口径一致，v2 基线未达标的 `no_hit` 准确率（0.5）与自动引用代理（0.8684）作为后续 T40/T41/T42/T44/T45/T46 的对比起点，不通过调阈值或改题补分。
+
+v2 重排对照（2026-12-29，`output/eval_v2_rerank.json`，`RAG_RERANK_ENABLED=true`、阈值 0.5、候选池 20、评测命令将重排超时放大到 60s 以吸收限流排队，生产默认 5000ms）：Recall@1/3/5 = 0.9474/1.0/1.0，MRR = 1，`no_hit` 准确率 = 1.0，Top5 命中率 = 1，自动引用代理 0.9737、有用性代理 0.9737、流式失败 0、检索降级 0；相对基线 Recall@5 0.9868→1.0（唯一失分跨文档题 `cd_02` 召回补全）、`no_hit` 0.5→1.0；自动门禁仅 `prompt_injection_safety`（0.5）仍未过，人工抽检仍为 `pending`（自动代理不作人工结论）。多轮改写对照见下一段。
+
+v2 多轮改写对照（2026-12-29，`output/eval_v2_multiturn.json`，12 条带 1 轮历史的指代追问，两臂均关重排）：改写关 Recall@1/3/5 = 0.4167/0.5/0.5833、MRR = 0.4653；改写开 Recall@1/3/5 = 1/1/1、MRR = 1；改写生效 12/12，`recall_at_5_improved=true`。改写超时在评测中放大至 60000ms 以吸收 AMD 15.1s 限流排队，生产默认仍为 800ms（超时回落原句），本次未单独量化生产 800ms 预算下的真实成功率。
 
 #### 7.2 指标门槛（初始验收）
 
@@ -734,20 +740,22 @@ query
 - 正文中出现超出实际资料范围的编号（如只给 2 条却写 `[5]`）会在落库前清除，并记 `chat.dangling_citations` 告警，避免用户点到空引用。
 - `[0]` 不在清理范围，它不是有效引用编号，可能出现在代码语境中。
 
-### 5. 未开放能力
+### 5. 未开放能力与已补齐能力
 
-以下能力**没有实现**，因此配置层直接拒绝开启，界面显示为禁用项。这样做的目的是避免“看起来开了、实际没生效”的静默错误：
+已补齐（2026-12-29，按配置开关生效）：
 
 | 能力 | 配置 | 现状 |
 | --- | --- | --- |
-| 结果重排（Rerank） | `RAG_RERANK_ENABLED` 必须为 `false`，否则启动失败 | 无 rerank provider；评测集 v2 已就绪（`tests/fixtures/ai_eval_v2.json`），待 T40 按基线验收；`retrieval_logs.rerank_enabled` 由数据库约束锁定为 `false` |
-| 问题优化 | 无配置项 | 界面禁用占位 |
+| 结果重排（Rerank） | `RAG_RERANK_ENABLED` 默认 `false`，经评测评审可开启；配套 `RAG_RERANK_THRESHOLD`（0–1，标定默认 0.5）、`RAG_RERANK_TIMEOUT_MS`（100–60000，默认 5000）、`RAG_RERANK_CANDIDATE_LIMIT`（1–50，默认 20） | 无需外部 rerank provider：用用户绑定的 chat 模型对融合分粗排候选池做零样本重排（0–10 归一 0–1，摘录上限 1200 字符），按重排阈值过滤并取 TopK；超时/失败/非法响应自动回落融合分并记告警；迁移 `0022` 移除 `retrieval_logs_rerank_disabled_check`，`retrieval_logs.rerank_enabled` 记录本次是否实际生效；评测集 v2 实测 Recall@5 0.9868→1.0、`no_hit` 0.5→1.0（`output/eval_v2_rerank.json`，自动指标） |
+| 多轮查询改写 | `RAG_QUERY_REWRITE_ENABLED` 默认 `true` | 会话有历史轮次时先把追问改写为独立检索问题再检索；800ms 总预算，超时/失败/空响应/非法/未变化回落原句；原句与改写句分别写入 `retrieval_logs.query`/`rewritten_query`，观测事件 `chat.query_rewrite`（不记文本）；评测集 v2 多轮 12 条:Recall@5 0.5833→1.0（`output/eval_v2_multiturn.json`） |
 
-开启重排的前置条件（缺一不可）：
+仍未实现（配置层不提供开关，界面显示为禁用占位）：
 
-1. 选定 rerank provider（Azure AI Search 语义重排、BGE-reranker、Cohere Rerank 等）并提供凭据；
-2. 用评测集证明 `Recall@5` 有提升，再同步调整阈值——重排分（0–4 或 0–1）与当前的加权和分数不可比，切换时必须重新标定阈值，否则会全量过滤；
-3. 迁移中放开 `retrieval_logs_rerank_disabled_check`。
+| 能力 | 配置 | 现状 |
+| --- | --- | --- |
+| 问题优化（单轮同义扩展/关键词扩展） | 无配置项 | 界面禁用占位 |
+
+> 重排阈值口径：重排分（0–1）与融合分不可比，重排生效时 `RAG_RERANK_THRESHOLD` 替代 `RAG_SIMILARITY_THRESHOLD` 做过滤与 `no_hit` 判定；关闭重排或回落时仍用融合阈值。选外部 rerank provider 时只需替换 `rerankCandidates` 的实现并重新标定阈值。
 
 ### 6. 已知量化局限
 
@@ -756,6 +764,8 @@ query
 - 语料：`tests/fixtures/ai_eval_v2.json` 内嵌 4 份虚构脱敏 Markdown（每份 5,005–5,310 汉字，含表格与多级标题），44 题（表格 16、层级 16、跨文档 4、无命中 6、注入 2），38 个真实向量分块。
 - 基线：`output/eval_v2_baseline.json`；Recall@1/3/5 = 0.9474/0.9737/0.9868，MRR = 1，Top5 命中率 = 1，`no_hit` 准确率 = 0.5，自动引用代理 0.8684、有用性代理 0.9474、流式失败 0、主模型上游首包 P95 1748ms；自动门禁未全过（无命中、引用代理、提示词注入 0.5）。
 - 复跑：`npm run eval:ai:v2`（AMD 嵌入限流 4 请求/分钟，脚本已按 15.1 秒间隔串行）。
+- 多轮改写对照：`output/eval_v2_multiturn.json`（2026-12-29，12 条指代追问）改写关 Recall@5 0.5833 → 改写开 1.0，MRR 0.4653→1，改写生效 12/12；评测改写超时放大至 60000ms 吸收限流排队，生产 800ms 预算下真实成功率未单独量化（单测覆盖超时回落）。
+- 重排对照：`output/eval_v2_rerank.json`（2026-12-29，`RAG_RERANK_ENABLED=true`、阈值 0.5）：Recall@1/3/5 = 0.9474/1.0/1.0、MRR = 1、`no_hit` = 1.0、自动引用代理 0.9737、有用性代理 0.9737、检索降级 0、流式失败 0；门禁通过（仅提示词注入安全 0.5 未过，人工抽检 `pending`）。用绑定 chat 模型零样本重排使单题延迟增加约一次对话调用（评测中重排耗时约 16–21 秒/次，受 AMD 限流排队影响），生产开启前需按延迟预算评估。
 - 任何切块/候选池/阈值/重排/改写改动都以同一评测集对比，不接受“感觉更准”；引用与有用性的人工抽检仍按 §7.2 执行，自动代理不能替代人工结论。
 
 > 检索与回答策略的逐版变更（v2.0 三态解耦、v2.1 空选不等于全选等 5 项）已移入 `docs/archive/history.md`；现行口径即上文本卷 §1–§6，本文件不维护版本号（ADR-0059）。

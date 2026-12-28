@@ -384,15 +384,16 @@
 | user_id | uuid | NOT NULL | 仅本人检索日志可见；联合检索不跨用户 |
 | session_id | uuid | NULL | 会话问答 run 调用检索时写入；独立知识库检索接口为空 |
 | run_id | uuid | NULL | 会话问答 run 调用检索时写入；独立知识库检索接口为空 |
-| query | text | NOT NULL | 去除首尾空白后的检索问题，最多 4000 字符 |
+| query | text | NOT NULL | 用户原始检索问题（多轮改写后仍记原句），去除首尾空白后最多 4000 字符 |
+| rewritten_query | text | NULL | 多轮改写生效时实际用于检索的改写句（`btrim` 后 1–500 字符）；未改写为 NULL |
 | kb_ids | uuid[] | NOT NULL DEFAULT '{}' | 实际生效的本人 active 知识库 ID（排序去重）；多库入参中他人/已删除 KB 被排除且不记录 |
 | search_mode | varchar(20) | NOT NULL | 实际执行模式 `keyword` / `vector` / `hybrid`；hybrid 降级时记录 `keyword` |
 | top_k | integer | NOT NULL | 实际生效 TopK（1–20，缺省取配置默认 5） |
-| threshold | numeric(5,4) | NULL | 实际生效阈值（四位小数，缺省取配置默认 0.3500） |
+| threshold | numeric(5,4) | NULL | 实际生效阈值（四位小数）：重排生效时为重排分阈值，否则为融合阈值（默认 0.3500） |
 | hit_count | integer | NOT NULL | 命中引用数；无命中为 0 |
 | min_score / max_score | numeric(8,6) | NULL | 命中引用的最低/最高最终分数；无命中为 NULL |
 | latency_ms | integer | NOT NULL | 检索耗时（毫秒，含 Embedding 调用与评分排序） |
-| rerank_enabled | boolean | NOT NULL DEFAULT false | 个人版固定 false |
+| rerank_enabled | boolean | NOT NULL DEFAULT false | 本次重排是否实际生效；未开启或超时/失败回落融合分时为 false（`RAG_RERANK_ENABLED=true` 才可能为 true） |
 | sources_json | jsonb | NOT NULL DEFAULT '[]' | 引用摘要数组（kb_id/document_id/chunk_id/document_name/chunk_index/similarity/metadata/document_deleted），不含 `text` 正文快照或查询向量 |
 | created_at | timestamptz | NOT NULL | 检索日志排序键（配合 id 倒序稳定分页） |
 
@@ -611,7 +612,7 @@ API 语义：`GET/PATCH /api/v1/settings/general` 仅读写本人行，缺失时
 | `model_bindings` | `model_bindings_binding_key_check`（`chat`/`embedding`/`fallback_chat`） |
 | `chat_sessions` | `chat_sessions_status_check`、`chat_sessions_title_not_blank_check` |
 | `chat_runs` | `chat_runs_answer_type_check`、`chat_runs_status_check`、`chat_runs_attachment_limit_check`（`cardinality(attachment_document_ids) <= 5`）、`chat_runs_latency_ms_check`、`chat_runs_prompt_tokens_check`、`chat_runs_completion_tokens_check`、`chat_runs_reasoning_tokens_check` |
-| `retrieval_logs` | `retrieval_logs_search_mode_check`、`retrieval_logs_top_k_check`（1–20）、`retrieval_logs_threshold_check`（NULL 或 0–1）、`retrieval_logs_hit_count_check`（≥0）、`retrieval_logs_score_range_check`、`retrieval_logs_latency_ms_check`、`retrieval_logs_rerank_disabled_check`（`rerank_enabled = false`） |
+| `retrieval_logs` | `retrieval_logs_search_mode_check`、`retrieval_logs_top_k_check`（1–20）、`retrieval_logs_threshold_check`（NULL 或 0–1）、`retrieval_logs_hit_count_check`（≥0）、`retrieval_logs_score_range_check`、`retrieval_logs_latency_ms_check`、`retrieval_logs_rewritten_query_check`（NULL 或 `btrim(rewritten_query)` 长度 1–500） |
 | `usage_events` | `usage_events_operation_check`、`usage_events_status_check`、`usage_events_prompt_tokens_check`、`usage_events_completion_tokens_check`、`usage_events_reasoning_tokens_check`、`usage_events_estimated_cost_check`、`usage_events_latency_ms_check` |
 | `memories` | `memories_content_length_check`（`btrim(content)` 1–500） |
 | `user_settings` | `user_settings_theme_check`、`user_settings_font_size_check`（12–20）、`user_settings_send_mode_check`、`user_settings_accent_check` |

@@ -500,6 +500,7 @@ beforeAll(async () => {
   process.env.RAG_HYBRID_KEYWORD_WEIGHT = '0.35';
   process.env.RAG_HYBRID_VECTOR_WEIGHT = '0.65';
   process.env.RAG_RERANK_ENABLED = 'false';
+  process.env.RAG_QUERY_REWRITE_ENABLED = 'false';
 
   clearAiPresetEnvForTests();
   resetServerConfigCacheForTests();
@@ -536,6 +537,7 @@ beforeEach(async () => {
   process.env.RAG_HYBRID_KEYWORD_WEIGHT = '0.35';
   process.env.RAG_HYBRID_VECTOR_WEIGHT = '0.65';
   process.env.RAG_RERANK_ENABLED = 'false';
+  process.env.RAG_QUERY_REWRITE_ENABLED = 'false';
   clearAiPresetEnvForTests();
   resetServerConfigCacheForTests();
   resetLoggerForTests();
@@ -829,6 +831,212 @@ describe('chat sessions and streaming runs', () => {
       text: maliciousText,
     });
     expect(afterDelete.runs[1]?.citations[0]?.document_deleted).toBe(true);
+  });
+
+  it('rewrites multi-turn follow-up queries for retrieval and logs original and rewritten text', async () => {
+    const user = await login('chat-rewrite@example.test');
+    const kbId = await createKb(user.cookie, 'Rewrite Chat KB');
+    await seedDocumentChunk({
+      userId: user.user.id,
+      kbId,
+      docName: 'backup.txt',
+      text: '生产数据库每日 01:30 执行一次全量备份，全量备份保留 30 天。',
+      embedding: queryVector(),
+    });
+    await configureModels(user.cookie, { chat: 'primary-chat' });
+    process.env.RAG_QUERY_REWRITE_ENABLED = 'true';
+    resetServerConfigCacheForTests();
+
+    const session = await createSession(user.cookie, { kb_ids: [kbId] });
+    chatServer.setHandler(({ body }) => {
+      const messages = body.messages as Array<{ role: string; content: string }>;
+      if ((messages[0]?.content ?? '').includes('检索查询改写器')) {
+        return { deltas: ['生产数据库全量备份保留多久？'] };
+      }
+      return { deltas: ['已根据资料回答 [1]。'] };
+    });
+
+    const first = await postRun(user.cookie, session.id, { question: '全量备份保留多久？' });
+    expect(first.status).toBe(200);
+    expect((await readSse(first)).doneSeen).toBe(true);
+    expect(chatServer.requests).toHaveLength(1);
+
+    const second = await postRun(user.cookie, session.id, { question: '那它多久备份一次？' });
+    expect(second.status).toBe(200);
+    expect((await readSse(second)).doneSeen).toBe(true);
+    expect(chatServer.requests).toHaveLength(3);
+
+    const rewriteRequest = chatServer.requests[1]!;
+    expect(rewriteRequest.body).toMatchObject({
+      model: 'primary-chat',
+      stream: true,
+      max_tokens: 160,
+    });
+    const rewriteMessages = rewriteRequest.body.messages as Array<{
+      role: string;
+      content: string;
+    }>;
+    expect(rewriteMessages[0]?.content).toContain('检索查询改写器');
+    expect(rewriteMessages[rewriteMessages.length - 1]?.content).toContain('那它多久备份一次？');
+
+    const generationMessages = chatServer.requests[2]!.body.messages as Array<{
+      role: string;
+      content: string;
+    }>;
+    expect(generationMessages[0]).toEqual({ role: 'system', content: CHAT_SYSTEM_PROMPT });
+    expect(generationMessages[generationMessages.length - 1]?.content).toContain(
+      '那它多久备份一次？',
+    );
+
+    const rows = await pool.query(
+      'SELECT query, rewritten_query, rerank_enabled FROM retrieval_logs WHERE user_id = $1 ORDER BY query',
+      [user.user.id],
+    );
+    expect(rows.rows).toEqual(
+      expect.arrayContaining([
+        { query: '全量备份保留多久？', rewritten_query: null, rerank_enabled: false },
+        {
+          query: '那它多久备份一次？',
+          rewritten_query: '生产数据库全量备份保留多久？',
+          rerank_enabled: false,
+        },
+      ]),
+    );
+    expect(rows.rows).toHaveLength(2);
+    expect(capturedLogs.find((item) => item.event === 'chat.query_rewrite')).toMatchObject({
+      rewritten: true,
+      reason: 'applied',
+      history_turns: 1,
+    });
+    const retrievalLogs = capturedLogs.filter((item) => item.event === 'retrieval.search');
+    expect(retrievalLogs[0]).toMatchObject({
+      query_rewritten: false,
+      rerank_requested: false,
+      rerank_applied: false,
+    });
+    expect(retrievalLogs[1]).toMatchObject({
+      query_rewritten: true,
+      threshold_mode: 'fusion',
+      rerank_requested: false,
+      rerank_applied: false,
+    });
+
+    process.env.RAG_QUERY_REWRITE_ENABLED = 'false';
+    resetServerConfigCacheForTests();
+  });
+
+  it('reorders retrieval citations with rerank scores and falls back to fused ranking on invalid output', async () => {
+    const user = await login('chat-rerank@example.test');
+    const kbId = await createKb(user.cookie, 'Rerank Chat KB');
+    const primaryChunk = await seedDocumentChunk({
+      userId: user.user.id,
+      kbId,
+      docName: 'expense.txt',
+      text: '报销标准：差旅报销标准按城市分级执行，报销标准以财务制度为准。',
+      embedding: queryVector(),
+    });
+    const secondaryChunk = await seedDocumentChunk({
+      userId: user.user.id,
+      kbId,
+      docName: 'handbook.txt',
+      text: '新员工入职第一周需完成账号开通与安全培训。',
+      embedding: queryVector(),
+    });
+    await configureModels(user.cookie, { chat: 'primary-chat' });
+    process.env.RAG_RERANK_ENABLED = 'true';
+    process.env.RAG_RERANK_THRESHOLD = '0.5';
+    process.env.RAG_RERANK_TIMEOUT_MS = '5000';
+    process.env.RAG_RERANK_CANDIDATE_LIMIT = '20';
+    resetServerConfigCacheForTests();
+
+    let rerankMode: 'valid' | 'invalid' = 'valid';
+    const installHandler = () => {
+      chatServer.setHandler(({ body }) => {
+        const messages = body.messages as Array<{ role: string; content: string }>;
+        if ((messages[0]?.content ?? '').includes('检索结果重排器')) {
+          if (rerankMode === 'invalid') {
+            return { deltas: ['无法给出分数'] };
+          }
+          const userPrompt = messages[messages.length - 1]?.content ?? '';
+          const firstId = Number(/\[(\d+)\] 文档《expense\.txt》/.exec(userPrompt)?.[1] ?? '1');
+          const secondId = Number(/\[(\d+)\] 文档《handbook\.txt》/.exec(userPrompt)?.[1] ?? '2');
+          return {
+            deltas: [
+              JSON.stringify({
+                scores: [
+                  { id: firstId, score: 2 },
+                  { id: secondId, score: 10 },
+                ],
+              }),
+            ],
+          };
+        }
+        return { deltas: ['按重排后的引用回答 [1]。'] };
+      });
+    };
+    installHandler();
+
+    const validSession = await createSession(user.cookie, { kb_ids: [kbId] });
+    const valid = await postRun(user.cookie, validSession.id, { question: '报销标准是什么？' });
+    expect(valid.status).toBe(200);
+    const validSse = await readSse(valid);
+    expect(validSse.doneSeen).toBe(true);
+    const done = validSse.events[validSse.events.length - 1]?.data as {
+      citations: Array<{ chunk_id: string; similarity: number }>;
+    };
+    expect(done.citations).toHaveLength(1);
+    expect(done.citations[0]).toMatchObject({ chunk_id: secondaryChunk.chunkId, similarity: 1 });
+    const rerankMessages = chatServer.requests[0]!.body.messages as Array<{ content: string }>;
+    expect(rerankMessages[0]?.content).toContain('检索结果重排器');
+    expect(chatServer.requests[1]!.body.messages).toBeTruthy();
+
+    const validRow = await pool.query(
+      'SELECT query, threshold, rerank_enabled FROM retrieval_logs WHERE run_id = $1',
+      [(validSse.events[0]?.data as { run_id?: string }).run_id ?? validSse.events[0]?.data.id],
+    );
+    expect(validRow.rows[0]).toMatchObject({
+      query: '报销标准是什么？',
+      threshold: '0.5000',
+      rerank_enabled: true,
+    });
+    expect(capturedLogs.find((item) => item.event === 'retrieval.search')).toMatchObject({
+      threshold_mode: 'rerank',
+      rerank_requested: true,
+      rerank_applied: true,
+      rerank_fallback_reason: null,
+    });
+
+    rerankMode = 'invalid';
+    chatServer.reset();
+    installHandler();
+    const fallbackSession = await createSession(user.cookie, { kb_ids: [kbId] });
+    const fallback = await postRun(user.cookie, fallbackSession.id, {
+      question: '报销标准是什么？',
+    });
+    expect(fallback.status).toBe(200);
+    const fallbackSse = await readSse(fallback);
+    expect(fallbackSse.doneSeen).toBe(true);
+    const fallbackRetrieval = fallbackSse.events.find((item) => item.event === 'retrieval')
+      ?.data as { citations: Array<{ chunk_id: string }> };
+    expect(fallbackRetrieval.citations.map((item) => item.chunk_id)).toEqual([
+      primaryChunk.chunkId,
+      secondaryChunk.chunkId,
+    ]);
+    const fallbackRow = await pool.query(
+      'SELECT threshold, rerank_enabled FROM retrieval_logs WHERE run_id = $1',
+      [
+        (fallbackSse.events[0]?.data as { run_id?: string }).run_id ??
+          fallbackSse.events[0]?.data.id,
+      ],
+    );
+    expect(fallbackRow.rows[0]).toMatchObject({ threshold: '0.3500', rerank_enabled: false });
+    expect(capturedLogs.find((item) => item.event === 'retrieval.rerank_fallback')).toMatchObject({
+      reason: 'invalid_response',
+      candidate_count: 2,
+    });
+
+    process.env.RAG_RERANK_ENABLED = 'false';
+    resetServerConfigCacheForTests();
   });
 
   it('supports attachment-only retrieval and blocks concurrent runs, retries and deletes while active', async () => {

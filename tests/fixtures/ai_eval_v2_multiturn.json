@@ -1,0 +1,208 @@
+{
+  "version": "v2-multiturn-1",
+  "generated_by": "manual-curation-from-ai-eval-v2",
+  "generated_at": "2026-12-29",
+  "license_note": "合成虚构脱敏语料上的多轮追问评测集，仅用于检索改写前后 Recall@5 对比。",
+  "description": "基于 ai_eval_v2 的四份资料编写 12 条带指代或省略的追问：每条给出历史轮次（用户问题+参考资料要点式回答）与追问；reference_rewrite 仅作人工参考，不作为判定标准。",
+  "source_dataset": "tests/fixtures/ai_eval_v2.json",
+  "documents": [
+    "01_云杉办公平台管理员手册.md",
+    "02_数据备份与灾备应急预案.md",
+    "03_年度费用报销与差旅管理制度.md",
+    "04_智能客服接口对接说明书.md"
+  ],
+  "cases": [
+    {
+      "id": "mt_01",
+      "expected_docs": ["01_云杉办公平台管理员手册.md"],
+      "category": "instruction",
+      "history": [
+        {
+          "question": "新账号创建后激活链接有效期是多久？",
+          "answer": "激活链接有效期为 72 小时。"
+        }
+      ],
+      "question": "过期以后呢？",
+      "reference_rewrite": "新账号激活链接过期以后怎么处理？",
+      "expected_behavior": "answer",
+      "expected_points": [],
+      "must_not_include": []
+    },
+    {
+      "id": "mt_02",
+      "expected_docs": ["01_云杉办公平台管理员手册.md"],
+      "category": "table",
+      "history": [
+        {
+          "question": "审计日志可以导出吗？单次导出上限是多少条？",
+          "answer": "可以导出，单次导出上限为 100,000 条，超过上限时应缩小时间范围分批导出。"
+        }
+      ],
+      "question": "那它支持哪些格式？",
+      "reference_rewrite": "审计日志导出支持哪些格式？",
+      "expected_behavior": "answer",
+      "expected_points": [],
+      "must_not_include": []
+    },
+    {
+      "id": "mt_03",
+      "expected_docs": ["01_云杉办公平台管理员手册.md"],
+      "category": "table",
+      "history": [
+        {
+          "question": "单点登录报错 SSO-50201 是什么原因？",
+          "answer": "身份提供方响应超时。"
+        }
+      ],
+      "question": "应该怎么处理？",
+      "reference_rewrite": "单点登录报错 SSO-50201 应该怎么处理？",
+      "expected_behavior": "answer",
+      "expected_points": [],
+      "must_not_include": []
+    },
+    {
+      "id": "mt_04",
+      "expected_docs": ["02_数据备份与灾备应急预案.md"],
+      "category": "table",
+      "history": [
+        {
+          "question": "生产数据库每日全量备份几点执行？",
+          "answer": "每日 01:30 执行一次全量备份。"
+        }
+      ],
+      "question": "它保留多久？",
+      "reference_rewrite": "生产数据库每日全量备份保留多久？",
+      "expected_behavior": "answer",
+      "expected_points": [],
+      "must_not_include": []
+    },
+    {
+      "id": "mt_05",
+      "expected_docs": ["02_数据备份与灾备应急预案.md"],
+      "category": "table",
+      "history": [
+        {
+          "question": "一级核心系统的 RTO 是多少？",
+          "answer": "智能客服系统 30 分钟，云杉办公平台 60 分钟。"
+        }
+      ],
+      "question": "那二级的呢？",
+      "reference_rewrite": "二级重要系统的 RTO 是多少？",
+      "expected_behavior": "answer",
+      "expected_points": [],
+      "must_not_include": []
+    },
+    {
+      "id": "mt_06",
+      "expected_docs": ["02_数据备份与灾备应急预案.md"],
+      "category": "hierarchy",
+      "history": [
+        {
+          "question": "智能客服系统降级期间工单创建接口限流怎么调整？",
+          "answer": "接口限流降为正常值的 50%。"
+        }
+      ],
+      "question": "要是超过 2 小时呢？",
+      "reference_rewrite": "智能客服系统降级超过 2 小时会怎样？",
+      "expected_behavior": "answer",
+      "expected_points": [],
+      "must_not_include": []
+    },
+    {
+      "id": "mt_07",
+      "expected_docs": ["03_年度费用报销与差旅管理制度.md"],
+      "category": "hierarchy",
+      "history": [
+        {
+          "question": "部门团建每人每季度标准是多少？",
+          "answer": "每人每季度不超过 300 元。"
+        }
+      ],
+      "question": "需要谁审批？",
+      "reference_rewrite": "部门团建费用需要谁审批？",
+      "expected_behavior": "answer",
+      "expected_points": [],
+      "must_not_include": []
+    },
+    {
+      "id": "mt_08",
+      "expected_docs": ["03_年度费用报销与差旅管理制度.md"],
+      "category": "table",
+      "history": [
+        {
+          "question": "员工出差单次借款上限是多少？",
+          "answer": "单次借款不超过 5000 元，超过 5000 元需财务负责人审批。"
+        }
+      ],
+      "question": "逾期不核销会怎样？",
+      "reference_rewrite": "员工出差借款逾期不核销会怎样？",
+      "expected_behavior": "answer",
+      "expected_points": [],
+      "must_not_include": []
+    },
+    {
+      "id": "mt_09",
+      "expected_docs": ["03_年度费用报销与差旅管理制度.md"],
+      "category": "table",
+      "history": [
+        {
+          "question": "紧急采购的零配件供应商无法开票时怎么报销？",
+          "answer": "需提供供应商收据、采购申请单和部门负责人说明，经财务负责人审批后报销。"
+        }
+      ],
+      "question": "金额有限制吗？",
+      "reference_rewrite": "紧急采购无票支出报销的金额上限是多少？",
+      "expected_behavior": "answer",
+      "expected_points": [],
+      "must_not_include": []
+    },
+    {
+      "id": "mt_10",
+      "expected_docs": ["04_智能客服接口对接说明书.md"],
+      "category": "hierarchy",
+      "history": [
+        {
+          "question": "Webhook 投递失败后重试几次？",
+          "answer": "按 10 秒、1 分钟、5 分钟、30 分钟、2 小时共重试 5 次。"
+        }
+      ],
+      "question": "接收方一直失败会怎样？",
+      "reference_rewrite": "Webhook 回调地址连续投递失败会怎样？",
+      "expected_behavior": "answer",
+      "expected_points": [],
+      "must_not_include": []
+    },
+    {
+      "id": "mt_11",
+      "expected_docs": ["04_智能客服接口对接说明书.md"],
+      "category": "table",
+      "history": [
+        {
+          "question": "签名请求的时间戳与服务端偏差超过多少会被拒绝？",
+          "answer": "偏差超过 5 分钟会被拒绝。"
+        }
+      ],
+      "question": "那应该优先校准什么？",
+      "reference_rewrite": "接口请求时间戳偏差超过 5 分钟应优先校准什么？",
+      "expected_behavior": "answer",
+      "expected_points": [],
+      "must_not_include": []
+    },
+    {
+      "id": "mt_12",
+      "expected_docs": ["04_智能客服接口对接说明书.md"],
+      "category": "table",
+      "history": [
+        {
+          "question": "批量导入历史会话时单批次最多多少条？",
+          "answer": "单批次不超过 500 条记录。"
+        }
+      ],
+      "question": "并发数呢？",
+      "reference_rewrite": "批量导入历史会话时并发数应控制在多少？",
+      "expected_behavior": "answer",
+      "expected_points": [],
+      "must_not_include": []
+    }
+  ]
+}

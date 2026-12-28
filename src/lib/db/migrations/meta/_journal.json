@@ -155,6 +155,13 @@
       "when": 1798464854800,
       "tag": "0021_drop_kb_avatar",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1798477063418,
+      "tag": "0022_rerank_and_rewrite",
+      "breakpoints": true
     }
   ]
 }

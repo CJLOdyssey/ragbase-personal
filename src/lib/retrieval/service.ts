@@ -11,7 +11,14 @@ import {
   keywordCoverage,
   extractKeywordTerms,
   rankRetrievalCandidates,
+  type RankedCandidate,
 } from './scoring';
+import {
+  rerankCandidates,
+  selectRankedWithRerank,
+  type RerankFallbackReason,
+  type RerankOutcome,
+} from './rerank';
 import { roundThreshold, type SearchMode } from './validation';
 
 export interface RetrievalCitation {
@@ -49,10 +56,23 @@ export interface SearchKnowledgeResult {
   citations: RetrievalCitation[];
 }
 
+export interface RetrievalRerankConfig {
+  enabled: boolean;
+  /** 重排分（0–1）阈值：与融合分不可比，启用重排时替代融合阈值做过滤与 no_hit 判定。 */
+  threshold: number;
+  timeoutMs: number;
+  candidateLimit: number;
+}
+
 export interface SearchKnowledgeInput {
   userId: string;
   kbIds: readonly string[];
+  /** 实际用于检索的查询：多轮改写生效时为改写句，否则为原问题。 */
   query: string;
+  /** 用户原始问题；缺省时与 query 相同。检索日志的 query 列记录原句。 */
+  originalQuery?: string;
+  /** 多轮改写得到的检索句；仅改写生效时提供，写入检索日志 rewritten_query 列。 */
+  rewrittenQuery?: string | null;
   topK: number;
   threshold: number;
   searchMode: SearchMode;
@@ -62,6 +82,8 @@ export interface SearchKnowledgeInput {
   signal?: AbortSignal;
   sessionId?: string | null;
   runId?: string | null;
+  /** 候选池精排配置；缺省或 enabled=false 时只走融合分排序。 */
+  rerank?: RetrievalRerankConfig;
 }
 
 interface CandidateRow {
@@ -323,8 +345,11 @@ function normalizeMetadata(value: unknown): Record<string, unknown> {
  * All candidate SQL paths filter by owner, active KB, live indexed document and
  * enabled indexed chunk. Hybrid mode degrades to keyword-only when embedding is
  * not configured or unavailable, and records that actual mode in the log.
- * This service never calls a chat model; a no-hit result is returned as
- * `answer_type=no_hit` so the conversation layer can skip generation.
+ * When reranking is enabled the top of the candidate pool is rescored by the
+ * user's bound chat model (zero-shot); rerank timeouts/failures fall back to the
+ * fused ranking. Otherwise this service never calls a chat model. A no-hit
+ * result is returned as `answer_type=no_hit` so the conversation layer can skip
+ * generation.
  */
 export async function searchKnowledgeChunks(
   input: SearchKnowledgeInput,
@@ -436,13 +461,63 @@ export async function searchKnowledgeChunks(
     mergeRow(row);
   }
 
-  const ranked = rankRetrievalCandidates([...merged.values()], {
+  type MergedCandidate = CandidateRow & { keywordScore: number; vectorScore: number };
+  const rerankRequested = Boolean(input.rerank?.enabled);
+  let rerankLatencyMs = 0;
+  let rerankCandidateCount = 0;
+  let rerankPool: RankedCandidate<MergedCandidate>[] | null = null;
+  let rerankOutcome: RerankOutcome | null = null;
+
+  if (input.rerank?.enabled && merged.size > 0) {
+    const rerankConfig = input.rerank;
+    const candidateLimit = Math.max(1, Math.min(50, Math.round(rerankConfig.candidateLimit)));
+    const pool = rankRetrievalCandidates([...merged.values()], {
+      mode: actualMode,
+      topK: candidateLimit,
+      // 池子先按融合分粗排取前 N，阈值留给重排分（两者尺度不可比）。
+      threshold: 0,
+      keywordWeight: input.keywordWeight,
+      vectorWeight: input.vectorWeight,
+    });
+    rerankCandidateCount = pool.length;
+    rerankPool = pool;
+    rerankOutcome = await rerankCandidates({
+      userId: input.userId,
+      query: input.query,
+      candidates: pool.map((item, index) => ({
+        id: index + 1,
+        chunkId: item.candidate.chunkId,
+        documentName: item.candidate.documentName,
+        chunkIndex: item.candidate.chunkIndex,
+        text: item.candidate.text,
+      })),
+      timeoutMs: rerankConfig.timeoutMs,
+      requestId: input.requestId,
+      ...(input.signal ? { signal: input.signal } : {}),
+    });
+    rerankLatencyMs = rerankOutcome.latencyMs;
+  }
+
+  const fallbackRanked = rankRetrievalCandidates([...merged.values()], {
     mode: actualMode,
     topK,
     threshold,
     keywordWeight: input.keywordWeight,
     vectorWeight: input.vectorWeight,
   });
+  const selection = selectRankedWithRerank({
+    pool: rerankPool ?? [],
+    outcome: rerankOutcome,
+    topK,
+    fusionThreshold: threshold,
+    rerankThreshold: input.rerank ? roundThreshold(input.rerank.threshold) : threshold,
+    fallbackRanked,
+  });
+  const ranked = selection.ranked;
+  const rerankApplied = selection.applied;
+  const effectiveThreshold = selection.threshold;
+  const rerankFallbackReason: RerankFallbackReason | null = selection.fallbackReason;
+  const rerankScores = rerankApplied ? (rerankOutcome?.scores ?? null) : null;
 
   const citations: RetrievalCitation[] = ranked.map(({ candidate, score }) => ({
     kb_id: candidate.kbId,
@@ -474,25 +549,28 @@ export async function searchKnowledgeChunks(
     ranked.length > 0 ? roundScore(Math.min(...ranked.map((item) => item.score))) : null;
   // 过滤前分布：用于区分“库里确实没有”和“只差分毫被阈值挡掉”。
   // 只统计过线候选的分数会让零命中时 max_score 为空，等于放弃诊断能力。
-  const prefilterScores = [...merged.values()].map((candidate) => {
-    const keywordScore = clampScore(candidate.keywordScore ?? 0);
-    const vectorScore = clampScore(Number(candidate.vectorScore ?? 0));
-    if (actualMode === 'keyword') {
-      return keywordScore;
-    }
-    if (actualMode === 'vector') {
-      return vectorScore;
-    }
-    return fuseScores({
-      keywordScore,
-      vectorScore,
-      keywordWeight: input.keywordWeight ?? 0.35,
-      vectorWeight: input.vectorWeight ?? 0.65,
-    });
-  });
+  const prefilterScores =
+    rerankApplied && rerankScores
+      ? [...rerankScores.values()]
+      : [...merged.values()].map((candidate) => {
+          const keywordScore = clampScore(candidate.keywordScore ?? 0);
+          const vectorScore = clampScore(Number(candidate.vectorScore ?? 0));
+          if (actualMode === 'keyword') {
+            return keywordScore;
+          }
+          if (actualMode === 'vector') {
+            return vectorScore;
+          }
+          return fuseScores({
+            keywordScore,
+            vectorScore,
+            keywordWeight: input.keywordWeight ?? 0.35,
+            vectorWeight: input.vectorWeight ?? 0.65,
+          });
+        });
   const prefilterMaxScore =
     prefilterScores.length > 0 ? roundScore(Math.max(...prefilterScores)) : null;
-  const belowThresholdCount = prefilterScores.filter((score) => score < threshold).length;
+  const belowThresholdCount = prefilterScores.filter((score) => score < effectiveThreshold).length;
 
   await getDb()
     .insert(retrievalLogs)
@@ -500,20 +578,33 @@ export async function searchKnowledgeChunks(
       userId: input.userId,
       sessionId: input.sessionId ?? null,
       runId: input.runId ?? null,
-      query: input.query,
+      query: input.originalQuery ?? input.query,
+      rewrittenQuery: input.rewrittenQuery ?? null,
       kbIds,
       searchMode: actualMode,
       topK,
-      threshold: threshold.toFixed(4),
+      threshold: effectiveThreshold.toFixed(4),
       hitCount,
       minScore: orderedMinScore === null ? null : orderedMinScore.toFixed(6),
       maxScore: prefilterMaxScore === null ? null : prefilterMaxScore.toFixed(6),
       latencyMs,
-      rerankEnabled: false,
+      rerankEnabled: rerankApplied,
       sourcesJson: sources,
     });
 
   const answerType = hitCount > 0 ? 'rag' : 'no_hit';
+  if (rerankRequested && !rerankApplied && merged.size > 0) {
+    logger.warn({
+      event: 'retrieval.rerank_fallback',
+      msg: 'rerank unavailable, fell back to fused ranking',
+      request_id: input.requestId,
+      actor_user_id: input.userId,
+      reason: rerankFallbackReason,
+      latency_ms: rerankLatencyMs,
+      candidate_count: rerankCandidateCount,
+      kb_count: kbIds.length,
+    });
+  }
   logger.info({
     event: 'retrieval.search',
     msg: 'knowledge retrieval completed',
@@ -524,7 +615,8 @@ export async function searchKnowledgeChunks(
     requested_mode: input.searchMode,
     degraded,
     top_k: topK,
-    threshold,
+    threshold: effectiveThreshold,
+    threshold_mode: rerankApplied ? 'rerank' : 'fusion',
     hit_count: hitCount,
     min_score: orderedMinScore,
     max_score: prefilterMaxScore,
@@ -532,6 +624,12 @@ export async function searchKnowledgeChunks(
     latency_ms: latencyMs,
     candidate_count: merged.size,
     answer_type: answerType,
+    query_rewritten: Boolean(input.rewrittenQuery),
+    rerank_requested: rerankRequested,
+    rerank_applied: rerankApplied,
+    rerank_fallback_reason: rerankFallbackReason,
+    rerank_latency_ms: rerankLatencyMs,
+    rerank_candidate_count: rerankCandidateCount,
   });
 
   return {
@@ -539,7 +637,7 @@ export async function searchKnowledgeChunks(
     search_mode: actualMode,
     degraded,
     top_k: topK,
-    threshold,
+    threshold: effectiveThreshold,
     hit_count: hitCount,
     latency_ms: latencyMs,
     citations,

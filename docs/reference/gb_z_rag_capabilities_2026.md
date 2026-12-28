@@ -84,8 +84,8 @@
 
 | 条款 | 要求（摘要） | 入 → 出 | 状态 | 项目证据 |
 |---|---|---|---|---|
-| 7.1.1 a | 查询优化：语法规范化、语义增强、关键词扩展 | 入：原始问题｜出：改写过的问题（再进检索） | 缺失 | `src/lib/chat/service.ts` 把 `run.question` 原样传给 `searchKnowledgeChunks`；bigram 是**从原句提取**，不构成扩展 |
-| 7.1.1 b | 查询个性化调整：上下文语境重构、意图保持、语义一致性 | 入：问题 + 对话历史｜出：消解指代后的问题 | 缺失 | 无；历史只进提示词，不参与改写 |
+| 7.1.1 a | 查询优化：语法规范化、语义增强、关键词扩展 | 入：原始问题｜出：改写过的问题（再进检索） | 部分 | 多轮有历史时由绑定 chat 模型把追问改写为独立可检索问题（`src/lib/retrieval/query_rewrite.ts`，受 `RAG_QUERY_REWRITE_ENABLED` 控制）；单轮不做同义扩展/关键词扩展 |
+| 7.1.1 b | 查询个性化调整：上下文语境重构、意图保持、语义一致性 | 入：问题 + 对话历史｜出：消解指代后的问题 | 达标 | `rewriteRetrievalQuery` 取近 4 轮历史消解代词与省略、只输出一行改写句（≤500 字符）；800ms 预算超时/失败/空响应/未变化回落原句；`chat/service.ts` 用改写句检索，原句与改写句记 `retrieval_logs.query/rewritten_query`（迁移 0022），观测事件 `chat.query_rewrite`；单测 `tests/unit/query_rewrite.test.ts`、集成用例见 `tests/integration/chat.integration.test.ts` |
 | 7.1.2 a | 问题分类：复杂度判定、多轮与复合识别 | 入：问题｜出：类型标签（决定后续流程） | 缺失 | 所有提问走同一路径 |
 | 7.1.3 | 复杂问题拆解为多个简单问题 | 入：复合问题｜出：多个子查询 + 合并策略 | 缺失 | 无 |
 | 7.2.1 a | 至少一种全文检索（关键词/实体/事件） | 入：查询词｜出：`keywordScore` 候选 | 达标 | `src/lib/retrieval/service.ts` 的 `keywordScoreExpression`（词长加权 ≤4） |
@@ -96,8 +96,8 @@
 | 7.2.2 c | 全文检索优化（关键词表、构建知识点） | 入：查询词表策略｜出：词面分 | 部分 | 32 词上限 + CJK bigram + 词长加权（≤4）；无 IDF 加权、无知识点级索引 |
 | 7.2.3 a | 基于角色或权限的文档与知识点访问控制 | 入：当前用户｜出：仅本人的候选与引用 | 达标 | 全链路 `user_id` 隔离，跨用户统一 404 |
 | 7.3.1 a | 统一粗排：批量召回切片并排序（时间/来源/相关性、权重可配） | 入：两路候选｜出：阈值过滤 + topK 有序列表 | 达标 | 权重归一融合 + 阈值（`RAG_SIMILARITY_THRESHOLD`）+ topK + 稳定排序 |
-| 7.3.2 a | 精准重排：基于查询与切片语义精排 | 入：候选池｜出：重排后的有序证据 | 缺失 | `RAG_RERANK_ENABLED` 启动校验强制为 `false`（`src/lib/config/schema.ts`："must remain false until a rerank provider and evaluation exist"）；`retrieval_logs.rerank_enabled` 由 DB CHECK `retrieval_logs_rerank_disabled_check` 锁定为 `false`；`src/lib/retrieval/service.ts` 写入 `rerankEnabled: false` |
-| 7.3.2 b | 深度语义匹配 | 入：查询 + 切片联合编码｜出：重排分 | 缺失 | 同上（无 query-document 交叉编码器） |
+| 7.3.2 a | 精准重排：基于查询与切片语义精排 | 入：候选池｜出：重排后的有序证据 | 达标 | `src/lib/retrieval/rerank.ts` + `service.ts`：融合分粗排取候选池前 `RAG_RERANK_CANDIDATE_LIMIT` 个分块，由绑定 chat 模型零样本打分 0–10 归一 0–1，按重排分阈值过滤并排序 topK；超时/失败/非法响应/不可用回落融合分（告警 `retrieval.rerank_fallback` + 观测字段 `rerank_applied/rerank_fallback_reason/rerank_latency_ms`）；迁移 `0022` 移除 `retrieval_logs_rerank_disabled_check` 并允许 `rerank_enabled=true`；`RAG_RERANK_ENABLED` 默认 `false`、评审可开（阈值 `RAG_RERANK_THRESHOLD` 经评测集 v2 标定） |
+| 7.3.2 b | 深度语义匹配 | 入：查询 + 切片联合编码｜出：重排分 | 部分 | 用绑定 chat 模型对“查询 + 候选片段”联合打分近似深度语义匹配（非专用交叉编码器）；默认关闭，开启后产生额外对话模型调用与用量记录 |
 | 7.4.1 a | 接入生成式模型 | 入：提示词｜出：SSE 流式响应 | 达标 | `src/lib/model/chat_client.ts`（OpenAI 兼容 SSE） |
 | 7.4.1 b | 知识与记忆上下文接入 | 入：切片 + 长期记忆｜出：注入提示词的上下文块 | 达标 | 检索片段以不可信资料分隔块注入；记忆 ≤20 条（`MAX_PROMPT_MEMORIES = 20`）且按 token 预算截断 |
 | 7.4.1 c | 用户查询作为模型输入 | 入：原问题｜出：提示词中的问题段 | 达标 | `src/lib/chat/prompts.ts` |
@@ -112,7 +112,7 @@
 
 | 序 | 缺口 | 条款 | 补齐后的 入 → 出 | 验收（闭环判据） |
 |---|---|---|---|---|
-| 1 | 精准重排 | 7.3.2 a/b | 入：检索候选池（≤200）｜出：重排后 topK + `rerank_score` | 评测集上 Recall@5 提升且阈值重新标定；`retrieval_logs.rerank_enabled` 与 CHECK 同步放开 |
+| 1 | 精准重排（已补齐，2026-12-29） | 7.3.2 a/b | 入：检索候选池（≤200）｜出：重排后 topK（引用 `similarity` 记重排分） | 评测集上 Recall@5 提升且阈值重新标定；`retrieval_logs.rerank_enabled` 与 CHECK 同步放开——证据见 `output/eval_v2_rerank.json` 与 `docs/product/product.md` 卷四 §6 |
 | 2 | 多轮改写 | 7.1.1 a/b | 入：原问题 + 近轮对话｜出：改写后查询（原句保留作日志） | 800ms 超时、失败回落原句；评测集对比改写前后 Recall@5 |
 | 3 | 问题分类与拆解 | 7.1.2 a、7.1.3 | 入：问题｜出：类型标签（单跳/复合）→ 子查询列表 | 复合问题拆解后召回率提升；单跳问题不被误拆 |
 | 4 | 知识增强四条 | 6.4.1–6.4.4 | 入：分块｜出：问题/摘要/实体（写入索引） | 新索引可被检索命中；对照评测集证明召回提升 |
@@ -219,7 +219,7 @@ S4 评测：补充 nDCG/faithfulness/citation P/R，让 6.2 与 7.x 的改动可
 
 | 条款 | 要求（摘要） | 入 → 出 | 状态 | 项目证据/说明 |
 |---|---|---|---|---|
-| 7.1.1 c | 根据对话上下文改写问题 | 入：问题 + 对话历史｜出：消解指代后的查询 | 缺失 | 历史轮次只进提示词，不改写检索查询 |
+| 7.1.1 c | 根据对话上下文改写问题 | 入：问题 + 对话历史｜出：消解指代后的查询 | 达标 | `src/lib/retrieval/query_rewrite.ts` + `chat/service.ts`：有历史轮次时由绑定 chat 模型消解指代并改写检索句；800ms 超时/失败回落原句；`retrieval_logs.query/rewritten_query` 与 `chat.query_rewrite` 观测；证据见 §7 补齐条目与 `output/eval_v2_multiturn.json` |
 | 7.1.2 b | 按问题类型/意图动态调整流程（敏感或超范围识别、引导或拒识） | 入：问题｜出：路由到 `rag`/`direct`/`no_hit` 或拒识 | 部分 | 三态分流与 `no_hit` 固定拒答引导（`src/lib/chat/miss_gate.ts`、`docs/product/product.md` 第 1 节）；无敏感/超范围意图分类 |
 | 7.2.1 d | 多模态检索（图片/音频/视频内容检索） | 入：多模态查询｜出：多模态证据 | 缺失 | 无 |
 | 7.2.2 d | 检索结果去重与质量评估 | 入：候选集｜出：去重后候选 + 质量分 | 部分 | 稳定排序 + 阈值；无去重与质量分（`src/lib/retrieval/scoring.ts`） |
@@ -259,7 +259,7 @@ S4 评测：补充 nDCG/faithfulness/citation P/R，让 6.2 与 7.x 的改动可
 |---|---|---|---|---|
 | 1 | 检索结果去重与质量分 | 7.2.2 d | 入：候选集｜出：去重后候选 + `quality_score` | 重复 chunk 不再占 topK；评测集指标不降 |
 | 2 | 生成结果置信度 | 7.4.2 b | 入：回答 + 引用｜出：置信度标（或"无依据"） | 低置信度有可见提示，不静默当正常答案 |
-| 3 | 上下文改写（指代消解） | 7.1.1 c | 入：问题 + 近轮对话｜出：独立可检索问题 | 多轮追问的 Recall@5 提升；改写失败回落原句 |
+| 3 | 上下文改写（指代消解）（已补齐，2026-12-29） | 7.1.1 c | 入：问题 + 近轮对话｜出：独立可检索问题 | 多轮追问的 Recall@5 提升；改写失败回落原句——证据见 `output/eval_v2_multiturn.json` 与 `tests/unit/query_rewrite.test.ts` |
 | 4 | 意图分类与拒识 | 7.1.2 b | 入：问题｜出：意图标签 → 路由 | 超范围问题被识别并给引导，不硬答 |
 | 5 | 索引版本回溯 | 6.5.4 b | 入：版本号｜出：可回滚索引 | 回滚后检索结果可复现 |
 | 6 | 切分规则扩展（分隔符/语义边界） | 6.3.1 d | 入：规则配置｜出：对应分块 | 规则生效且引用元数据不丢 |
@@ -277,3 +277,5 @@ S4 评测：补充 nDCG/faithfulness/citation P/R，让 6.2 与 7.x 的改动可
 |---|---|---|
 | 2026-12-27 | 首版：宜级条款基准 + 2026-12 前沿增量 + 项目对照（`8824840`） | 标准正文、arXiv 2611.30181、EACL 2026、Azure 文档 |
 | 2026-12-27 | 复核修订：补齐每条的「入 → 出」、新增第 2/3 节逻辑约定与闭环挂点、新增第 7 节补齐条目；修正 3 处与代码不符的证据（切分重叠上限 0–400 非 0–200；三态定名 `rag`/`direct`/`no_hit`；排序权重为全局环境变量而非按知识库）；新增评测脚本指向 `scripts/run_ai_evaluation.ts` | 逐条代码复核（`ingestion/validation.ts`、`chat/miss_gate.ts`、`config/schema.ts`） |
+| 2026-12-29 | 7.3.2 a 精准重排 → 达标、7.3.2 b → 部分、7.1.1 b → 达标、7.1.1 a → 部分；§6 精准重排与 §7 上下文改写标记已补齐（附评测证据文件） | `src/lib/retrieval/{rerank,query_rewrite,service}.ts`、迁移 0022、`output/eval_v2_{rerank,multiturn}.json` |
+| 2026-12-29 | 7.1.1 c 上下文改写 → 达标（与应级 7.1.1 b/§7 上下文改写补齐同步） | `src/lib/retrieval/query_rewrite.ts`、§1 §7 上下文改写条 |

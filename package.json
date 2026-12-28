@@ -34,6 +34,8 @@
     "test:visual": "tsx scripts/verify_visual_baseline.ts",
     "eval:ai": "NODE_OPTIONS=--conditions=react-server tsx scripts/run_ai_evaluation.ts",
     "eval:ai:v2": "EVAL_AMD_REQUEST_INTERVAL_MS=15100 NODE_OPTIONS=--conditions=react-server tsx scripts/run_ai_evaluation.ts --dataset=tests/fixtures/ai_eval_v2.json --output=output/eval_v2_baseline.json",
+    "eval:ai:v2:rerank": "RAG_RERANK_ENABLED=true RAG_RERANK_TIMEOUT_MS=60000 EVAL_AMD_REQUEST_INTERVAL_MS=15100 NODE_OPTIONS=--conditions=react-server tsx scripts/run_ai_evaluation.ts --dataset=tests/fixtures/ai_eval_v2.json --output=output/eval_v2_rerank.json",
+    "eval:ai:multiturn": "RAG_RERANK_ENABLED=false EVAL_AMD_REQUEST_INTERVAL_MS=15100 NODE_OPTIONS=--conditions=react-server tsx scripts/run_multiturn_evaluation.ts --fixture=tests/fixtures/ai_eval_v2_multiturn.json --output=output/eval_v2_multiturn.json",
     "visual:sync": "tsx scripts/capture_ui_baseline.ts",
     "visual:seed": "NODE_OPTIONS=--conditions=react-server tsx scripts/seed_visual_baseline.ts",
     "test:visual:structure": "tsx scripts/verify_visual_baseline.ts --structure",

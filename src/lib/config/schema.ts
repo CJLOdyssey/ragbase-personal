@@ -297,6 +297,13 @@ const baseEnvSchema = z.object({
     z.coerce.number().pipe(z.number().min(0).max(1)),
   ),
   RAG_RERANK_ENABLED: booleanWithDefault(false),
+  RAG_RERANK_THRESHOLD: z.preprocess(
+    (value) => emptyToUndefined(value) ?? '0.5',
+    z.coerce.number().pipe(z.number().min(0).max(1)),
+  ),
+  RAG_RERANK_TIMEOUT_MS: integerWithDefault(5000, (schema) => schema.min(100).max(60000)),
+  RAG_RERANK_CANDIDATE_LIMIT: integerWithDefault(20, (schema) => schema.min(1).max(50)),
+  RAG_QUERY_REWRITE_ENABLED: booleanWithDefault(true),
   QUOTA_MAX_FILE_MB: integerWithDefault(20, (schema) => schema.positive()),
   QUOTA_MAX_IMAGE_MB: integerWithDefault(10, (schema) => schema.positive()),
   QUOTA_MAX_FILES_PER_IMPORT: integerWithDefault(5, (schema) => schema.min(1).max(5)),
@@ -355,12 +362,6 @@ const validatedBaseSchema = baseEnvSchema
     }
     if (Math.abs(value.RAG_HYBRID_KEYWORD_WEIGHT + value.RAG_HYBRID_VECTOR_WEIGHT - 1) > 0.001) {
       issue(['RAG_HYBRID_KEYWORD_WEIGHT'], 'keyword and vector weights must sum to 1');
-    }
-    if (value.RAG_RERANK_ENABLED) {
-      issue(
-        ['RAG_RERANK_ENABLED'],
-        'must remain false until a rerank provider and evaluation exist',
-      );
     }
     if (value.QUOTA_STORAGE_BYTES < value.QUOTA_MAX_FILE_MB * 1024 * 1024) {
       issue(['QUOTA_STORAGE_BYTES'], 'must be at least QUOTA_MAX_FILE_MB megabytes');
@@ -617,6 +618,10 @@ export type ServerConfig = {
     hybridKeywordWeight: number;
     hybridVectorWeight: number;
     rerankEnabled: boolean;
+    rerankThreshold: number;
+    rerankTimeoutMs: number;
+    rerankCandidateLimit: number;
+    queryRewriteEnabled: boolean;
   };
   quota: {
     maxFileMb: number;
@@ -741,6 +746,10 @@ export function parseServerEnv(raw: Record<string, string | undefined>): ServerC
       hybridKeywordWeight: value.RAG_HYBRID_KEYWORD_WEIGHT,
       hybridVectorWeight: value.RAG_HYBRID_VECTOR_WEIGHT,
       rerankEnabled: value.RAG_RERANK_ENABLED,
+      rerankThreshold: value.RAG_RERANK_THRESHOLD,
+      rerankTimeoutMs: value.RAG_RERANK_TIMEOUT_MS,
+      rerankCandidateLimit: value.RAG_RERANK_CANDIDATE_LIMIT,
+      queryRewriteEnabled: value.RAG_QUERY_REWRITE_ENABLED,
     },
     quota: {
       maxFileMb: value.QUOTA_MAX_FILE_MB,
