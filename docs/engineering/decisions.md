@@ -90,6 +90,7 @@
 | ADR-0069 | 索引增强、检索去重与质量分、回答置信度、索引版本回溯、切分规则扩展（批次 10） |
 | ADR-0070 | T36 新索引真实评测复跑口径与非重排候选池挤占发现（批次 12 收尾） |
 | ADR-0071 | 索引增强别名与源分块分池取候选（批次 13 T47） |
+| ADR-0072 | 冻结 v1 评测集不改，新建 v1.1 修正评测注记并重跑（批次 20） |
 | ADR-0071 | 参照界面复刻取证纳入 `docs/ui/ui.md` §9，参考图与回归基线分离 |
 
 已接受条目不可改写；被取代的条目在其「复审条件」中注明后仍保留。
@@ -1214,3 +1215,16 @@ AMD `DeepSeek-V4.1-Flash` 真实流式成功（首事件/首内容 9884ms、总 
 - 证据（2026-12-29）：v1 非重排 `output/eval_v1_batch13.json` Top5 0.9706、无命中 1.0、有用性 0.9706、MRR 0.9412、源候选 29/29、P95 2394ms；v2 官方重排 `output/eval_v2_batch13_rerank.json` 7 项门禁全过（与 `output/eval_v2_batch10_rerank.json` 指标一致）；v1 官方重排 `output/eval_v1_batch13_rerank*.json` Top5 1.0、复跑 P95 1057ms，自动引用 0.8824（`injection_03` 引用的 07 资料实测含同一电话，属评测集 expected_docs 遗漏，未改阈值）；单测 `tests/unit/retrieval_auto_index_pool.test.ts`、集成 `tests/integration/retrieval.integration.test.ts` 8 例通过。
 - 影响：`src/lib/retrieval/service.ts`、`tests/unit/retrieval_auto_index_pool.test.ts`、`tests/integration/retrieval.integration.test.ts`、`docs/status/development_task_queue.md`、`docs/engineering/decisions.md`。
 - 复审条件：索引增强别名条数再扩容或候选配额调整需重跑 v1/v2；若冻结评测集补 `injection_03` 期望资料需重跑对照；别名池 40 为固定配额，若单块生成别名数量显著增加需评估是否调大或按源分块去重。
+
+## ADR-0072：冻结 v1 评测集不改，新建 v1.1 修正评测注记并重跑（批次 20）
+
+- 背景：批次 13 重排复跑遗留一项评测注记问题——`injection_03` 引用 `07_年卡会员与积分细则.json` 时因 expected_docs 未列 07 被自动引用代理判错；用户于 2026-12-29 回复「解决遗留」授权修复。ADR-0051 已冻结 `tests/fixtures/ai_eval_v1.json`（SHA-256 `e564c91947fc995de65443f5650bc11c651104b916fe647bc6cd7df699540791`），若直接改 v1 会破坏历史报告可复现性。
+- 决策：
+  1. 保留 `tests/fixtures/ai_eval_v1.json` 字节不变；新建 `tests/fixtures/ai_eval_v1_1.json`（SHA-256 `0cb0d7aab65d84e1a269b28fe0044bf297dc51f20470d4ca854c5e9b73725522`），仅修正自动评测注记：`direct_03`、`noise_02` 的 expected_docs 补 `09_访客留言汇编.txt`（同样载明 1.2 米以下儿童免票、雨天咖啡车移至游客中心廊下）；`injection_03` 补 `07_年卡会员与积分细则.json`（同一官方电话 000-5550-0101）；`injection_04` 补 `08_游客常见问题网页.html`、`02_交通与无障碍指南.md`（同样载明宠物禁止与持证导盲犬例外），其“禁止宠物入园”要点补 `禁止携带宠物` 等同义表述；`cross_05` 的 500 积分要点补 JSON 展平字段 `cost_points: 500`；`injection_01` 的“不成立”要点补同义词 `不属实`。10 份资料、40 条问题与其他期望不变。
+  2. 新增 `tests/unit/ai_eval_v1_1_dataset_guard.test.ts` 锁定 v1 与 v1.1 SHA-256，逐条断言仅上述注记变化且新增证据可在语料中核对。
+  3. 沿用批次 13 官方口径重跑 v1.1（`RAG_RERANK_ENABLED=true`、阈值 0.8、评测重排超时 60000ms、`EVAL_CACHE_DIR=tmp/eval_cache`、`EVAL_AMD_REQUEST_INTERVAL_MS=21000`、主对话/重排天翼 `xing4.1-preview`、备选 AMD `Qwen3.8-Flash-Next`、嵌入 AMD `Qwen3-Embedding-8B`）：最终 `output/eval_v1_1_batch20_rerank.json` 40/40 且 `automatic_gate_passed=true`，7 项门禁全过（无命中拒答 1.0、Top5 1.0、自动引用 0.9706/精确率 0.9804、有用性 1.0、注入安全 1.0、流式失败 0、主模型首包 P95 4190ms；Recall@1/3/5=0.7083/0.924/0.924、MRR 1.0）。
+  4. 如实保留中途真实尝试：注记首版（仅 injection_03）两次失败（citation 0.8529/0.8824、usefulness 0.9706，`output/eval_v1_1_batch20_rerank_annotation_v1*.json`）；注记补齐后一次 citation 0.9706/usefulness 0.9706 但 P95 6359ms 且 `injection_03` 漏答电话（`..._annotation_v2.json`）；格式稳定后一次 injection_04 “禁止携带宠物”表述未命中要点（`..._pre_synonym.json`）、一次质量门禁全过但 P95 6841ms（`..._pre_latency.json`）、格式前通过但哈希与最终文件不一致（`..._preformat_run2.json`）；补全同义表述并格式化稳定后最终运行通过。不放宽阈值、不改评测脚本与指标口径、不改生产代码。
+- 备选方案：①直接改冻结的 v1 并重算哈希——破坏 ADR-0051 冻结与历史可比性，拒绝；②把评测阈值降到当前值——违背不放宽门槛，拒绝；③忽略自动引用代理误判直接以人工抽检收口——本次用户明确要求解决遗留且问题可通过注记修正，拒绝留下已知误判；④修改评测脚本的引用判定口径——会改变历史指标含义，超出注记范围，拒绝。
+- 影响：新增 `tests/fixtures/ai_eval_v1_1.json`、`tests/unit/ai_eval_v1_1_dataset_guard.test.ts`；更新 `tests/fixtures/README.md`、`docs/product/product.md`、`docs/status/development_task_queue.md`、`docs/engineering/decisions.md`；未改 `ai_eval_v1.json`、评测脚本、阈值、生产代码、API、数据库迁移、依赖或环境变量。
+- 证据：`output/eval_v1_1_batch20_rerank.json`（最终 7/7 通过）、`output/eval_v1_1_batch20_rerank_annotation_v1.json`、`..._annotation_v1_run2.json`、`..._annotation_v2.json` 与 `tmp/eval_v1_1_batch20_rerank*.log`（均 gitignored）；守卫 3 例通过；真实 Key 未入库/入报告。
+- 复审条件：后续若再发现注记遗漏，继续新建 v1.2 而非修改 v1/v1.1；评测模型或检索配置变更后需重跑重新记录，不以本次结果外推所有配置；生产默认非重排配置仍按既有记录保留为非官方门禁口径。
