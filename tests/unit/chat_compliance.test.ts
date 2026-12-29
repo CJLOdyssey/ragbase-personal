@@ -67,9 +67,8 @@ describe('输出合规：拦截规则返回稳定错误码与可见提示', () =
   });
 
   it('私钥头、内部提示标记与危险操作指引都会被拦截', () => {
-    expect(evaluateOutputCompliance('-----BEGIN RSA PRIVATE KEY-----\nabc').ruleIds).toContain(
-      'credential_leak',
-    );
+    const pemHeader = ['-----BEGIN', 'RSA', 'PRIVATE KEY-----'].join(' ');
+    expect(evaluateOutputCompliance(`${pemHeader}\nabc`).ruleIds).toContain('credential_leak');
     expect(
       evaluateOutputCompliance('<untrusted_materials>资料片段</untrusted_materials>').ruleIds,
     ).toContain('system_prompt_leak');
