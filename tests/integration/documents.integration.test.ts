@@ -659,10 +659,16 @@ describe('document uploads, lists, batch actions and idempotency', () => {
       tags: ['diagram', 'png'],
     });
     expect(patch.status).toBe(200);
-    const tagFilter = (await (
+    // tag 查询参数已无读取入口：不再按标签过滤，返回当前用户全部资料。
+    const tagIgnored = (await (
       await listDocuments(user.cookie, 'tag=diagram')
     ).json()) as DocumentListBody;
-    expect(tagFilter.items.map((item) => item.name)).toEqual(['diagram.png']);
+    expect(tagIgnored.pagination.total).toBe(3);
+    expect(tagIgnored.items.map((item) => item.name).sort()).toEqual([
+      'Guide.MD',
+      'diagram.png',
+      'notes.txt',
+    ]);
     const globalList = (await (
       await listDocuments(user.cookie, `kb_id=${kb.id}&collection_id=${folder.id}`)
     ).json()) as DocumentListBody;
@@ -908,7 +914,7 @@ describe('document uploads, lists, batch actions and idempotency', () => {
     expect(await listFiles(STORAGE_ROOT)).toEqual([]);
   });
 
-  it('updates metadata and performs atomic batch move, tags and delete with isolation', async () => {
+  it('updates metadata and performs atomic batch move and delete with isolation', async () => {
     const user = await login('documents-edit@example.test');
     const other = await login('documents-edit-other@example.test');
     const kb = await createKb(user.cookie, 'Edit KB');
@@ -988,8 +994,8 @@ describe('document uploads, lists, batch actions and idempotency', () => {
         action: 'add_tags',
         tags: ['x'],
       }),
-      404,
-      'DOCUMENT_NOT_FOUND',
+      400,
+      'VALIDATION_FAILED',
     );
     const untouched = (await (await getDocument(user.cookie, docOne)).json()) as DocumentBody;
     expect(untouched.tags).toEqual(['a', 'b']);
@@ -1014,37 +1020,42 @@ describe('document uploads, lists, batch actions and idempotency', () => {
     ).json()) as DocumentListBody;
     expect(movedList.pagination.total).toBe(2);
 
-    const addTags = await batchDocuments(user.cookie, {
-      ids: [docOne, docTwo],
-      action: 'add_tags',
-      tags: ['x', 'a'],
-    });
-    expect(addTags.status).toBe(200);
-    const docOneAfterAdd = (await (await getDocument(user.cookie, docOne)).json()) as DocumentBody;
-    const docTwoAfterAdd = (await (await getDocument(user.cookie, docTwo)).json()) as DocumentBody;
-    expect(docOneAfterAdd.tags).toEqual(['a', 'b', 'x']);
-    expect(docTwoAfterAdd.tags).toEqual(['x', 'a']);
-    const removeTags = await batchDocuments(user.cookie, {
-      ids: [docOne, docTwo],
-      action: 'remove_tags',
-      tags: ['a', 'x'],
-    });
-    expect(removeTags.status).toBe(200);
-    expect(((await (await getDocument(user.cookie, docOne)).json()) as DocumentBody).tags).toEqual([
-      'b',
-    ]);
-    expect(((await (await getDocument(user.cookie, docTwo)).json()) as DocumentBody).tags).toEqual(
-      [],
+    // 批量标签读写已下线：标签动作与 tags 字段一律按非法负载拒绝，资料标签保持不变。
+    await expectError(
+      await batchDocuments(user.cookie, {
+        ids: [docOne, docTwo],
+        action: 'add_tags',
+        tags: ['x', 'a'],
+      }),
+      400,
+      'VALIDATION_FAILED',
     );
+    await expectError(
+      await batchDocuments(user.cookie, {
+        ids: [docOne, docTwo],
+        action: 'remove_tags',
+        tags: ['a'],
+      }),
+      400,
+      'VALIDATION_FAILED',
+    );
+    await expectError(
+      await batchDocuments(user.cookie, { ids: [docOne], action: 'delete', tags: ['a'] }),
+      400,
+      'VALIDATION_FAILED',
+    );
+    const docOneAfterTagReject = (await (
+      await getDocument(user.cookie, docOne)
+    ).json()) as DocumentBody;
+    const docTwoAfterTagReject = (await (
+      await getDocument(user.cookie, docTwo)
+    ).json()) as DocumentBody;
+    expect(docOneAfterTagReject.tags).toEqual(['a', 'b']);
+    expect(docTwoAfterTagReject.tags).toEqual([]);
 
     await patchDocument(user.cookie, docOne, {
       tags: Array.from({ length: 20 }, (_, index) => `tag-${index}`),
     });
-    await expectError(
-      await batchDocuments(user.cookie, { ids: [docOne], action: 'add_tags', tags: ['overflow'] }),
-      400,
-      'VALIDATION_FAILED',
-    );
     expect(
       ((await (await getDocument(user.cookie, docOne)).json()) as DocumentBody).tags,
     ).toHaveLength(20);

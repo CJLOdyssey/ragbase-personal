@@ -316,7 +316,7 @@ describe('upload form, query, patch and batch validation', () => {
   it('validates query filters, patch bodies and action-specific batch payloads', () => {
     const parsedQuery = parseDocumentListQuery(
       new URL(
-        'http://localhost/api/v1/documents?page=2&page_size=10&q=report&status=indexed&format=pdf&tag=manual&kb_id=11111111-1111-4111-8111-111111111111&updated_after=2026-12-15T00%3A00%3A00.000Z',
+        'http://localhost/api/v1/documents?page=2&page_size=10&q=report&status=indexed&format=pdf&kb_id=11111111-1111-4111-8111-111111111111&updated_after=2026-12-15T00%3A00%3A00.000Z',
       ),
     );
     expect(parsedQuery).toEqual({
@@ -328,9 +328,9 @@ describe('upload form, query, patch and batch validation', () => {
       status: 'indexed',
       no_index: false,
       format: 'pdf',
-      tag: 'manual',
       updated_after: new Date('2026-12-15T00:00:00.000Z'),
     });
+    expect(parsedQuery).not.toHaveProperty('tag');
     expect(
       parseDocumentListQuery(new URL('http://localhost/api/v1/documents?status=none')),
     ).toMatchObject({ status: null, no_index: true, updated_after: null });
@@ -355,12 +355,10 @@ describe('upload form, query, patch and batch validation', () => {
       'VALIDATION_FAILED',
       400,
     );
-    expectAppError(
-      () =>
-        parseDocumentListQuery(new URL('http://localhost/api/v1/documents?tag=' + 'x'.repeat(51))),
-      'VALIDATION_FAILED',
-      400,
-    );
+    // 无入口的 tag 查询参数已下线：不再解析、校验或产出过滤字段。
+    expect(
+      parseDocumentListQuery(new URL(`http://localhost/api/v1/documents?tag=${'x'.repeat(51)}`)),
+    ).toEqual(parseDocumentListQuery(new URL('http://localhost/api/v1/documents')));
 
     const patch = parseUpdateDocumentPatch({
       name: '  新名字.md  ',
@@ -385,9 +383,6 @@ describe('upload form, query, patch and batch validation', () => {
     expect(
       parseBatchDocumentInput({ ids: [idA], action: 'move', collection_id: null }).collection_id,
     ).toBeNull();
-    expect(
-      parseBatchDocumentInput({ ids: [idA], action: 'add_tags', tags: ['A', 'A'] }).tags,
-    ).toEqual(['A']);
     expectAppError(
       () => parseBatchDocumentInput({ ids: [idA, idA], action: 'delete' }),
       'VALIDATION_FAILED',
@@ -398,13 +393,24 @@ describe('upload form, query, patch and batch validation', () => {
       'VALIDATION_FAILED',
       400,
     );
+    // 无入口的批量标签读写已下线：标签动作与 tags 字段一律按非法负载拒绝。
     expectAppError(
-      () => parseBatchDocumentInput({ ids: [idA], action: 'add_tags' }),
+      () => parseBatchDocumentInput({ ids: [idA], action: 'add_tags', tags: ['A'] }),
+      'VALIDATION_FAILED',
+      400,
+    );
+    expectAppError(
+      () => parseBatchDocumentInput({ ids: [idA], action: 'remove_tags', tags: ['A'] }),
       'VALIDATION_FAILED',
       400,
     );
     expectAppError(
       () => parseBatchDocumentInput({ ids: [idA], action: 'delete', tags: ['A'] }),
+      'VALIDATION_FAILED',
+      400,
+    );
+    expectAppError(
+      () => parseBatchDocumentInput({ ids: [idA], action: 'move', collection_id: col, tags: [] }),
       'VALIDATION_FAILED',
       400,
     );

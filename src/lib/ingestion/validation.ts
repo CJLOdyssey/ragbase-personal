@@ -15,7 +15,7 @@ export type DocumentStatus = 'pending' | 'processing' | 'indexed' | 'failed';
 export type ImportJobStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled';
 export type ImportJobStage = 'upload' | 'parse' | 'clean' | 'chunk' | 'embed' | 'index';
 export type DuplicatePolicy = 'reject' | 'skip' | 'overwrite' | 'keep';
-export type BatchAction = 'delete' | 'move' | 'add_tags' | 'remove_tags';
+export type BatchAction = 'delete' | 'move';
 
 /** Public document representation returned by document endpoints. */
 export interface DocumentDto {
@@ -121,7 +121,6 @@ export interface DocumentListQuery {
   /** When true, selects indexed documents with no chunks (image archive only). */
   no_index: boolean;
   format: DocumentFormat | null;
-  tag: string | null;
   updated_after: Date | null;
 }
 
@@ -136,7 +135,6 @@ export interface BatchDocumentInput {
   ids: string[];
   action: BatchAction;
   collection_id?: string | null;
-  tags?: string[];
 }
 
 export interface ParsedUploadForm {
@@ -309,11 +307,6 @@ export function parseDocumentListQuery(
     }
     format = normalized as DocumentFormat;
   }
-  const tagRaw = params.get('tag');
-  if (tagRaw !== null && Array.from(tagRaw.trim()).length > MAX_TAG_LENGTH) {
-    throw validationError([{ field: 'tag', message: `标签不能超过 ${MAX_TAG_LENGTH} 个字符` }]);
-  }
-  const tag = tagRaw?.trim() ?? '';
   const updatedAfterRaw = params.get('updated_after');
   let updatedAfter: Date | null = null;
   if (updatedAfterRaw !== null && updatedAfterRaw.trim() !== '') {
@@ -332,7 +325,6 @@ export function parseDocumentListQuery(
     status: statusResult,
     no_index: noIndex,
     format,
-    tag: tag.length > 0 ? tag : null,
     updated_after: updatedAfter,
   };
 }
@@ -386,9 +378,8 @@ const batchDocumentSchema = z
       .min(1, '至少选择一条资料')
       .max(MAX_BATCH_IDS, `一次最多操作 ${MAX_BATCH_IDS} 条资料`)
       .refine((ids) => new Set(ids).size === ids.length, '资料 ID 不能重复'),
-    action: z.enum(['delete', 'move', 'add_tags', 'remove_tags']),
+    action: z.enum(['delete', 'move']),
     collection_id: nullableCollectionIdSchema.optional(),
-    tags: tagListSchema.optional(),
   })
   .strict();
 
@@ -399,19 +390,13 @@ export function parseBatchDocumentInput(raw: unknown): BatchDocumentInput {
   }
   const input = parseWithSchema(batchDocumentSchema, raw);
   if (input.action === 'move') {
-    if (input.collection_id === undefined || input.tags !== undefined) {
+    if (input.collection_id === undefined) {
       throw validationError([
-        { field: 'collection_id', message: '移动操作必须提供 collection_id 且不能提供 tags' },
+        { field: 'collection_id', message: '移动操作必须提供 collection_id' },
       ]);
     }
-  } else if (input.action === 'add_tags' || input.action === 'remove_tags') {
-    if (!input.tags || input.tags.length === 0 || input.collection_id !== undefined) {
-      throw validationError([
-        { field: 'tags', message: '标签操作必须提供 tags 且不能提供 collection_id' },
-      ]);
-    }
-  } else if (input.collection_id !== undefined || input.tags !== undefined) {
-    throw validationError([{ field: 'action', message: '删除操作不能提供 collection_id 或 tags' }]);
+  } else if (input.collection_id !== undefined) {
+    throw validationError([{ field: 'action', message: '删除操作不能提供 collection_id' }]);
   }
   return input;
 }

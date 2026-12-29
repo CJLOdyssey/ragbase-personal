@@ -8,7 +8,7 @@ import { getLogger } from '@/lib/logger';
 
 export const dynamic = 'force-dynamic';
 
-/** Atomically deletes, moves or updates tags for up to 100 owned documents. */
+/** Atomically deletes or moves up to 100 owned documents. */
 export async function POST(request: Request): Promise<Response> {
   return runApiRoute('/api/v1/documents/batch', 'POST', request, async ({ requestId }) => {
     const session = await requireAuthenticatedUser(request);

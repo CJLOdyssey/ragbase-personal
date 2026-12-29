@@ -271,9 +271,6 @@ function buildListConditions(userId: string, query: DocumentListQuery) {
   if (query.format) {
     conditions.push(eq(documents.format, query.format));
   }
-  if (query.tag) {
-    conditions.push(sql`${documents.tags} @> ARRAY[${query.tag}]::text[]`);
-  }
   if (query.q) {
     const pattern = buildLikeContainsPattern(query.q);
     conditions.push(
@@ -452,7 +449,7 @@ function batchQuotaError(message: string): AppError {
   });
 }
 
-/** Applies an atomic batch delete, move or tag operation to up to 100 owned documents. */
+/** Applies an atomic batch delete or move to up to 100 owned documents. */
 export async function batchDocuments(
   userId: string,
   input: BatchDocumentInput,
@@ -518,31 +515,6 @@ export async function batchDocuments(
       return { updated: rows.length };
     }
 
-    const tags = input.tags ?? [];
-    for (const row of rows) {
-      const currentTags = Array.isArray(row.tags) ? row.tags : [];
-      let nextTags: string[];
-      if (input.action === 'add_tags') {
-        nextTags = Array.from(new Set([...currentTags, ...tags]));
-        if (nextTags.length > 20) {
-          throw new AppError({
-            code: 'VALIDATION_FAILED',
-            message: '操作后标签数量不能超过 20 个',
-            status: 400,
-            details: { issues: [{ field: 'tags', message: '标签数量超限', document_id: row.id }] },
-          });
-        }
-      } else {
-        const removeSet = new Set(tags);
-        nextTags = currentTags.filter((tag) => !removeSet.has(tag));
-      }
-      await tx
-        .update(documents)
-        .set({ tags: nextTags })
-        .where(
-          and(eq(documents.id, row.id), eq(documents.userId, userId), isNull(documents.deletedAt)),
-        );
-    }
-    return { updated: rows.length };
+    throw batchQuotaError('不支持的批量操作');
   });
 }
