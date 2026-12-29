@@ -453,7 +453,12 @@ describe('import worker pipeline', () => {
         { name: 'sample.docx', bytes: docxBytes },
         { name: 'sample.pdf', bytes: pdfBytes },
       ],
-      { chunk_size: '200', chunk_overlap: '20', duplicate_policy: 'reject' },
+      {
+        chunk_size: '200',
+        chunk_overlap: '20',
+        chunk_trigger_type: 'forceChunk',
+        duplicate_policy: 'reject',
+      },
     );
     expect(uploadResponse.status).toBe(202);
     const jobs = uploadResponse.body.jobs ?? [];

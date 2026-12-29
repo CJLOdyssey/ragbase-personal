@@ -564,7 +564,11 @@ async function seedIndexedDocument(
   content: string,
   fields: Record<string, string> = {},
 ): Promise<{ documentId: string; uploadJob: ImportJobBody }> {
-  const response = await upload(cookie, kbId, [{ name, bytes: content }], fields);
+  const uploadFields =
+    fields.chunk_size !== undefined && fields.chunk_trigger_type === undefined
+      ? { ...fields, chunk_trigger_type: 'forceChunk' }
+      : fields;
+  const response = await upload(cookie, kbId, [{ name, bytes: content }], uploadFields);
   expect(response.status).toBe(202);
   const job = response.body.jobs![0]!;
   await startWorker();

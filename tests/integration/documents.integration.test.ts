@@ -611,7 +611,13 @@ describe('document uploads, lists, batch actions and idempotency', () => {
       expect(row.oss_key).toMatch(
         new RegExp(`^ragbase/users/${user.user.id}/documents/[0-9a-f-]{36}\\.(md|txt|png)$`),
       );
-      expect(row.parse_config_json).toEqual({ chunk_size: 500, chunk_overlap: 50 });
+      expect(row.parse_config_json).toMatchObject({
+        chunk_setting_mode: 'custom',
+        chunk_size: 500,
+        chunk_overlap: 50,
+        chunk_trigger_type: 'minSize',
+        chunk_trigger_min_size: 1000,
+      });
     }
     expect(dbDocs.rows.find((row) => row.name === 'diagram.png')?.doc_type).toBe('image');
     expect(await listFiles(STORAGE_ROOT)).toHaveLength(3);
