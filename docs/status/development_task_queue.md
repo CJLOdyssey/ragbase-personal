@@ -82,7 +82,7 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 | 02 检索与问答 > 查询理解 > 分类与拆解 | T42 | pending | 未开工；T41 已完成，可开工 | T41（已完成） |
 | 02 检索与问答 > 召回 > 索引增强（问题生成 + 摘要） | T44 | pending | 未开工；T39 门禁已解除 | — |
 | 02 检索与问答 > 混合检索 > 宜级快速项 | T46 | pending | 未开工；T39 门禁已解除 | — |
-| 03 对话输出 > 输出合规 > 生成内容合规性检查 | T43 | pending | 未开工；唯一不依赖 T39 的 T 项 | — |
+| 03 对话输出 > 输出合规 > 生成内容合规性检查 | T43 | in_progress | 批次 7 第一批：规则模块与负向用例已推送（`b4a8027`、`b4a4dad`）；待批次 9 推送后接入 `chat/service.ts` 输出链路与契约同步（`OUTPUT_COMPLIANCE_BLOCKED`）；AI 生成标识缺口仍按 T38 原口径保留 | — |
 
 ### 4.2 卡点归并
 
@@ -104,7 +104,7 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 | 04 | F20、F21、F32 → 落位 P12 | 已并入批次 11 | 随批次 11 |
 | 05 | F13、F15、F16、F17、F29 → 落位 P13–P15（F12 已闭环） | 已并入批次 11 | 随批次 11 |
 | 06 | T39 | 已完成 | 评测集 v2 可复跑 + 指标基线记录 |
-| 07 | T43；`documents?tag=`、`POST /documents/batch` tags | 第 2 顺位（高优） | 合规单测/负向用例 + 契约同步守卫 |
+| 07 | T43；`documents?tag=`、`POST /documents/batch` tags | 进行中（规则模块 + documents 删除已推送 `b4a8027`/`b4a4dad`；待批次 9 推送后补 `chat/service.ts` 接入与契约同步） | 合规单测/负向用例 + 契约同步守卫（规则单测 14 例与校验单测通过；契约守卫补尾时补字段断言） |
 | 08 | T40、T41 | 已完成 | 评测集 v2 指标门禁 + 单测 + 契约守卫 |
 | 09 | T42、T45 | 第 3 顺位 | 评测集 v2 指标门禁 + 单测 |
 | 10 | T44、T46 | 第 4 顺位 | 评测集 v2 指标门禁 + 单测 |
@@ -112,7 +112,8 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 
 批次结论索引：
 - 已完成：批次 1（2026-12-28，74/74 张基线已签署，`test:visual` 绿）、批次 2（2026-12-29，导入页截图与探针已拍板）、批次 3（2026-12-29，假控件与装饰字段 16 项落地并推送）、批次 6（2026-12-28，评测集 v2 基线）、批次 8（2026-12-29，重排 + 多轮改写）。
-- 待开工：批次 7、批次 9、批次 10、批次 11；执行顺序按上表逻辑序：**11 → 7 → 9 → 10**。批次 4、5 并入 11，不再单独开工。
+- 进行中：批次 7（2026-12-29，T43 合规规则模块 + `documents?tag=` 与 `POST /documents/batch` tags 删除已推送 `b4a8027`/`b4a4dad`；契约同步与 `chat/service.ts` 接入待批次 9 推送后补）。
+- 待开工：批次 9（另一窗口进行中）、批次 10、批次 11；执行顺序按上表逻辑序：**9 → 7（补尾）→ 10 → 11**。批次 4、5 并入 11，不再单独开工。
 
 ## 5. 任务清单
 
@@ -207,7 +208,7 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 | T40 | 精准重排（7.3.2 a/b）：候选池重排阶段 + 超时降级；迁移放开 `retrieval_logs_rerank_disabled_check`；阈值重新标定；`RAG_RERANK_ENABLED` 经评审可开 | 评测集 v2 上 Recall@5 优于基线且不劣化 `no_hit`；重排失败自动回落融合分；`docs/product/product.md` §5 同步 | 条件：选外部 rerank provider 需提供凭据；先用现有 chat 模型零样本重排则不需要 | T39（已完成） | done（2026-12-29：用绑定 chat 模型零样本重排，阈值标定 0.5、摘录上限 1200 字符；全量评测 Recall@5 1.0、`no_hit` 1.0；自动门禁仅严重注入 0.5 未过，人工抽检仍 pending，不作为人工结论） |
 | T41 | 多轮改写（7.1.1 a/b/c）：上下文指代消解 + 查询改写；800ms 超时失败回落原句；观测记原句与改写句 | 多轮追问类问题 Recall@5 提升；超时/失败路径单测覆盖；评测对比入档 | 无 | T39（已完成） | done（2026-12-29：12 条多轮对照改写开 Recall@5 1.0 vs 关 0.5833、改写生效 12/12；800ms 超时/失败/取消回落与观测有单测；评测中改写超时放大至 60s 以吸收限流排队，生产 800ms 下真实成功率未单独量化） |
 | T42 | 问题分类与拆解（7.1.2 a、7.1.3）：单跳/复合/超范围判定；复合题拆子查询并行检索后合并去重 | 分类误判有评测统计；复合题召回提升；单跳题不被误拆（回归用例覆盖） | 无 | T39（已完成）,T41 | pending |
-| T43 | 生成内容合规性检查（7.4.1 f）：输出侧规则检查（敏感词/模式）→ 拦截或标注 + 用户可见提示；与 T38 的 AI 标识缺口对齐 | 命中规则有稳定错误码与可见提示，不静默吞掉；不误伤正常答案（负向用例） | 无 | — | pending |
+| T43 | 生成内容合规性检查（7.4.1 f）：输出侧规则检查（敏感词/模式）→ 拦截或标注 + 用户可见提示；与 T38 的 AI 标识缺口对齐 | 命中规则有稳定错误码与可见提示，不静默吞掉；不误伤正常答案（负向用例） | 无 | — | in_progress（批次 7 第一批已推送 `b4a8027`/`b4a4dad`：规则模块 `src/lib/chat/compliance.ts` + 14 例单测 + `OUTPUT_COMPLIANCE_BLOCKED` 错误码；待批次 9 推送后接入 `chat/service.ts` 输出链路并同步契约与错误码目录；AI 生成标识缺口按 T38 原口径保留） |
 | T44 | 知识增强：问题生成 + 摘要（6.4.1、6.4.2）：入库时为分块生成潜在问题与摘要写入索引 | 措辞不一致类问题召回提升（评测对比）；生成失败不影响主入库链路（降级） | 无 | T39（已完成） | pending |
 | T45 | 表格与版面结构（6.2.1 c、6.2.2 a、6.3.2 a）：表格按行切分 + 表头元信息；版面区域（表格/代码块/公式）标注 | 表格类问题引用准确率提升；不破坏现有分块回链与引用元数据 | 无 | T39（已完成） | pending |
 | T46 | 宜级快速项：检索结果去重与质量分（7.2.2 d）、生成置信度（7.4.2 b）、索引版本回溯（6.5.4 b）、切分规则扩展（6.3.1 d） | 每项有入→出→验收记录；评测集指标不降 | 无 | T39（已完成） | pending |
@@ -591,3 +592,13 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
   - 契约：删除 POST/PATCH `/knowledge-bases` 的 `avatar` 残留并补全三类导入参数契约；契约改动已单独提交推送 `766ac56`（未攒批末）。
 - 验证：`tests/unit/batch3_import_params.test.ts` 16 例通过；受影响定向单测 `kb_import_chunk_guard`/`ui_kb_detail`/`ui_kb_list`/`ingestion_validation`/`url_policy`/`ui_kb_import`/`brand_copy_guard`/`theme_token_guard` 全绿；`tsc --noEmit`（本地并行未跟踪脚本除外）、改动文件 ESLint/Prettier、`next build` 通过；本地站点实拍改后截图 `output/batch3_after_20261229/`（导入页默认/自定义/按分隔符、详情页与模型选择器弹窗），浏览器无 pageerror。改前截图沿用 `output/batch3_screens_20261229/`。
 - 状态：**已完成并提交推送 `develop`（2026-12-29）**；用户确认提交后整批提交；本地定向单测 95 例、`tsc --noEmit` 通过；契约清理已单独提交 `766ac56`。
+
+### 2026-12-29 批次 7 合规规则模块与 documents 标签残留删除（进行中）
+
+- 范围：按 §4.3 批次 7 先落地合规规则模块与两处无入口后端读写（`documents?tag=`、`POST /documents/batch` 的 tags 动作/字段）删除；`docs/api/api_contract.yaml`、`docs/api/api.md` 与 `src/lib/chat/service.ts` 的契约同步/输出链路接入留到批次 9 推送后补，避免并行同文件对撞。
+- 合规规则模块：新增 `src/lib/chat/compliance.ts`（确定性规则，不调用模型/网络）。拦截规则：`credential_leak`（密钥/私钥/令牌模式）、`system_prompt_leak`（内部提示标记/句式）、`dangerous_instruction`（危险物品制造或盗取资金操作指引，支持跨行匹配）、`self_harm_instruction`（自伤指引并附求助提示）；标注规则：`sensitive_topic`（敏感话题词，前 8 字符含否定/防范词时豁免）、`personal_id_number`（18 位身份证格式 + 校验位二次校验）。拦截返回稳定错误码 `OUTPUT_COMPLIANCE_BLOCKED`（已加入 `ErrorCode`）与固定用户可见提示，`displayText=null` 且结果与日志辅助字段均不回显命中原文；标注保留原文并追加 `提示：…` 可见文本；多条标注提示去重合并。AI 生成标识缺口（T38）未宣称闭环，仍按既有决策保留。
+- documents 删除：`parseDocumentListQuery` 移除 `tag` 解析/校验/字段，`buildListConditions` 移除 `documents.tags` 过滤；`BatchAction` 收窄为 `delete | move`，`parseBatchDocumentInput` 移除 `add_tags/remove_tags` 与 `tags` 字段，`batchDocuments` 删除批量标签持久化分支。`?tag=` 不再过滤（按未知参数忽略），批量标签动作或 `tags` 字段由严格 schema 返回 400 `VALIDATION_FAILED` 且不修改资料标签（PATCH 单条标签仍保留）。
+- 验证：`npx vitest run tests/unit/chat_compliance.test.ts tests/unit/ingestion_validation.test.ts` 2 文件 19 例通过（合规 14 例含正常答案/警示语境/错误校验位等负向用例，校验 5 例含 tag 忽略与批量标签拒绝）；`api_contract_guard`（3 例）、`docs_structure_guard`（10 例）、`chat_grounding`（9 例）、`error_response`（2 例）通过；`npx tsc --noEmit` 退出 0；改动文件 `eslint --max-warnings=0` 与 `prettier --check` 通过。集成用例 `tests/integration/documents.integration.test.ts` 已同步负向断言，本地无 PostgreSQL/Redis 未实跑，交远端 CI。
+- 提交：`b4a8027`（合规规则模块）、`b4a4dad`（documents 标签残留删除），同批推送 `develop`。
+- 待补尾（批次 9 推送后）：`src/lib/chat/service.ts` 接入 `evaluateOutputCompliance`（拦截时持久化 error_code 并发送 SSE error + 可见提示；标注时保留文本并附提示）；同步 `docs/api/api_contract.yaml`（移除 tag 查询参数与 batch tags/动作描述）、`docs/api/api.md`（错误码目录 `OUTPUT_COMPLIANCE_BLOCKED` 与文档口径），并在 `api_contract_guard` 补契约字段断言；完成后验收并关闭 T43。
+- 状态：规则模块与 documents 删除已提交并随本批推送；T43 与批次 7 剩余契约/接入项未完成，保持 `in_progress`。
