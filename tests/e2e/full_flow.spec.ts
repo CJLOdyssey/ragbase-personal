@@ -532,25 +532,24 @@ test('runs the full product flow through the real UI and backing services', asyn
 
   await runStage('model_config', page, async () => {
     await page.goto(`${ORIGIN}/ai-services`, { waitUntil: 'networkidle' });
-    // 对齐 Cherry v2 后：服务商预设收进「添加服务商」选择器，左栏只列已/未启用的服务商
-    await page.click('.fg-cs-addproviderbtn');
-    await page.waitForSelector('.fg-cs-pickergrid');
-    await page.locator('.fg-cs-pickercard').filter({ hasText: 'DeepSeek' }).first().click();
-    await page.waitForSelector('#paBaseUrl');
-    await page.fill('#paBaseUrl', upstreamBaseUrl);
-    await page.fill('#paKey', API_KEY);
+    // 对齐 Cherry 2.2.12 后：服务商通过右侧抽屉创建，密钥与接口选项走真实接口
+    await page.getByRole('button', { name: '添加服务商' }).first().click();
+    const providerDrawer = page.getByRole('dialog', { name: '添加服务商' });
+    await providerDrawer.waitFor({ state: 'visible', timeout: 8_000 });
+    await providerDrawer.getByLabel('名称').fill('DeepSeek');
+    await providerDrawer.getByLabel('API 地址').fill(upstreamBaseUrl);
+    await providerDrawer.getByLabel('API 密钥').fill(API_KEY);
     const createPromise = page.waitForResponse(
       (response) =>
         response.url().endsWith('/api/v1/model-services') && response.request().method() === 'POST',
     );
-    await page.click('#fgAiSvcSaveBtn');
+    await providerDrawer.getByRole('button', { name: '保存', exact: true }).click();
     const createResponse = await createPromise;
     expect(createResponse.status()).toBe(201);
-    const service = (await createResponse.json()) as { id: string };
-    await page.waitForSelector(`[data-svc-test="${service.id}"]`, { timeout: 15_000 });
+    await providerDrawer.waitFor({ state: 'hidden', timeout: 8_000 });
 
-    await page.click(`[data-svc-test="${service.id}"]`);
-    await page.waitForFunction(() => document.body.innerText.includes('连接通过'), null, {
+    await page.getByRole('button', { name: '模型检测' }).first().click();
+    await page.waitForFunction(() => document.body.innerText.includes('连接正常'), null, {
       timeout: 15_000,
     });
     expect(upstreamRequests.some((item) => !item.stream)).toBe(true);

@@ -1,17 +1,17 @@
 {
   "schemaVersion": 2,
   "by": "用户",
-  "at": "2026-12-29T08:58:46.061Z",
-  "note": "批次12 T35 差异已过目；指纹修复后于干净 HEAD 构建产物重采并重签",
-  "fingerprint": "fbc23d831645a6ecb2e7b837923c9f6c8bead66351ab1c6dfa0599047731777f",
+  "at": "2026-12-29T15:31:59.301Z",
+  "note": "批次14 T49 模型服务改版已过目；本地构建重采 74 张基线并重签",
+  "fingerprint": "d3f5b360ba0ffac49907adc34ba12a9ed3078514108e3386c9a54b399198bee8",
   "screensSha256": "2b2871a0e484b5152ad896902bb51acba779f632065578d445a9ce54423e446c",
   "expectedShotCount": 74,
   "shotCount": 74,
-  "shotsDigest": "899f1feb5893e35a0ce79edabb25ce9569ac9178adc7da533174c4050828806e",
+  "shotsDigest": "1cc3a756b3e3b580b00e846b47c674fcd0db4e80c6d11e636608b3e7b2c5ee0d",
   "implementation": {
-    "sourceHash": "fcf40403cd54ded020017e5fd0444354bc83058301cf0f0bbaa5a790cc6efbd3",
+    "sourceHash": "be3fc444b4b7cb440fcf306af0a22950d5ddc31a2f6bb9c44b723b9588ed2ce9",
     "lockfileHash": "793f5b01de8f881b0f5ce91a7a2937c4d76ecc3caf080a34869674736722e8d2",
     "configHash": "46696dba22430c465c4e519f261ca9fe235ab1c71c955f96958450b784740b81",
-    "buildHash": "d3958ef4d935df171b2c38e14782d1d6e68e6cef9d49a9955b9fdefa6f782328"
+    "buildHash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
   }
 }
