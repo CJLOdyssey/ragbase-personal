@@ -276,6 +276,9 @@ async function main(): Promise<void> {
             ...(entry.notes ? { notes: entry.notes } : {}),
           });
           if (runtimeErrors.length > 0) {
+            process.stderr.write(
+              `PAGEERROR ${entry.id} ${viewportId}: ${runtimeErrors.join('; ')}\n`,
+            );
             errors.push({
               id: entry.id,
               viewport: viewportId,

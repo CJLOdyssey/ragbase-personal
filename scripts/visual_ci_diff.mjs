@@ -60,6 +60,9 @@ function baseEnv(extra = {}) {
     ...process.env,
     NEXT_TELEMETRY_DISABLED: '1',
     PUBLIC_BASE_URL: BASE_URL,
+    // 与浏览器上下文时区保持一致，避免服务端 UTC 渲染与 Asia/Shanghai 客户端文本不一致
+    // 触发 React hydration pageerror（截图仍出图但采集判失败）。
+    TZ: 'Asia/Shanghai',
     ...extra,
   };
 }
