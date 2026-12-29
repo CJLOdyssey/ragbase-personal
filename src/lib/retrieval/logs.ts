@@ -1,5 +1,5 @@
 import 'server-only';
-import { desc, eq, sql } from 'drizzle-orm';
+import { and, desc, eq, sql } from 'drizzle-orm';
 import { getDb } from '@/lib/db/client';
 import { retrievalLogs } from '@/lib/db/schema';
 import type { PaginationDto } from '@/lib/knowledge/validation';
@@ -59,16 +59,21 @@ export async function listRetrievalLogs(
   query: RetrievalLogListQuery,
 ): Promise<RetrievalLogListResult> {
   const db = getDb();
+  const conditions = [eq(retrievalLogs.userId, userId)];
+  if (query.kb_id) {
+    conditions.push(sql`${retrievalLogs.kbIds} @> ARRAY[${query.kb_id}::uuid]`);
+  }
+  const where = and(...conditions);
   const [countRow] = await db
     .select({ total: sql<number>`count(*)::int` })
     .from(retrievalLogs)
-    .where(eq(retrievalLogs.userId, userId));
+    .where(where);
   const total = Number(countRow?.total ?? 0);
 
   const rows = await db
     .select()
     .from(retrievalLogs)
-    .where(eq(retrievalLogs.userId, userId))
+    .where(where)
     .orderBy(desc(retrievalLogs.createdAt), desc(retrievalLogs.id))
     .limit(query.page_size)
     .offset((query.page - 1) * query.page_size);

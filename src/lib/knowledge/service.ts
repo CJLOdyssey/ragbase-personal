@@ -315,6 +315,24 @@ async function selectActiveKnowledgeBaseDto(
   return toKnowledgeBaseDto(row);
 }
 
+function knowledgeBaseOrderBy(sort: KnowledgeBaseListQuery['sort']) {
+  switch (sort) {
+    case 'updated_asc':
+      return [asc(knowledgeBases.updatedAt), asc(knowledgeBases.id)];
+    case 'created_desc':
+      return [desc(knowledgeBases.createdAt), desc(knowledgeBases.id)];
+    case 'created_asc':
+      return [asc(knowledgeBases.createdAt), asc(knowledgeBases.id)];
+    case 'name_asc':
+      return [asc(knowledgeBases.name), asc(knowledgeBases.id)];
+    case 'name_desc':
+      return [desc(knowledgeBases.name), desc(knowledgeBases.id)];
+    case 'updated_desc':
+    default:
+      return [desc(knowledgeBases.updatedAt), desc(knowledgeBases.id)];
+  }
+}
+
 /**
  * Lists the current user's active knowledge bases with offset pagination.
  *
@@ -342,7 +360,7 @@ export async function listKnowledgeBases(
     .select(kbSelection)
     .from(knowledgeBases)
     .where(where)
-    .orderBy(desc(knowledgeBases.updatedAt), desc(knowledgeBases.id))
+    .orderBy(...knowledgeBaseOrderBy(query.sort ?? 'updated_desc'))
     .limit(query.page_size)
     .offset((query.page - 1) * query.page_size);
   return {

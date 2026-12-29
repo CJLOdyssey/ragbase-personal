@@ -1,5 +1,5 @@
 import 'server-only';
-import { and, desc, eq, gte, inArray, isNull, sql } from 'drizzle-orm';
+import { asc, and, desc, eq, gte, inArray, isNull, sql } from 'drizzle-orm';
 import { getDb, type Database } from '@/lib/db/client';
 import { chunks, collections, documents, importJobs, knowledgeBases } from '@/lib/db/schema';
 import { AppError } from '@/lib/errors/app_error';
@@ -180,6 +180,24 @@ async function assertCollectionAssignable(
   }
 }
 
+function documentOrderBy(sort: DocumentListQuery['sort']) {
+  switch (sort) {
+    case 'updated_asc':
+      return [asc(documents.updatedAt), asc(documents.id)];
+    case 'created_desc':
+      return [desc(documents.createdAt), desc(documents.id)];
+    case 'created_asc':
+      return [asc(documents.createdAt), asc(documents.id)];
+    case 'name_asc':
+      return [asc(documents.name), asc(documents.id)];
+    case 'name_desc':
+      return [desc(documents.name), desc(documents.id)];
+    case 'updated_desc':
+    default:
+      return [desc(documents.updatedAt), desc(documents.id)];
+  }
+}
+
 async function queryDocuments(
   db: Database | IngestionTransaction,
   conditions: ReturnType<typeof and>[],
@@ -213,7 +231,7 @@ async function queryDocuments(
       ),
     )
     .where(where)
-    .orderBy(desc(documents.updatedAt), desc(documents.id))
+    .orderBy(...documentOrderBy(query.sort ?? 'updated_desc'))
     .limit(query.page_size)
     .offset((query.page - 1) * query.page_size);
   return {

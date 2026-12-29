@@ -60,6 +60,12 @@ export interface SearchKnowledgeResult {
   hit_count: number;
   latency_ms: number;
   citations: RetrievalCitation[];
+  /** 本次是否实际应用了结果重排（请求开启且模型成功返回）。 */
+  rerank_applied: boolean;
+  /** 本次是否实际应用了问题优化并改写了检索句。 */
+  query_optimized: boolean;
+  /** 问题优化/多轮改写后的检索句；未生效为 null。 */
+  rewritten_query: string | null;
 }
 
 export interface RetrievalRerankConfig {
@@ -68,6 +74,8 @@ export interface RetrievalRerankConfig {
   threshold: number;
   timeoutMs: number;
   candidateLimit: number;
+  /** 重排分与融合分混合权重（0–1，1 表示只用重排分）；缺省 1。 */
+  weight?: number;
 }
 
 export interface SearchKnowledgeInput {
@@ -609,6 +617,7 @@ export async function searchKnowledgeChunks(
     topK,
     fusionThreshold: threshold,
     rerankThreshold: input.rerank ? roundThreshold(input.rerank.threshold) : threshold,
+    ...(input.rerank?.weight !== undefined ? { rerankWeight: input.rerank.weight } : {}),
     fallbackRanked,
   });
   const ranked = selection.ranked;
@@ -747,5 +756,8 @@ export async function searchKnowledgeChunks(
     hit_count: hitCount,
     latency_ms: latencyMs,
     citations,
+    rerank_applied: rerankApplied,
+    query_optimized: Boolean(input.rewrittenQuery && input.rewrittenQuery !== input.query),
+    rewritten_query: input.rewrittenQuery ?? null,
   };
 }

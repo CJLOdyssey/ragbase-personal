@@ -25,6 +25,7 @@ export type IconName =
   | 'info'
   | 'key'
   | 'list-filter'
+  | 'funnel'
   | 'log-out'
   | 'message-circle'
   | 'menu'
@@ -110,6 +111,7 @@ const ICON_PATHS: Record<IconName, readonly string[]> = {
   'chevron-right': ['m9 18 6-6-6-6'],
   'chevron-up': ['m18 15-6-6-6 6'],
   'list-filter': ['M3 6h18', 'M7 12h10', 'M10 18h4'],
+  funnel: ['M22 3H2l8 9.46V19l4 2v-8.54L22 3z'],
   database: [
     'M3 5a9 3 0 1 1 18 0 9 3 0 0 1-18 0Z',
     'M3 5v14a9 3 0 0 0 18 0V5',

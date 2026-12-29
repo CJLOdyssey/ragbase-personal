@@ -12,6 +12,8 @@ export const MAX_PAGE_SIZE = 100;
 export interface SearchDefaults {
   topK: number;
   threshold: number;
+  /** 缺省检索方式；未提供时回落 hybrid。 */
+  searchMode?: SearchMode;
 }
 
 export interface SearchRequestInput {
@@ -24,6 +26,8 @@ export interface SearchRequestInput {
 export interface RetrievalLogListQuery {
   page: number;
   page_size: number;
+  /** 可选知识库过滤：仅返回 kb_ids 包含该知识库 ID 的检索日志。 */
+  kb_id?: string | null;
 }
 
 interface ValidationIssue {
@@ -90,7 +94,7 @@ export function parseSearchRequest(raw: unknown, defaults: SearchDefaults): Sear
     query: result.data.query,
     top_k: result.data.top_k ?? defaults.topK,
     threshold: roundThreshold(result.data.threshold ?? defaults.threshold),
-    search_mode: result.data.search_mode ?? 'hybrid',
+    search_mode: result.data.search_mode ?? defaults.searchMode ?? 'hybrid',
   };
 }
 
@@ -123,7 +127,21 @@ export function parseRetrievalLogListQuery(url: URL): RetrievalLogListQuery {
     DEFAULT_PAGE_SIZE,
     MAX_PAGE_SIZE,
   );
-  return { page, page_size: pageSize };
+  const kbIdRaw = params.get('kb_id');
+  let kbId: string | null = null;
+  if (kbIdRaw !== null && kbIdRaw.trim() !== '') {
+    const parsed = z.string().uuid('kb_id 必须为有效 UUID').safeParse(kbIdRaw.trim());
+    if (!parsed.success) {
+      throw new AppError({
+        code: 'VALIDATION_FAILED',
+        message: '请求参数校验失败',
+        status: 400,
+        details: { issues: [{ field: 'kb_id', message: 'kb_id 必须为有效 UUID' }] },
+      });
+    }
+    kbId = parsed.data;
+  }
+  return { page, page_size: pageSize, kb_id: kbId };
 }
 
 export { roundThreshold };

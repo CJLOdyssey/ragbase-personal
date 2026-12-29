@@ -312,3 +312,9 @@
 - [ ] SSE 顺序、取消、失败和 `[DONE]` 有测试，无代理缓冲配置验证。
 - [ ] 错误响应无堆栈、SQL、密钥或完整隐私内容；`request_id` 一致。
 - [ ] 兼容性变化已记录并通知相关页面/任务。
+
+## 2026-12-29 批次 11（P12–P15）：服务端排序、知识库搜索配置生效、检索日志过滤
+
+- 列表服务端排序：`GET /api/v1/knowledge-bases`、`GET /api/v1/knowledge-bases/{kbId}/documents`、`GET /api/v1/documents` 新增可选查询参数 `sort`，取值 `updated_desc`（缺省）/ `updated_asc` / `created_desc` / `created_asc` / `name_asc` / `name_desc`，非法值返回 `400 VALIDATION_FAILED`；分页仍为 `page`/`page_size`，响应 `pagination` 携带 `total` 与 `has_more`。前端知识库列表与资料列表按 20 条/页请求服务端分页与排序，不再本地排序。
+- `POST /api/v1/knowledge-bases/{kbId}/search` 缺省值优先读取知识库 `settings.search`（原型 camelCase 字段：`searchMode` local/embedding/mixed、`limit`、`similarity`、`usingReRank`、`embeddingWeight`、`rerankCandidateNum`、`rerankWeight`、`usingQueryOptimize`、`queryOptimizeBg`），未保存时回落服务端 `RAG_*` 配置；请求体显式 `top_k`/`threshold`/`search_mode` 仍可覆盖。`embeddingWeight` 映射向量权重、`1 - embeddingWeight` 映射关键词权重；`rerankWeight`（0.1–1，缺省 1）为最终得分中重排分权重，剩余权重给融合分。`usingQueryOptimize=true` 且 `queryOptimizeBg` 非空时，先调用当前用户绑定对话模型补全问题（3 秒超时，失败回落原句）。响应新增 `rerank_applied`（是否实际应用重排）、`query_optimized`（问题优化是否生效）、`rewritten_query`（实际检索句或 null）。检索测试页只提交 `query`，保存「知识库搜索配置」后默认检索链路即按新配置执行。
+- `GET /api/v1/retrieval-logs` 新增可选查询参数 `kb_id`（UUID），仅返回 `kb_ids` 包含该知识库的检索日志；非法 UUID 返回 `400 VALIDATION_FAILED`。检索测试「测试历史」改为读取该接口（8 条/页，带加载/空/错误态与分页），刷新页面后历史仍在；历史记录不含分块正文快照。

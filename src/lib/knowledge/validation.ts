@@ -37,10 +37,28 @@ export interface PaginationDto {
   has_more: boolean;
 }
 
+export type KnowledgeBaseSortKey =
+  | 'updated_desc'
+  | 'updated_asc'
+  | 'created_desc'
+  | 'created_asc'
+  | 'name_asc'
+  | 'name_desc';
+
+export const KNOWLEDGE_BASE_SORT_VALUES: readonly KnowledgeBaseSortKey[] = [
+  'updated_desc',
+  'updated_asc',
+  'created_desc',
+  'created_asc',
+  'name_asc',
+  'name_desc',
+];
+
 export interface KnowledgeBaseListQuery {
   page: number;
   page_size: number;
   q: string | null;
+  sort: KnowledgeBaseSortKey;
 }
 
 export interface CreateKnowledgeBaseInput {
@@ -212,10 +230,22 @@ export function parseKnowledgeBaseListQuery(url: URL): KnowledgeBaseListQuery {
     ]);
   }
   const q = qRaw?.trim() ?? '';
+  const sortRaw = params.get('sort');
+  let sort: KnowledgeBaseSortKey = 'updated_desc';
+  if (sortRaw !== null && sortRaw.trim() !== '') {
+    const candidate = sortRaw.trim();
+    if (!KNOWLEDGE_BASE_SORT_VALUES.includes(candidate as KnowledgeBaseSortKey)) {
+      throw validationError([
+        { field: 'sort', message: `sort 仅支持 ${KNOWLEDGE_BASE_SORT_VALUES.join(' / ')}` },
+      ]);
+    }
+    sort = candidate as KnowledgeBaseSortKey;
+  }
   return {
     page: pageResult.data,
     page_size: pageSizeResult.data,
     q: q.length > 0 ? q : null,
+    sort,
   };
 }
 

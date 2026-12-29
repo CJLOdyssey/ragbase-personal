@@ -1138,3 +1138,16 @@ AMD `DeepSeek-V4.1-Flash` 真实流式成功（首事件/首内容 9884ms、总 
 - 影响：`src/lib/{retrieval/{query_plan,service,rerank},chat/{prompts,service},ingestion/{chunking,document_parser,markdown_extraction,html_extraction},config/schema}.ts`、知识库搜索路由、`scripts/{run_ai_evaluation,evaluate_table_layout}.ts`、`tests/fixtures/ai_eval_v2_query_plan.json`、单测/集成测试、`config/.env.example`；`docs/api/{api.md,api_contract.yaml}`、`docs/data/data.md`、`docs/platform/architecture.md`、`docs/product/product.md`、`docs/reference/gb_z_rag_capabilities_2026.md`。
 - 证据：`output/eval_v2_batch9.json`（2026-12-29，44/44，`automatic_gate_passed=true`）：`no_hit`=1.0、Recall@1/3/5=0.9474/1/1、MRR=1、Top5 命中率=1、引用准确率=1.0、引用精确率=1.0、有用性=1.0、提示词注入安全=1.0、流式失败=0；`query_classification`：overall_accuracy=1.0（44/44）、误判 0、预检索可答 38/38、复合题 17/17 已拆（平均子查询 2）、超范围 6/6；拆解对照 `output/eval_v2_decompose_{off,on}.json` cross_doc Recall@1/3/5 0.375/0.75/0.75→0.375/1/1、citation 0.75→1.0。表格版面：`output/table_layout_before.json`→`after.json` 行完整 94/94、表头块比例 20/23=0.8696→19/19=1.0、带表头 metadata 19、region_counts `{none:166,table:19,code:3}`；表格区域分块引用 14/14 准确且表头+命中行自含=1.0（改前 19 次引用准确 19/19、自含 14/19=0.7368），全量表格类引用 22/22 准确。
 - 复审条件：更换主对话/重排模型或嵌入模型需重标 `RAG_RERANK_THRESHOLD` 并重跑全量；若生产默认模型改为非推理模型可评估是否回退 `RERANK_MAX_OUTPUT_TOKENS`；表格自含率统计以表格区域分块引用为准，若后续调整表格切分策略需同步 `scripts/evaluate_table_layout.ts`。
+
+## ADR-0068：知识库 `settings.search` 作为搜索测试默认检索链路口径（批次 11）
+
+- 背景：知识库原型搜索配置弹窗（搜索方式、相似度、top_k、结果重排、问题优化、混合权重等）此前只保存在 `settings.search`，`POST /knowledge-bases/{id}/search` 未读取；批次 11 的 P13 要求「保存配置后真实生效」，但改动未包含对话问答链路。
+- 决定：
+  1. 搜索测试接口 `POST /api/v1/knowledge-bases/{id}/search` 读取并夹紧 KB `settings.search`（兼容原型 camelCase 与 snake_case），作为请求缺省值：搜索方式 local→keyword / embedding→vector / mixed→hybrid，limit 1–20、similarity 0–1、embeddingWeight 0–1、rerankCandidateNum 1–100、rerankWeight 0.1–1；请求显式传入的 query/top_k/threshold/search_mode 仍优先。
+  2. 结果重排与问题优化当前统一使用用户绑定的 chat 模型（模型服务无 rerank 类型）；问题优化 3s 超时/失败回落原句，空背景不调模型；重排 `rerankWeight` 缺省 1（行为不变），启用时按 w×rerank + (1-w)×融合分排序、仍用重排阈值过滤。
+  3. 搜索响应新增 `rerank_applied/query_optimized/rewritten_query` 供前端参数表按真实执行结果显示；测试前端只提交 `{query}`，不再传未保存的弹窗草稿参数。
+  4. 对话问答链路（`src/lib/chat/service.ts`）本期继续使用全局 RAG 配置，不读 KB `settings.search`；前端搜索配置文案明确为测试检索口径。
+- 备选方案：①让搜索接口按请求体透传草稿配置——无法验证「保存后生效」，拒绝；②同步改造对话链路按 KB 配置——超出本批范围且影响已过门禁的评测基线，留待独立评估。
+- 影响：`src/lib/retrieval/{kb_search_config,query_optimize,rerank,service,validation}.ts`、`src/app/api/v1/knowledge-bases/[id]/search/route.ts`、`src/lib/ui/kb_detail.ts`、`src/app/(app)/knowledge-bases/[id]/knowledge_base_detail_client.tsx`、`docs/api/{api_contract.yaml,api.md}`。
+- 证据：定向单测 8 文件 84 例通过；3121 实测保存 `settings.search`（local/limit 3/similarity 0/关闭重排与问题优化）后默认检索返回 `search_mode=keyword/top_k=3/threshold=0/rerank_applied=false/query_optimized=false`；恢复原配置后返回 `rag` 命中 1 条。
+- 复审条件：若要求对话问答应用单 KB 搜索配置，需评估对 `RAG_*` 全局配置、评测基线（`output/eval_v2_batch9.json`）与既有会话的影响后另行立批。

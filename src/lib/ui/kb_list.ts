@@ -172,7 +172,7 @@ export function parseKnowledgeBasePage(payload: unknown): KnowledgeBasePageRespo
     items: record.items as KnowledgeBaseListItem[],
     pagination: {
       page: typeof paginationRecord.page === 'number' ? paginationRecord.page : 1,
-      page_size: typeof paginationRecord.page_size === 'number' ? paginationRecord.page_size : 100,
+      page_size: typeof paginationRecord.page_size === 'number' ? paginationRecord.page_size : 20,
       total:
         typeof paginationRecord.total === 'number' ? paginationRecord.total : record.items.length,
       has_more: paginationRecord.has_more === true,

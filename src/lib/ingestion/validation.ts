@@ -111,6 +111,23 @@ export interface DocumentSkippedDto {
   existing_names: string[];
 }
 
+export type DocumentSortKey =
+  | 'updated_desc'
+  | 'updated_asc'
+  | 'created_desc'
+  | 'created_asc'
+  | 'name_asc'
+  | 'name_desc';
+
+export const DOCUMENT_SORT_VALUES: readonly DocumentSortKey[] = [
+  'updated_desc',
+  'updated_asc',
+  'created_desc',
+  'created_asc',
+  'name_asc',
+  'name_desc',
+];
+
 export interface DocumentListQuery {
   page: number;
   page_size: number;
@@ -122,6 +139,7 @@ export interface DocumentListQuery {
   no_index: boolean;
   format: DocumentFormat | null;
   updated_after: Date | null;
+  sort?: DocumentSortKey;
 }
 
 export interface UpdateDocumentPatch {
@@ -316,6 +334,17 @@ export function parseDocumentListQuery(
     }
     updatedAfter = parsed;
   }
+  const sortRaw = params.get('sort');
+  let sort: DocumentSortKey = 'updated_desc';
+  if (sortRaw !== null && sortRaw.trim() !== '') {
+    const candidate = sortRaw.trim();
+    if (!DOCUMENT_SORT_VALUES.includes(candidate as DocumentSortKey)) {
+      throw validationError([
+        { field: 'sort', message: `sort 仅支持 ${DOCUMENT_SORT_VALUES.join(' / ')}` },
+      ]);
+    }
+    sort = candidate as DocumentSortKey;
+  }
   return {
     page: pageResult.data,
     page_size: pageSizeResult.data,
@@ -326,6 +355,7 @@ export function parseDocumentListQuery(
     no_index: noIndex,
     format,
     updated_after: updatedAfter,
+    sort,
   };
 }
 

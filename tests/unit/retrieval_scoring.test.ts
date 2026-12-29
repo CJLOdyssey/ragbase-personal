@@ -199,11 +199,21 @@ describe('retrieval request validation', () => {
     expect(parseRetrievalLogListQuery(new URL('http://localhost/retrieval-logs'))).toEqual({
       page: 1,
       page_size: 20,
+      kb_id: null,
     });
+    const kbId = '00000000-0000-4000-8000-000000000201';
     expect(
-      parseRetrievalLogListQuery(new URL('http://localhost/retrieval-logs?page=2&page_size=100')),
-    ).toEqual({ page: 2, page_size: 100 });
-    for (const search of ['page=0', 'page=abc', 'page_size=101', 'page_size=1.5']) {
+      parseRetrievalLogListQuery(
+        new URL(`http://localhost/retrieval-logs?page=2&page_size=100&kb_id=${kbId}`),
+      ),
+    ).toEqual({ page: 2, page_size: 100, kb_id: kbId });
+    for (const search of [
+      'page=0',
+      'page=abc',
+      'page_size=101',
+      'page_size=1.5',
+      'kb_id=not-a-uuid',
+    ]) {
       expect(() =>
         parseRetrievalLogListQuery(new URL(`http://localhost/retrieval-logs?${search}`)),
       ).toThrowError(expect.objectContaining({ code: 'VALIDATION_FAILED', status: 400 }));

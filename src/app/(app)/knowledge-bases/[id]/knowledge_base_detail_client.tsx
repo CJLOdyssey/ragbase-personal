@@ -3,37 +3,45 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { FormEvent, ReactNode } from 'react';
+import type { CSSProperties, ChangeEvent, FormEvent, ReactNode } from 'react';
 import { Icon } from '@/components/icons';
+import { KbModelBadge } from '@/components/model/kb_model_badge';
 import { NoticeStrip } from '@/components/ui/notice_strip';
 import { Modal } from '@/components/ui/modal';
 import { useToast } from '@/components/ui/toast';
 import { ApiError, apiRequest, buildQuery, getApiErrorMessage } from '@/lib/ui/api_client';
 import {
+  buildFolderTree,
   buildSearchRequestBody,
   childCollections,
   buildKnowledgeBaseModelPatch,
-  resolveEmbeddingChunkLimit,
   resolveKbEmbeddingModelItem,
   documentStatusMeta,
   effectiveSearchConfig,
   fileIconKind,
+  formatByteSize,
   formatDetailDate,
   formatSearchDuration,
   hasActiveDocuments,
   normalizeSearchQuery,
   parseCollections,
   parseDocumentPage,
+  parseRetrievalLogPage,
   parseSearchResponse,
-  pushSearchHistory,
+  documentServerSort,
+  retrievalLogToHistoryEntry,
   resolveModelNames,
   resultExcerpt,
+  SEARCH_MODE_OPTIONS,
   searchModeLabel,
-  sortDocuments,
+  serializeSearchConfig,
   tokensEstimate,
   toggleId,
   validateSearchConfig,
 } from '@/lib/ui/kb_detail';
+import { buildKbModelOptions, kbModelOptionsByType } from '@/lib/ui/kb_models';
+import type { KbModelOption, ModelServiceLike } from '@/lib/ui/kb_models';
+import { avatarFromSettings, fileToAvatarDataUrl } from '@/lib/ui/kb_avatar';
 import type {
   CollectionItem,
   DocumentItem,
@@ -45,6 +53,9 @@ import type {
   SearchResponse,
   SortDirection,
 } from '@/lib/ui/kb_detail';
+
+const DOC_PAGE_SIZE = 20;
+const HISTORY_PAGE_SIZE = 8;
 
 interface KnowledgeBaseDetailClientProps {
   kbId: string;
@@ -67,6 +78,9 @@ type DetailModal =
   | { type: 'none' }
   | { type: 'edit' }
   | { type: 'folder' }
+  | { type: 'folder_edit'; collectionId: string }
+  | { type: 'folder_delete'; collectionId: string }
+  | { type: 'folder_move'; collectionId: string }
   | { type: 'failed' }
   | { type: 'state'; documentId: string }
   | { type: 'searchcfg' }
@@ -75,7 +89,8 @@ type DetailModal =
   | { type: 'row_rename'; documentId: string }
   | { type: 'row_move'; documentId: string }
   | { type: 'row_delete'; documentId: string }
-  | { type: 'document'; documentId: string };
+  | { type: 'queue' }
+  | { type: 'embed_confirm'; modelId: string };
 
 const POLL_INTERVAL_MS = 2500;
 
@@ -299,6 +314,7 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
   const [documents, setDocuments] = useState<DocumentItem[]>([]);
   const [collections, setCollections] = useState<CollectionItem[]>([]);
   const [models, setModels] = useState<ModelListItem[]>([]);
+  const [modelServices, setModelServices] = useState<ModelServiceLike[]>([]);
   const [bindings, setBindings] = useState<BindingsState>({ chat: null, embedding: null });
   const [bootState, setBootState] = useState<'loading' | 'ready' | 'missing' | 'error'>('loading');
   const [bootError, setBootError] = useState<string | null>(null);
@@ -311,6 +327,13 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
   const [createMenuOpen, setCreateMenuOpen] = useState(false);
   const [sortKey, setSortKey] = useState<DocumentSortKey>('time');
   const [sortDir, setSortDir] = useState<SortDirection>('desc');
+  const [docPage, setDocPage] = useState(1);
+  const [docPagination, setDocPagination] = useState({
+    page: 1,
+    page_size: DOC_PAGE_SIZE,
+    total: 0,
+    has_more: false,
+  });
   const [sortMenuPos, setSortMenuPos] = useState<{ x: number; y: number } | null>(null);
   const [rowMenuPos, setRowMenuPos] = useState<{
     docId: string;
@@ -326,24 +349,32 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
   const [busy, setBusy] = useState(false);
   const [modalError, setModalError] = useState<string | null>(null);
   const [modelPicker, setModelPicker] = useState<'embedding' | 'text' | 'image' | null>(null);
-  const [embeddingConfirmId, setEmbeddingConfirmId] = useState<string | null>(null);
   const [modelSaving, setModelSaving] = useState(false);
   const [modelError, setModelError] = useState<string | null>(null);
 
   // Edit knowledge base modal fields
   const [editName, setEditName] = useState('');
   const [editDesc, setEditDesc] = useState('');
+  const [editAvatar, setEditAvatar] = useState('');
   const [editFieldError, setEditFieldError] = useState<string | null>(null);
   // Folder modal
   const [folderName, setFolderName] = useState('');
   const [folderError, setFolderError] = useState<string | null>(null);
   // Batch move
   const [moveTarget, setMoveTarget] = useState('');
+  const [moveTouched, setMoveTouched] = useState(false);
 
   // Search test state
-  const [searchConfig, setSearchConfig] = useState<SearchConfig>(effectiveSearchConfig(null));
-  const [configDraft, setConfigDraft] = useState<SearchConfig>(effectiveSearchConfig(null));
-  const [configTab, setConfigTab] = useState<'search' | 'rerank' | 'optimize'>('search');
+  const [searchConfig, setSearchConfig] = useState<SearchConfig>(() => ({
+    ...effectiveSearchConfig(null),
+  }));
+  const [configDraft, setConfigDraft] = useState<SearchConfig>(() => ({
+    ...effectiveSearchConfig(null),
+  }));
+  const [configTab, setConfigTab] = useState<'searchMode' | 'searchFilter' | 'queryOptimize'>(
+    'searchMode',
+  );
+  const [cfgModelMenu, setCfgModelMenu] = useState<'rerank' | 'queryOptimize' | null>(null);
   const [configError, setConfigError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchLoading, setSearchLoading] = useState(false);
@@ -351,9 +382,35 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
   const [searchError, setSearchError] = useState<string | null>(null);
   const [searchHistory, setSearchHistory] = useState<SearchHistoryEntry[]>([]);
   const [activeHistoryId, setActiveHistoryId] = useState<string | null>(null);
+  const [historyPage, setHistoryPage] = useState(1);
+  const [historyPagination, setHistoryPagination] = useState({
+    page: 1,
+    page_size: HISTORY_PAGE_SIZE,
+    total: 0,
+    has_more: false,
+  });
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   const requestSeqRef = useRef(0);
+  const loadDocumentsRef = useRef<
+    | ((
+        filters?: FiltersState,
+        options?: {
+          silent?: boolean;
+          page?: number;
+          sortKey?: DocumentSortKey;
+          sortDir?: SortDirection;
+        },
+      ) => void)
+    | null
+  >(null);
+  const docPageRef = useRef(1);
+  const sortKeyRef = useRef<DocumentSortKey>('time');
+  const sortDirRef = useRef<SortDirection>('desc');
+  const historyPageRef = useRef(1);
+  const historySeqRef = useRef(0);
   const filtersRef = useRef(filters);
   const sortMenuRef = useRef<HTMLDivElement>(null);
   const createMenuRef = useRef<HTMLDivElement>(null);
@@ -370,23 +427,54 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
   }, [kb]);
 
   const loadDocuments = useCallback(
-    async (nextFilters?: FiltersState, options?: { silent?: boolean }) => {
+    async (
+      nextFilters?: FiltersState,
+      options?: {
+        silent?: boolean;
+        page?: number;
+        sortKey?: DocumentSortKey;
+        sortDir?: SortDirection;
+      },
+    ) => {
       const activeFilters = nextFilters ?? filtersRef.current;
+      const pageNo = options?.page ?? docPageRef.current;
+      const key = options?.sortKey ?? sortKeyRef.current;
+      const dir = options?.sortDir ?? sortDirRef.current;
       const seq = ++requestSeqRef.current;
       if (!options?.silent) setDocsLoading(true);
       try {
         const query = buildQuery({
-          page: 1,
-          page_size: 100,
+          page: pageNo,
+          page_size: DOC_PAGE_SIZE,
           q: activeFilters.query || null,
           collection_id: activeFilters.folderId || null,
+          sort: documentServerSort(key, dir),
         });
         const payload = await apiRequest<unknown>(
           `/api/v1/knowledge-bases/${kbId}/documents${query}`,
         );
         if (seq !== requestSeqRef.current) return;
         const page = parseDocumentPage(payload);
+        if (page.items.length === 0 && page.pagination.page > 1 && page.pagination.total > 0) {
+          const lastPage = Math.max(1, Math.ceil(page.pagination.total / DOC_PAGE_SIZE));
+          docPageRef.current = lastPage;
+          setDocPage(lastPage);
+          window.setTimeout(
+            () =>
+              loadDocumentsRef.current?.(activeFilters, {
+                silent: options?.silent,
+                page: lastPage,
+                sortKey: key,
+                sortDir: dir,
+              }),
+            0,
+          );
+          return;
+        }
         setDocuments(page.items);
+        setDocPagination(page.pagination);
+        docPageRef.current = page.pagination.page;
+        setDocPage(page.pagination.page);
         setDocsError(null);
         setSelectedIds((prev) => prev.filter((id) => page.items.some((doc) => doc.id === id)));
       } catch (error) {
@@ -399,16 +487,27 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
     [kbId],
   );
 
+  useEffect(() => {
+    loadDocumentsRef.current = (filtersArg, optionsArg) => {
+      void loadDocuments(filtersArg, optionsArg);
+    };
+  }, [loadDocuments]);
+
   const bootstrap = useCallback(async () => {
     try {
-      const [kbRaw, docsRaw, collectionsRaw, modelsRaw, bindingsRaw] = await Promise.all([
+      const [kbRaw, docsRaw, collectionsRaw, modelsRaw, bindingsRaw, servicesRaw] = await Promise.all([
         apiRequest<unknown>(`/api/v1/knowledge-bases/${kbId}`),
         apiRequest<unknown>(
-          `/api/v1/knowledge-bases/${kbId}/documents${buildQuery({ page: 1, page_size: 100 })}`,
+          `/api/v1/knowledge-bases/${kbId}/documents${buildQuery({
+            page: 1,
+            page_size: DOC_PAGE_SIZE,
+            sort: documentServerSort('time', 'desc'),
+          })}`,
         ),
         apiRequest<unknown>(`/api/v1/knowledge-bases/${kbId}/collections`),
         apiRequest<unknown>('/api/v1/models'),
         apiRequest<unknown>('/api/v1/model-bindings'),
+        apiRequest<unknown>('/api/v1/model-services').catch(() => []),
       ]);
       if (!isRecord(kbRaw) || typeof kbRaw.id !== 'string') {
         throw new Error('知识库响应格式不正确');
@@ -425,10 +524,21 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
         isRecord(bindingsRaw) && typeof bindingsRaw.chat !== 'undefined'
           ? (bindingsRaw as unknown as BindingsState)
           : { chat: null, embedding: null };
+      const serviceItems = Array.isArray(servicesRaw)
+        ? (servicesRaw as ModelServiceLike[])
+        : isRecord(servicesRaw) && Array.isArray(servicesRaw.items)
+          ? (servicesRaw.items as ModelServiceLike[])
+          : [];
       setKb(kbItem);
       setDocuments(page.items);
+      setDocPagination(page.pagination);
+      docPageRef.current = 1;
+      setDocPage(1);
+      sortKeyRef.current = 'time';
+      sortDirRef.current = 'desc';
       setCollections(cols);
       setModels(modelItems);
+      setModelServices(serviceItems);
       setBindings({ chat: bindingsValue.chat ?? null, embedding: bindingsValue.embedding ?? null });
       setSearchConfig(effectiveSearchConfig(kbItem.settings));
       setConfigDraft(effectiveSearchConfig(kbItem.settings));
@@ -479,8 +589,40 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
       firstFilterRunRef.current = false;
       return;
     }
-    void loadDocuments(filters, { silent: false });
+    docPageRef.current = 1;
+    setDocPage(1);
+    void loadDocuments(filters, { silent: false, page: 1 });
   }, [filters, bootState, loadDocuments]);
+
+  // Search tab history comes from persisted retrieval logs (per KB).
+  const loadSearchHistory = useCallback(
+    async (pageNo: number) => {
+      const seq = ++historySeqRef.current;
+      setHistoryLoading(true);
+      setHistoryError(null);
+      try {
+        const query = buildQuery({ page: pageNo, page_size: HISTORY_PAGE_SIZE, kb_id: kbId });
+        const payload = await apiRequest<unknown>(`/api/v1/retrieval-logs${query}`);
+        if (seq !== historySeqRef.current) return;
+        const page = parseRetrievalLogPage(payload);
+        setSearchHistory(page.items.map(retrievalLogToHistoryEntry));
+        setHistoryPagination(page.pagination);
+        historyPageRef.current = page.pagination.page;
+        setHistoryPage(page.pagination.page);
+      } catch (error) {
+        if (seq !== historySeqRef.current) return;
+        setHistoryError(getApiErrorMessage(error, '加载测试历史失败，请稍后重试'));
+      } finally {
+        if (seq === historySeqRef.current) setHistoryLoading(false);
+      }
+    },
+    [kbId],
+  );
+
+  useEffect(() => {
+    if (tab !== 'search' || bootState !== 'ready') return;
+    void loadSearchHistory(historyPageRef.current);
+  }, [tab, bootState, loadSearchHistory]);
 
   // Keep real import job statuses fresh while documents are pending/processing.
   useEffect(() => {
@@ -527,10 +669,16 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
     () => childCollections(collections, filters.folderId),
     [collections, filters.folderId],
   );
-  const sortedDocs = useMemo(
-    () => sortDocuments(documents, sortKey, sortDir),
-    [documents, sortKey, sortDir],
-  );
+  // 服务端已按 sort 排序并分页，前端不再本地排序。
+  const sortedDocs = documents;
+  const maxDocPage = Math.max(1, Math.ceil(docPagination.total / DOC_PAGE_SIZE));
+  const goDocPage = (next: number) => {
+    const target = Math.min(maxDocPage, Math.max(1, next));
+    if (target === docPageRef.current) return;
+    docPageRef.current = target;
+    setDocPage(target);
+    void loadDocuments(latestFiltersRef.current, { page: target });
+  };
   const modelNames = useMemo(
     () => (kb ? resolveModelNames(kb, models, bindings) : { embedding: '', text: '', image: '' }),
     [kb, models, bindings],
@@ -539,11 +687,43 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
     () => (kb ? resolveKbEmbeddingModelItem(kb, models, bindings) : null),
     [kb, models, bindings],
   );
-  const chunkLimit = resolveEmbeddingChunkLimit(embeddingModelItem);
+  const modelOptions = useMemo(
+    () => buildKbModelOptions(models, modelServices),
+    [models, modelServices],
+  );
+  const modelOptionMap = useMemo(
+    () => new Map(modelOptions.map((option) => [option.id, option])),
+    [modelOptions],
+  );
+  const embeddingOption = embeddingModelItem
+    ? modelOptionMap.get(embeddingModelItem.id)
+    : undefined;
+  const textModelId = kb
+    ? typeof kb.settings?.dataset_text_model_id === 'string'
+      ? (kb.settings.dataset_text_model_id as string)
+      : bindings.chat
+    : null;
+  const imageModelId = kb
+    ? typeof kb.settings?.dataset_image_model_id === 'string'
+      ? (kb.settings.dataset_image_model_id as string)
+      : null
+    : null;
+  const textOption = textModelId ? modelOptionMap.get(textModelId) : undefined;
+  const imageOption = imageModelId ? modelOptionMap.get(imageModelId) : undefined;
+  const chatModelOptions = useMemo(() => kbModelOptionsByType(modelOptions, 'chat'), [modelOptions]);
+  const rerankModelOptions = useMemo(
+    () => kbModelOptionsByType(modelOptions, 'rerank'),
+    [modelOptions],
+  );
+  const folderTree = useMemo(() => buildFolderTree(collections), [collections]);
+  const trainingDocs = useMemo(
+    () => documents.filter((doc) => doc.status === 'pending' || doc.status === 'processing'),
+    [documents],
+  );
+  const kbTraining = trainingDocs.length > 0;
 
   const openModelPicker = (kind: 'embedding' | 'text' | 'image') => {
     setModelPicker(kind);
-    setEmbeddingConfirmId(null);
     setModelError(null);
   };
 
@@ -559,7 +739,7 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
       });
       setKb(updated);
       setModelPicker(null);
-      setEmbeddingConfirmId(null);
+      setModal({ type: 'none' });
       if (kind === 'embedding') {
         showToast('索引模型已切换，正在后台重建全库向量', 'success');
         void loadDocuments(filtersRef.current, { silent: true });
@@ -574,14 +754,14 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
   };
   const failedDocs = useMemo(() => documents.filter((doc) => doc.status === 'failed'), [documents]);
   const modalDocument = useMemo(() => {
-    if (modal.type !== 'state' && modal.type !== 'document') return null;
+    if (modal.type !== 'state') return null;
     return documents.find((doc) => doc.id === modal.documentId) ?? null;
   }, [modal, documents]);
   const allVisibleSelected = useMemo(
     () => sortedDocs.length > 0 && sortedDocs.every((doc) => selectedIds.includes(doc.id)),
     [sortedDocs, selectedIds],
   );
-  const totalVisibleCount = sortedDocs.length + childFolders.length;
+  const totalVisibleCount = docPagination.total + childFolders.length;
   const hasFilter = Boolean(filters.query || filters.folderId);
 
   const refreshAfterMutation = useCallback(async () => {
@@ -592,9 +772,25 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
     if (!kb) return;
     setEditName(kb.name);
     setEditDesc(kb.description ?? '');
+    setEditAvatar(avatarFromSettings(kb.settings));
     setEditFieldError(null);
     setModalError(null);
     setModal({ type: 'edit' });
+  };
+
+  const handleAvatarPick = async (
+    event: ChangeEvent<HTMLInputElement>,
+    apply: (dataUrl: string) => void,
+  ) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    try {
+      const dataUrl = await fileToAvatarDataUrl(file);
+      apply(dataUrl);
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : '头像处理失败', 'error');
+    }
   };
 
   const submitEdit = async (event: FormEvent) => {
@@ -616,9 +812,12 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
     setBusy(true);
     setModalError(null);
     try {
+      const nextSettings = { ...(kb.settings ?? {}) };
+      if (editAvatar) nextSettings.avatar = editAvatar;
+      else delete nextSettings.avatar;
       const updated = await apiRequest<KnowledgeBaseDetailItem>(`/api/v1/knowledge-bases/${kbId}`, {
         method: 'PATCH',
-        body: { name, description: editDesc.trim() },
+        body: { name, description: editDesc.trim(), settings: nextSettings },
       });
       setKb(updated);
       setModal({ type: 'none' });
@@ -652,20 +851,121 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
     setBusy(true);
     setModalError(null);
     try {
-      const created = await apiRequest<CollectionItem>(
-        `/api/v1/knowledge-bases/${kbId}/collections`,
-        {
-          method: 'POST',
-          body: { name, parent_id: filters.folderId ?? undefined },
-        },
-      );
-      setCollections((prev) => [...prev, created]);
+      if (modal.type === 'folder_edit') {
+        const updated = await apiRequest<CollectionItem>(`/api/v1/collections/${modal.collectionId}`, {
+          method: 'PATCH',
+          body: { name },
+        });
+        setCollections((prev) =>
+          prev.map((collection) => (collection.id === updated.id ? updated : collection)),
+        );
+        showToast('文件夹已重命名', 'success');
+      } else {
+        const created = await apiRequest<CollectionItem>(
+          `/api/v1/knowledge-bases/${kbId}/collections`,
+          {
+            method: 'POST',
+            body: { name, parent_id: filters.folderId ?? undefined },
+          },
+        );
+        setCollections((prev) => [...prev, created]);
+        showToast('文件夹已创建', 'success');
+      }
       setModal({ type: 'none' });
-      showToast('文件夹已创建', 'success');
     } catch (error) {
       setModalError(getApiErrorMessage(error));
     } finally {
       setBusy(false);
+    }
+  };
+
+  const openFolderEdit = (collection: CollectionItem) => {
+    setRowMenuPos(null);
+    setFolderName(collection.name);
+    setFolderError(null);
+    setModalError(null);
+    setModal({ type: 'folder_edit', collectionId: collection.id });
+  };
+
+  const openFolderDelete = (collection: CollectionItem) => {
+    setRowMenuPos(null);
+    setModalError(null);
+    setModal({ type: 'folder_delete', collectionId: collection.id });
+  };
+
+  const submitFolderDelete = async () => {
+    if (modal.type !== 'folder_delete') return;
+    setBusy(true);
+    setModalError(null);
+    try {
+      await apiRequest<unknown>(`/api/v1/collections/${modal.collectionId}`, {
+        method: 'DELETE',
+      });
+      const removedId = modal.collectionId;
+      const idsToRemove = new Set<string>([removedId]);
+      let grew = true;
+      while (grew) {
+        grew = false;
+        for (const collection of collections) {
+          if (collection.parent_id && idsToRemove.has(collection.parent_id) && !idsToRemove.has(collection.id)) {
+            idsToRemove.add(collection.id);
+            grew = true;
+          }
+        }
+      }
+      setCollections((prev) => prev.filter((collection) => !idsToRemove.has(collection.id)));
+      if (filters.folderId && idsToRemove.has(filters.folderId)) {
+        setFilters((prev) => ({ ...prev, folderId: null }));
+      }
+      setModal({ type: 'none' });
+      await refreshAfterMutation();
+      showToast('文件夹已删除', 'success');
+    } catch (error) {
+      setModalError(getApiErrorMessage(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const openFolderMove = (collection: CollectionItem) => {
+    setRowMenuPos(null);
+    setMoveTarget(collection.parent_id ?? '');
+    setMoveTouched(false);
+    setModalError(null);
+    setModal({ type: 'folder_move', collectionId: collection.id });
+  };
+
+  const applyFolderMove = async (target: string | null) => {
+    if (modal.type !== 'folder_move') return;
+    setBusy(true);
+    setModalError(null);
+    try {
+      const updated = await apiRequest<CollectionItem>(`/api/v1/collections/${modal.collectionId}`, {
+        method: 'PATCH',
+        body: { parent_id: target || null },
+      });
+      setCollections((prev) =>
+        prev.map((collection) => (collection.id === updated.id ? updated : collection)),
+      );
+      setModal({ type: 'none' });
+      showToast('移动成功', 'success');
+    } catch (error) {
+      setModalError(getApiErrorMessage(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const retrainDocument = async (documentId: string) => {
+    try {
+      await apiRequest<unknown>(`/api/v1/documents/${documentId}/reindex`, {
+        method: 'POST',
+        body: {},
+      });
+      showToast('已重新加入训练队列', 'success');
+      await refreshAfterMutation();
+    } catch (error) {
+      showToast(getApiErrorMessage(error), 'error');
     }
   };
 
@@ -718,23 +1018,24 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
 
   const openBatchMove = () => {
     setMoveTarget(filters.folderId ?? '');
+    setMoveTouched(false);
     setModalError(null);
     setModal({ type: 'batch_move' });
   };
 
-  const submitBatchMove = async () => {
+  const applyBatchMove = async (target: string | null) => {
     if (selectedIds.length === 0) return;
     setBusy(true);
     setModalError(null);
     try {
       await apiRequest<unknown>('/api/v1/documents/batch', {
         method: 'POST',
-        body: { ids: selectedIds, action: 'move', collection_id: moveTarget || null },
+        body: { ids: selectedIds, action: 'move', collection_id: target || null },
       });
       setSelectedIds([]);
       setModal({ type: 'none' });
       await refreshAfterMutation();
-      showToast('资料已移动', 'success');
+      showToast('移动成功', 'success');
     } catch (error) {
       setModalError(getApiErrorMessage(error));
     } finally {
@@ -777,22 +1078,23 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
   const openRowMove = (doc: DocumentItem) => {
     setRowMenuPos(null);
     setMoveTarget(doc.collection_id ?? '');
+    setMoveTouched(false);
     setModalError(null);
     setModal({ type: 'row_move', documentId: doc.id });
   };
 
-  const submitRowMove = async () => {
+  const applyRowMove = async (target: string | null) => {
     if (modal.type !== 'row_move') return;
     setBusy(true);
     setModalError(null);
     try {
       await apiRequest<unknown>(`/api/v1/documents/${modal.documentId}`, {
         method: 'PATCH',
-        body: { collection_id: moveTarget || null },
+        body: { collection_id: target || null },
       });
       setModal({ type: 'none' });
       await refreshAfterMutation();
-      showToast('资料已移动', 'success');
+      showToast('移动成功', 'success');
     } catch (error) {
       setModalError(getApiErrorMessage(error));
     } finally {
@@ -854,8 +1156,9 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
   };
 
   const openSearchConfig = () => {
-    setConfigDraft(searchConfig);
-    setConfigTab('search');
+    setConfigDraft({ ...searchConfig });
+    setConfigTab('searchMode');
+    setCfgModelMenu(null);
     setConfigError(null);
     setModalError(null);
     setModal({ type: 'searchcfg' });
@@ -866,6 +1169,11 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
     const checked = validateSearchConfig(configDraft);
     if (!checked.valid) {
       setConfigError(checked.error);
+      if (checked.error === '未配置[问题优化]模型') {
+        showToast(checked.error, 'warning');
+      } else if (checked.error === '请选择重排模型') {
+        showToast(checked.error, 'error');
+      }
       return;
     }
     setBusy(true);
@@ -873,10 +1181,16 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
     try {
       const updated = await apiRequest<KnowledgeBaseDetailItem>(`/api/v1/knowledge-bases/${kbId}`, {
         method: 'PATCH',
-        body: { settings: { ...(kb.settings ?? {}), search: checked.value } },
+        body: {
+          settings: {
+            ...(kb.settings ?? {}),
+            search: serializeSearchConfig(checked.value),
+          },
+        },
       });
       setKb(updated);
       setSearchConfig(checked.value);
+      setConfigDraft(checked.value);
       setModal({ type: 'none' });
       showToast('搜索配置已保存', 'success');
     } catch (error) {
@@ -909,28 +1223,18 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
     try {
       const raw = await apiRequest<unknown>(`/api/v1/knowledge-bases/${kbId}/search`, {
         method: 'POST',
-        body: buildSearchRequestBody(normalized.query, checked.value),
+        body: buildSearchRequestBody(normalized.query),
         signal: controller.signal,
       });
       const response = parseSearchResponse(raw);
-      const elapsed = Math.max(0, Date.now() - startedAt);
-      const entry: SearchHistoryEntry = {
-        id: `${elapsed}-${Math.random().toString(36).slice(2, 9)}`,
-        query: normalized.query,
-        at: new Date().toISOString(),
-        duration: formatSearchDuration(response.latency_ms || elapsed),
-        response,
-      };
-      const actualDuration = formatSearchDuration(response.latency_ms || elapsed);
-      entry.duration = actualDuration;
+      void startedAt;
       setSearchResult(response);
-      if (response.citations.length > 0) {
-        setSearchHistory((prev) => pushSearchHistory(prev, entry));
-        setActiveHistoryId(entry.id);
-      } else {
-        setActiveHistoryId(null);
-      }
+      setActiveHistoryId(null);
       setNowMs(Date.now());
+      // 检索日志由服务端落库（含无命中记录），刷新历史即持久化。
+      historyPageRef.current = 1;
+      setHistoryPage(1);
+      void loadSearchHistory(1);
     } catch (error) {
       if (error instanceof DOMException && error.name === 'AbortError') return;
       setSearchError(getApiErrorMessage(error));
@@ -942,8 +1246,12 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
     }
   };
 
-  const openDocumentModal = (documentId: string) => {
-    setModal({ type: 'document', documentId });
+  const openItemDetail = (documentId: string, chunkId?: string, edit = false) => {
+    const params: string[] = [];
+    if (chunkId) params.push(`chunk=${encodeURIComponent(chunkId)}`);
+    if (edit) params.push('edit=1');
+    const suffix = params.length > 0 ? `?${params.join('&')}` : '';
+    router.push(`/knowledge-bases/${kbId}/items/${documentId}${suffix}`);
   };
 
   if (bootState === 'loading') {
@@ -1009,6 +1317,68 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
     );
   }
 
+  const renderMoveTree = (excludeId?: string) => {
+    const tree = excludeId ? buildFolderTree(collections, excludeId) : folderTree;
+    return (
+      <div className="fg-folder-body">
+        <div className="fg-move-hint">
+          <Icon name="info" size={15} />
+          <span>移动后，所选知识库/文件夹将继承新文件夹的权限设置。</span>
+        </div>
+        <div className="fg-move-tree" role="tree">
+          <button
+            type="button"
+            role="treeitem"
+            aria-selected={moveTarget === ''}
+            className={`fg-move-row${moveTarget === '' ? ' sel' : ''}`}
+            onClick={() => {
+              setMoveTarget('');
+              setMoveTouched(true);
+            }}
+          >
+            <span className="fg-move-main">
+              <Icon name="folder" size={16} />
+              <span>根目录</span>
+            </span>
+            {moveTarget === '' ? (
+              <span className="fg-move-check">
+                <Icon name="check" size={15} />
+              </span>
+            ) : null}
+          </button>
+          {tree.map((folder) => {
+            const on = moveTarget === folder.id;
+            return (
+              <button
+                key={folder.id}
+                type="button"
+                role="treeitem"
+                aria-selected={on}
+                className={`fg-move-row${on ? ' sel' : ''}`}
+                style={{ paddingLeft: 22 + Math.min(folder.depth, 4) * 18 }}
+                onClick={() => {
+                  setMoveTarget(folder.id);
+                  setMoveTouched(true);
+                }}
+              >
+                <span className="fg-move-main">
+                  <Icon name="folder" size={16} />
+                  <span>{folder.name}</span>
+                </span>
+                {on ? (
+                  <span className="fg-move-check">
+                    <Icon name="check" size={15} />
+                  </span>
+                ) : null}
+              </button>
+            );
+          })}
+        </div>
+        {modalError ? <p className="kb-form-error">{modalError}</p> : null}
+      </div>
+    );
+  };
+
   const activeHistory = searchHistory.find((entry) => entry.id === activeHistoryId) ?? null;
   const activeResult = searchResult ?? activeHistory?.response ?? null;
   const contextDocument = modalDocument;
@@ -1024,7 +1394,8 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
                 className="fg-crumb-btn"
                 style={{ textDecoration: 'none' }}
               >
-                根目录
+                <Icon name="book-open" size={12} />
+                知识库
               </Link>
               <span className="fg-crumb-sep">
                 <Icon name="chevron-right" size={14} />
@@ -1054,7 +1425,17 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
               搜索测试
             </button>
           </div>
-          <div />
+          <div className="fg-kb-nav-right">
+            {trainingDocs.length > 0 ? (
+              <button
+                type="button"
+                className="fg-btn-default fg-kb-queue-btn"
+                onClick={() => setModal({ type: 'queue' })}
+              >
+                处理队列
+              </button>
+            ) : null}
+          </div>
         </header>
 
         <div className="fg-kb-mainbody">
@@ -1104,7 +1485,7 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
                         setModal({ type: 'failed' });
                       }}
                     >
-                      失败记录
+                      异常列表
                     </button>
                   ) : null}
                   <div className="fg-coll-menu-wrap" ref={createMenuRef}>
@@ -1302,7 +1683,31 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
                               </td>
                               <td />
                               <td />
-                              <td />
+                              <td className="col-more">
+                                <button
+                                  type="button"
+                                  className="fg-row-more"
+                                  aria-haspopup="menu"
+                                  aria-expanded={rowMenuPos?.docId === folder.id}
+                                  aria-label={`更多操作：${folder.name}`}
+                                  title="更多"
+                                  onClick={(event) => {
+                                    event.stopPropagation();
+                                    const rect = event.currentTarget.getBoundingClientRect();
+                                    setRowMenuPos(
+                                      rowMenuPos?.docId === folder.id
+                                        ? null
+                                        : {
+                                            docId: folder.id,
+                                            x: rect.right - 150,
+                                            y: rect.bottom + 4,
+                                          },
+                                    );
+                                  }}
+                                >
+                                  <Icon name="more-horizontal" size={16} />
+                                </button>
+                              </td>
                             </tr>
                           ))}
                           {sortedDocs.map((doc) => {
@@ -1312,7 +1717,7 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
                               <tr
                                 key={doc.id}
                                 className="clickable"
-                                onClick={() => openDocumentModal(doc.id)}
+                                onClick={() => openItemDetail(doc.id)}
                               >
                                 <td className="col-check">
                                   <button
@@ -1412,7 +1817,7 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
                                       );
                                     }}
                                   >
-                                    <Icon name="more-horizontal" size={15} />
+                                    <Icon name="more-horizontal" size={16} />
                                   </button>
                                 </td>
                               </tr>
@@ -1425,9 +1830,55 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
                 )}
               </div>
 
+              {docPagination.total > DOC_PAGE_SIZE ? (
+                <div className="fg-coll-pagination">
+                  <span className="fg-pager-total">总数: {docPagination.total}</span>
+                  <div className="fg-pager">
+                    <button
+                      type="button"
+                      aria-label="第一页"
+                      disabled={docPage <= 1}
+                      onClick={() => goDocPage(1)}
+                    >
+                      «
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="上一页"
+                      disabled={docPage <= 1}
+                      onClick={() => goDocPage(docPage - 1)}
+                    >
+                      ‹
+                    </button>
+                    <span className="fg-pager-num">{docPage}</span>
+                    <span className="fg-pager-sep">/</span>
+                    <span className="fg-pager-max">{maxDocPage}</span>
+                    <button
+                      type="button"
+                      aria-label="下一页"
+                      disabled={docPage >= maxDocPage}
+                      onClick={() => goDocPage(docPage + 1)}
+                    >
+                      ›
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="最后一页"
+                      disabled={docPage >= maxDocPage}
+                      onClick={() => goDocPage(maxDocPage)}
+                    >
+                      »
+                    </button>
+                  </div>
+                  <span className="fg-pager-size">
+                    <b>{DOC_PAGE_SIZE}</b> / 页
+                  </span>
+                </div>
+              ) : null}
+
               {selectedIds.length > 0 ? (
                 <div className="fg-float-bar" role="region" aria-label="批量操作">
-                  <span className="selected-n">已选 ({selectedIds.length}) 项</span>
+                  <span className="selected-n">已选 {selectedIds.length} 项</span>
                   <span className="sep" />
                   <button type="button" className="link" onClick={() => setSelectedIds([])}>
                     取消选择
@@ -1443,7 +1894,7 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
                     批量移动
                   </button>
                   <button type="button" className="link danger" onClick={openBatchDelete}>
-                    <Icon name="trash" size={13} /> 批量删除
+                    <Icon name="trash" size={13} /> 批量删除文件
                   </button>
                 </div>
               ) : null}
@@ -1507,61 +1958,77 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
                     </>
                   )}
                 </button>
-                {searchHistory.length > 0 ? (
-                  <div className="fg-test-history-title">
-                    <span>测试历史</span>
-                    <small>仅保留本次会话</small>
+                <div className="fg-test-history-title">
+                  <span>测试历史</span>
+                  <small>共 {historyPagination.total} 条</small>
+                </div>
+                {historyError ? (
+                  <div className="fg-test-history-state error" role="alert">
+                    <span>{historyError}</span>
+                    <button
+                      type="button"
+                      className="link"
+                      onClick={() => void loadSearchHistory(historyPageRef.current)}
+                    >
+                      重试
+                    </button>
                   </div>
-                ) : null}
-                {searchHistory.length > 0 ? (
-                  <div className="fg-test-history">
-                    {searchHistory.map((entry) => (
-                      <button
-                        key={entry.id}
-                        type="button"
-                        className={`fg-history-item${entry.id === activeHistoryId ? ' active' : ''}`}
-                        onClick={() => {
-                          setActiveHistoryId(entry.id);
-                          setSearchResult(null);
-                          setSearchQuery(entry.query);
-                          setSearchError(null);
-                        }}
-                      >
-                        <span className="hq">{entry.query}</span>
-                        <span className="htime">{relativeHistoryTime(entry.at, nowMs)}</span>
-                        <span
-                          className="hdel"
-                          role="button"
-                          tabIndex={0}
-                          aria-label={`删除测试记录：${entry.query}`}
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            setSearchHistory((prev) => prev.filter((item) => item.id !== entry.id));
-                            if (activeHistoryId === entry.id) {
-                              setActiveHistoryId(null);
-                              setSearchResult(null);
-                            }
-                          }}
-                          onKeyDown={(event) => {
-                            if (event.key === 'Enter' || event.key === ' ') {
-                              event.preventDefault();
-                              event.stopPropagation();
-                              setSearchHistory((prev) =>
-                                prev.filter((item) => item.id !== entry.id),
-                              );
-                              if (activeHistoryId === entry.id) {
-                                setActiveHistoryId(null);
-                                setSearchResult(null);
-                              }
-                            }
+                ) : historyLoading && searchHistory.length === 0 ? (
+                  <div className="fg-test-history-state" role="status">
+                    正在加载测试历史…
+                  </div>
+                ) : searchHistory.length === 0 ? (
+                  <div className="fg-test-history-state">
+                    暂无测试历史，运行一次测试后会保留在这里
+                  </div>
+                ) : (
+                  <>
+                    <div className="fg-test-history">
+                      {searchHistory.map((entry) => (
+                        <button
+                          key={entry.id}
+                          type="button"
+                          className={`fg-history-item${entry.id === activeHistoryId ? ' active' : ''}`}
+                          onClick={() => {
+                            setActiveHistoryId(entry.id);
+                            setSearchResult(null);
+                            setSearchQuery(entry.query);
+                            setSearchError(null);
                           }}
                         >
-                          <Icon name="trash" size={13} />
+                          <span className="hq">{entry.query}</span>
+                          <span className="htime">{relativeHistoryTime(entry.at, nowMs)}</span>
+                        </button>
+                      ))}
+                    </div>
+                    {historyPagination.total > HISTORY_PAGE_SIZE ? (
+                      <div className="fg-history-pager">
+                        <button
+                          type="button"
+                          aria-label="上一页历史"
+                          disabled={historyLoading || historyPage <= 1}
+                          onClick={() => void loadSearchHistory(historyPage - 1)}
+                        >
+                          ‹
+                        </button>
+                        <span>
+                          {historyPage} / {Math.max(1, Math.ceil(historyPagination.total / HISTORY_PAGE_SIZE))}
                         </span>
-                      </button>
-                    ))}
-                  </div>
-                ) : null}
+                        <button
+                          type="button"
+                          aria-label="下一页历史"
+                          disabled={
+                            historyLoading ||
+                            historyPage >= Math.ceil(historyPagination.total / HISTORY_PAGE_SIZE)
+                          }
+                          onClick={() => void loadSearchHistory(historyPage + 1)}
+                        >
+                          ›
+                        </button>
+                      </div>
+                    ) : null}
+                  </>
+                )}
               </div>
 
               <div className="fg-test-right">
@@ -1591,8 +2058,12 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
                             <td>{searchModeLabel(activeResult.search_mode)}</td>
                             <td>{activeResult.top_k}</td>
                             <td>{activeResult.threshold}</td>
-                            <td className="close">关闭</td>
-                            <td className="close">关闭</td>
+                            <td className={activeResult.rerank_applied ? 'on' : 'close'}>
+                              {activeResult.rerank_applied ? '开启' : '关闭'}
+                            </td>
+                            <td className={activeResult.query_optimized ? 'on' : 'close'}>
+                              {activeResult.query_optimized ? '开启' : '关闭'}
+                            </td>
                           </tr>
                         </tbody>
                       </table>
@@ -1617,13 +2088,17 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
                               {citation.similarity.toFixed(4)}
                               {location ? ` | ${location}` : ''}
                             </div>
-                            <div className="fg-result-text">{resultExcerpt(citation.text)}</div>
+                            <div className={`fg-result-text${citation.text ? '' : ' muted'}`}>
+                              {citation.text
+                                ? resultExcerpt(citation.text)
+                                : '历史记录不含分块正文快照，点击「查看资料」定位原文'}
+                            </div>
                             <div className="fg-result-foot">
                               <span className="fg-result-actions">
                                 <button
                                   type="button"
                                   onClick={() =>
-                                    showToast('资料详情与分块编辑将在后续版本开放', 'info')
+                                    openItemDetail(citation.document_id, citation.chunk_id, true)
                                   }
                                 >
                                   <Icon name="pencil" size={12} /> 编辑数据
@@ -1635,7 +2110,7 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
                                 ) : (
                                   <button
                                     type="button"
-                                    onClick={() => openDocumentModal(citation.document_id)}
+                                    onClick={() => openItemDetail(citation.document_id)}
                                   >
                                     <Icon name="external-link" size={12} /> 查看资料
                                   </button>
@@ -1692,41 +2167,55 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
           <div className="fg-kb-id-text">{kb.id}</div>
         </div>
         <div className="fg-kb-info-field">
-          <div className="fg-kb-info-label">分块上限</div>
-          <div className="fg-kb-info-value">{chunkLimit}</div>
-        </div>
-        <div className="fg-kb-info-field">
           <div className="fg-kb-info-label">索引模型</div>
           <button
             type="button"
-            className="fg-model-select"
-            title={modelNames.embedding ? `当前库使用 ${modelNames.embedding}` : '选择索引模型'}
-            onClick={() => openModelPicker('embedding')}
+            className={`fg-model-select kbd-model-select${kbTraining ? ' is-disabled' : ''}`}
+            title={
+              kbTraining
+                ? '知识库有训练中或正在重建的索引'
+                : `当前使用：${(embeddingOption?.name ?? modelNames.embedding) || '未配置'}${
+                    embeddingOption?.providerLabel ? `（${embeddingOption.providerLabel}）` : ''
+                  }；点击修改`
+            }
+            aria-disabled={kbTraining}
+            onClick={() => {
+              if (kbTraining) {
+                showToast('知识库有训练中或正在重建的索引', 'warning');
+                return;
+              }
+              openModelPicker('embedding');
+            }}
           >
             <span className="fg-brand-glyph" aria-hidden="true">
-              <Icon name="sparkle" size={16} />
+              <KbModelBadge brandKey={embeddingOption?.brandKey} size={16} />
             </span>
-            <span className={`m-name${modelNames.embedding ? '' : ' unset'}`}>
-              {modelNames.embedding || '未配置'}
+            <span className={`m-name${embeddingOption || modelNames.embedding ? '' : ' unset'}`}>
+              {(embeddingOption?.name ?? modelNames.embedding) || '未配置'}
             </span>
             <span className="chev">
               <Icon name="chevron-down" size={12} />
             </span>
           </button>
+          {embeddingOption && modelNames.embedding && embeddingOption.name !== modelNames.embedding ? (
+            <div className="fg-kb-info-sub">全局默认：{modelNames.embedding}</div>
+          ) : null}
         </div>
         <div className="fg-kb-info-field">
           <div className="fg-kb-info-label">文本理解模型</div>
           <button
             type="button"
-            className="fg-model-select"
-            title={modelNames.text ? `当前库使用 ${modelNames.text}` : '选择文本理解模型'}
+            className="fg-model-select kbd-model-select"
+            title={`当前使用：${(textOption?.name ?? modelNames.text) || '未配置'}${
+              textOption?.providerLabel ? `（${textOption.providerLabel}）` : ''
+            }；点击修改`}
             onClick={() => openModelPicker('text')}
           >
             <span className="fg-brand-glyph" aria-hidden="true">
-              <Icon name="sparkle" size={16} />
+              <KbModelBadge brandKey={textOption?.brandKey} size={16} />
             </span>
-            <span className={`m-name${modelNames.text ? '' : ' unset'}`}>
-              {modelNames.text || '未配置'}
+            <span className={`m-name${textOption || modelNames.text ? '' : ' unset'}`}>
+              {(textOption?.name ?? modelNames.text) || '未配置'}
             </span>
             <span className="chev">
               <Icon name="chevron-down" size={12} />
@@ -1737,15 +2226,17 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
           <div className="fg-kb-info-label">图片理解模型</div>
           <button
             type="button"
-            className="fg-model-select"
-            title={modelNames.image ? `当前库使用 ${modelNames.image}` : '选择图片理解模型'}
+            className="fg-model-select kbd-model-select"
+            title={`当前使用：${(imageOption?.name ?? modelNames.image) || '未配置'}${
+              imageOption?.providerLabel ? `（${imageOption.providerLabel}）` : ''
+            }；点击修改`}
             onClick={() => openModelPicker('image')}
           >
             <span className="fg-brand-glyph" aria-hidden="true">
-              <Icon name="sparkle" size={16} />
+              <KbModelBadge brandKey={imageOption?.brandKey} size={16} />
             </span>
-            <span className={`m-name${modelNames.image ? '' : ' unset'}`}>
-              {modelNames.image || '未配置'}
+            <span className={`m-name${imageOption || modelNames.image ? '' : ' unset'}`}>
+              {(imageOption?.name ?? modelNames.image) || '未配置'}
             </span>
             <span className="chev">
               <Icon name="chevron-down" size={12} />
@@ -1757,7 +2248,32 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
       {rowMenuPos
         ? (() => {
             const rowDoc = documents.find((item) => item.id === rowMenuPos.docId);
-            if (!rowDoc) return null;
+            if (!rowDoc) {
+              const folder = collections.find((item) => item.id === rowMenuPos.docId);
+              if (!folder) return null;
+              return (
+                <div
+                  className="fg-sort-menu fg-row-menu"
+                  role="menu"
+                  style={{ left: Math.min(rowMenuPos.x, window.innerWidth - 190), top: rowMenuPos.y }}
+                >
+                  <button type="button" role="menuitem" onClick={() => openFolderEdit(folder)}>
+                    重命名
+                  </button>
+                  <button type="button" role="menuitem" onClick={() => openFolderMove(folder)}>
+                    移动
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="danger"
+                    onClick={() => openFolderDelete(folder)}
+                  >
+                    删除
+                  </button>
+                </div>
+              );
+            }
             return (
               <div
                 className="fg-sort-menu fg-row-menu"
@@ -1810,7 +2326,17 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
               onClick={() => {
                 setSortKey(key);
                 setSortDir(dir);
+                sortKeyRef.current = key;
+                sortDirRef.current = dir;
+                docPageRef.current = 1;
+                setDocPage(1);
                 setSortMenuPos(null);
+                void loadDocuments(latestFiltersRef.current, {
+                  silent: false,
+                  page: 1,
+                  sortKey: key,
+                  sortDir: dir,
+                });
               }}
             >
               {label}
@@ -1822,7 +2348,8 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
 
       <Modal
         open={modal.type === 'edit'}
-        title="编辑知识库"
+        title="编辑信息"
+        panelClassName="fg-modal fg-modal-sm"
         onClose={() => !busy && setModal({ type: 'none' })}
         footer={
           <>
@@ -1840,37 +2367,54 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
               className="fg-btn-primary"
               disabled={busy}
             >
-              {busy ? '保存中…' : '保存'}
+              {busy ? '保存中…' : '确认'}
             </button>
           </>
         }
       >
         <form
           id="kb-detail-edit-form"
-          className="kb-form"
+          className="fg-kb-form"
           onSubmit={(event) => void submitEdit(event)}
         >
-          <div className="kb-field">
-            <label className="kb-field-label" htmlFor="kb-detail-edit-name">
-              名称
-            </label>
-            <input
-              id="kb-detail-edit-name"
-              className="kb-input"
-              value={editName}
-              maxLength={120}
-              onChange={(event) => setEditName(event.target.value)}
-            />
+          <div className="fg-field">
+            <div className="fg-field-label">头像 &amp; 名称</div>
+            <div className="fg-name-row">
+              <input type="file" id="kb-detail-avatar-file" hidden accept="image/png,image/jpeg,image/webp" onChange={(event) => void handleAvatarPick(event, setEditAvatar)} />
+              <button
+                type="button"
+                className="fg-avatar-btn fg-avatar-pick"
+                title="设置头像"
+                aria-label="设置头像"
+                onClick={() => document.getElementById('kb-detail-avatar-file')?.click()}
+              >
+                {editAvatar ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={editAvatar} alt="" />
+                ) : (
+                  <Icon name="book-open" size={18} />
+                )}
+              </button>
+              <input
+                id="kb-detail-edit-name"
+                className="fg-input"
+                value={editName}
+                maxLength={100}
+                placeholder="给知识库取一个名字"
+                onChange={(event) => setEditName(event.target.value)}
+              />
+            </div>
           </div>
-          <div className="kb-field">
-            <label className="kb-field-label" htmlFor="kb-detail-edit-desc">
+          <div className="fg-field">
+            <label className="fg-field-label" htmlFor="kb-detail-edit-desc">
               介绍
             </label>
             <textarea
               id="kb-detail-edit-desc"
-              className="kb-textarea"
+              className="fg-textarea"
               value={editDesc}
-              maxLength={2000}
+              maxLength={200}
+              placeholder="请输入介绍（选填）"
               onChange={(event) => setEditDesc(event.target.value)}
             />
           </div>
@@ -1880,9 +2424,44 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
       </Modal>
 
       <Modal
-        open={modal.type === 'folder'}
-        title="新建文件夹"
-        size="narrow"
+        open={modal.type === 'folder' || modal.type === 'folder_edit'}
+        title={modal.type === 'folder_edit' ? '编辑文件夹' : '创建文件夹'}
+        panelClassName="fg-modal fg-modal-sm"
+        onClose={() => !busy && setModal({ type: 'none' })}
+        footer={
+          <button
+            type="submit"
+            form="kb-detail-folder-form"
+            className="fg-btn-primary"
+            disabled={busy}
+          >
+            {busy ? '提交中…' : '确认'}
+          </button>
+        }
+      >
+        <form
+          id="kb-detail-folder-form"
+          className="fg-folder-body"
+          onSubmit={(event) => void submitFolder(event)}
+        >
+          <input
+            id="kb-detail-folder-name"
+            className="fg-input"
+            value={folderName}
+            maxLength={100}
+            placeholder="输入文件夹名称"
+            autoFocus
+            onChange={(event) => setFolderName(event.target.value)}
+          />
+          <FieldError>{folderError}</FieldError>
+          {modalError ? <p className="kb-form-error">{modalError}</p> : null}
+        </form>
+      </Modal>
+
+      <Modal
+        open={modal.type === 'folder_delete'}
+        title="删除文件夹"
+        panelClassName="fg-modal fg-modal-sm"
         onClose={() => !busy && setModal({ type: 'none' })}
         footer={
           <>
@@ -1895,42 +2474,65 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
               取消
             </button>
             <button
-              type="submit"
-              form="kb-detail-folder-form"
-              className="fg-btn-primary"
+              type="button"
+              className="fg-btn-danger"
               disabled={busy}
+              onClick={() => void submitFolderDelete()}
             >
-              {busy ? '创建中…' : '创建'}
+              {busy ? '删除中…' : '删除'}
             </button>
           </>
         }
       >
-        <form
-          id="kb-detail-folder-form"
-          className="kb-form"
-          onSubmit={(event) => void submitFolder(event)}
-        >
-          <div className="kb-field">
-            <label className="kb-field-label" htmlFor="kb-detail-folder-name">
-              文件夹名称
-            </label>
-            <input
-              id="kb-detail-folder-name"
-              className="kb-input"
-              value={folderName}
-              maxLength={120}
-              placeholder="给文件夹取一个名字"
-              onChange={(event) => setFolderName(event.target.value)}
-            />
-          </div>
-          <FieldError>{folderError}</FieldError>
+        <div className="fg-modal-plain">
+          <p className="fg-confirm-text">确认删除该文件夹及里面所有内容？</p>
           {modalError ? <p className="kb-form-error">{modalError}</p> : null}
-        </form>
+        </div>
+      </Modal>
+
+      <Modal
+        open={modal.type === 'queue'}
+        title="排队情况"
+        panelClassName="fg-modal fg-modal-sm"
+        onClose={() => setModal({ type: 'none' })}
+        footer={
+          <button
+            type="button"
+            className="fg-btn-default"
+            onClick={() => setModal({ type: 'none' })}
+          >
+            关闭
+          </button>
+        }
+      >
+        <div className="fg-queue-list">
+          {trainingDocs.length === 0 ? (
+            <div className="fg-queue-empty">
+              {kb.name} 当前没有排队或处理中的任务
+            </div>
+          ) : (
+            trainingDocs.map((doc) => {
+              const status = documentStatusMeta(doc.status);
+              return (
+                <div className="fg-queue-row" key={doc.id}>
+                  <span className="fg-queue-name" title={doc.name}>
+                    {doc.name}
+                  </span>
+                  <span className={`fg-status ${status.cls}`}>
+                    <span className="dot" />
+                    <span>{status.label}</span>
+                  </span>
+                </div>
+              );
+            })
+          )}
+        </div>
       </Modal>
 
       <Modal
         open={modal.type === 'failed'}
-        title={`${kb.name} · 失败记录`}
+        title={`${kb.name} · 异常列表`}
+        panelClassName="fg-modal"
         onClose={() => setModal({ type: 'none' })}
         footer={
           <button
@@ -1945,7 +2547,7 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
         {failedDocs.length === 0 ? (
           <div className="fg-coll-empty">
             <Icon name="circle-check" size={36} />
-            <b>暂无失败记录</b>
+            <b>暂无异常资料</b>
             <span>所有资料均已成功处理</span>
           </div>
         ) : (
@@ -1975,6 +2577,16 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
                   >
                     查看
                   </button>
+                  <button
+                    type="button"
+                    className="fg-btn-primary"
+                    onClick={() => {
+                      setModal({ type: 'none' });
+                      void retrainDocument(doc.id);
+                    }}
+                  >
+                    重新处理
+                  </button>
                 </div>
               </div>
             ))}
@@ -1983,135 +2595,126 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
       </Modal>
 
       <Modal
-        open={modal.type === 'state' || modal.type === 'document'}
-        title={modal.type === 'document' ? '资料信息' : '处理状态'}
-        size={modal.type === 'state' ? 'narrow' : 'default'}
+        open={modal.type === 'state'}
+        title="处理状态"
+        panelClassName="fg-modal fg-modal-sm"
         onClose={() => setModal({ type: 'none' })}
         footer={
-          <button
-            type="button"
-            className="fg-btn-default"
-            onClick={() => setModal({ type: 'none' })}
-          >
-            关闭
-          </button>
+          <>
+            <button
+              type="button"
+              className="fg-btn-default"
+              onClick={() => setModal({ type: 'none' })}
+            >
+              关闭
+            </button>
+            {contextDocument?.status === 'failed' ? (
+              <button
+                type="button"
+                className="fg-btn-primary"
+                onClick={() => {
+                  const id = contextDocument.id;
+                  setModal({ type: 'none' });
+                  void retrainDocument(id);
+                }}
+              >
+                重新训练
+              </button>
+            ) : null}
+          </>
         }
       >
         {contextDocument ? (
-          modal.type === 'state' ? (
-            <>
-              <div className="fg-detail-state-steps">
-                {(
+          <>
+            <div className="fg-detail-state-steps">
+              {(
+                [
                   [
-                    ['获取数据', 'done', `已读取文件内容（${contextDocument.size_bytes} 字节）`],
-                    [
-                      '分割数据',
-                      contextDocument.status === 'failed'
-                        ? 'done'
-                        : contextDocument.status === 'pending'
-                          ? 'waiting'
-                          : contextDocument.status === 'processing'
-                            ? 'running'
-                            : 'done',
-                      '按照解析配置切分文本并生成分块',
-                    ],
-                    [
-                      '生成索引',
-                      contextDocument.status === 'failed'
-                        ? 'error'
-                        : contextDocument.status === 'pending'
-                          ? 'waiting'
-                          : contextDocument.status === 'processing'
-                            ? 'running'
-                            : 'done',
-                      contextDocument.status === 'failed'
-                        ? contextDocument.error_message || '索引处理失败，请检查模型配置或文件内容'
-                        : contextDocument.status === 'pending'
-                          ? '任务已进入队列，等待调度'
-                          : contextDocument.status === 'processing'
-                            ? '正在解析文本并写入向量索引'
-                            : '已生成向量索引，可被检索',
-                    ],
-                  ] as Array<[string, 'done' | 'waiting' | 'running' | 'error', string]>
-                ).map(([label, state, desc]) => (
-                  <div className="fg-detail-step" key={label}>
-                    <span
-                      style={{
-                        color:
-                          state === 'done'
-                            ? '#00a870'
-                            : state === 'error'
-                              ? '#e5484d'
-                              : state === 'running'
-                                ? '#3370ff'
-                                : 'var(--fg-gray-400)',
-                      }}
-                    >
-                      {state === 'error' ? (
-                        <Icon name="circle-alert" size={17} />
-                      ) : state === 'running' ? (
-                        <span
-                          className="spinner"
-                          style={{ width: 15, height: 15 }}
-                          aria-hidden="true"
-                        />
-                      ) : (
-                        <Icon name={state === 'done' ? 'circle-check' : 'circle-dot'} size={17} />
-                      )}
-                    </span>
-                    <div>
-                      <div className="fg-detail-step-title">{label}</div>
-                      <div className="fg-detail-step-desc">{desc}</div>
-                    </div>
-                    <span className="fg-detail-step-status">
-                      {state === 'done'
-                        ? '已完成'
-                        : state === 'running'
-                          ? '进行中'
+                    '获取数据',
+                    'done',
+                    contextDocument.status === 'failed'
+                      ? '数据读取成功'
+                      : `已读取文件内容，共 ${formatByteSize(contextDocument.size_bytes)}`,
+                  ],
+                  [
+                    '分割数据',
+                    contextDocument.status === 'failed'
+                      ? 'done'
+                      : contextDocument.status === 'pending'
+                        ? 'waiting'
+                        : contextDocument.status === 'processing'
+                          ? 'running'
+                          : 'done',
+                    '按照解析配置切分文本并生成分块',
+                  ],
+                  [
+                    '生成索引',
+                    contextDocument.status === 'failed'
+                      ? 'error'
+                      : contextDocument.status === 'pending'
+                        ? 'waiting'
+                        : contextDocument.status === 'processing'
+                          ? 'running'
+                          : 'done',
+                    contextDocument.status === 'failed'
+                      ? contextDocument.error_message || '训练异常，请检查模型配置后重新索引'
+                      : contextDocument.status === 'pending'
+                        ? '任务已进入队列，等待调度'
+                        : contextDocument.status === 'processing'
+                          ? '正在解析文本并写入向量索引'
+                          : '已生成向量索引，可被检索',
+                  ],
+                ] as Array<[string, 'done' | 'waiting' | 'running' | 'error', string]>
+              ).map(([label, state, desc]) => (
+                <div className="fg-detail-step" key={label}>
+                  <span
+                    style={{
+                      color:
+                        state === 'done'
+                          ? 'var(--color-success)'
                           : state === 'error'
-                            ? '失败'
-                            : state === 'waiting'
-                              ? '排队中'
-                              : '等待中'}
-                    </span>
+                            ? 'var(--color-danger)'
+                            : state === 'running'
+                              ? 'var(--color-accent)'
+                              : 'var(--color-text-subtle)',
+                      marginTop: 1,
+                    }}
+                  >
+                    {state === 'error' ? (
+                      <Icon name="circle-alert" size={17} />
+                    ) : state === 'running' ? (
+                      <span
+                        className="spinner"
+                        style={{ width: 15, height: 15, borderWidth: 2 }}
+                        aria-hidden="true"
+                      />
+                    ) : (
+                      <Icon name={state === 'done' ? 'circle-check' : 'circle-dot'} size={17} />
+                    )}
+                  </span>
+                  <div>
+                    <div className="fg-detail-step-title">{label}</div>
+                    <div className="fg-detail-step-desc">{desc}</div>
                   </div>
-                ))}
-              </div>
-              <div className="fg-detail-state-meta">
-                <span>处理模式：分块存储</span>
-                <span>资料 ID：{contextDocument.id}</span>
-              </div>
-            </>
-          ) : (
-            <div className="kb-form">
-              <div className="fg-kb-info-field" style={{ marginBottom: 8 }}>
-                <div className="fg-kb-info-label">名称</div>
-                <div className="fg-kb-info-value" style={{ wordBreak: 'break-all' }}>
-                  {contextDocument.name}
+                  <span className="fg-detail-step-status">
+                    {state === 'done'
+                      ? '已完成'
+                      : state === 'running'
+                        ? '进行中'
+                        : state === 'error'
+                          ? '失败'
+                          : state === 'waiting'
+                            ? '排队中'
+                            : '等待中'}
+                  </span>
                 </div>
-              </div>
-              <div className="fg-kb-info-field" style={{ marginBottom: 8 }}>
-                <div className="fg-kb-info-label">格式 / 大小</div>
-                <div className="fg-kb-info-value">
-                  {contextDocument.format.toUpperCase()} · {contextDocument.size_bytes} 字节
-                </div>
-              </div>
-              <div className="fg-kb-info-field" style={{ marginBottom: 8 }}>
-                <div className="fg-kb-info-label">状态 / 分块数</div>
-                <div className="fg-kb-info-value">
-                  {documentStatusMeta(contextDocument.status).label} · {contextDocument.chunk_count}{' '}
-                  个分块
-                </div>
-              </div>
-              <div className="fg-kb-info-field" style={{ marginBottom: 0 }}>
-                <div className="fg-kb-info-label">更新时间</div>
-                <div className="fg-kb-info-value">
-                  {formatDetailDate(contextDocument.updated_at)}
-                </div>
-              </div>
-              <p className="fg-detail-modal-hint">资料详情、分块查看与编辑将在后续版本开放。</p>
+              ))}
             </div>
-          )
+            <div className="fg-detail-state-meta">
+              <span>处理模式：分块存储</span>
+              <span>资料 ID：{contextDocument.id}</span>
+            </div>
+          </>
         ) : (
           <div className="fg-coll-empty">
             <b>资料不存在或已删除</b>
@@ -2165,11 +2768,20 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
 
       <Modal
         open={modal.type === 'row_move'}
-        title="移动资料"
-        size="narrow"
+        title="移动"
+        panelClassName="fg-modal fg-modal-sm"
         onClose={() => !busy && setModal({ type: 'none' })}
         footer={
           <>
+            <button
+              type="button"
+              className="fg-btn-default"
+              disabled={busy}
+              onClick={() => void applyRowMove(null)}
+            >
+              移动到根目录
+            </button>
+            <span style={{ flex: 1 }} />
             <button
               type="button"
               className="fg-btn-default"
@@ -2181,41 +2793,59 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
             <button
               type="button"
               className="fg-btn-primary"
-              disabled={busy}
-              onClick={() => void submitRowMove()}
+              disabled={busy || !moveTouched}
+              onClick={() => void applyRowMove(moveTarget || null)}
             >
-              {busy ? '移动中…' : '确认移动'}
+              {busy ? '移动中…' : '确认'}
             </button>
           </>
         }
       >
-        <div className="kb-form">
-          <div className="kb-field">
-            <label className="kb-field-label" htmlFor="kb-row-move-target">
-              选择目标文件夹
-            </label>
-            <select
-              id="kb-row-move-target"
-              className="kb-input"
-              value={moveTarget}
-              onChange={(event) => setMoveTarget(event.target.value)}
+        {renderMoveTree()}
+      </Modal>
+
+      <Modal
+        open={modal.type === 'folder_move'}
+        title="移动"
+        panelClassName="fg-modal fg-modal-sm"
+        onClose={() => !busy && setModal({ type: 'none' })}
+        footer={
+          <>
+            <button
+              type="button"
+              className="fg-btn-default"
+              disabled={busy}
+              onClick={() => void applyFolderMove(null)}
             >
-              <option value="">资料根目录</option>
-              {collections.map((collection) => (
-                <option key={collection.id} value={collection.id}>
-                  {collection.name}
-                </option>
-              ))}
-            </select>
-          </div>
-          {modalError ? <p className="kb-form-error">{modalError}</p> : null}
-        </div>
+              移动到根目录
+            </button>
+            <span style={{ flex: 1 }} />
+            <button
+              type="button"
+              className="fg-btn-default"
+              disabled={busy}
+              onClick={() => setModal({ type: 'none' })}
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              className="fg-btn-primary"
+              disabled={busy || !moveTouched}
+              onClick={() => void applyFolderMove(moveTarget || null)}
+            >
+              {busy ? '移动中…' : '确认'}
+            </button>
+          </>
+        }
+      >
+        {renderMoveTree(modal.type === 'folder_move' ? modal.collectionId : undefined)}
       </Modal>
 
       <Modal
         open={modal.type === 'row_delete'}
         title="删除资料"
-        size="narrow"
+        panelClassName="fg-modal fg-modal-sm"
         onClose={() => !busy && setModal({ type: 'none' })}
         footer={
           <>
@@ -2238,27 +2868,23 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
           </>
         }
       >
-        <div className="kb-delete-content">
-          <p className="kb-confirm-text">
+        <div className="fg-modal-plain">
+          <p className="fg-confirm-text">
             确定要删除「
             {documents.find(
               (item) => item.id === (modal.type === 'row_delete' ? modal.documentId : ''),
             )?.name ?? ''}
             」吗？
           </p>
-          <p className="kb-del-warn">删除后其分块与索引将一并移除，且无法恢复。</p>
-          {modalError ? (
-            <p className="kb-form-error" style={{ marginTop: 10 }}>
-              {modalError}
-            </p>
-          ) : null}
+          <p className="fg-del-warn">资料的分块与索引将一并删除，且无法恢复。</p>
+          {modalError ? <p className="kb-form-error">{modalError}</p> : null}
         </div>
       </Modal>
 
       <Modal
         open={modal.type === 'batch_delete'}
         title="批量删除资料"
-        size="narrow"
+        panelClassName="fg-modal fg-modal-sm"
         onClose={() => !busy && setModal({ type: 'none' })}
         footer={
           <>
@@ -2281,24 +2907,29 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
           </>
         }
       >
-        <div className="kb-delete-content">
-          <p className="kb-confirm-text">确定要删除选中的 {selectedIds.length} 份资料吗？</p>
-          <p className="kb-del-warn">删除后其分块与索引将一并移除，且无法恢复。</p>
-          {modalError ? (
-            <p className="kb-form-error" style={{ marginTop: 10 }}>
-              {modalError}
-            </p>
-          ) : null}
+        <div className="fg-modal-plain">
+          <p className="fg-confirm-text">确定要删除选中的 {selectedIds.length} 份资料吗？</p>
+          <p className="fg-del-warn">删除后其分块与索引将一并移除，且无法恢复。</p>
+          {modalError ? <p className="kb-form-error">{modalError}</p> : null}
         </div>
       </Modal>
 
       <Modal
         open={modal.type === 'batch_move'}
-        title="移动资料"
-        size="narrow"
+        title="移动"
+        panelClassName="fg-modal fg-modal-sm"
         onClose={() => !busy && setModal({ type: 'none' })}
         footer={
           <>
+            <button
+              type="button"
+              className="fg-btn-default"
+              disabled={busy}
+              onClick={() => void applyBatchMove(null)}
+            >
+              移动到根目录
+            </button>
+            <span style={{ flex: 1 }} />
             <button
               type="button"
               className="fg-btn-default"
@@ -2310,50 +2941,38 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
             <button
               type="button"
               className="fg-btn-primary"
-              disabled={busy}
-              onClick={() => void submitBatchMove()}
+              disabled={busy || !moveTouched}
+              onClick={() => void applyBatchMove(moveTarget || null)}
             >
-              {busy ? '移动中…' : '确认移动'}
+              {busy ? '移动中…' : '确认'}
             </button>
           </>
         }
       >
-        <div className="kb-form">
-          <div className="kb-field">
-            <label className="kb-field-label" htmlFor="kb-detail-move-target">
-              选择目标文件夹
-            </label>
-            <select
-              id="kb-detail-move-target"
-              className="kb-input"
-              value={moveTarget}
-              onChange={(event) => setMoveTarget(event.target.value)}
-            >
-              <option value="">资料根目录</option>
-              {collections.map((collection) => (
-                <option key={collection.id} value={collection.id}>
-                  {collection.name}
-                </option>
-              ))}
-            </select>
-          </div>
-          {modalError ? <p className="kb-form-error">{modalError}</p> : null}
-        </div>
+        {renderMoveTree()}
       </Modal>
 
       <Modal
         open={modal.type === 'searchcfg'}
-        title="搜索配置"
-        onClose={() => !busy && setModal({ type: 'none' })}
+        title="知识库搜索配置"
+        panelClassName="fg-modal fg-searchcfg"
+        onClose={() => {
+          if (busy) return;
+          setCfgModelMenu(null);
+          setModal({ type: 'none' });
+        }}
         footer={
           <>
             <button
               type="button"
               className="fg-btn-default"
               disabled={busy}
-              onClick={() => setModal({ type: 'none' })}
+              onClick={() => {
+                setCfgModelMenu(null);
+                setModal({ type: 'none' });
+              }}
             >
-              取消
+              关闭
             </button>
             <button
               type="button"
@@ -2361,126 +2980,528 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
               disabled={busy}
               onClick={() => void saveSearchConfig()}
             >
-              {busy ? '保存中…' : '保存配置'}
+              {busy ? '保存中…' : '完成'}
             </button>
           </>
         }
       >
-        <div className="fg-searchcfg-tabs" role="tablist">
-          {(
-            [
-              ['search', '搜索设置'],
-              ['rerank', '结果重排'],
-              ['optimize', '问题优化'],
-            ] as Array<['search' | 'rerank' | 'optimize', string]>
-          ).map(([key, label]) => (
-            <button
-              key={key}
-              type="button"
-              role="tab"
-              aria-selected={configTab === key}
-              className={`fg-searchcfg-tab${configTab === key ? ' active' : ''}`}
-              onClick={() => setConfigTab(key)}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-        {configTab === 'search' ? (
-          <>
-            {('hybrid' as const,
-            [
-              ['hybrid', '混合检索', '结合语义与关键词召回，默认推荐'],
-              ['vector', '语义检索', '仅使用向量相似度召回'],
-              ['keyword', '全文检索', '仅使用关键词匹配召回'],
-            ] as Array<['hybrid' | 'vector' | 'keyword', string, string]>).map(
-              ([value, label, desc]) => (
+        <div
+          className="fg-searchcfg-inner"
+          onClick={() => {
+            if (cfgModelMenu) setCfgModelMenu(null);
+          }}
+        >
+          <div className="fg-cfg-tabs-wrap">
+            <div className="fg-tabs-row" role="tablist" aria-label="搜索配置">
+              {(
+                [
+                  ['searchMode', 'settings', '搜索方式'],
+                  ['searchFilter', 'funnel', '搜索过滤'],
+                  ['queryOptimize', 'sparkle', '问题优化'],
+                ] as Array<['searchMode' | 'searchFilter' | 'queryOptimize', string, string]>
+              ).map(([key, ico, label]) => (
                 <button
-                  key={value}
+                  key={key}
                   type="button"
-                  className={`fg-radio-card${configDraft.search_mode === value ? ' active' : ''}`}
-                  aria-pressed={configDraft.search_mode === value}
-                  onClick={() => setConfigDraft((prev) => ({ ...prev, search_mode: value }))}
+                  role="tab"
+                  aria-selected={configTab === key}
+                  className={`fg-tab-item fg-cfg-tab${configTab === key ? ' active' : ''}`}
+                  onClick={() => {
+                    setConfigTab(key);
+                    setCfgModelMenu(null);
+                    setConfigError(null);
+                  }}
                 >
-                  <span className="fg-radio-dot" />
-                  <span>
-                    <b>{label}</b>
-                    <small>{desc}</small>
+                  <span className="fg-tab-ico">
+                    <Icon name={ico as 'settings'} size={14} />
                   </span>
+                  <span>{label}</span>
                 </button>
-              ),
-            )}
-            <div className="fg-range-row" style={{ marginTop: 16 }}>
-              <label className="lbl" htmlFor="kb-search-topk">
-                引用上限
-              </label>
-              <input
-                type="range"
-                min={1}
-                max={20}
-                step={1}
-                value={configDraft.top_k}
-                aria-label="引用上限滑块"
-                onChange={(event) =>
-                  setConfigDraft((prev) => ({ ...prev, top_k: Number(event.target.value) }))
-                }
-              />
-              <input
-                id="kb-search-topk"
-                type="number"
-                className="num"
-                min={1}
-                max={20}
-                step={1}
-                value={configDraft.top_k}
-                onChange={(event) =>
-                  setConfigDraft((prev) => ({ ...prev, top_k: Number(event.target.value) }))
-                }
-              />
+              ))}
             </div>
-            <div className="fg-range-row">
-              <label className="lbl" htmlFor="kb-search-threshold">
-                最低相关度
-              </label>
-              <input
-                type="range"
-                min={0}
-                max={1}
-                step={0.01}
-                value={configDraft.threshold}
-                aria-label="最低相关度滑块"
-                onChange={(event) =>
-                  setConfigDraft((prev) => ({ ...prev, threshold: Number(event.target.value) }))
-                }
-              />
-              <input
-                id="kb-search-threshold"
-                type="number"
-                className="num"
-                min={0}
-                max={1}
-                step={0.01}
-                value={configDraft.threshold}
-                onChange={(event) =>
-                  setConfigDraft((prev) => ({ ...prev, threshold: Number(event.target.value) }))
-                }
-              />
+          </div>
+
+          {configTab === 'searchMode' ? (
+            <div className="fg-cfg-body fg-cfg-mode">
+              {SEARCH_MODE_OPTIONS.map((option) => {
+                const active = configDraft.search_mode === option.value;
+                const mixedExtra =
+                  option.value === 'mixed' ? (
+                    <div className="fg-cfg-radio-extra" onClick={(event) => event.stopPropagation()}>
+                      <div className="fg-cfg-mixweight">
+                        <div className="fg-cfg-mixweight-top">
+                          <div>
+                            <span className="lbl">语义检索</span>
+                            <span className="val">{Number(configDraft.embedding_weight).toFixed(2)}</span>
+                          </div>
+                          <div>
+                            <span className="lbl">全文检索</span>
+                            <span className="val">
+                              {(1 - Number(configDraft.embedding_weight)).toFixed(2)}
+                            </span>
+                          </div>
+                        </div>
+                        <input
+                          type="range"
+                          className="fg-cfg-range"
+                          min={0.1}
+                          max={0.9}
+                          step={0.01}
+                          value={configDraft.embedding_weight}
+                          aria-label="语义检索权重"
+                          style={
+                            {
+                              ['--pct' as string]: `${Math.max(
+                                0,
+                                Math.min(
+                                  100,
+                                  ((Number(configDraft.embedding_weight) - 0.1) / 0.8) * 100,
+                                ),
+                              )}%`,
+                            } as CSSProperties
+                          }
+                          onChange={(event) =>
+                            setConfigDraft((prev) => ({
+                              ...prev,
+                              embedding_weight: Number(event.target.value),
+                            }))
+                          }
+                        />
+                      </div>
+                    </div>
+                  ) : null;
+                return (
+                  <div
+                    key={option.value}
+                    role="radio"
+                    aria-checked={active}
+                    tabIndex={0}
+                    className={`fg-radio-card${active ? ' active' : ''}`}
+                    onClick={(event) => {
+                      if ((event.target as HTMLElement).closest('.fg-cfg-radio-extra')) return;
+                      setConfigDraft((prev) => ({ ...prev, search_mode: option.value }));
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter' || event.key === ' ') {
+                        event.preventDefault();
+                        setConfigDraft((prev) => ({ ...prev, search_mode: option.value }));
+                      }
+                    }}
+                  >
+                    <div className="fg-cfg-radio-main">
+                      <span className="radio-dot" />
+                      <div className="fg-cfg-radio-text">
+                        <b>{option.label}</b>
+                        <small>{option.desc}</small>
+                      </div>
+                    </div>
+                    {mixedExtra}
+                  </div>
+                );
+              })}
+
+              <div className="fg-switch-row fg-cfg-mode-rerank">
+                <div>
+                  <span>结果重排</span>
+                  <span
+                    className="fg-q-tip"
+                    role="img"
+                    aria-label="使用重排模型来进行二次排序，可增强综合排名。"
+                    title="使用重排模型来进行二次排序，可增强综合排名。"
+                  >
+                    <Icon name="circle-help" size={13} />
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={configDraft.using_rerank}
+                  aria-label="结果重排"
+                  className={`fg-switch${configDraft.using_rerank ? ' on' : ''}`}
+                  onClick={() =>
+                    setConfigDraft((prev) => ({ ...prev, using_rerank: !prev.using_rerank }))
+                  }
+                />
+              </div>
+
+              {configDraft.using_rerank ? (
+                <>
+                  <div className="fg-cfg-modelrow fg-cfg-rerankrow">
+                    <span className="lbl">重排模型</span>
+                    <div className="fg-cfg-modelbox">
+                      <div className={`fg-cfg-mpick${cfgModelMenu === 'rerank' ? ' open' : ''}`}>
+                        <button
+                          type="button"
+                          id="fgCfg_rerankModel"
+                          className={`fg-cfg-mpick-btn${cfgModelMenu === 'rerank' ? ' open' : ''}`}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            setCfgModelMenu(cfgModelMenu === 'rerank' ? null : 'rerank');
+                          }}
+                        >
+                          {(() => {
+                            const cur = rerankModelOptions.find(
+                              (o) => o.name === configDraft.rerank_model,
+                            );
+                            return (
+                              <>
+                                {cur ? (
+                                  <span className="fg-cfg-mpick-ico">
+                                    <KbModelBadge brandKey={cur.brandKey} size={16} />
+                                  </span>
+                                ) : null}
+                                <span className={`fg-cfg-mpick-txt${cur ? '' : ' ph'}`}>
+                                  {cur ? cur.name : '未配置'}
+                                </span>
+                              </>
+                            );
+                          })()}
+                          <span className="fg-cfg-mpick-chev">
+                            <Icon name="chevron-down" size={16} />
+                          </span>
+                        </button>
+                        {cfgModelMenu === 'rerank' ? (
+                          <div
+                            className="fg-cfg-mpick-menu"
+                            onClick={(event) => event.stopPropagation()}
+                          >
+                            {rerankModelOptions.length ? (
+                              rerankModelOptions.map((o) => (
+                                <button
+                                  key={o.id}
+                                  type="button"
+                                  className={`fg-cfg-mpick-item${
+                                    configDraft.rerank_model === o.name ? ' sel' : ''
+                                  }`}
+                                  onClick={() => {
+                                    setConfigDraft((prev) => ({ ...prev, rerank_model: o.name }));
+                                    setCfgModelMenu(null);
+                                  }}
+                                >
+                                  <span className="fg-cfg-mpick-ico">
+                                    <KbModelBadge brandKey={o.brandKey} size={16} />
+                                  </span>
+                                  <span className="fg-cfg-mpick-name">{o.name}</span>
+                                </button>
+                              ))
+                            ) : (
+                              <div className="fg-cfg-mpick-empty">
+                                暂无可选模型，请先到「模型服务」添加。
+                              </div>
+                            )}
+                          </div>
+                        ) : null}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="fg-range-row">
+                    <span className="lbl">
+                      重排候选数{' '}
+                      <span
+                        className="fg-q-tip"
+                        role="img"
+                        aria-label="从召回结果中最多取前 N 条分块送入重排模型，超出部分按召回顺序截断，不参与重排。数值越大，重排耗时越长、对模型负载越高，但重排产生的作用越大。"
+                        title="从召回结果中最多取前 N 条分块送入重排模型，超出部分按召回顺序截断，不参与重排。数值越大，重排耗时越长、对模型负载越高，但重排产生的作用越大。"
+                      >
+                        <Icon name="circle-help" size={13} />
+                      </span>
+                    </span>
+                    <input
+                      type="range"
+                      min={10}
+                      max={100}
+                      step={10}
+                      value={configDraft.rerank_candidate_num}
+                      aria-label="重排候选数滑块"
+                      onChange={(event) =>
+                        setConfigDraft((prev) => ({
+                          ...prev,
+                          rerank_candidate_num: Number(event.target.value),
+                        }))
+                      }
+                    />
+                    <input
+                      type="number"
+                      className="num"
+                      min={10}
+                      max={100}
+                      step={10}
+                      value={configDraft.rerank_candidate_num}
+                      aria-label="重排候选数"
+                      onChange={(event) =>
+                        setConfigDraft((prev) => ({
+                          ...prev,
+                          rerank_candidate_num: Number(event.target.value),
+                        }))
+                      }
+                    />
+                  </div>
+                  <div className="fg-range-row">
+                    <span className="lbl">重排权重</span>
+                    <input
+                      type="range"
+                      min={0.1}
+                      max={1}
+                      step={0.1}
+                      value={configDraft.rerank_weight}
+                      aria-label="重排权重滑块"
+                      onChange={(event) =>
+                        setConfigDraft((prev) => ({
+                          ...prev,
+                          rerank_weight: Number(event.target.value),
+                        }))
+                      }
+                    />
+                    <input
+                      type="number"
+                      className="num"
+                      min={0.1}
+                      max={1}
+                      step={0.01}
+                      value={configDraft.rerank_weight}
+                      aria-label="重排权重"
+                      onChange={(event) =>
+                        setConfigDraft((prev) => ({
+                          ...prev,
+                          rerank_weight: Number(event.target.value),
+                        }))
+                      }
+                    />
+                  </div>
+                </>
+              ) : null}
             </div>
-            {configError ? <p className="kb-form-error">{configError}</p> : null}
-          </>
-        ) : null}
-        {configTab === 'rerank' ? (
-          <div className="fg-switch-row">
-            <span>结果重排（当前版本未配置 Rerank 能力）</span>
-            <input type="checkbox" disabled aria-label="结果重排暂不可用" />
-          </div>
-        ) : null}
-        {configTab === 'optimize' ? (
-          <div className="fg-switch-row">
-            <span>问题优化（当前版本未开放）</span>
-            <input type="checkbox" disabled aria-label="问题优化暂不可用" />
-          </div>
-        ) : null}
+          ) : null}
+
+          {configTab === 'searchFilter' ? (
+            <div className="fg-cfg-body fg-cfg-filter">
+              <div className="fg-range-row">
+                <span className="lbl">
+                  引用上限{' '}
+                  <span
+                    className="fg-q-tip"
+                    role="img"
+                    aria-label="单次搜索最大的 token 数量，中文约 1 字=1.7 tokens，英文约 1 字=1 token"
+                    title="单次搜索最大的 token 数量，中文约 1 字=1.7 tokens，英文约 1 字=1 token"
+                  >
+                    <Icon name="circle-help" size={13} />
+                  </span>
+                </span>
+                <input
+                  type="range"
+                  min={100}
+                  max={20000}
+                  step={300}
+                  value={configDraft.quote_max}
+                  aria-label="引用上限滑块"
+                  onChange={(event) =>
+                    setConfigDraft((prev) => ({ ...prev, quote_max: Number(event.target.value) }))
+                  }
+                />
+                <input
+                  type="number"
+                  className="num"
+                  min={100}
+                  max={20000}
+                  step={100}
+                  value={configDraft.quote_max}
+                  aria-label="引用上限"
+                  onChange={(event) =>
+                    setConfigDraft((prev) => ({ ...prev, quote_max: Number(event.target.value) }))
+                  }
+                />
+              </div>
+              <div className="fg-range-row">
+                <span className="lbl">
+                  最低相关度{' '}
+                  <span
+                    className="fg-q-tip"
+                    role="img"
+                    aria-label="不同索引模型的相关度有区别，请通过搜索测试来选择合适的数值。使用 结果重排 时，使用重排结果进行过滤。"
+                    title="不同索引模型的相关度有区别，请通过搜索测试来选择合适的数值。使用 结果重排 时，使用重排结果进行过滤。"
+                  >
+                    <Icon name="circle-help" size={13} />
+                  </span>
+                </span>
+                {configDraft.using_rerank || configDraft.search_mode === 'embedding' ? (
+                  <>
+                    <input
+                      type="range"
+                      min={0}
+                      max={1}
+                      step={0.01}
+                      value={configDraft.similarity}
+                      aria-label="最低相关度滑块"
+                      onChange={(event) =>
+                        setConfigDraft((prev) => ({
+                          ...prev,
+                          similarity: Number(event.target.value),
+                        }))
+                      }
+                    />
+                    <input
+                      type="number"
+                      className="num"
+                      min={0}
+                      max={1}
+                      step={0.01}
+                      value={configDraft.similarity}
+                      aria-label="最低相关度"
+                      onChange={(event) =>
+                        setConfigDraft((prev) => ({
+                          ...prev,
+                          similarity: Number(event.target.value),
+                        }))
+                      }
+                    />
+                  </>
+                ) : (
+                  <span className="fg-nosim-tip">
+                    显式开启结果重排，或使用单一索引模型进行语义检索时，可设置最低相关度
+                  </span>
+                )}
+              </div>
+            </div>
+          ) : null}
+
+          {configTab === 'queryOptimize' ? (
+            <div className="fg-cfg-body">
+              <p className="fg-opt-desc">
+                开启问题优化功能，可以提高连续对话时知识库搜索的精度。开启该功能后，在进行知识库搜索时，会根据对话记录，利用
+                AI 补全问题缺失的信息。
+              </p>
+              <div className="fg-switch-row">
+                <div>
+                  <span>使用问题优化</span>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={configDraft.using_query_optimize}
+                  aria-label="使用问题优化"
+                  className={`fg-switch${configDraft.using_query_optimize ? ' on' : ''}`}
+                  onClick={() =>
+                    setConfigDraft((prev) => ({
+                      ...prev,
+                      using_query_optimize: !prev.using_query_optimize,
+                    }))
+                  }
+                />
+              </div>
+              {configDraft.using_query_optimize ? (
+                <>
+                  <div className="fg-cfg-modelrow fg-cfg-queryrow">
+                    <span className="lbl">AI 模型</span>
+                    <div className="fg-cfg-modelbox">
+                      <div
+                        className={`fg-cfg-mpick${cfgModelMenu === 'queryOptimize' ? ' open' : ''}`}
+                      >
+                        <button
+                          type="button"
+                          id="fgCfg_queryOptimizeModel"
+                          className={`fg-cfg-mpick-btn${
+                            cfgModelMenu === 'queryOptimize' ? ' open' : ''
+                          }`}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            setCfgModelMenu(
+                              cfgModelMenu === 'queryOptimize' ? null : 'queryOptimize',
+                            );
+                          }}
+                        >
+                          {(() => {
+                            const cur = chatModelOptions.find(
+                              (o) => o.name === configDraft.query_optimize_model,
+                            );
+                            return (
+                              <>
+                                {cur ? (
+                                  <span className="fg-cfg-mpick-ico">
+                                    <KbModelBadge brandKey={cur.brandKey} size={16} />
+                                  </span>
+                                ) : null}
+                                <span className={`fg-cfg-mpick-txt${cur ? '' : ' ph'}`}>
+                                  {cur ? cur.name : '未配置'}
+                                </span>
+                              </>
+                            );
+                          })()}
+                          <span className="fg-cfg-mpick-chev">
+                            <Icon name="chevron-down" size={16} />
+                          </span>
+                        </button>
+                        {cfgModelMenu === 'queryOptimize' ? (
+                          <div
+                            className="fg-cfg-mpick-menu"
+                            onClick={(event) => event.stopPropagation()}
+                          >
+                            {chatModelOptions.length ? (
+                              chatModelOptions.map((o) => (
+                                <button
+                                  key={o.id}
+                                  type="button"
+                                  className={`fg-cfg-mpick-item${
+                                    configDraft.query_optimize_model === o.name ? ' sel' : ''
+                                  }`}
+                                  onClick={() => {
+                                    setConfigDraft((prev) => ({
+                                      ...prev,
+                                      query_optimize_model: o.name,
+                                    }));
+                                    setCfgModelMenu(null);
+                                  }}
+                                >
+                                  <span className="fg-cfg-mpick-ico">
+                                    <KbModelBadge brandKey={o.brandKey} size={16} />
+                                  </span>
+                                  <span className="fg-cfg-mpick-name">{o.name}</span>
+                                </button>
+                              ))
+                            ) : (
+                              <div className="fg-cfg-mpick-empty">
+                                暂无可选模型，请先到「模型服务」添加。
+                              </div>
+                            )}
+                          </div>
+                        ) : null}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="fg-cfg-bgbox">
+                    <div className="fg-cfg-bglabel">
+                      <span>对话背景描述</span>
+                      <span
+                        className="fg-q-tip"
+                        role="img"
+                        aria-label="描述当前对话的范围，便于 AI 为当前问题进行补全和扩展。填写的内容，通常为该助手所用"
+                        title="描述当前对话的范围，便于 AI 为当前问题进行补全和扩展。填写的内容，通常为该助手所用"
+                      >
+                        <Icon name="circle-help" size={13} />
+                      </span>
+                    </div>
+                    <textarea
+                      id="fgCfg_queryOptimizeBg"
+                      className="fg-textarea"
+                      placeholder={'例如：\n关于 Python 的介绍和使用等问题。\n当前对话与游戏《GTA5》有关。'}
+                      value={configDraft.query_optimize_bg}
+                      onChange={(event) =>
+                        setConfigDraft((prev) => ({
+                          ...prev,
+                          query_optimize_bg: event.target.value,
+                        }))
+                      }
+                    />
+                  </div>
+                </>
+              ) : null}
+            </div>
+          ) : null}
+          {configError ? (
+            <p className="kb-form-error fg-cfg-error" role="alert">
+              {configError}
+            </p>
+          ) : null}
+        </div>
       </Modal>
 
       <Modal
@@ -2492,128 +3513,166 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
               ? '选择文本理解模型'
               : '选择图片理解模型'
         }
+        panelClassName="fg-modal fg-modal-sm"
         onClose={() => !modelSaving && setModelPicker(null)}
         footer={
-          modelPicker === 'embedding' ? (
-            <>
-              <button
-                type="button"
-                className="fg-btn-default"
-                disabled={modelSaving}
-                onClick={() => setModelPicker(null)}
-              >
-                取消
-              </button>
-              <button
-                type="button"
-                className="fg-btn-primary"
-                disabled={modelSaving || !embeddingConfirmId}
-                onClick={() => {
-                  if (embeddingConfirmId) {
-                    void applyModelSelection('embedding', embeddingConfirmId);
-                  }
-                }}
-              >
-                {modelSaving ? '切换中…' : '确认切换并重建向量'}
-              </button>
-            </>
-          ) : null
+          <button
+            type="button"
+            className="fg-btn-default"
+            disabled={modelSaving}
+            onClick={() => setModelPicker(null)}
+          >
+            取消
+          </button>
         }
       >
-        <div className="kb-form">
-          {modelPicker === 'text' ? (
-            <p className="fg-model-picker-hint">
-              用于问答对提取、自动补充索引等文本处理；未指定时跟随系统默认对话模型。
-            </p>
-          ) : null}
-          {modelPicker === 'image' ? (
-            <p className="fg-model-picker-hint">
-              用于图片自动索引与图片理解；未配置时图片资料仅存档、不参与检索。
-            </p>
-          ) : null}
-          {modelPicker === 'embedding' && embeddingConfirmId ? (
-            <p className="fg-model-picker-warning" role="alert">
-              切换索引模型后将重建全库向量（后台执行，期间旧向量不参与检索）。
-            </p>
-          ) : null}
-          <div className="fg-model-picker-list" role="listbox">
-            {modelPicker !== 'embedding' ? (
-              <button
-                type="button"
-                role="option"
-                aria-selected={
-                  modelPicker === 'text'
-                    ? !kb?.settings?.dataset_text_model_id
-                    : !kb?.settings?.dataset_image_model_id
-                }
-                className={`fg-model-option${
-                  (
-                    modelPicker === 'text'
-                      ? !kb?.settings?.dataset_text_model_id
-                      : !kb?.settings?.dataset_image_model_id
-                  )
-                    ? ' active'
-                    : ''
-                }`}
-                disabled={modelSaving}
-                onClick={() => void applyModelSelection(modelPicker!, '')}
-              >
-                <span className="m-name">{modelPicker === 'text' ? '跟随系统默认' : '未配置'}</span>
-                <span className="m-sub">
-                  {modelPicker === 'text'
-                    ? modelNames.embedding && bindings.chat
-                      ? (models.find((model) => model.id === bindings.chat)?.name ??
-                        '系统默认对话模型')
-                      : '系统默认对话模型'
-                    : '关闭图片理解与图片自动索引'}
-                </span>
-              </button>
-            ) : null}
-            {models
-              .filter((model) => model.model_type === modelPicker && model.enabled !== false)
-              .map((model) => {
-                const selected =
-                  modelPicker === 'embedding'
-                    ? embeddingConfirmId === model.id ||
-                      (!embeddingConfirmId && kb?.embedding_model_id === model.id)
-                    : modelPicker === 'text'
-                      ? kb?.settings?.dataset_text_model_id === model.id
-                      : kb?.settings?.dataset_image_model_id === model.id;
-                return (
-                  <button
-                    key={model.id}
-                    type="button"
-                    role="option"
-                    aria-selected={selected}
-                    className={`fg-model-option${selected ? ' active' : ''}`}
-                    disabled={modelSaving}
-                    onClick={() => {
-                      if (modelPicker === 'embedding') {
-                        if (model.id === kb?.embedding_model_id) {
-                          setModelPicker(null);
-                        } else {
-                          setEmbeddingConfirmId(model.id);
-                        }
-                      } else {
-                        void applyModelSelection(modelPicker!, model.id);
+        <div className="fg-pick-list" role="listbox">
+          {(() => {
+            const current =
+              modelPicker === 'embedding'
+                ? embeddingOption?.id ?? ''
+                : modelPicker === 'text'
+                  ? (typeof kb?.settings?.dataset_text_model_id === 'string'
+                      ? (kb.settings.dataset_text_model_id as string)
+                      : '')
+                  : (typeof kb?.settings?.dataset_image_model_id === 'string'
+                      ? (kb.settings.dataset_image_model_id as string)
+                      : '');
+            const items: KbModelOption[] =
+              modelPicker === 'embedding'
+                ? kbModelOptionsByType(modelOptions, 'embedding')
+                : modelPicker === 'text'
+                  ? chatModelOptions
+                  : kbModelOptionsByType(modelOptions, 'image');
+            return (
+              <>
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={!current}
+                  className={`fg-pick-item${!current ? ' sel' : ''}`}
+                  disabled={modelSaving}
+                  onClick={() => {
+                    if (modelPicker === 'embedding') {
+                      setModelPicker(null);
+                      if (kbTraining) {
+                        showToast('知识库有训练中或正在重建的索引', 'error');
+                        return;
                       }
-                    }}
-                  >
-                    <span className="m-name">{model.name}</span>
-                    <span className="m-sub">
-                      {model.model_type === 'embedding'
-                        ? `单块上限 ${resolveEmbeddingChunkLimit(model)} Token`
-                        : model.model_type === 'image'
-                          ? '图片理解'
-                          : '文本理解'}
+                      setModal({ type: 'embed_confirm', modelId: '' });
+                    } else {
+                      void applyModelSelection(modelPicker!, '');
+                    }
+                  }}
+                >
+                  <span className="fg-brand-glyph">
+                    <KbModelBadge brandKey="" size={18} />
+                  </span>
+                  <span className={current ? 'ph' : ''}>未配置</span>
+                  {!current ? (
+                    <span className="meta fg-pick-check">
+                      <Icon name="check" size={15} />
                     </span>
-                  </button>
-                );
-              })}
-            {models.filter((model) => model.model_type === modelPicker && model.enabled !== false)
-              .length === 0 ? (
-              <p className="fg-model-picker-hint">暂无可用模型，请先在模型服务中启用。</p>
-            ) : null}
+                  ) : null}
+                </button>
+                {items.map((model) => {
+                  const on = current === model.id;
+                  return (
+                    <button
+                      key={model.id}
+                      type="button"
+                      role="option"
+                      aria-selected={on}
+                      className={`fg-pick-item${on ? ' sel' : ''}`}
+                      disabled={modelSaving}
+                      onClick={() => {
+                        if (modelPicker === 'embedding') {
+                          if (on) {
+                            setModelPicker(null);
+                            return;
+                          }
+                          setModelPicker(null);
+                          if (kbTraining) {
+                            showToast('知识库有训练中或正在重建的索引', 'error');
+                            return;
+                          }
+                          setModal({ type: 'embed_confirm', modelId: model.id });
+                        } else {
+                          void applyModelSelection(modelPicker!, model.id);
+                        }
+                      }}
+                    >
+                      <span className="fg-brand-glyph">
+                        <KbModelBadge brandKey={model.brandKey} size={18} />
+                      </span>
+                      <span className="fg-pick-name">{model.name}</span>
+                      {model.providerLabel ? (
+                        <span className="meta">{model.providerLabel}</span>
+                      ) : null}
+                      {on ? (
+                        <span className="meta fg-pick-check">
+                          <Icon name="check" size={15} />
+                        </span>
+                      ) : null}
+                    </button>
+                  );
+                })}
+                {items.length === 0 ? (
+                  <p className="fg-pick-empty">暂无可选模型，请先到「模型服务」添加。</p>
+                ) : null}
+              </>
+            );
+          })()}
+          {modelError ? <p className="kb-form-error">{modelError}</p> : null}
+        </div>
+      </Modal>
+
+      <Modal
+        open={modal.type === 'embed_confirm'}
+        title="操作确认"
+        panelClassName="fg-modal fg-modal-sm"
+        onClose={() => !modelSaving && setModal({ type: 'none' })}
+        footer={
+          <>
+            <button
+              type="button"
+              className="fg-btn-default"
+              disabled={modelSaving}
+              onClick={() => setModal({ type: 'none' })}
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              className="fg-btn-primary"
+              disabled={modelSaving}
+              onClick={() => {
+                if (modal.type !== 'embed_confirm') return;
+                void applyModelSelection('embedding', modal.modelId);
+              }}
+            >
+              {modelSaving ? '切换中…' : '确认'}
+            </button>
+          </>
+        }
+      >
+        <div className="fg-modal-plain">
+          <p className="fg-confirm-text" style={{ fontWeight: 600 }}>
+            确认为知识库切换索引？
+          </p>
+          <p className="fg-del-warn">
+            切换索引是一个非常重量的操作，需要对您知识库内所有数据进行重新索引，时间可能较长，请确保账号内剩余积分充足。
+          </p>
+          <p className="fg-del-warn" style={{ marginTop: 6 }}>
+            此外，若关联应用包含其他索引模型的知识库，请确保系统已配置默认重排模型或已手动开启结果重排。
+          </p>
+          <div className="fg-embed-confirm-meta">
+            当前模型：{(embeddingOption?.name ?? modelNames.embedding) || '未配置'}
+            <br />
+            切换为：
+            {modal.type === 'embed_confirm' && modal.modelId
+              ? (modelOptionMap.get(modal.modelId)?.name ?? '未配置')
+              : '未配置'}
           </div>
           {modelError ? <p className="kb-form-error">{modelError}</p> : null}
         </div>

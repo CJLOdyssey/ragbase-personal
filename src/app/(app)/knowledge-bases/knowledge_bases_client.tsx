@@ -1,9 +1,10 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { CSSProperties, KeyboardEvent, MouseEvent } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { CSSProperties, ChangeEvent, KeyboardEvent, MouseEvent } from 'react';
 import { Icon } from '@/components/icons';
+import { KbModelBadge } from '@/components/model/kb_model_badge';
 import { Modal } from '@/components/ui/modal';
 import { PageErrorState } from '@/components/ui/page_error_state';
 import { useToast } from '@/components/ui/toast';
@@ -17,10 +18,14 @@ import {
   knowledgeBaseSortLabel,
   parseKnowledgeBasePage,
   pruneKnowledgeBaseSelection,
-  sortKnowledgeBases,
   toggleKnowledgeBaseSelection,
   validateKnowledgeBaseForm,
 } from '@/lib/ui/kb_list';
+import { avatarFromSettings, fileToAvatarDataUrl } from '@/lib/ui/kb_avatar';
+import { buildKbModelOptions, kbModelOptionsByType } from '@/lib/ui/kb_models';
+import type { KbModelOption, ModelServiceLike } from '@/lib/ui/kb_models';
+
+type FormModelField = 'embedding' | 'text' | 'image';
 
 type LoadStatus = 'loading' | 'ready' | 'error';
 
@@ -38,12 +43,6 @@ interface FormModalState {
   touched: boolean;
   submitting: boolean;
   error: string | null;
-}
-
-interface KnowledgeBaseModelOption {
-  id: string;
-  name: string;
-  model_type: string;
 }
 
 type DeleteModalState =
@@ -65,6 +64,7 @@ interface SortMenuState {
   y: number;
 }
 
+const KB_PAGE_SIZE = 20;
 const MENU_WIDTH = 172;
 const SORT_MENU_WIDTH = 168;
 
@@ -78,12 +78,21 @@ export function KnowledgeBasesClient() {
   const [status, setStatus] = useState<LoadStatus>('loading');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [sortKey, setSortKey] = useState<KnowledgeBaseSortKey>('updated_desc');
+  const [listPage, setListPage] = useState(1);
+  const [pagination, setPagination] = useState({
+    page: 1,
+    page_size: KB_PAGE_SIZE,
+    total: 0,
+    has_more: false,
+  });
   const [sortMenu, setSortMenu] = useState<SortMenuState | null>(null);
   const [batchMode, setBatchMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [formModal, setFormModal] = useState<FormModalState | null>(null);
-  const [modelOptions, setModelOptions] = useState<KnowledgeBaseModelOption[]>([]);
+  const [modelOptions, setModelOptions] = useState<KbModelOption[]>([]);
+  const [formAvatar, setFormAvatar] = useState('');
+  const [formModelMenu, setFormModelMenu] = useState<FormModelField | null>(null);
   const [deleteModal, setDeleteModal] = useState<DeleteModalState>(null);
   const [deleteInput, setDeleteInput] = useState('');
   const [deleteBusy, setDeleteBusy] = useState(false);
@@ -94,6 +103,11 @@ export function KnowledgeBasesClient() {
   const [nowMs, setNowMs] = useState(0);
 
   const loadSeqRef = useRef(0);
+  const loadListRef = useRef<
+    ((searchQuery: string, options?: { page?: number; sort?: KnowledgeBaseSortKey }) => void) | null
+  >(null);
+  const listPageRef = useRef(1);
+  const sortKeyRef = useRef<KnowledgeBaseSortKey>('updated_desc');
   const loadAbortRef = useRef<AbortController | null>(null);
   const mountedRef = useRef(true);
   const sortButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -113,57 +127,82 @@ export function KnowledgeBasesClient() {
     };
   }, []);
 
-  const loadList = useCallback(async (searchQuery: string) => {
-    loadAbortRef.current?.abort();
-    const controller = new AbortController();
-    loadAbortRef.current = controller;
-    const requestId = loadSeqRef.current + 1;
-    loadSeqRef.current = requestId;
-    setStatus('loading');
-    setErrorMessage(null);
-    try {
-      const queryString = buildQuery({
-        page: 1,
-        page_size: 100,
-        q: searchQuery.trim() || null,
-      });
-      const payload = await apiRequest<unknown>(`/api/v1/knowledge-bases${queryString}`, {
-        signal: controller.signal,
-      });
-      if (controller.signal.aborted || loadSeqRef.current !== requestId) {
-        return;
+  const loadList = useCallback(
+    async (searchQuery: string, options?: { page?: number; sort?: KnowledgeBaseSortKey }) => {
+      const pageNo = options?.page ?? listPageRef.current;
+      const sort = options?.sort ?? sortKeyRef.current;
+      loadAbortRef.current?.abort();
+      const controller = new AbortController();
+      loadAbortRef.current = controller;
+      const requestId = loadSeqRef.current + 1;
+      loadSeqRef.current = requestId;
+      setStatus('loading');
+      setErrorMessage(null);
+      try {
+        const queryString = buildQuery({
+          page: pageNo,
+          page_size: KB_PAGE_SIZE,
+          q: searchQuery.trim() || null,
+          sort,
+        });
+        const payload = await apiRequest<unknown>(`/api/v1/knowledge-bases${queryString}`, {
+          signal: controller.signal,
+        });
+        if (controller.signal.aborted || loadSeqRef.current !== requestId) {
+          return;
+        }
+        const page = parseKnowledgeBasePage(payload);
+        if (page.items.length === 0 && page.pagination.page > 1 && page.pagination.total > 0) {
+          const lastPage = Math.max(1, Math.ceil(page.pagination.total / KB_PAGE_SIZE));
+          listPageRef.current = lastPage;
+          setListPage(lastPage);
+          window.setTimeout(() => loadListRef.current?.(searchQuery, { page: lastPage, sort }), 0);
+          return;
+        }
+        setItems(page.items);
+        setPagination(page.pagination);
+        listPageRef.current = page.pagination.page;
+        setListPage(page.pagination.page);
+        sortKeyRef.current = sort;
+        setResultQuery(searchQuery.trim());
+        setNowMs(Date.now());
+        setStatus('ready');
+        setSelectedIds((current) =>
+          pruneKnowledgeBaseSelection(
+            current,
+            page.items.map((item) => item.id),
+          ),
+        );
+      } catch (error) {
+        if (
+          controller.signal.aborted ||
+          loadSeqRef.current !== requestId ||
+          (error instanceof DOMException && error.name === 'AbortError')
+        ) {
+          return;
+        }
+        setItems([]);
+        setResultQuery(searchQuery.trim());
+        setErrorMessage(getApiErrorMessage(error, '加载知识库失败，请稍后重试'));
+        setStatus('error');
       }
-      const page = parseKnowledgeBasePage(payload);
-      setItems(page.items);
-      setResultQuery(searchQuery.trim());
-      setNowMs(Date.now());
-      setStatus('ready');
-      setSelectedIds((current) =>
-        pruneKnowledgeBaseSelection(
-          current,
-          page.items.map((item) => item.id),
-        ),
-      );
-    } catch (error) {
-      if (
-        controller.signal.aborted ||
-        loadSeqRef.current !== requestId ||
-        (error instanceof DOMException && error.name === 'AbortError')
-      ) {
-        return;
-      }
-      setItems([]);
-      setResultQuery(searchQuery.trim());
-      setErrorMessage(getApiErrorMessage(error, '加载知识库失败，请稍后重试'));
-      setStatus('error');
-    }
-  }, []);
+    },
+    [],
+  );
+
+  useEffect(() => {
+    loadListRef.current = (searchQuery, options) => {
+      void loadList(searchQuery, options);
+    };
+  }, [loadList]);
 
   useEffect(() => {
     const trimmed = query.trim();
     const delay = trimmed.length > 0 ? 250 : 0;
     const timer = window.setTimeout(() => {
-      void loadList(trimmed);
+      listPageRef.current = 1;
+      setListPage(1);
+      void loadList(trimmed, { page: 1 });
     }, delay);
     return () => window.clearTimeout(timer);
   }, [query, loadList]);
@@ -243,7 +282,16 @@ export function KnowledgeBasesClient() {
     return () => window.cancelAnimationFrame(frame);
   }, [deleteModal]);
 
-  const sortedItems = useMemo(() => sortKnowledgeBases(items, sortKey), [items, sortKey]);
+  // 服务端已按 sort 排序并分页，前端不再本地排序。
+  const sortedItems = items;
+  const maxListPage = Math.max(1, Math.ceil(pagination.total / KB_PAGE_SIZE));
+  const goListPage = (next: number) => {
+    const target = Math.min(maxListPage, Math.max(1, next));
+    if (target === listPageRef.current) return;
+    listPageRef.current = target;
+    setListPage(target);
+    void loadList(query.trim(), { page: target });
+  };
   const filtered = resultQuery.length > 0;
   const selectedCount = selectedIds.length;
   const allVisibleSelected =
@@ -253,32 +301,62 @@ export function KnowledgeBasesClient() {
     : null;
 
   const loadModelOptions = useCallback(async () => {
-    try {
-      const payload = await apiRequest<unknown>('/api/v1/models?page=1&page_size=200');
-      const raw = Array.isArray(payload)
-        ? payload
-        : payload &&
-            typeof payload === 'object' &&
-            Array.isArray((payload as { items?: unknown[] }).items)
-          ? ((payload as { items: unknown[] }).items ?? [])
-          : [];
-      if (!mountedRef.current) return;
-      setModelOptions(
-        raw
-          .filter(
-            (item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object',
-          )
-          .map((item) => ({
-            id: String(item.id ?? ''),
-            name: String(item.name ?? ''),
-            model_type: String(item.model_type ?? ''),
-          }))
-          .filter((item) => item.id && item.name),
-      );
-    } catch {
-      if (mountedRef.current) setModelOptions([]);
-    }
+    const fetchPage = async (url: string): Promise<unknown[]> => {
+      try {
+        const payload = await apiRequest<unknown>(url);
+        return Array.isArray(payload)
+          ? payload
+          : payload &&
+              typeof payload === 'object' &&
+              Array.isArray((payload as { items?: unknown[] }).items)
+            ? ((payload as { items: unknown[] }).items ?? [])
+            : [];
+      } catch {
+        return [];
+      }
+    };
+    const [modelsRaw, servicesRaw] = await Promise.all([
+      fetchPage('/api/v1/models?page=1&page_size=200'),
+      fetchPage('/api/v1/model-services?page=1&page_size=200'),
+    ]);
+    if (!mountedRef.current) return;
+    const services: ModelServiceLike[] = servicesRaw
+      .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object')
+      .map((item) => ({
+        id: String(item.id ?? ''),
+        provider_key: String(item.provider_key ?? ''),
+        display_name: String(item.display_name ?? ''),
+        base_url: typeof item.base_url === 'string' ? item.base_url : undefined,
+      }))
+      .filter((item) => item.id);
+    const models = modelsRaw
+      .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object')
+      .map((item) => ({
+        id: String(item.id ?? ''),
+        name: String(item.name ?? ''),
+        model_type: String(item.model_type ?? ''),
+        service_id:
+          typeof item.service_id === 'string'
+            ? item.service_id
+            : typeof item.service_id === 'number'
+              ? String(item.service_id)
+              : undefined,
+      }))
+      .filter((item) => item.id && item.name);
+    setModelOptions(buildKbModelOptions(models, services));
   }, []);
+
+  const handleFormAvatarPick = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    try {
+      const dataUrl = await fileToAvatarDataUrl(file);
+      setFormAvatar(dataUrl);
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : '头像处理失败', 'error');
+    }
+  };
 
   const openCreateModal = () => {
     setSortMenu(null);
@@ -295,6 +373,8 @@ export function KnowledgeBasesClient() {
       submitting: false,
       error: null,
     });
+    setFormAvatar('');
+    setFormModelMenu(null);
     void loadModelOptions();
   };
 
@@ -313,10 +393,14 @@ export function KnowledgeBasesClient() {
       submitting: false,
       error: null,
     });
+    setFormAvatar(avatarFromSettings(kb.settings) ?? '');
+    setFormModelMenu(null);
+    void loadModelOptions();
   };
 
   const closeFormModal = () => {
     if (formModal?.submitting) return;
+    setFormModelMenu(null);
     setFormModal(null);
   };
 
@@ -334,6 +418,7 @@ export function KnowledgeBasesClient() {
             description: formValidation.description || null,
             embedding_model_id: formModal.indexModelId || null,
             settings: {
+              ...(formAvatar ? { avatar: formAvatar } : {}),
               ...(formModal.textModelId ? { dataset_text_model_id: formModal.textModelId } : {}),
               ...(formModal.imageModelId ? { dataset_image_model_id: formModal.imageModelId } : {}),
             },
@@ -350,6 +435,11 @@ export function KnowledgeBasesClient() {
       } else {
         const kbId = formModal.kbId;
         if (!kbId) return;
+        const existingSettings = {
+          ...(items.find((item) => item.id === kbId)?.settings ?? {}),
+        };
+        if (formAvatar) existingSettings.avatar = formAvatar;
+        else delete existingSettings.avatar;
         const updated = await apiRequest<KnowledgeBaseListItem>(
           `/api/v1/knowledge-bases/${encodeURIComponent(kbId)}`,
           {
@@ -357,6 +447,7 @@ export function KnowledgeBasesClient() {
             body: {
               name: formValidation.name,
               description: formValidation.description || null,
+              settings: existingSettings,
             },
           },
         );
@@ -748,6 +839,51 @@ export function KnowledgeBasesClient() {
             })}
           </div>
         )}
+        {status === 'ready' && pagination.total > KB_PAGE_SIZE ? (
+          <div className="fg-coll-pagination">
+            <span className="fg-pager-total">总数: {pagination.total}</span>
+            <div className="fg-pager">
+              <button
+                type="button"
+                aria-label="第一页"
+                disabled={listPage <= 1}
+                onClick={() => goListPage(1)}
+              >
+                «
+              </button>
+              <button
+                type="button"
+                aria-label="上一页"
+                disabled={listPage <= 1}
+                onClick={() => goListPage(listPage - 1)}
+              >
+                ‹
+              </button>
+              <span className="fg-pager-num">{listPage}</span>
+              <span className="fg-pager-sep">/</span>
+              <span className="fg-pager-max">{maxListPage}</span>
+              <button
+                type="button"
+                aria-label="下一页"
+                disabled={listPage >= maxListPage}
+                onClick={() => goListPage(listPage + 1)}
+              >
+                ›
+              </button>
+              <button
+                type="button"
+                aria-label="最后一页"
+                disabled={listPage >= maxListPage}
+                onClick={() => goListPage(maxListPage)}
+              >
+                »
+              </button>
+            </div>
+            <span className="fg-pager-size">
+              <b>{KB_PAGE_SIZE}</b> / 页
+            </span>
+          </div>
+        ) : null}
       </div>
 
       {sortMenu ? (
@@ -769,8 +905,12 @@ export function KnowledgeBasesClient() {
                 className={`fg-menu-item${selected ? ' selected' : ''}`}
                 onClick={() => {
                   setSortKey(option.value);
+                  sortKeyRef.current = option.value;
+                  listPageRef.current = 1;
+                  setListPage(1);
                   setSortMenu(null);
                   sortButtonRef.current?.focus();
+                  void loadList(query.trim(), { page: 1, sort: option.value });
                 }}
               >
                 <span className="mi-ico">
@@ -804,6 +944,7 @@ export function KnowledgeBasesClient() {
                   className="fg-menu-item"
                   onClick={() => {
                     setContextMenu(null);
+                    // eslint-disable-next-line react-hooks/refs
                     openEditModal(kb);
                   }}
                 >
@@ -889,7 +1030,8 @@ export function KnowledgeBasesClient() {
 
       <Modal
         open={Boolean(formModal)}
-        title={formModal?.mode === 'edit' ? '编辑信息' : '创建知识库'}
+        title={formModal?.mode === 'edit' ? '编辑信息' : '创建通用知识库'}
+        panelClassName={formModal?.mode === 'edit' ? 'fg-modal fg-modal-sm' : 'fg-modal'}
         onClose={closeFormModal}
         closeOnBackdrop={!formModal?.submitting}
         hideClose={formModal?.submitting}
@@ -898,7 +1040,7 @@ export function KnowledgeBasesClient() {
             <>
               <button
                 type="button"
-                className="btn btn-outline kb-modal-btn"
+                className="fg-btn-default"
                 onClick={closeFormModal}
                 disabled={formModal.submitting}
               >
@@ -906,7 +1048,7 @@ export function KnowledgeBasesClient() {
               </button>
               <button
                 type="button"
-                className="btn btn-primary kb-modal-btn"
+                className="fg-btn-primary"
                 onClick={() => void submitForm()}
                 disabled={!formValidation?.valid || formModal.submitting}
               >
@@ -915,7 +1057,7 @@ export function KnowledgeBasesClient() {
                     ? '保存中…'
                     : '创建中…'
                   : formModal.mode === 'edit'
-                    ? '保存'
+                    ? '确认'
                     : '创建'}
               </button>
             </>
@@ -923,19 +1065,41 @@ export function KnowledgeBasesClient() {
         }
       >
         {formModal ? (
-          <div className="kb-form">
-            <label className="kb-field">
-              <span className="kb-field-label">名称</span>
-              <span className="kb-name-row">
-                <span className="kb-avatar-mark" title="知识库图标" aria-hidden="true">
-                  <Icon name="book-open" size={17} />
-                </span>
+          <div
+            className="fg-kb-form"
+            onClick={() => {
+              if (formModelMenu) setFormModelMenu(null);
+            }}
+          >
+            <div className="fg-kb-firstbox">
+              <div className="fg-field-label">头像 &amp; 名称</div>
+              <div className="fg-name-row">
+                <input
+                  type="file"
+                  id="kbListAvatarFile"
+                  hidden
+                  accept="image/png,image/jpeg,image/webp"
+                  onChange={(event) => void handleFormAvatarPick(event)}
+                />
+                <button
+                  type="button"
+                  className="fg-avatar-btn fg-avatar-pick"
+                  title="设置头像"
+                  onClick={() => document.getElementById('kbListAvatarFile')?.click()}
+                >
+                  {formAvatar ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={formAvatar} alt="" />
+                  ) : (
+                    <Icon name="book-open" size={18} />
+                  )}
+                </button>
                 <input
                   ref={formInputRef}
                   id="kbNameInput"
-                  className="control kb-input"
+                  className="fg-input"
                   value={formModal.name}
-                  maxLength={80}
+                  maxLength={formModal.mode === 'edit' ? 100 : 30}
                   placeholder="给知识库取一个名字"
                   aria-invalid={Boolean(formModal.touched && formValidation?.errors.name)}
                   aria-describedby={
@@ -949,21 +1113,22 @@ export function KnowledgeBasesClient() {
                     )
                   }
                 />
-              </span>
+              </div>
               {formModal.touched && formValidation?.errors.name ? (
                 <span id="kbNameError" className="kb-field-error" role="alert">
                   {formValidation.errors.name}
                 </span>
               ) : null}
-            </label>
+            </div>
             {formModal.mode === 'edit' ? (
-              <label className="kb-field">
-                <span className="kb-field-label">介绍</span>
+              <div className="fg-field">
+                <div className="fg-field-label">介绍</div>
                 <textarea
                   id="kbDescriptionInput"
-                  className="control kb-textarea"
+                  className="fg-textarea"
+                  style={{ minHeight: 90 }}
                   value={formModal.description}
-                  maxLength={500}
+                  maxLength={200}
                   placeholder="请输入介绍（选填）"
                   aria-invalid={Boolean(formModal.touched && formValidation?.errors.description)}
                   aria-describedby={
@@ -984,148 +1149,207 @@ export function KnowledgeBasesClient() {
                     )
                   }
                 />
-                <span id="kbDescriptionCount" className="kb-field-hint">
-                  {formModal.description.trim().length} / 500
+                <span id="kbDescriptionCount" className="fg-field-hint">
+                  {formModal.description.trim().length} / 200
                 </span>
                 {formModal.touched && formValidation?.errors.description ? (
                   <span id="kbDescriptionError" className="kb-field-error" role="alert">
                     {formValidation.errors.description}
                   </span>
                 ) : null}
-              </label>
+              </div>
             ) : (
               <>
-                <label className="kb-field">
-                  <span className="kb-field-label">
-                    索引模型
-                    <span className="kb-field-star" aria-hidden="true">
-                      *
-                    </span>
-                    <span
-                      className="kb-field-tip"
-                      role="img"
-                      aria-label="索引模型可以将知识库内容转成向量，用于进行语义检索，不同索引模型的知识库支持联合检索。切换索引模型需重建全量向量索引，请根据检索效果与成本慎重选择。"
-                      title="索引模型可以将知识库内容转成向量，用于进行语义检索，不同索引模型的知识库支持联合检索。切换索引模型需重建全量向量索引，请根据检索效果与成本慎重选择。"
-                    >
-                      <Icon name="circle-help" size={13} />
-                    </span>
-                  </span>
-                  <span className={`kb-picker${formModal.indexModelId ? ' filled' : ''}`}>
-                    <span className="kb-picker-ico" aria-hidden="true">
-                      <Icon name="box" size={16} />
-                    </span>
-                    <select
-                      id="kbIndexModelSelect"
-                      className="kb-picker-select"
-                      value={formModal.indexModelId}
-                      onChange={(event) => {
-                        const value = event.target.value;
-                        setFormModal((current) =>
-                          current ? { ...current, indexModelId: value, error: null } : current,
-                        );
-                      }}
-                    >
-                      <option value="">未配置</option>
-                      {modelOptions
-                        .filter((model) => model.model_type === 'embedding')
-                        .map((model) => (
-                          <option key={model.id} value={model.id}>
-                            {model.name}
-                          </option>
-                        ))}
-                    </select>
-                    <span className="kb-picker-chev" aria-hidden="true">
-                      <Icon name="chevron-down" size={14} />
-                    </span>
-                  </span>
-                </label>
-                <label className="kb-field">
-                  <span className="kb-field-label">
-                    文本理解模型
-                    <span className="kb-field-star" aria-hidden="true">
-                      *
-                    </span>
-                    <span
-                      className="kb-field-tip"
-                      role="img"
-                      aria-label="用于增强索引和 QA 生成"
-                      title="用于增强索引和 QA 生成"
-                    >
-                      <Icon name="circle-help" size={13} />
-                    </span>
-                  </span>
-                  <span className={`kb-picker${formModal.textModelId ? ' filled' : ''}`}>
-                    <span className="kb-picker-ico" aria-hidden="true">
-                      <Icon name="box" size={16} />
-                    </span>
-                    <select
-                      id="kbTextModelSelect"
-                      className="kb-picker-select"
-                      value={formModal.textModelId}
-                      onChange={(event) => {
-                        const value = event.target.value;
-                        setFormModal((current) =>
-                          current ? { ...current, textModelId: value, error: null } : current,
-                        );
-                      }}
-                    >
-                      <option value="">未配置</option>
-                      {modelOptions
-                        .filter((model) => model.model_type === 'chat')
-                        .map((model) => (
-                          <option key={model.id} value={model.id}>
-                            {model.name}
-                          </option>
-                        ))}
-                    </select>
-                    <span className="kb-picker-chev" aria-hidden="true">
-                      <Icon name="chevron-down" size={14} />
-                    </span>
-                  </span>
-                </label>
-                <label className="kb-field">
-                  <span className="kb-field-label">
-                    图片理解模型
-                    <span
-                      className="kb-field-tip"
-                      role="img"
-                      aria-label="自动标注文档里的图片并生成文本描述，辅助文本检索；未配置时图片仅随库保存，不参与检索。"
-                      title="自动标注文档里的图片并生成文本描述，辅助文本检索；未配置时图片仅随库保存，不参与检索。"
-                    >
-                      <Icon name="circle-help" size={13} />
-                    </span>
-                  </span>
-                  <span className={`kb-picker${formModal.imageModelId ? ' filled' : ''}`}>
-                    <span className="kb-picker-ico" aria-hidden="true">
-                      <Icon name="box" size={16} />
-                    </span>
-                    <select
-                      id="kbImageModelSelect"
-                      className="kb-picker-select"
-                      value={formModal.imageModelId}
-                      onChange={(event) => {
-                        const value = event.target.value;
-                        setFormModal((current) =>
-                          current ? { ...current, imageModelId: value, error: null } : current,
-                        );
-                      }}
-                    >
-                      <option value="">未配置</option>
-                      {modelOptions
-                        .filter((model) => model.model_type === 'image')
-                        .map((model) => (
-                          <option key={model.id} value={model.id}>
-                            {model.name}
-                          </option>
-                        ))}
-                    </select>
-                    <span className="kb-picker-chev" aria-hidden="true">
-                      <Icon name="chevron-down" size={14} />
-                    </span>
-                  </span>
-                </label>
+                {(
+                  [
+                    {
+                      field: 'embedding' as FormModelField,
+                      label: '索引模型',
+                      required: true,
+                      tip: '索引模型可以将知识库内容转成向量，用于进行语义检索，不同索引模型的知识库支持联合检索。切换索引模型需重建全量向量索引，请根据检索效果与成本慎重选择。',
+                      value: formModal.indexModelId,
+                      options: kbModelOptionsByType(modelOptions, 'embedding'),
+                      inputId: 'kbIndexModelPicker',
+                    },
+                    {
+                      field: 'text' as FormModelField,
+                      label: '文本理解模型',
+                      required: true,
+                      tip: '用于增强索引和 QA 生成',
+                      value: formModal.textModelId,
+                      options: kbModelOptionsByType(modelOptions, 'chat'),
+                      inputId: 'kbTextModelPicker',
+                    },
+                    {
+                      field: 'image' as FormModelField,
+                      label: '图片理解模型',
+                      required: false,
+                      tip: '自动标注文档里的图片并生成文本描述，辅助文本检索',
+                      value: formModal.imageModelId,
+                      options: kbModelOptionsByType(modelOptions, 'image'),
+                      inputId: 'kbImageModelPicker',
+                    },
+                  ] as Array<{
+                    field: FormModelField;
+                    label: string;
+                    required: boolean;
+                    tip: string;
+                    value: string;
+                    options: KbModelOption[];
+                    inputId: string;
+                  }>
+                ).map((config) => {
+                  const cur = config.options.find((option) => option.id === config.value);
+                  const open = formModelMenu === config.field;
+                  return (
+                    <div className="fg-kb-modelrow" key={config.field}>
+                      <div className="fg-field-label">
+                        <span>
+                          {config.label}
+                          {config.required ? (
+                            <span style={{ color: 'var(--color-danger)', marginLeft: 2 }}>*</span>
+                          ) : null}
+                        </span>
+                        <span
+                          className="fgi-tip"
+                          title={config.tip}
+                          role="img"
+                          aria-label={config.tip}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            color: 'var(--color-text-subtle)',
+                            cursor: 'help',
+                          }}
+                        >
+                          <Icon name="circle-help" size={13} />
+                        </span>
+                      </div>
+                      <div className="fg-kb-modelcontrol">
+                        <div className={`v13-mpick${open ? ' open' : ''}`}>
+                          <button
+                            type="button"
+                            id={config.inputId}
+                            className="v13-mpick-btn"
+                            aria-expanded={open}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              setFormModelMenu(open ? null : config.field);
+                            }}
+                          >
+                            <span className="v13-mpick-ico">
+                              {cur ? (
+                                <KbModelBadge brandKey={cur.brandKey} size={20} />
+                              ) : (
+                                <KbModelBadge brandKey="" size={20} />
+                              )}
+                            </span>
+                            <span className={`v13-mpick-txt${cur ? '' : ' ph'}`}>
+                              {cur ? cur.name : '未配置'}
+                            </span>
+                            <span className="v13-mpick-chev">
+                              <Icon name="chevron-down" size={14} />
+                            </span>
+                          </button>
+                          {open ? (
+                            <div
+                              className="v13-mpick-menu"
+                              onClick={(event) => event.stopPropagation()}
+                            >
+                              <button
+                                type="button"
+                                className={`v13-mpick-item${config.value ? '' : ' sel'}`}
+                                onClick={() => {
+                                  setFormModal((current) =>
+                                    current
+                                      ? {
+                                          ...current,
+                                          ...(config.field === 'embedding'
+                                            ? { indexModelId: '' }
+                                            : config.field === 'text'
+                                              ? { textModelId: '' }
+                                              : { imageModelId: '' }),
+                                          error: null,
+                                        }
+                                      : current,
+                                  );
+                                  setFormModelMenu(null);
+                                }}
+                              >
+                                <span className="v13-mpick-ico">
+                                  <KbModelBadge brandKey="" size={20} />
+                                </span>
+                                <span
+                                  className={`v13-mpick-name${config.value ? ' ph' : ''}`}
+                                >
+                                  未配置
+                                </span>
+                                {!config.value ? (
+                                  <span className="v13-mpick-check">
+                                    <Icon name="check" size={14} />
+                                  </span>
+                                ) : null}
+                              </button>
+                              {config.options.map((option) => {
+                                const on = config.value === option.id;
+                                return (
+                                  <button
+                                    key={option.id}
+                                    type="button"
+                                    className={`v13-mpick-item${on ? ' sel' : ''}`}
+                                    onClick={() => {
+                                      setFormModal((current) =>
+                                        current
+                                          ? {
+                                              ...current,
+                                              ...(config.field === 'embedding'
+                                                ? { indexModelId: option.id }
+                                                : config.field === 'text'
+                                                  ? { textModelId: option.id }
+                                                  : { imageModelId: option.id }),
+                                              error: null,
+                                            }
+                                          : current,
+                                      );
+                                      setFormModelMenu(null);
+                                    }}
+                                  >
+                                    <span className="v13-mpick-ico">
+                                      <KbModelBadge brandKey={option.brandKey} size={20} />
+                                    </span>
+                                    <span className="v13-mpick-name">{option.name}</span>
+                                    {option.providerLabel ? (
+                                      <span className="v13-mpick-prov">
+                                        {option.providerLabel}
+                                      </span>
+                                    ) : null}
+                                    {on ? (
+                                      <span className="v13-mpick-check">
+                                        <Icon name="check" size={14} />
+                                      </span>
+                                    ) : null}
+                                  </button>
+                                );
+                              })}
+                              {config.options.length === 0 ? (
+                                <div className="v13-mpick-empty">
+                                  暂无可选模型，请先在「模型服务」中添加
+                                </div>
+                              ) : null}
+                            </div>
+                          ) : null}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
               </>
             )}
+            {formModal.mode === 'create' ? (
+              <p className="fg-compliance">
+                请确保您的内容严格遵守相关法律法规，避免包含任何违法或侵权的内容。请谨慎上传可能涉及敏感信息的资料。
+              </p>
+            ) : null}
             {formModal.error ? (
               <p className="kb-form-error" role="alert">
                 {formModal.error}

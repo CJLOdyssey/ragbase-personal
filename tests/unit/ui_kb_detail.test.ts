@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
+  buildFolderTree,
+  buildKnowledgeBaseModelPatch,
   buildSearchRequestBody,
   childCollections,
   chunkLimitFromSettings,
   resolveEmbeddingChunkLimit,
   resolveKbEmbeddingModelItem,
   collectionChain,
+  DEFAULT_SEARCH_CONFIG,
   documentStatusMeta,
   effectiveSearchConfig,
   fileIconKind,
@@ -20,11 +23,15 @@ import {
   resolveModelNames,
   resultExcerpt,
   searchModeLabel,
+  serializeSearchConfig,
   sortDocuments,
   toggleId,
   tokensEstimate,
   uniqueTags,
   validateSearchConfig,
+  documentServerSort,
+  parseRetrievalLogPage,
+  retrievalLogToHistoryEntry,
 } from '@/lib/ui/kb_detail';
 import type {
   CollectionItem,
@@ -91,52 +98,124 @@ function kb(overrides: Partial<KnowledgeBaseDetailItem>): KnowledgeBaseDetailIte
 }
 
 describe('search configuration', () => {
-  it('uses prototype defaults when settings have no search block', () => {
-    expect(effectiveSearchConfig(null)).toEqual({ search_mode: 'hybrid', top_k: 5, threshold: 0 });
-    expect(effectiveSearchConfig({})).toEqual({ search_mode: 'hybrid', top_k: 5, threshold: 0 });
-  });
+  const base = { ...DEFAULT_SEARCH_CONFIG };
 
-  it('keeps valid persisted values and rejects out-of-range persisted fields', () => {
-    expect(
-      effectiveSearchConfig({ search: { search_mode: 'keyword', top_k: 12, threshold: 0.4 } }),
-    ).toEqual({ search_mode: 'keyword', top_k: 12, threshold: 0.4 });
-    expect(
-      effectiveSearchConfig({ search: { search_mode: 'bogus', top_k: 0, threshold: 1.5 } }),
-    ).toEqual({ search_mode: 'hybrid', top_k: 5, threshold: 0 });
-    expect(effectiveSearchConfig({ search: { top_k: 2.5, threshold: -0.1 } })).toEqual({
-      search_mode: 'hybrid',
-      top_k: 5,
-      threshold: 0,
+  it('uses prototype v43 defaults when settings have no search block', () => {
+    expect(effectiveSearchConfig(null)).toEqual(base);
+    expect(effectiveSearchConfig({})).toEqual(base);
+    expect(base).toMatchObject({
+      search_mode: 'mixed',
+      limit: 5,
+      similarity: 0,
+      quote_max: 5000,
+      using_rerank: false,
+      embedding_weight: 0.5,
+      rerank_candidate_num: 100,
+      rerank_weight: 0.5,
     });
   });
 
-  it('validates editable configuration at inclusive bounds and normalizes threshold precision', () => {
-    expect(validateSearchConfig({ search_mode: 'hybrid', top_k: 20, threshold: 1 })).toEqual({
-      valid: true,
-      error: null,
-      value: { search_mode: 'hybrid', top_k: 20, threshold: 1 },
+  it('reads prototype camelCase settings.search and legacy snake_case keys', () => {
+    expect(
+      effectiveSearchConfig({
+        search: {
+          searchMode: 'local',
+          limit: 12,
+          similarity: 0.4,
+          quoteMax: 3000,
+          usingReRank: true,
+          embeddingWeight: 0.7,
+          usingQueryOptimize: true,
+          rerankModel: 'bge-reranker',
+          rerankCandidateNum: 20,
+          rerankWeight: 0.8,
+          queryOptimizeModel: 'qwen-plus',
+          queryOptimizeBg: 'Python 问答',
+        },
+      }),
+    ).toEqual({
+      search_mode: 'local',
+      limit: 12,
+      similarity: 0.4,
+      quote_max: 3000,
+      using_rerank: true,
+      embedding_weight: 0.7,
+      using_query_optimize: true,
+      rerank_model: 'bge-reranker',
+      rerank_candidate_num: 20,
+      rerank_weight: 0.8,
+      query_optimize_model: 'qwen-plus',
+      query_optimize_bg: 'Python 问答',
     });
-    const normalized = validateSearchConfig({ search_mode: 'vector', top_k: 8, threshold: 0.4567 });
+    expect(
+      effectiveSearchConfig({ search: { search_mode: 'keyword', top_k: 8, threshold: 0.3 } }),
+    ).toMatchObject({ search_mode: 'local', limit: 8, similarity: 0.3 });
+    expect(effectiveSearchConfig({ search: { search_mode: 'vector' } }).search_mode).toBe(
+      'embedding',
+    );
+  });
+
+  it('clamps out-of-range persisted values back into bounds', () => {
+    const clamped = effectiveSearchConfig({
+      search: { searchMode: 'bogus', limit: 0, similarity: 1.5, embeddingWeight: 0.95 },
+    });
+    expect(clamped).toMatchObject({ search_mode: 'mixed', limit: 1, similarity: 1 });
+    expect(clamped.embedding_weight).toBe(0.9);
+  });
+
+  it('validates editable configuration at inclusive bounds', () => {
+    const full = {
+      ...base,
+      search_mode: 'mixed' as const,
+      limit: 20,
+      similarity: 1,
+      quote_max: 20000,
+      embedding_weight: 0.9,
+      rerank_candidate_num: 100,
+      rerank_weight: 1,
+    };
+    expect(validateSearchConfig(full)).toEqual({ valid: true, error: null, value: full });
+    const normalized = validateSearchConfig({ ...base, similarity: 0.4567, embedding_weight: 0.555 });
     expect(normalized.valid).toBe(true);
-    expect(normalized.value.threshold).toBe(0.46);
-    expect(validateSearchConfig({ search_mode: 'hybrid', top_k: 0, threshold: 0 }).valid).toBe(
-      false,
-    );
-    expect(validateSearchConfig({ search_mode: 'hybrid', top_k: 21, threshold: 0 }).valid).toBe(
-      false,
-    );
-    expect(validateSearchConfig({ search_mode: 'hybrid', top_k: 2.5, threshold: 0 }).valid).toBe(
-      false,
-    );
-    expect(validateSearchConfig({ search_mode: 'hybrid', top_k: 5, threshold: 1.01 }).valid).toBe(
-      false,
+    expect(normalized.value.similarity).toBe(0.46);
+    expect(normalized.value.embedding_weight).toBe(0.56);
+    expect(validateSearchConfig({ ...base, limit: 0 }).valid).toBe(false);
+    expect(validateSearchConfig({ ...base, limit: 21 }).valid).toBe(false);
+    expect(validateSearchConfig({ ...base, limit: 2.5 }).valid).toBe(false);
+    expect(validateSearchConfig({ ...base, similarity: 1.01 }).valid).toBe(false);
+    expect(validateSearchConfig({ ...base, quote_max: 50 }).valid).toBe(false);
+    expect(validateSearchConfig({ ...base, embedding_weight: 0.05 }).valid).toBe(false);
+    expect(validateSearchConfig({ ...base, rerank_candidate_num: 5 }).valid).toBe(false);
+    expect(validateSearchConfig({ ...base, rerank_weight: 0 }).valid).toBe(false);
+    expect(validateSearchConfig({ ...base, using_rerank: true }).error).toBe('请选择重排模型');
+    expect(validateSearchConfig({ ...base, using_query_optimize: true }).error).toBe(
+      '未配置[问题优化]模型',
     );
     expect(
-      validateSearchConfig({ search_mode: 'hybrid', top_k: 5, threshold: Number.NaN }).valid,
-    ).toBe(false);
+      validateSearchConfig({ ...base, using_rerank: true, rerank_model: 'bge-reranker' }).valid,
+    ).toBe(true);
   });
 
-  it('trims query, rejects empty and over-4000 inputs, and builds only documented API fields', () => {
+  it('serializes settings.search with prototype camelCase fields', () => {
+    expect(
+      serializeSearchConfig({ ...base, search_mode: 'local', using_rerank: true, rerank_model: 'rr' }),
+    ).toEqual({
+      searchMode: 'local',
+      limit: 5,
+      similarity: 0,
+      quoteMax: 5000,
+      usingReRank: true,
+      embeddingWeight: 0.5,
+      usingQueryOptimize: false,
+      rerankModel: 'rr',
+      rerankCandidateNum: 100,
+      rerankWeight: 0.5,
+      queryOptimizeModel: '',
+      queryOptimizeBg: '',
+    });
+  });
+
+  it('trims query, rejects empty and over-4000 inputs, and maps config onto retrieval fields', () => {
     expect(normalizeSearchQuery('   ')).toMatchObject({ ok: false });
     expect(normalizeSearchQuery(' 支持哪些格式 ')).toEqual({
       ok: true,
@@ -145,24 +224,110 @@ describe('search configuration', () => {
     });
     expect(normalizeSearchQuery('字'.repeat(4001)).ok).toBe(false);
     expect(normalizeSearchQuery('字'.repeat(4000)).ok).toBe(true);
-    const body = buildSearchRequestBody(' 支持哪些格式 ', {
-      search_mode: 'keyword',
-      top_k: 5,
-      threshold: 0,
-    });
-    expect(body).toEqual({
-      query: '支持哪些格式',
-      top_k: 5,
-      threshold: 0,
-      search_mode: 'keyword',
-    });
-    expect(Object.keys(body).sort()).toEqual(['query', 'search_mode', 'threshold', 'top_k']);
+    // 测试请求只带 query，搜索方式/条数/阈值/重排/问题优化由服务端已保存的 settings.search 决定。
+    expect(buildSearchRequestBody(' 支持哪些格式 ')).toEqual({ query: '支持哪些格式' });
+    expect(buildSearchRequestBody('q')).toEqual({ query: 'q' });
+    expect(Object.keys(buildSearchRequestBody('q'))).toEqual(['query']);
   });
 
-  it('maps effective search modes to display labels', () => {
+  it('maps document sort keys onto server sort values', () => {
+    expect(documentServerSort('time', 'desc')).toBe('updated_desc');
+    expect(documentServerSort('time', 'asc')).toBe('updated_asc');
+    expect(documentServerSort('name', 'asc')).toBe('name_asc');
+    expect(documentServerSort('name', 'desc')).toBe('name_desc');
+  });
+
+  it('parses retrieval log pages into persisted search history entries', () => {
+    const page = parseRetrievalLogPage({
+      items: [
+        {
+          id: 'log-1',
+          query: '支持哪些格式',
+          rewritten_query: '知识库支持哪些文档格式',
+          kb_ids: ['kb-1'],
+          search_mode: 'hybrid',
+          top_k: 5,
+          threshold: 0.35,
+          hit_count: 1,
+          min_score: 0.8,
+          max_score: 0.9,
+          latency_ms: 120,
+          rerank_enabled: true,
+          sources: [
+            {
+              kb_id: 'kb-1',
+              document_id: 'doc-1',
+              chunk_id: 'chunk-1',
+              document_name: '产品使用手册.pdf',
+              chunk_index: 0,
+              similarity: 0.8,
+              metadata: {},
+              document_deleted: false,
+            },
+          ],
+          created_at: '2026-12-29T02:00:00.000Z',
+        },
+      ],
+      pagination: { page: 2, page_size: 8, total: 9, has_more: false },
+    });
+    expect(page.pagination).toEqual({ page: 2, page_size: 8, total: 9, has_more: false });
+    const entry = retrievalLogToHistoryEntry(page.items[0]!);
+    expect(entry.id).toBe('log-1');
+    expect(entry.query).toBe('支持哪些格式');
+    expect(entry.duration).toBe('0.120s');
+    expect(entry.response.search_mode).toBe('hybrid');
+    expect(entry.response.rerank_applied).toBe(true);
+    expect(entry.response.query_optimized).toBe(true);
+    expect(entry.response.citations[0]).toMatchObject({
+      chunk_id: 'chunk-1',
+      document_id: 'doc-1',
+      text: '',
+    });
+  });
+
+  it('maps API retrieval modes to display labels', () => {
     expect(searchModeLabel('hybrid')).toBe('混合检索');
     expect(searchModeLabel('keyword')).toBe('全文检索');
     expect(searchModeLabel('vector')).toBe('语义检索');
+  });
+});
+
+describe('knowledge-base model and folder helpers', () => {
+  it('builds folder tree in preorder and excludes the moved folder subtree', () => {
+    const cols: CollectionItem[] = [
+      { id: 'a', kb_id: 'kb', parent_id: null, name: 'A', created_at: '', updated_at: '' },
+      { id: 'a1', kb_id: 'kb', parent_id: 'a', name: 'A1', created_at: '', updated_at: '' },
+      { id: 'a1x', kb_id: 'kb', parent_id: 'a1', name: 'A1X', created_at: '', updated_at: '' },
+      { id: 'b', kb_id: 'kb', parent_id: null, name: 'B', created_at: '', updated_at: '' },
+    ];
+    expect(buildFolderTree(cols)).toEqual([
+      { id: 'a', name: 'A', depth: 0 },
+      { id: 'a1', name: 'A1', depth: 1 },
+      { id: 'a1x', name: 'A1X', depth: 2 },
+      { id: 'b', name: 'B', depth: 0 },
+    ]);
+    expect(buildFolderTree(cols, 'a').map((item) => item.id)).toEqual(['b']);
+    expect(buildFolderTree(cols, 'a1x').map((item) => item.id)).toEqual(['a', 'a1', 'b']);
+  });
+
+  it('builds KB model patches: embedding null clears binding, text/image keys are removed when empty', () => {
+    expect(buildKnowledgeBaseModelPatch('embedding', 'm-1', {})).toEqual({
+      embedding_model_id: 'm-1',
+    });
+    expect(buildKnowledgeBaseModelPatch('embedding', '', {})).toEqual({
+      embedding_model_id: null,
+    });
+    expect(
+      buildKnowledgeBaseModelPatch('text', 'chat-1', { dataset_image_model_id: 'img-1' }),
+    ).toEqual({
+      settings: { dataset_image_model_id: 'img-1', dataset_text_model_id: 'chat-1' },
+    });
+    expect(
+      buildKnowledgeBaseModelPatch('image', '', {
+        dataset_text_model_id: 'chat-1',
+        dataset_image_model_id: 'img-1',
+      }),
+    ).toEqual({ settings: { dataset_text_model_id: 'chat-1' } });
   });
 });
 
@@ -203,7 +368,26 @@ describe('API response parsing', () => {
       hit_count: 0,
       latency_ms: 120,
       citations: [],
+      rerank_applied: false,
+      query_optimized: false,
+      rewritten_query: null,
     });
+    const withFlags = parseSearchResponse({
+      answer_type: 'rag',
+      search_mode: 'hybrid',
+      degraded: false,
+      top_k: 5,
+      threshold: 0.35,
+      hit_count: 1,
+      latency_ms: 80,
+      citations: [],
+      rerank_applied: true,
+      query_optimized: true,
+      rewritten_query: '补全后的问题',
+    });
+    expect(withFlags.rerank_applied).toBe(true);
+    expect(withFlags.query_optimized).toBe(true);
+    expect(withFlags.rewritten_query).toBe('补全后的问题');
     expect(() => parseSearchResponse({ citations: null })).toThrow('检索响应格式不正确');
     expect(() => parseSearchResponse(undefined)).toThrow('检索响应格式不正确');
   });

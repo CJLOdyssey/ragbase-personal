@@ -47,7 +47,12 @@ export default async function ChatPage({ params, searchParams }: ChatPageProps) 
   }
 
   const [kbPage, bindings, models, settings, memories, memorySettings, query] = await Promise.all([
-    listKnowledgeBases(lookup.user.id, { page: 1, page_size: 100, q: null }),
+    listKnowledgeBases(lookup.user.id, {
+      page: 1,
+      page_size: 100,
+      q: null,
+      sort: 'updated_desc',
+    }),
     getModelBindings(lookup.user.id),
     listModels(lookup.user.id),
     getGeneralSettings(lookup.user.id),

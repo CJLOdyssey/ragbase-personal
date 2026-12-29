@@ -186,19 +186,27 @@ export function parseRerankScores(raw: string, candidateCount: number): Map<numb
 export function applyRerankScores<T extends RankableCandidate>(
   pool: readonly RankedCandidate<T>[],
   scoresByChunkId: ReadonlyMap<string, number>,
-  options: { topK: number; threshold: number },
+  options: { topK: number; threshold: number; rerankWeight?: number },
 ): RankedCandidate<T>[] {
   const threshold = Number.isFinite(options.threshold) ? options.threshold : 0;
+  const weight =
+    typeof options.rerankWeight === 'number' && Number.isFinite(options.rerankWeight)
+      ? Math.min(1, Math.max(0, options.rerankWeight))
+      : 1;
   const rescored = pool.flatMap((item) => {
     const rerankScore = scoresByChunkId.get(item.candidate.chunkId);
     if (rerankScore === undefined || !Number.isFinite(rerankScore)) {
       return [];
     }
-    return [{ item, fusedScore: item.score, rerankScore }];
+    const blendedScore = weight * rerankScore + (1 - weight) * item.score;
+    return [{ item, fusedScore: item.score, rerankScore, blendedScore }];
   });
   return rescored
     .filter((entry) => entry.rerankScore >= threshold)
     .sort((left, right) => {
+      if (right.blendedScore !== left.blendedScore) {
+        return right.blendedScore - left.blendedScore;
+      }
       if (right.rerankScore !== left.rerankScore) {
         return right.rerankScore - left.rerankScore;
       }
@@ -217,7 +225,7 @@ export function applyRerankScores<T extends RankableCandidate>(
       return left.item.candidate.chunkId.localeCompare(right.item.candidate.chunkId);
     })
     .slice(0, Math.max(0, options.topK))
-    .map((entry) => ({ ...entry.item, score: entry.rerankScore }));
+    .map((entry) => ({ ...entry.item, score: entry.blendedScore }));
 }
 
 export interface RerankSelection<T extends RankableCandidate> {
@@ -238,6 +246,8 @@ export function selectRankedWithRerank<T extends RankableCandidate>(input: {
   topK: number;
   fusionThreshold: number;
   rerankThreshold: number;
+  /** 重排分与融合分混合权重（0–1，1 表示只用重排分）；缺省 1。 */
+  rerankWeight?: number;
   fallbackRanked: readonly RankedCandidate<T>[];
 }): RerankSelection<T> {
   if (input.outcome?.applied && input.outcome.scores) {
@@ -245,6 +255,7 @@ export function selectRankedWithRerank<T extends RankableCandidate>(input: {
       ranked: applyRerankScores(input.pool, input.outcome.scores, {
         topK: input.topK,
         threshold: input.rerankThreshold,
+        ...(input.rerankWeight !== undefined ? { rerankWeight: input.rerankWeight } : {}),
       }),
       applied: true,
       threshold: input.rerankThreshold,

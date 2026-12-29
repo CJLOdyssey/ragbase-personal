@@ -1602,10 +1602,18 @@ paths:
     get:
       tags: [knowledge-base]
       summary: 知识库列表
-      description: 仅返回当前用户未删除（active）的知识库，按 updated_at 降序、id 降序稳定分页；q 对名称做大小写不敏感的字面子串匹配；deleted/deleting 不在本接口返回。
+      description: 仅返回当前用户未删除（active）的知识库，按 sort 指定的服务端字段稳定分页（缺省 updated_desc：updated_at 降序、id 降序）；q 对名称做大小写不敏感的字面子串匹配；deleted/deleting 不在本接口返回。
       parameters:
         - $ref: '#/components/parameters/Page'
         - $ref: '#/components/parameters/PageSize'
+        - name: sort
+          in: query
+          required: false
+          description: 服务端排序：updated_desc（缺省）/ updated_asc / created_desc / created_asc / name_asc / name_desc；非法值返回 400 VALIDATION_FAILED
+          schema:
+            type: string
+            enum: [updated_desc, updated_asc, created_desc, created_asc, name_asc, name_desc]
+            default: updated_desc
         - name: q
           in: query
           required: false
@@ -1891,10 +1899,17 @@ paths:
     get:
       tags: [document]
       summary: 知识库资料列表
-      description: 仅返回当前用户所属 active 知识库中未删除的资料，按 updated_at DESC、id DESC 排序；q 去除首尾空白后最长 80 字符，按资料名称或所属知识库名称做字面 ILIKE 包含匹配（%/_/! 已转义）；知识库不存在、已删除或属于他人统一返回 404 KB_NOT_FOUND；tag 查询参数已下线，传入按未知参数忽略。
+      description: 仅返回当前用户所属 active 知识库中未删除的资料，按 sort 指定的服务端字段稳定分页（缺省 updated_desc：updated_at DESC、id DESC）；q 去除首尾空白后最长 80 字符，按资料名称或所属知识库名称做字面 ILIKE 包含匹配（%/_/! 已转义）；知识库不存在、已删除或属于他人统一返回 404 KB_NOT_FOUND；tag 查询参数已下线，传入按未知参数忽略。
       parameters:
         - $ref: '#/components/parameters/Page'
         - $ref: '#/components/parameters/PageSize'
+        - name: sort
+          in: query
+          description: 服务端排序：updated_desc（缺省）/ updated_asc / created_desc / created_asc / name_asc / name_desc；非法值返回 400 VALIDATION_FAILED
+          schema:
+            type: string
+            enum: [updated_desc, updated_asc, created_desc, created_asc, name_asc, name_desc]
+            default: updated_desc
         - name: q
           in: query
           schema:
@@ -2148,10 +2163,17 @@ paths:
     get:
       tags: [document]
       summary: 全局资料列表（仅本人）
-      description: 仅返回当前用户所属 active 且未删除知识库内的未删除资料，按 updated_at DESC、id DESC 排序；q 去除首尾空白后最长 80 字符，按资料名称或所属知识库名称做字面 ILIKE 包含匹配（%/_/! 已转义）；传入他人的 kb_id/collection_id 只会得到空列表，不泄露资源存在性；tag 查询参数已下线，传入按未知参数忽略。
+      description: 仅返回当前用户所属 active 且未删除知识库内的未删除资料，按 sort 指定的服务端字段稳定分页（缺省 updated_desc：updated_at DESC、id DESC）；q 去除首尾空白后最长 80 字符，按资料名称或所属知识库名称做字面 ILIKE 包含匹配（%/_/! 已转义）；传入他人的 kb_id/collection_id 只会得到空列表，不泄露资源存在性；tag 查询参数已下线，传入按未知参数忽略。
       parameters:
         - $ref: '#/components/parameters/Page'
         - $ref: '#/components/parameters/PageSize'
+        - name: sort
+          in: query
+          description: 服务端排序：updated_desc（缺省）/ updated_asc / created_desc / created_asc / name_asc / name_desc；非法值返回 400 VALIDATION_FAILED
+          schema:
+            type: string
+            enum: [updated_desc, updated_asc, created_desc, created_asc, name_asc, name_desc]
+            default: updated_desc
         - name: q
           in: query
           schema:
@@ -3158,14 +3180,20 @@ paths:
       summary: 知识库检索测试（非流式）
       description: >-
         要求登录并校验显式同源 Origin/Sec-Fetch-Site；知识库须为当前用户 active 且未删除，否则 404 KB_NOT_FOUND。
-        请求体严格只允许 query、top_k、threshold、search_mode。只检索当前用户、未删除、启用且 index_status=indexed
+        请求体严格只允许 query、top_k、threshold、search_mode。缺省值优先取知识库 settings.search（原型字段：
+        searchMode(local/embedding/mixed)、limit、similarity、usingReRank、embeddingWeight、rerankCandidateNum、
+        rerankWeight、usingQueryOptimize、queryOptimizeBg；embeddingWeight 映射向量权重、1-embeddingWeight 映射关键词权重），
+        未保存配置时回落服务端 RAG 配置；请求体显式字段覆盖缺省值。保存配置后不传这些字段即可让默认检索链路生效。
+        只检索当前用户、未删除、启用且 index_status=indexed
         的分块以及未删除、未禁用、index_status=indexed 的所属资料和 active 且未删除的知识库；stale/failed/禁用/已删除分块不返回。
-        keyword 模式不调用 Embedding；vector 模式调用当前用户绑定的 Embedding 模型，失败返回 503；
+        开启问题优化（usingQueryOptimize=true 且 queryOptimizeBg 非空）时先调用当前用户绑定对话模型把原问题补全为独立检索问题，
+        超时/失败回落原句；keyword 模式不调用 Embedding；vector 模式调用当前用户绑定的 Embedding 模型，失败返回 503；
         hybrid 为默认模式，Embedding 未配置或不可用时降级为 keyword 并在响应中标记 degraded=true、search_mode=keyword。
         融合分数按可配置权重归一（默认 0.35 关键词 + 0.65 向量），阈值按包含边界的最终分数过滤后取 TopK；
-        开启重排（RAG_RERANK_ENABLED=true）时对融合粗排候选池前 RAG_RERANK_CANDIDATE_LIMIT 条调用当前用户绑定对话模型
-        做零样本重排，以 RAG_RERANK_THRESHOLD（默认 0.8）替代融合阈值过滤与 no_hit 判定，超时/失败回落融合分并照常返回；
-        未开启重排时本接口不调用对话模型。
+        开启重排（知识库 usingReRank，未保存时取 RAG_RERANK_ENABLED）时对融合粗排候选池前 min(rerankCandidateNum, 50) 条
+        调用当前用户绑定对话模型做零样本重排，重排分权重 rerankWeight（缺省 1，即只用重排分；<1 时与融合分线性混合），
+        以 RAG_RERANK_THRESHOLD（默认 0.8）替代融合阈值过滤与 no_hit 判定，超时/失败回落融合分并照常返回；
+        未开启重排与问题优化时本接口不调用对话模型。
         无命中返回 answer_type=no_hit、hit_count=0、citations=[] 并仍记录检索日志。
       parameters:
         - name: kbId
@@ -3213,7 +3241,7 @@ paths:
               schema:
                 type: object
                 required:
-                  [answer_type, search_mode, degraded, top_k, threshold, hit_count, latency_ms, citations]
+                  [answer_type, search_mode, degraded, top_k, threshold, hit_count, latency_ms, citations, rerank_applied, query_optimized, rewritten_query]
                 properties:
                   answer_type:
                     type: string
@@ -3238,6 +3266,16 @@ paths:
                     type: array
                     items:
                       $ref: '#/components/schemas/Citation'
+                  rerank_applied:
+                    type: boolean
+                    description: 本次是否实际应用了结果重排（开启且模型成功返回）
+                  query_optimized:
+                    type: boolean
+                    description: 本次问题优化是否实际生效并改写了检索句
+                  rewritten_query:
+                    type: string
+                    nullable: true
+                    description: 问题优化后的实际检索句；未生效为 null
         '400':
           description: 请求参数不合法或包含未知字段（VALIDATION_FAILED）
           content:
@@ -4516,13 +4554,20 @@ paths:
       summary: 本人检索日志
       description: >-
         要求登录，仅返回当前用户检索日志，按 created_at、id 倒序分页；默认 page_size=20、最大 100。
-        query 记用户原句，rewritten_query 记多轮改写后实际检索的改写句（未改写为 null）；threshold 为实际生效阈值，
-        rerank_enabled 表示本次检索是否实际应用重排（未开启或回落为 false）。
+        query 记用户原句，rewritten_query 记多轮改写或问题优化后实际检索的改写句（未改写为 null）；threshold 为实际生效阈值，
+        rerank_enabled 表示本次检索是否实际应用重排（未开启或回落为 false）。传入 kb_id 时仅返回 kb_ids 包含该知识库的日志。
         sources 仅包含引用摘要（知识库/资料/分块 ID、资料名、分块序号、最终相似度、metadata、document_deleted），
         不包含分块正文快照、查询向量或 Embedding 密钥。
       parameters:
         - $ref: '#/components/parameters/Page'
         - $ref: '#/components/parameters/PageSize'
+        - name: kb_id
+          in: query
+          required: false
+          description: 知识库过滤（UUID），仅返回 kb_ids 包含该知识库的检索日志；非法 UUID 返回 400 VALIDATION_FAILED
+          schema:
+            type: string
+            format: uuid
       responses:
         '200':
           description: 检索日志

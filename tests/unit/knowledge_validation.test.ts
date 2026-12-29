@@ -108,17 +108,22 @@ describe('knowledge base and collection validation', () => {
       page: 1,
       page_size: 20,
       q: null,
+      sort: 'updated_desc',
     });
     expect(
       parseKnowledgeBaseListQuery(
-        new URL('http://localhost/api?page=3&page_size=100&q=%20docs%20'),
+        new URL('http://localhost/api?page=3&page_size=100&q=%20docs%20&sort=name_asc'),
       ),
-    ).toEqual({ page: 3, page_size: 100, q: 'docs' });
+    ).toEqual({ page: 3, page_size: 100, q: 'docs', sort: 'name_asc' });
     expect(parseKnowledgeBaseListQuery(new URL('http://localhost/api?q=%20%20'))).toEqual({
       page: 1,
       page_size: 20,
       q: null,
+      sort: 'updated_desc',
     });
+    expectValidationFailed(() =>
+      parseKnowledgeBaseListQuery(new URL('http://localhost/api?sort=unknown')),
+    );
     expect(
       parseKnowledgeBaseListQuery(new URL(`http://localhost/api?q=${'a'.repeat(80)}`)).q,
     ).toHaveLength(80);
