@@ -619,6 +619,8 @@ describe('hybrid retrieval and retrieval logs', () => {
         document_name: '报销制度.txt',
         chunk_index: 0,
         similarity: 1,
+        quality_score: 0.88,
+        matched_via: 'chunk',
         metadata: { chunkIndex: 0 },
         document_deleted: false,
       },

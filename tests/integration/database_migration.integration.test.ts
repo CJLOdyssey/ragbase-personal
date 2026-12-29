@@ -31,6 +31,7 @@ const EXPECTED_TABLES = [
   'feedbacks',
   'idempotency_keys',
   'import_jobs',
+  'index_versions',
   'knowledge_bases',
   'memories',
   'memory_settings',
@@ -64,6 +65,7 @@ const EXPECTED_EXPLICIT_INDEXES = [
   'chat_runs_session_created_idx',
   'chat_runs_user_created_idx',
   'chat_sessions_user_updated_idx',
+  'chunks_auto_index_source_idx',
   'chunks_document_chunk_unique',
   'chunks_embedding_hnsw_idx',
   'chunks_kb_enabled_idx',
@@ -84,6 +86,8 @@ const EXPECTED_EXPLICIT_INDEXES = [
   'idempotency_keys_user_endpoint_key_unique',
   'import_jobs_user_kb_created_idx',
   'import_jobs_user_status_idx',
+  'index_versions_document_version_unique',
+  'index_versions_user_document_idx',
   'knowledge_bases_user_name_unique',
   'knowledge_bases_user_updated_at_idx',
   'memories_user_updated_idx',
@@ -169,7 +173,7 @@ describe('database migrations on fresh PostgreSQL 19 + pgvector 1.0.0', () => {
   });
 
   it('creates the full P0 table, index, and trigger catalog', async () => {
-    expect(firstRun).toEqual({ appliedMigrations: 23, totalMigrations: 23 });
+    expect(firstRun).toEqual({ appliedMigrations: 24, totalMigrations: 24 });
 
     const tables = await client.query<{ tablename: string }>(
       "SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename",
@@ -180,7 +184,7 @@ describe('database migrations on fresh PostgreSQL 19 + pgvector 1.0.0', () => {
       "SELECT indexname FROM pg_indexes WHERE schemaname = 'public' ORDER BY indexname",
     );
     const indexNames = indexes.rows.map((row) => row.indexname);
-    expect(indexNames).toHaveLength(84);
+    expect(indexNames).toHaveLength(88);
     expect(indexNames).toEqual(expect.arrayContaining(EXPECTED_EXPLICIT_INDEXES));
 
     const triggers = await client.query<{ count: number }>(
@@ -463,7 +467,7 @@ describe('database migrations on fresh PostgreSQL 19 + pgvector 1.0.0', () => {
       'SELECT count(*)::int AS count FROM users',
     );
     const secondRun = await runMigrations(testDatabaseUrl);
-    expect(secondRun).toEqual({ appliedMigrations: 23, totalMigrations: 23 });
+    expect(secondRun).toEqual({ appliedMigrations: 24, totalMigrations: 24 });
     const countAfter = await client.query<{ count: number }>(
       'SELECT count(*)::int AS count FROM users',
     );

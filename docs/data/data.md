@@ -26,7 +26,7 @@
 
 数据库：PostgreSQL 19.0 + pgvector 1.0.0（版本核验日期 2026-12-22）。ORM：Drizzle。所有表主键默认 `uuid`（`gen_random_uuid()`），时间默认 `timestamptz`。字段名使用 `snake_case`，接口 JSON 也保持 `snake_case`。
 
-实现与迁移基线（2026-12-28 复核）：Drizzle schema 位于 `src/lib/db/schema/`（按 domain 分模块，由 `index.ts` 聚合），迁移文件位于 `src/lib/db/migrations/`，Drizzle 配置为 `drizzle.config.ts`。当前已落地 **24 个迁移**（`0000_enable_pgvector` … `0023_index_enrichment_versions_confidence`），在全新 PostgreSQL 19.0 + pgvector 1.0.0 上创建 **27 张表**（`pg_tables` 实测，含 `audit_logs`）、**56 个显式索引**（`pg_indexes` 排除主键实测）、全部命名 CHECK 约束与 20 个 `updated_at` 触发器。Better Auth 1.7.31 认证表与独立的注销验证码表 `account_deletion_codes` 已在 T03 随迁移落地；`0005` 修正文件夹同父目录唯一索引，物理字段与逻辑契约的映射见第 2 节及第 9 节。
+实现与迁移基线（2026-12-28 复核）：Drizzle schema 位于 `src/lib/db/schema/`（按 domain 分模块，由 `index.ts` 聚合），迁移文件位于 `src/lib/db/migrations/`，Drizzle 配置为 `drizzle.config.ts`。当前已落地 **24 个迁移**（`0000_enable_pgvector` … `0023_index_enrichment_versions_confidence`），在全新 PostgreSQL 19.0 + pgvector 1.0.0 上创建 **28 张表**（`pg_tables` 实测，含 `audit_logs`、`index_versions`）、**59 个显式索引**（`pg_indexes` 排除主键实测）、全部命名 CHECK 约束与 20 个 `updated_at` 触发器。Better Auth 1.7.31 认证表与独立的注销验证码表 `account_deletion_codes` 已在 T03 随迁移落地；`0005` 修正文件夹同父目录唯一索引，物理字段与逻辑契约的映射见第 2 节及第 9 节。
 
 ### 1. 通用约束
 
@@ -565,9 +565,9 @@ API 语义：`GET/PATCH /api/v1/settings/general` 仅读写本人行，缺失时
 
 #### 9.1 迁移链
 
-迁移链（`0000`～`0021`，共 22 个，含各迁移目的、锁风险与前滚/回滚说明）与运行器行为见本文件卷二 §9.1；本节只列对象清单（索引、CHECK、外键、触发器），不重复迁移叙述。
+迁移链（`0000`～`0023`，共 24 个，含各迁移目的、锁风险与前滚/回滚说明）与运行器行为见本文件卷二 §9.1；本节只列对象清单（索引、CHECK、外键、触发器），不重复迁移叙述。
 
-#### 9.2 显式索引（56 个，2026-12-28 实测）
+#### 9.2 显式索引（59 个，2026-12-29 实测）
 
 | 表 | 显式索引 |
 |---|---|
@@ -579,9 +579,10 @@ API 语义：`GET/PATCH /api/v1/settings/general` 仅读写本人行，缺失时
 | `knowledge_bases` | `knowledge_bases_user_name_unique`（partial expression）、`knowledge_bases_user_updated_at_idx` |
 | `collections` | `collections_kb_parent_name_unique`（`(kb_id, parent_id, lower(name))` partial expression）、`collections_kb_root_name_unique`（partial expression）、`collections_user_kb_idx` |
 | `documents` | `documents_kb_status_idx`、`documents_user_updated_at_idx`、`documents_kb_content_hash_idx`、`documents_kb_lower_name_idx` |
-| `chunks` | `chunks_document_chunk_unique`（partial）、`chunks_kb_enabled_idx`、`chunks_user_kb_idx`、`chunks_embedding_hnsw_idx`（HNSW `halfvec_cosine_ops`）、`chunks_text_fts_idx`（GIN `to_tsvector('simple', text)`） |
+| `chunks` | `chunks_auto_index_source_idx`（partial）、`chunks_document_chunk_unique`（partial）、`chunks_kb_enabled_idx`、`chunks_user_kb_idx`、`chunks_embedding_hnsw_idx`（HNSW `halfvec_cosine_ops`）、`chunks_text_fts_idx`（GIN `to_tsvector('simple', text)`） |
 | `cleanup_jobs` | `cleanup_jobs_user_status_idx`、`cleanup_jobs_status_updated_idx`、`cleanup_jobs_active_resource_unique`（partial: `(resource_type, resource_id) WHERE status IN ('queued','running','failed')`） |
 | `import_jobs` | `import_jobs_user_kb_created_idx`、`import_jobs_user_status_idx` |
+| `index_versions` | `index_versions_document_version_unique`、`index_versions_user_document_idx` |
 | `model_services` | `model_services_user_created_idx`、`model_services_user_provider_url_unique`（partial） |
 | `models` | `models_service_name_type_unique`（partial）、`models_user_service_idx` |
 | `model_bindings` | `model_bindings_user_binding_unique` |
@@ -745,7 +746,7 @@ API 语义：`GET/PATCH /api/v1/settings/general` 仅读写本人行，缺失时
 
 #### 9.2 验证、回滚与前滚
 
-- 全新环境验证：准备 PostgreSQL 19 空库并安装 pgvector 1.0.0，执行 `npm run db:migrate`，应输出 `22/22 applied`（27 张表、56 个显式索引、20 个 `updated_at` 触发器）；再次执行仍输出 `22/22 applied` 且对象数量不变。
+- 全新环境验证：准备 PostgreSQL 19 空库并安装 pgvector 1.0.0，执行 `npm run db:migrate`，应输出 `24/24 applied`（28 张表、59 个显式索引、20 个 `updated_at` 触发器）；再次执行仍输出 `24/24 applied` 且对象数量不变。
 - 独立集成测试：`TEST_DATABASE_URL` 必须指向数据库名包含 `test` 的专用测试库；`npm run test:integration` 会清理专用库后验证迁移、表/索引/触发器目录（含 T03 认证表与注销验证码表）、约束/部分唯一索引、`updated_at` 触发器、2048 维 `halfvec` 读写与 HNSW/GIN 查询计划、重复迁移幂等；认证集成测试另在同一测试库验证真实迁移、Redis 限流与本地 SMTP sink 的完整验证码登录链路。测试前需由管理员在测试库预先 `CREATE EXTENSION vector`。
 - 前滚（首选）：对已运行环境的修正，使用新序号迁移文件，先备份，再执行 `npm run db:migrate`；结构加列/加索引优先可空/带默认值/非阻塞方式，长回填拆后台任务。
 - 回滚：禁止直接删除已写入业务数据来逆向迁移；优先回滚应用代码并保留兼容结构，或恢复迁移前备份并评估数据丢失范围。仅在一次性开发/测试环境可按 `docs/data/data.md` 第 9 节清理 public 对象与 `drizzle` schema 后重跑完整迁移链。
