@@ -216,7 +216,7 @@ const importParamFields = {
   index_prefix_title: z.boolean().optional(),
   auto_indexes: z.boolean().optional(),
   image_index: z.boolean().optional(),
-  chunk_split_mode: z.enum(['auto', 'paragraph', 'size', 'char']).optional(),
+  chunk_split_mode: z.enum(['auto', 'paragraph', 'size', 'char', 'sentence', 'heading']).optional(),
   chunk_splitter: z.string().trim().min(1, '分隔符不能为空').max(100, '分隔符过长').optional(),
   pre_clean_space: z.boolean().optional(),
   pre_remove_url: z.boolean().optional(),
@@ -569,6 +569,8 @@ export function parseUploadForm(
       'paragraph',
       'size',
       'char',
+      'sentence',
+      'heading',
     ] as const) !== undefined
       ? {
           chunk_split_mode: parseOptionalEnumField('chunk_split_mode', [
@@ -576,6 +578,8 @@ export function parseUploadForm(
             'paragraph',
             'size',
             'char',
+            'sentence',
+            'heading',
           ] as const),
         }
       : {}),

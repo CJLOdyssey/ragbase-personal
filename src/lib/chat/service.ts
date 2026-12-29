@@ -49,6 +49,11 @@ import {
 } from './compliance';
 import { findDanglingCitationIndexes, stripDanglingCitationMarkers } from './grounding';
 import {
+  computeAnswerConfidence,
+  parseStoredConfidence,
+  type AnswerConfidence,
+} from './confidence';
+import {
   hasRetrievalScope,
   normalizeAnswerType,
   resolveAnswerType,
@@ -106,6 +111,8 @@ export interface ChatCitationSnapshot {
   document_name: string;
   chunk_index: number;
   similarity: number;
+  quality_score?: number;
+  matched_via?: 'chunk' | 'auto_index_question' | 'auto_index_summary';
   text: string;
   metadata: Record<string, unknown>;
   document_deleted: boolean;
@@ -126,6 +133,7 @@ export interface ChatRunDto {
   answer_type: AnswerType;
   status: string;
   citations: ChatCitationSnapshot[];
+  confidence: AnswerConfidence | null;
   model_id: string | null;
   provider_fallback: boolean;
   error_code: string | null;
@@ -290,6 +298,7 @@ function toRunDto(row: ChatRunRow, citations: ChatCitationSnapshot[]): ChatRunDt
     answer_type: normalizeAnswerType(row.answerType),
     status: row.status,
     citations,
+    confidence: parseStoredConfidence(row.confidenceJson),
     model_id: row.modelId,
     provider_fallback: row.providerFallback,
     error_code: row.errorCode,
@@ -306,6 +315,8 @@ function snapshotCitation(citation: RetrievalCitation): ChatCitationSnapshot {
     document_name: citation.document_name,
     chunk_index: citation.chunk_index,
     similarity: citation.similarity,
+    quality_score: citation.quality_score,
+    matched_via: citation.matched_via,
     text: citation.text,
     metadata: citation.metadata,
     document_deleted: false,
@@ -1069,11 +1080,22 @@ function buildDonePayload(input: {
   citations: ChatCitationSnapshot[];
   usage: ChatUsage;
   latencyMs: number;
+  answer?: string;
+  confidence?: AnswerConfidence | null;
 }): Record<string, unknown> {
+  const confidence =
+    input.confidence !== undefined
+      ? input.confidence
+      : computeAnswerConfidence({
+          answerType: input.answerType,
+          answer: input.answer ?? '',
+          citations: input.citations,
+        });
   return {
     run_id: input.runId,
     status: input.status,
     answer_type: input.answerType,
+    confidence,
     model_id: input.modelId,
     provider_fallback: input.providerFallback,
     citations: input.citations,
@@ -1255,12 +1277,14 @@ async function buildReplaySseResponse(userId: string, run: ChatRunRow): Promise<
       data: buildDonePayload({
         runId: run.id,
         status: run.status,
-        answerType: run.answerType === 'no_hit' ? 'no_hit' : 'rag',
+        answerType: normalizeAnswerType(run.answerType),
         modelId: run.modelId,
         providerFallback: run.providerFallback,
         citations,
         usage,
         latencyMs: run.latencyMs ?? 0,
+        answer: run.answer ?? '',
+        confidence: parseStoredConfidence(run.confidenceJson),
       }),
     });
   } else {
@@ -1316,7 +1340,16 @@ async function finalizeRun(input: {
   errorCode: ErrorCode | null;
   latencyMs: number;
   usage: ChatUsage;
+  confidence?: AnswerConfidence | null;
 }): Promise<void> {
+  const confidence =
+    input.confidence !== undefined
+      ? input.confidence
+      : computeAnswerConfidence({
+          answerType: input.answerType,
+          answer: input.answer ?? '',
+          citations: input.citations,
+        });
   await getDb()
     .update(chatRuns)
     .set({
@@ -1325,6 +1358,7 @@ async function finalizeRun(input: {
       thinking: input.thinking,
       answerType: input.answerType,
       citationsJson: input.citations,
+      confidenceJson: confidence,
       modelId: input.modelId,
       providerFallback: input.providerFallback,
       errorCode: input.errorCode,
@@ -2153,10 +2187,20 @@ export async function startPreparedRun(input: {
             if (finalCompliance.action === 'annotate' && finalCompliance.displayText !== null) {
               logOutputCompliance(finalCompliance, 'final');
             }
-            const finalAnswer = finalCompliance.displayText ?? groundedAnswer;
+            const displayAnswer = finalCompliance.displayText ?? groundedAnswer;
             const finalCitations = selectReferencedCitations(groundedAnswer, citations).map(
               (item) => ({ ...item, document_deleted: false }),
             );
+            const confidence = computeAnswerConfidence({
+              answerType,
+              answer: groundedAnswer,
+              citations: finalCitations,
+            });
+            const confidenceNotice =
+              confidence.level === 'low' && confidence.notice ? confidence.notice : null;
+            const finalAnswer = confidenceNotice
+              ? `${displayAnswer}\n\n${confidenceNotice}`
+              : displayAnswer;
             await finalizeRun({
               runId: run.id,
               userId: input.userId,
@@ -2171,9 +2215,16 @@ export async function startPreparedRun(input: {
               errorCode: null,
               latencyMs: finalLatency,
               usage: totalUsage,
+              confidence,
             });
             if (finalCompliance.noticeText) {
               send('delta', { run_id: run.id, content: finalCompliance.noticeText });
+            }
+            if (confidenceNotice) {
+              send('delta', {
+                run_id: run.id,
+                content: `${finalCompliance.noticeText ? '\n\n' : ''}${confidenceNotice}`,
+              });
             }
             send(
               'done',
@@ -2186,6 +2237,8 @@ export async function startPreparedRun(input: {
                 citations: finalCitations,
                 usage: totalUsage,
                 latencyMs: finalLatency,
+                answer: groundedAnswer,
+                confidence,
               }),
             );
             sendDoneFrame();

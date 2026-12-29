@@ -617,6 +617,7 @@ bash scripts/deploy_prod.sh
 | `RAG_RERANK_CANDIDATE_LIMIT` | 送入重排的候选池上限，1–50，默认 20 |
 | `RAG_QUERY_REWRITE_ENABLED` | 仅 `true`/`false`，默认 `true`；有历史轮次的追问检索前用绑定 chat 模型消解指代改写为独立问题，800ms 总预算，超时/失败/空响应/未变化回落原句，原句与改写句记入检索日志，观测事件 `chat.query_rewrite`（不记问题文本） |
 | `RAG_QUERY_DECOMPOSITION_ENABLED` | 仅 `true`/`false`，默认 `true`；开启后检索前用确定性规则把复合题（≥2 个带疑问词的独立子句）拆为最多 4 个子查询，与原句一起批量向量化、关键词/向量多路并行检索并按 chunk 合并去重（rerank 仍以原句打分）；单跳题不拆。`retrieval.search` 日志记 `query_type/query_classification/sub_query_count/retrieval_query_count`（不记问题文本） |
+| `RAG_INDEX_ENRICHMENT_ENABLED` | 仅 `true`/`false`，默认 `true`；开启且导入参数 `auto_indexes=true`（默认 true）时，入库为每个分块生成摘要（1 条）+ 潜在问题（≤3 条）并向量化写入独立索引行（`chunk_index>=100000`，metadata 带 `auto_index_kind`/`auto_index_source_chunk`）；单分块失败降级跳过并记 `import.index_enrichment_failed`，不阻断主入库；检索命中索引行回链源分块并去重后参与排序与引用 |
 | `QUOTA_*` | 均须为正整数且符合产品配额；`QUOTA_MAX_FILES_PER_IMPORT` 1–5，`QUOTA_STORAGE_BYTES` 足够容纳单文件上限，`QUOTA_MAX_MEMORIES` 默认 200、范围 1–5000（按未删除长期记忆计数） |
 | `SITE_LOGO_URL` / `SITE_FAVICON_URL` | 允许站内 `/assets/...`、https URL 或 OSS 公开站点前缀（`site/`）资源；禁止 `javascript:`、`data:`、`file:`；仅作为首次初始化默认值，后续由 `site_config` 管理 |
 

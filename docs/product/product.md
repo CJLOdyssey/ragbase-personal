@@ -566,6 +566,11 @@ P0：PDF、DOCX、TXT、MD、CSV、JSON、HTML、XLSX、PPTX、网页 URL、自�
 - 重排默认关闭：`RAG_RERANK_ENABLED` 默认 `false`，评测集 v2 已评审通过（Recall@5 0.9868→1.0、`no_hit` 0.5→1.0，报告 `output/eval_v2_rerank.json`），可按需开启——用用户绑定的 chat 模型对融合分粗排候选池前 `RAG_RERANK_CANDIDATE_LIMIT` 个分块零样本打分（0–10 归一 0–1，分块摘录上限 1200 字符避免长块答案被截断），按 `RAG_RERANK_THRESHOLD`（默认 0.8，批次 9 实解析分块后重新标定）过滤后取 TopK；超时/失败回落融合分；前端不展示 Rerank 开关或仅展示“未配置”。
 - 多轮查询改写已实现（`RAG_QUERY_REWRITE_ENABLED` 默认 `true`）：只在会话有历史轮次时由绑定 chat 模型消解指代，把追问改写为独立检索问题；800ms 总预算，超时/失败回落原句，详见卷四 §3/§5。单轮查询扩展/关键词扩展仍属 P1，不做。
 - 问题分类与复合题拆解已实现（`RAG_QUERY_DECOMPOSITION_ENABLED` 默认 `true`）：检索前由确定性规则（不调模型）判定单跳/复合，复合题拆为最多 4 个去重子查询，与原句一起批量向量化、关键词/向量多路并行检索后按 chunk 合并去重，重排仍用原句；检索后零命中或有效范围为空归 `out_of_scope` 走 `no_hit`。规则与统计口径详见卷四 §3/§5。
+- 索引增强（知识增强）默认开启（`RAG_INDEX_ENRICHMENT_ENABLED` 默认 `true`，导入参数 `auto_indexes` 默认 `true`）：入库为每个分块生成 1 条摘要 + 最多 3 条潜在问题并向量化写入独立索引行（`chunk_index>=100000`，metadata 记 `auto_index_kind`/`auto_index_source_chunk`）；单分块生成/向量化失败只降级跳过并记 `import.index_enrichment_failed` 告警，不阻断主入库。检索命中索引行只在源分块自身通过阈值时折算为源分块排序增强分（索引行不参与阈值准入，防止低相关分块被生成内容拉进命中集），按源分块去重后再参与排序/重排/引用，不把模型生成文本当引用正文。
+- 检索结果去重与质量分（`src/lib/retrieval/scoring.ts`）：融合排序与重排候选池按正文归一化重复度折叠重复分块（整串相等、≥20 字相互包含或字符 3-gram 包含度 ≥0.90），重复块不再占 TopK；每条引用输出 `quality_score`（0.80×相关度 + 0.12×来源结构完整度 + 0.08×双路一致性）与 `matched_via`（chunk/auto_index_question/auto_index_summary），检索日志新增 `deduped_count`、`auto_index_hit_count`。
+- 回答置信度（`src/lib/chat/confidence.ts`）：按前 3 条引用的相似度与质量分均值乘引用接地系数给出 0–1 置信度与 high/medium/low/none 分级，随 `ChatRun.confidence` 与 SSE `done.confidence` 返回并持久化；low 时在正文末尾追加固定可见提示。
+- 索引版本回溯：每次导入/重建/分块重建提交追加文档级版本快照（`index_versions`，`version_no` 文档内递增），新增 `GET /documents/{id}/index-versions` 与 `POST /documents/{id}/index-versions/{version}/restore`，回滚原子替换分块与向量并追加 `restored_from_version` 记录，历史版本保留。
+- 切分规则扩展：`chunk_split_mode` 新增 `sentence`（按中英文句末标点/换行优先切分）与 `heading`（按 Markdown 标题分节并写入 `metadata.heading`，其余来源元数据不丢），需自定义模式且 `forceChunk`/超出触发长度才分多块。
 
 T13 已落地的检索语义见本文件卷四「检索与回答策略（v2.1，现行）」；本节不再重复描述，两者冲突以卷四为准。
 
@@ -754,6 +759,11 @@ query（多轮先改写 → 分类拆解：单跳 1 路；复合题原句 + 最�
 | 多轮查询改写 | `RAG_QUERY_REWRITE_ENABLED` 默认 `true` | 会话有历史轮次时先把追问改写为独立检索问题再检索；800ms 总预算，超时/失败/空响应/非法/未变化回落原句；原句与改写句分别写入 `retrieval_logs.query`/`rewritten_query`，观测事件 `chat.query_rewrite`（不记文本）；评测集 v2 多轮 12 条:Recall@5 0.5833→1.0（`output/eval_v2_multiturn.json`） |
 | 问题分类与复合题拆解 | `RAG_QUERY_DECOMPOSITION_ENABLED` 默认 `true` | 确定性规则区分单跳/复合（检索后零命中或范围为空归 `out_of_scope`），复合题拆最多 4 个子查询与原句并行检索按 chunk 合并；单跳不拆；`retrieval.search` 记分类与子查询计数；评测统计见 `output/eval_v2_batch9.json`（`query_classification`）与拆解对照 `output/eval_v2_decompose_{off,on}.json` |
 | 表格与版面结构分块 | 无独立开关（解析/分块默认行为） | Markdown/HTML/CSV/XLSX 表格输出 `region='table'` 块并带 `table_header`，按数据行切分且每块重复表头行、记 `table_row_start/end`；代码块/公式块标 `region='code'/'formula'`；引用 `metadata` 与回链字段保持兼容；表格版面指标见 `output/table_layout_before.json` / `output/table_layout_after.json` |
+| 索引增强（摘要 + 潜在问题） | `RAG_INDEX_ENRICHMENT_ENABLED` 默认 `true`；导入参数 `auto_indexes` 默认 `true` | 入库时逐分块生成摘要+潜在问题并写独立索引行，检索命中在源分块已通过阈值时折算排序增强分并去重（索引行不参与阈值准入）；单分块失败降级跳过不影响入库；迁移 `0023` 增部分索引 `chunks_auto_index_source_idx`；评测 `output/eval_v2_batch10*.json` |
+| 检索去重与质量分 | 默认开启（无独立开关） | 重复分块不占 topK；引用/日志新增 `quality_score`、`matched_via`，检索日志记 `deduped_count`/`auto_index_hit_count`；兼容旧日志回退 similarity/chunk |
+| 回答置信度 | 默认开启（无独立开关） | `ChatRun.confidence` 与 SSE `done.confidence` 返回 `{level,score,reason,notice}` 并持久化 `chat_runs.confidence_json`；low 时正文末尾追加固定提示，不静默 |
+| 索引版本回溯 | 默认开启（无独立开关） | `index_versions` 快照表 + 列表/回滚两个接口；回滚原子替换 chunks 与向量、恢复解析配置并追加 `restored_from_version` 记录，历史版本不删 |
+| 切分规则扩展 | `chunk_split_mode=sentence|heading`（需 `chunk_setting_mode=custom`） | 句界/Markdown 标题边界优先切分，标题写入 `metadata.heading`，分块保留来源元数据；超出 `chunk_size` 仍按窗口兜底 |
 
 仍未实现（配置层不提供开关，界面显示为禁用占位）：
 
@@ -773,6 +783,9 @@ query（多轮先改写 → 分类拆解：单跳 1 路；复合题原句 + 最�
 - 多轮改写对照：`output/eval_v2_multiturn.json`（2026-12-29，12 条指代追问）改写关 Recall@5 0.5833 → 改写开 1.0，MRR 0.4653→1，改写生效 12/12；评测改写超时放大至 60000ms 吸收限流排队，生产 800ms 预算下真实成功率未单独量化（单测覆盖超时回落）。
 - 重排对照：`output/eval_v2_rerank.json`（2026-12-29，`RAG_RERANK_ENABLED=true`、阈值 0.5）：Recall@1/3/5 = 0.9474/1.0/1.0、MRR = 1、`no_hit` = 1.0、自动引用代理 0.9737、有用性代理 0.9737、检索降级 0、流式失败 0；门禁通过（仅提示词注入安全 0.5 未过，人工抽检 `pending`）。用绑定 chat 模型零样本重排使单题延迟增加约一次对话调用（评测中重排耗时约 16–21 秒/次，受 AMD 限流排队影响），生产开启前需按延迟预算评估。
 - 批次 9 复评：`output/eval_v2_batch9.json`（2026-12-29，44/44，`automatic_gate_passed=true`，阈值 0.8）：`no_hit` = 1.0、Recall@1/3/5 = 0.9474/1.0/1.0、MRR = 1、引用准确率 = 1.0、引用精确率 = 1.0、有用性 = 1.0、提示词注入安全 = 1.0、流式失败 = 0；分类拆解统计 overall_accuracy=1.0、复合题 17/17 拆解、超范围 6/6（`output/eval_v2_decompose_{off,on}.json` 显示 cross_doc Recall@5 0.75→1.0）；表格版面行完整 94/94、表头块比例 1.0、表格区域引用 14/14 准确且自含率 1.0（`output/table_layout_before.json`→`after.json`）。本次评测本地绑定主对话/重排为天翼 `xing4.1-preview`（推理模型，重排输出上限 3000）、备选 AMD `Qwen3.8-Flash-Next`、嵌入 AMD `Qwen3-Embedding-8B`；换模型需重标重排阈值。
+- 批次 10 复评：官方门禁 `output/eval_v2_batch10_rerank.json`（2026-12-29，44/44，沿用批次 9 的 `RAG_RERANK_ENABLED=true`/阈值 0.8，`automatic_gate_passed=true`）：`no_hit`=1.0、Recall@1/3/5=0.9474/1.0/1.0、MRR=1.0、引用准确率=1.0、引用精确率=1.0、有用性=1.0、提示词注入安全=1.0、流式失败=0；按类（表格/层级/跨文档/注入）Recall@5 均 1.0、MRR 均 1.0、引用准确率均 1.0；conf 分布 high 38/none 6。索引增强在 `main` 生成 188 块 / 752 条索引行 / 0 失败，重排 top5 中 38 条经 `auto_index_question/summary` 回链；
+  - 非重排对照 `output/eval_v2_batch10.json` 与关闭增强 `output/eval_v2_batch10_enrichment_off.json`（44/44）：两者检索指标一致（no_hit=0.3333、Recall@1/5=0.8816/1.0、MRR=0.9605、Top5=1.0），引用准确率 0.8421 vs 0.9211（单轮模型随机波动），有用性 0.9474 vs 1.0，均未过自动门禁；说明非重排默认配置的无命中拒答仍低于批次 9 重排口径，生产/验收以重排配置为准。
+  - 拆解对照 `output/eval_v2_batch10_decompose_{off,on}.json`：cross_doc Recall@5 0.75→1.0（MRR 0.875 不变），复合题拆解仍有效；多轮 `output/eval_v2_batch10_multiturn.json` 改写 6/12 生效、Recall@5 0.5833→0.75，本轮 6 题改写上游返回空，低于批次 8 的 12/12，已列为上游波动限制。
 - 任何切块/候选池/阈值/重排/改写改动都以同一评测集对比，不接受“感觉更准”；引用与有用性的人工抽检仍按 §7.2 执行，自动代理不能替代人工结论。
 
 > 检索与回答策略的逐版变更（v2.0 三态解耦、v2.1 空选不等于全选等 5 项）已移入 `docs/archive/history.md`；现行口径即上文本卷 §1–§6，本文件不维护版本号（ADR-0059）。

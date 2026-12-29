@@ -210,6 +210,51 @@ export const chunks = pgTable(
   ],
 );
 
+/**
+ * 文档级索引版本快照。
+ *
+ * 每次导入/重建/分块重建提交后追加一个版本，chunks_json 保存当时的
+ * chunk_index/text/metadata/content_hash 与 halfvec 文本表示；回滚到旧版本
+ * 会以快照重建当前 chunks 并追加一条 restored_from 记录，保证检索结果可复现。
+ */
+export const indexVersions = pgTable(
+  'index_versions',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'restrict' }),
+    documentId: uuid('document_id')
+      .notNull()
+      .references(() => documents.id, { onDelete: 'cascade' }),
+    kbId: uuid('kb_id').notNull(),
+    versionNo: integer('version_no').notNull(),
+    restoredFromVersion: integer('restored_from_version'),
+    chunkCount: integer('chunk_count').notNull().default(0),
+    parseConfigJson: jsonb('parse_config_json')
+      .notNull()
+      .default(sql`'{}'::jsonb`),
+    chunksJson: jsonb('chunks_json')
+      .notNull()
+      .default(sql`'[]'::jsonb`),
+    createdAt: createdAtColumn(),
+  },
+  (table) => [
+    uniqueIndex('index_versions_document_version_unique').on(table.documentId, table.versionNo),
+    index('index_versions_user_document_idx').on(
+      table.userId,
+      table.documentId,
+      table.versionNo.desc(),
+    ),
+    check('index_versions_version_no_check', sql`${table.versionNo} >= 1`),
+    check(
+      'index_versions_restored_from_version_check',
+      sql`${table.restoredFromVersion} IS NULL OR ${table.restoredFromVersion} >= 1`,
+    ),
+    check('index_versions_chunk_count_check', sql`${table.chunkCount} >= 0`),
+  ],
+);
+
 /** Asynchronous ingestion and rebuild job tracking. */
 export const importJobs = pgTable(
   'import_jobs',

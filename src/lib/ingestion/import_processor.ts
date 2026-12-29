@@ -27,6 +27,7 @@ import {
   reindexChunks,
   type ExtraIndexSpec,
 } from './enrichment';
+import { captureIndexVersion } from './index_versions';
 import {
   normalizeImportParams,
   resolveEffectiveChunkParams,
@@ -537,6 +538,18 @@ async function commitSuccess(input: {
       await tx.insert(chunksTable).values(rows);
     }
     const now = new Date();
+    const parseConfig =
+      doc.parseConfigJson &&
+      typeof doc.parseConfigJson === 'object' &&
+      !Array.isArray(doc.parseConfigJson)
+        ? (doc.parseConfigJson as Record<string, unknown>)
+        : {};
+    await captureIndexVersion(tx, {
+      userId: input.userId,
+      documentId: input.documentId,
+      kbId: job.kbId,
+      parseConfigJson: parseConfig,
+    });
     await tx
       .update(documentsTable)
       .set({
@@ -631,6 +644,27 @@ async function commitChunkRebuildSuccess(input: {
       .update(chunksTable)
       .set({ embedding: input.embedding, indexStatus: 'indexed' })
       .where(and(eq(chunksTable.id, input.chunkId), eq(chunksTable.userId, input.userId)));
+    const [docForVersion] = await tx
+      .select({
+        kbId: documentsTable.kbId,
+        parseConfigJson: documentsTable.parseConfigJson,
+      })
+      .from(documentsTable)
+      .where(and(eq(documentsTable.id, chunk.documentId), eq(documentsTable.userId, input.userId)))
+      .limit(1);
+    if (docForVersion) {
+      await captureIndexVersion(tx, {
+        userId: input.userId,
+        documentId: chunk.documentId,
+        kbId: docForVersion.kbId,
+        parseConfigJson:
+          docForVersion.parseConfigJson &&
+          typeof docForVersion.parseConfigJson === 'object' &&
+          !Array.isArray(docForVersion.parseConfigJson)
+            ? (docForVersion.parseConfigJson as Record<string, unknown>)
+            : {},
+      });
+    }
     await tx
       .update(importJobsTable)
       .set({
@@ -1251,7 +1285,8 @@ export async function processImportJob(
       settingsJson: job.kbSettings,
     });
 
-    // F04: generate summary/question extra indexes for each chunk.
+    // 索引增强（知识增强）：为分块生成潜在问题与摘要并写入独立索引行，提升措辞不一致问题的召回。
+    // 任一调用失败只降级跳过该分块并记录告警，不阻断主入库链路。
     let extraIndexes:
       | Array<{
           sourceIndex: number;
@@ -1259,43 +1294,77 @@ export async function processImportJob(
           embeddings: number[][];
         }>
       | undefined;
-    if (importParams.auto_indexes && importParams.training_type === 'chunk') {
-      const textModel = await resolveKbTextModel(job.userId, {
-        embeddingModelId: job.kbEmbeddingModelId,
-        settingsJson: job.kbSettings,
-      });
-      const extras: Array<{
-        sourceIndex: number;
-        specs: ExtraIndexSpec[];
-        embeddings: number[][];
-      }> = [];
-      for (let index = 0; index < docChunks.length; index += 1) {
-        const chunk = docChunks[index];
-        if (!chunk) continue;
-        await assertNotCancelled(job.id, input.signal);
-        const raw = await ModelGateway.completeTextWithModel(
-          job.userId,
-          textModel,
-          [{ role: 'user', content: buildAutoIndexPrompt(chunk.text) }],
-          { signal: input.signal },
-        );
-        const payload = parseAutoIndexResponse(raw);
-        if (!payload) continue;
-        const specs = autoIndexesToSpecs(payload);
-        if (specs.length === 0) continue;
-        const vectors = await ModelGateway.embedTextsWithModel(
-          job.userId,
-          embeddingModel,
-          specs.map((spec) => spec.indexText),
-          { signal: input.signal },
-        );
-        if (vectors.length !== specs.length) {
-          throw new Error('Embedding count mismatch');
+    const enrichmentEnabled = getServerConfig().rag.indexEnrichmentEnabled;
+    if (enrichmentEnabled && importParams.auto_indexes && importParams.training_type === 'chunk') {
+      try {
+        const textModel = await resolveKbTextModel(job.userId, {
+          embeddingModelId: job.kbEmbeddingModelId,
+          settingsJson: job.kbSettings,
+        });
+        const extras: Array<{
+          sourceIndex: number;
+          specs: ExtraIndexSpec[];
+          embeddings: number[][];
+        }> = [];
+        let failedChunks = 0;
+        for (let index = 0; index < docChunks.length; index += 1) {
+          const chunk = docChunks[index];
+          if (!chunk) continue;
+          await assertNotCancelled(job.id, input.signal);
+          try {
+            const raw = await ModelGateway.completeTextWithModel(
+              job.userId,
+              textModel,
+              [{ role: 'user', content: buildAutoIndexPrompt(chunk.text) }],
+              { signal: input.signal, firstChunkTimeoutMs: 60_000 },
+            );
+            const payload = parseAutoIndexResponse(raw);
+            const specs = payload ? autoIndexesToSpecs(payload) : [];
+            if (specs.length === 0) continue;
+            const vectors = await ModelGateway.embedTextsWithModel(
+              job.userId,
+              embeddingModel,
+              specs.map((spec) => spec.indexText),
+              { signal: input.signal },
+            );
+            if (vectors.length !== specs.length) {
+              throw new Error('Embedding count mismatch');
+            }
+            extras.push({ sourceIndex: index, specs, embeddings: vectors });
+          } catch (error) {
+            if (error instanceof ImportJobCancelledError) throw error;
+            failedChunks += 1;
+            getLogger().warn({
+              event: 'import.index_enrichment_failed',
+              msg: 'auto index generation failed; keeping chunk without extra index',
+              job_id: job.id,
+              document_id: job.documentId,
+              chunk_index: chunk.chunk_index,
+              error: error instanceof Error ? error.message : String(error),
+            });
+          }
         }
-        extras.push({ sourceIndex: index, specs, embeddings: vectors });
-      }
-      if (extras.length > 0) {
-        extraIndexes = extras;
+        if (extras.length > 0) {
+          extraIndexes = extras;
+        }
+        getLogger().info({
+          event: 'import.index_enrichment',
+          msg: 'auto index enrichment finished',
+          job_id: job.id,
+          document_id: job.documentId,
+          chunk_count: docChunks.length,
+          enriched_chunk_count: extras.length,
+          failed_chunk_count: failedChunks,
+        });
+      } catch (error) {
+        if (error instanceof ImportJobCancelledError) throw error;
+        getLogger().warn({
+          event: 'import.index_enrichment_failed',
+          msg: 'auto index enrichment degraded; main import continues',
+          job_id: job.id,
+          document_id: job.documentId,
+          error: error instanceof Error ? error.message : String(error),
+        });
       }
     }
 

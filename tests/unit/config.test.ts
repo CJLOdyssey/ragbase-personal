@@ -42,6 +42,7 @@ describe('server configuration', () => {
       rerankCandidateLimit: 20,
       queryRewriteEnabled: true,
       queryDecompositionEnabled: true,
+      indexEnrichmentEnabled: true,
     });
     expect(config.quota).toEqual({
       maxFileMb: 20,

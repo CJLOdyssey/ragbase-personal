@@ -8,10 +8,13 @@ import { ModelGateway } from '@/lib/model/gateway';
 import { resolveKbEmbeddingModel } from '@/lib/model/kb_models';
 import { EMBEDDING_DIMENSION } from '@/lib/model/provider_client';
 import {
-  fuseScores,
+  applyRankingBoost,
+  computeQualityScore,
+  countDuplicateCandidates,
   keywordCoverage,
   extractKeywordTerms,
   rankRetrievalCandidates,
+  scoreCandidateBase,
   type RankedCandidate,
 } from './scoring';
 import {
@@ -35,6 +38,10 @@ export interface RetrievalCitation {
   chunk_index: number;
   token_count: number | null;
   similarity: number;
+  /** 检索结果质量分（0–1）：相关度、来源结构完整度与双路一致性的加权合成。 */
+  quality_score: number;
+  /** 命中的是源分块本身（chunk），还是其知识增强索引行回链（auto_index_question/summary）。 */
+  matched_via: 'chunk' | 'auto_index_question' | 'auto_index_summary';
   text: string;
   metadata: Record<string, unknown>;
   document_deleted: boolean;
@@ -47,6 +54,8 @@ export interface RetrievalSourceSummary {
   document_name: string;
   chunk_index: number;
   similarity: number;
+  quality_score: number;
+  matched_via: 'chunk' | 'auto_index_question' | 'auto_index_summary';
   metadata: Record<string, unknown>;
   document_deleted: boolean;
 }
@@ -66,6 +75,8 @@ export interface SearchKnowledgeResult {
   query_optimized: boolean;
   /** 问题优化/多轮改写后的检索句；未生效为 null。 */
   rewritten_query: string | null;
+  /** 因内容重复被折叠、未占 topK 的候选数量。 */
+  deduped_count: number;
 }
 
 export interface RetrievalRerankConfig {
@@ -113,6 +124,7 @@ interface CandidateRow {
   documentName: string;
   keywordScore?: number;
   vectorScore?: number;
+  matchedVia?: 'chunk' | 'auto_index_question' | 'auto_index_summary';
 }
 
 const MAX_CANDIDATE_POOL = 200;
@@ -412,6 +424,88 @@ function normalizeMetadata(value: unknown): Record<string, unknown> {
   return metadataObject(value);
 }
 
+type MergedCandidateRow = CandidateRow & {
+  keywordScore: number;
+  vectorScore: number;
+  rankingScore?: number;
+  matchedVia: 'chunk' | 'auto_index_question' | 'auto_index_summary';
+};
+
+function autoIndexKind(metadata: unknown): 'question' | 'summary' | null {
+  const meta = metadataObject(metadata);
+  const kind = meta.auto_index_kind;
+  if (kind === 'question' || kind === 'summary') {
+    const sourceChunk = meta.auto_index_source_chunk;
+    if (typeof sourceChunk === 'number' && Number.isInteger(sourceChunk) && sourceChunk >= 0) {
+      return kind;
+    }
+  }
+  return null;
+}
+
+/**
+ * 知识增强索引行回链：命中的是分块生成的潜在问题/摘要行时，折算为源分块的排序增强分
+ * 并移除索引行本身（引用必须指向原文分块）。
+ *
+ * 只有源分块自身通过阈值时才会被增强：索引行不参与阈值准入，避免生成文本把低相关
+ * 分块拉进命中集而破坏无命中拒答。源分块缺失或未达阈值时丢弃该索引命中。
+ */
+function resolveAutoIndexAliases(input: {
+  merged: Map<string, MergedCandidateRow>;
+  qualifiedBaseScores: Map<string, number>;
+  scoreOptions: { mode: SearchMode; keywordWeight?: number; vectorWeight?: number };
+  threshold: number;
+  /**
+   * 是否把索引增强命中折算为排序增益。重排开启时关闭：重排候选池沿用纯基础分
+   * 排序，避免生成索引改变候选准入挤占重排名额，只保留 matched_via 观测。
+   */
+  applyRankingBoost: boolean;
+}): void {
+  const aliases: Array<{
+    key: string;
+    kind: 'question' | 'summary';
+    sourceIndex: number;
+    documentId: string;
+    score: number;
+  }> = [];
+  for (const [key, row] of input.merged) {
+    const kind = autoIndexKind(row.metadata);
+    if (!kind) continue;
+    const meta = metadataObject(row.metadata);
+    aliases.push({
+      key,
+      kind,
+      sourceIndex: Number(meta.auto_index_source_chunk),
+      documentId: row.documentId,
+      score: scoreCandidateBase(row, input.scoreOptions),
+    });
+  }
+  if (aliases.length === 0) return;
+
+  const sourceByKey = new Map<string, MergedCandidateRow>();
+  for (const row of input.merged.values()) {
+    if (autoIndexKind(row.metadata)) continue;
+    sourceByKey.set(`${row.documentId}:${row.chunkIndex}`, row);
+  }
+
+  for (const alias of aliases) {
+    input.merged.delete(alias.key);
+    const source = sourceByKey.get(`${alias.documentId}:${alias.sourceIndex}`);
+    if (!source) continue;
+    const baseScore = input.qualifiedBaseScores.get(source.chunkId);
+    if (baseScore === undefined) continue;
+    if (alias.score < input.threshold) continue;
+    const existing = input.merged.get(source.chunkId);
+    if (!existing) continue;
+    if (input.applyRankingBoost) {
+      existing.rankingScore = Math.max(existing.rankingScore ?? 0, alias.score);
+    }
+    if (alias.score > baseScore) {
+      existing.matchedVia = alias.kind === 'summary' ? 'auto_index_summary' : 'auto_index_question';
+    }
+  }
+}
+
 /**
  * Runs real keyword + pgvector retrieval for the current user's active KBs.
  *
@@ -499,14 +593,14 @@ export async function searchKnowledgeChunks(
     }
   }
 
-  const merged = new Map<string, CandidateRow & { keywordScore: number; vectorScore: number }>();
+  const merged = new Map<string, MergedCandidateRow>();
   const mergeRow = (row: CandidateRow, armTerms: readonly string[]) => {
     const existing = merged.get(row.chunkId);
     const keywordScore =
       actualMode === 'vector' ? 0 : armTerms.length > 0 ? keywordCoverage(row.text, armTerms) : 0;
     const vectorScore = actualMode === 'keyword' ? 0 : Number(row.vectorScore ?? 0);
     if (!existing) {
-      merged.set(row.chunkId, { ...row, keywordScore, vectorScore });
+      merged.set(row.chunkId, { ...row, keywordScore, vectorScore, matchedVia: 'chunk' });
       return;
     }
     existing.keywordScore = Math.max(existing.keywordScore, keywordScore);
@@ -567,7 +661,26 @@ export async function searchKnowledgeChunks(
     }
   }
 
-  type MergedCandidate = CandidateRow & { keywordScore: number; vectorScore: number };
+  const scoreOptions = {
+    mode: actualMode,
+    keywordWeight: input.keywordWeight,
+    vectorWeight: input.vectorWeight,
+  };
+  const qualifiedBaseScores = new Map<string, number>();
+  for (const [chunkId, row] of merged) {
+    const baseScore = scoreCandidateBase(row, scoreOptions);
+    if (baseScore >= threshold) qualifiedBaseScores.set(chunkId, baseScore);
+  }
+  resolveAutoIndexAliases({
+    merged,
+    qualifiedBaseScores,
+    scoreOptions,
+    threshold,
+    applyRankingBoost: !input.rerank?.enabled,
+  });
+  const dedupedCount = countDuplicateCandidates([...merged.values()]);
+
+  type MergedCandidate = MergedCandidateRow;
   const rerankRequested = Boolean(input.rerank?.enabled);
   let rerankLatencyMs = 0;
   let rerankCandidateCount = 0;
@@ -626,18 +739,28 @@ export async function searchKnowledgeChunks(
   const rerankFallbackReason: RerankFallbackReason | null = selection.fallbackReason;
   const rerankScores = rerankApplied ? (rerankOutcome?.scores ?? null) : null;
 
-  const citations: RetrievalCitation[] = ranked.map(({ candidate, score }) => ({
-    kb_id: candidate.kbId,
-    document_id: candidate.documentId,
-    chunk_id: candidate.chunkId,
-    document_name: candidate.documentName,
-    chunk_index: candidate.chunkIndex,
-    token_count: candidate.tokenCount,
-    similarity: roundScore(score),
-    text: candidate.text,
-    metadata: normalizeMetadata(candidate.metadata),
-    document_deleted: false,
-  }));
+  const citations: RetrievalCitation[] = ranked.map(
+    ({ candidate, score, keywordScore, vectorScore }) => ({
+      kb_id: candidate.kbId,
+      document_id: candidate.documentId,
+      chunk_id: candidate.chunkId,
+      document_name: candidate.documentName,
+      chunk_index: candidate.chunkIndex,
+      token_count: candidate.tokenCount,
+      similarity: roundScore(score),
+      quality_score: computeQualityScore({
+        similarity: score,
+        keywordScore,
+        vectorScore,
+        metadata: normalizeMetadata(candidate.metadata),
+        text: candidate.text,
+      }),
+      matched_via: candidate.matchedVia ?? 'chunk',
+      text: candidate.text,
+      metadata: normalizeMetadata(candidate.metadata),
+      document_deleted: false,
+    }),
+  );
 
   const sources: RetrievalSourceSummary[] = citations.map((citation) => ({
     kb_id: citation.kb_id,
@@ -646,6 +769,8 @@ export async function searchKnowledgeChunks(
     document_name: citation.document_name,
     chunk_index: citation.chunk_index,
     similarity: citation.similarity,
+    quality_score: citation.quality_score,
+    matched_via: citation.matched_via,
     metadata: citation.metadata,
     document_deleted: false,
   }));
@@ -656,28 +781,34 @@ export async function searchKnowledgeChunks(
     ranked.length > 0 ? roundScore(Math.min(...ranked.map((item) => item.score))) : null;
   // 过滤前分布：用于区分“库里确实没有”和“只差分毫被阈值挡掉”。
   // 只统计过线候选的分数会让零命中时 max_score 为空，等于放弃诊断能力。
+  // 未重排时，候选最终分含索引增强排序增益；max_score 必须与 selected 的 min_score 同口径，
+  // 否则 min_score > max_score 会触发 retrieval_logs_score_range_check。
+  const prefilterBaseScores =
+    rerankApplied && rerankScores
+      ? [...rerankScores.values()]
+      : [...merged.values()].map((candidate) =>
+          scoreCandidateBase(candidate, {
+            mode: actualMode,
+            keywordWeight: input.keywordWeight,
+            vectorWeight: input.vectorWeight,
+          }),
+        );
   const prefilterScores =
     rerankApplied && rerankScores
       ? [...rerankScores.values()]
       : [...merged.values()].map((candidate) => {
-          const keywordScore = clampScore(candidate.keywordScore ?? 0);
-          const vectorScore = clampScore(Number(candidate.vectorScore ?? 0));
-          if (actualMode === 'keyword') {
-            return keywordScore;
-          }
-          if (actualMode === 'vector') {
-            return vectorScore;
-          }
-          return fuseScores({
-            keywordScore,
-            vectorScore,
-            keywordWeight: input.keywordWeight ?? 0.35,
-            vectorWeight: input.vectorWeight ?? 0.65,
+          const baseScore = scoreCandidateBase(candidate, {
+            mode: actualMode,
+            keywordWeight: input.keywordWeight,
+            vectorWeight: input.vectorWeight,
           });
+          return clampScore(applyRankingBoost(baseScore, candidate.rankingScore));
         });
   const prefilterMaxScore =
     prefilterScores.length > 0 ? roundScore(Math.max(...prefilterScores)) : null;
-  const belowThresholdCount = prefilterScores.filter((score) => score < effectiveThreshold).length;
+  const belowThresholdCount = prefilterBaseScores.filter(
+    (score) => score < effectiveThreshold,
+  ).length;
 
   await getDb()
     .insert(retrievalLogs)
@@ -745,6 +876,8 @@ export async function searchKnowledgeChunks(
     }),
     sub_query_count: queryPlan.subQueries.length,
     retrieval_query_count: retrievalQueries.length,
+    deduped_count: dedupedCount,
+    auto_index_hit_count: citations.filter((citation) => citation.matched_via !== 'chunk').length,
   });
 
   return {
@@ -759,5 +892,6 @@ export async function searchKnowledgeChunks(
     rerank_applied: rerankApplied,
     query_optimized: Boolean(input.rewrittenQuery && input.rewrittenQuery !== input.query),
     rewritten_query: input.rewrittenQuery ?? null,
+    deduped_count: dedupedCount,
   };
 }

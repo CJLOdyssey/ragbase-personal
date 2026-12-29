@@ -76,6 +76,8 @@ export const chatRuns = pgTable(
     citationsJson: jsonb('citations_json')
       .notNull()
       .default(sql`'[]'::jsonb`),
+    /** 回答置信度快照（score/level/reason/notice）；直答或未生成时为 null。 */
+    confidenceJson: jsonb('confidence_json'),
     memoryRefsJson: jsonb('memory_refs_json')
       .notNull()
       .default(sql`'[]'::jsonb`),

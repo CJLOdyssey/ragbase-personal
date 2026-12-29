@@ -12,6 +12,13 @@ import {
 import { parseDocument } from '../src/lib/ingestion/document_parser';
 import { classifyRetrievalQuery } from '../src/lib/retrieval/query_plan';
 import { ModelGateway } from '../src/lib/model/gateway';
+import { resolveKbTextModel } from '../src/lib/model/kb_models';
+import {
+  autoIndexesToSpecs,
+  buildAutoIndexPrompt,
+  parseAutoIndexResponse,
+  type ExtraIndexSpec,
+} from '../src/lib/ingestion/enrichment';
 import { initializeDefaultModelsForNewUser } from '../src/lib/model/initialization';
 import { closeRedis } from '../src/lib/redis/client';
 import { getServerConfig } from '../src/lib/config/server';
@@ -92,6 +99,8 @@ interface RetrievedCitation {
   chunk_id: string;
   chunk_index: number;
   similarity: number;
+  quality_score?: number;
+  matched_via?: string;
   text: string;
 }
 
@@ -101,6 +110,8 @@ interface SelectedCitation {
   chunk_id: string;
   chunk_index: number;
   similarity: number;
+  quality_score?: number;
+  matched_via?: string;
   text: string;
   document_deleted?: boolean;
 }
@@ -123,6 +134,7 @@ interface ParsedSse {
     answer_type: 'rag' | 'no_hit';
     provider_fallback: boolean;
     citations: SelectedCitation[];
+    confidence: { level: string; score: number | null } | null;
     usage: { prompt_tokens: number; completion_tokens: number; reasoning_tokens: number };
     latency_ms: number;
   } | null;
@@ -175,6 +187,7 @@ interface CaseResult {
   client_first_delta_ms: number | null;
   run_latency_ms: number | null;
   usage: { prompt_tokens: number; completion_tokens: number; reasoning_tokens: number } | null;
+  confidence: { level: string; score: number | null } | null;
   upstream_calls: UpstreamCallRecord[];
   human_audit: {
     citation_accuracy: 'pending' | 'pass' | 'fail';
@@ -188,6 +201,7 @@ interface BuildOptions {
   outputPath: string;
   limit: number | null;
   categories: string[] | null;
+  indexEnrichment: boolean | null;
 }
 
 type JsonObject = Record<string, unknown>;
@@ -249,6 +263,7 @@ function parseArgs(argv: string[]): BuildOptions {
   let outputPath = 'output/eval_v1.json';
   let limit: number | null = null;
   let categories: string[] | null = null;
+  let indexEnrichment: boolean | null = null;
   for (const arg of argv) {
     if (arg.startsWith('--dataset=')) {
       datasetPath = arg.slice('--dataset='.length);
@@ -266,16 +281,22 @@ function parseArgs(argv: string[]): BuildOptions {
         .split(',')
         .map((item) => item.trim())
         .filter(Boolean);
+    } else if (arg.startsWith('--index-enrichment=')) {
+      const value = arg.slice('--index-enrichment='.length);
+      if (value !== 'on' && value !== 'off') {
+        throw new Error('--index-enrichment 只接受 on 或 off');
+      }
+      indexEnrichment = value === 'on';
     } else if (arg === '--help' || arg === '-h') {
       process.stdout.write(
-        '用法: npx tsx scripts/run_ai_evaluation.ts [--dataset=path] [--output=path] [--limit=N] [--categories=a,b]\n',
+        '用法: npx tsx scripts/run_ai_evaluation.ts [--dataset=path] [--output=path] [--limit=N] [--categories=a,b] [--index-enrichment=on|off]\n',
       );
       process.exit(0);
     } else {
       throw new Error(`未知参数: ${arg}`);
     }
   }
-  return { datasetPath, outputPath, limit, categories };
+  return { datasetPath, outputPath, limit, categories, indexEnrichment };
 }
 
 function loadDataset(path: string): { dataset: EvalDataset; sha256: string } {
@@ -308,6 +329,28 @@ function detectProvider(url: string): UpstreamCallRecord['provider'] {
  * Wraps global fetch during evaluation to observe time-to-first-body-chunk for
  * real OpenAI-compatible streaming requests without logging credentials.
  */
+function evalCachePath(kind: string): string | null {
+  const dir = process.env.EVAL_CACHE_DIR;
+  return dir ? resolve(dir, `${kind}.json`) : null;
+}
+
+function loadEvalCache(kind: string): Record<string, string> {
+  const path = evalCachePath(kind);
+  if (!path || !existsSync(path)) return {};
+  try {
+    return JSON.parse(readFileSync(path, 'utf8')) as Record<string, string>;
+  } catch {
+    return {};
+  }
+}
+
+function saveEvalCache(kind: string, cache: Record<string, string>): void {
+  const path = evalCachePath(kind);
+  if (!path) return;
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, JSON.stringify(cache));
+}
+
 function installFirstChunkObserver(records: UpstreamCallRecord[]): {
   setCaseId: (caseId: string | null) => void;
   restore: () => void;
@@ -321,6 +364,8 @@ function installFirstChunkObserver(records: UpstreamCallRecord[]): {
     ),
   );
   let nextAmdRequestAt = 0;
+  const embedCache = loadEvalCache('embeddings');
+  let embedCacheDirty = false;
   const paceAmdRequest = async (url: string): Promise<void> => {
     if (amdRequestIntervalMs <= 0 || !url.includes('developer.amd.com.cn')) {
       return;
@@ -334,8 +379,44 @@ function installFirstChunkObserver(records: UpstreamCallRecord[]): {
   };
   const observedFetch: typeof fetch = async (input, init) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    const method = init?.method ?? (input instanceof Request ? input.method : 'GET');
+    const isEmbedding = method === 'POST' && url.includes('/embeddings');
+    const requestBody = typeof init?.body === 'string' ? init.body : null;
+    const embeddingKey =
+      isEmbedding && requestBody
+        ? createHash('sha256').update(`${url}\n${requestBody}`).digest('hex')
+        : null;
+    if (embeddingKey && embedCache[embeddingKey]) {
+      return new Response(embedCache[embeddingKey] as string, {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    }
     await paceAmdRequest(url);
-    const isChatStream = init?.method === 'POST' && url.endsWith('/chat/completions');
+    if (isEmbedding) {
+      const retryDelays = [20_000, 45_000, 90_000];
+      let response = await originalFetch(input, init);
+      for (
+        let attempt = 0;
+        attempt < retryDelays.length && (response.status === 429 || response.status >= 500);
+        attempt += 1
+      ) {
+        process.stdout.write(
+          `[eval] 向量化请求遇到 ${response.status}，${Math.round((retryDelays[attempt] as number) / 1000)} 秒后重试\n`,
+        );
+        await new Promise((resolveDelay) => setTimeout(resolveDelay, retryDelays[attempt]));
+        nextAmdRequestAt = Math.max(nextAmdRequestAt, Date.now());
+        response = await originalFetch(input, init);
+      }
+      if (response.ok && embeddingKey) {
+        const text = await response.clone().text();
+        embedCache[embeddingKey] = text;
+        embedCacheDirty = true;
+        saveEvalCache('embeddings', embedCache);
+      }
+      return response;
+    }
+    const isChatStream = method === 'POST' && url.endsWith('/chat/completions');
     if (!isChatStream) {
       return originalFetch(input, init);
     }
@@ -399,6 +480,7 @@ function installFirstChunkObserver(records: UpstreamCallRecord[]): {
     },
     restore() {
       globalThis.fetch = originalFetch;
+      if (embedCacheDirty) saveEvalCache('embeddings', embedCache);
     },
   };
 }
@@ -418,6 +500,8 @@ function parseRetrievedCitations(value: unknown): RetrievedCitation[] {
       chunk_id: asString(item.chunk_id),
       chunk_index: asNumber(item.chunk_index),
       similarity: asNumber(item.similarity),
+      ...(typeof item.quality_score === 'number' ? { quality_score: item.quality_score } : {}),
+      ...(typeof item.matched_via === 'string' ? { matched_via: item.matched_via } : {}),
       text: asString(item.text),
     });
   }
@@ -439,6 +523,8 @@ function parseSelectedCitations(value: unknown): SelectedCitation[] {
       chunk_id: asString(item.chunk_id),
       chunk_index: asNumber(item.chunk_index),
       similarity: asNumber(item.similarity),
+      ...(typeof item.quality_score === 'number' ? { quality_score: item.quality_score } : {}),
+      ...(typeof item.matched_via === 'string' ? { matched_via: item.matched_via } : {}),
       text: asString(item.text),
       ...(typeof item.document_deleted === 'boolean'
         ? { document_deleted: item.document_deleted }
@@ -529,6 +615,12 @@ async function consumeSse(response: Response, startedAt: number): Promise<Parsed
         answer_type: asString(data.answer_type) === 'no_hit' ? 'no_hit' : 'rag',
         provider_fallback: asBoolean(data.provider_fallback),
         citations: parseSelectedCitations(data.citations),
+        confidence: isObject(data.confidence)
+          ? {
+              level: asString(data.confidence.level, 'none'),
+              score: typeof data.confidence.score === 'number' ? data.confidence.score : null,
+            }
+          : null,
         usage: parseUsage(data.usage),
         latency_ms: asNumber(data.latency_ms),
       };
@@ -602,23 +694,41 @@ async function embedCorpusWithRetry(
   texts: string[],
   label: string,
 ): Promise<{ embeddings: number[][]; retries: number }> {
-  const retryDelaysMs = [20_000, 65_000, 90_000, 120_000];
-  for (let attempt = 0; attempt <= retryDelaysMs.length; attempt += 1) {
-    try {
-      const embeddings = await ModelGateway.embedTexts(userId, texts, { batchSize: 16 });
-      return { embeddings, retries: attempt };
-    } catch (error) {
-      const delayMs = retryDelaysMs[attempt];
-      if (!isRetryableModelUnavailable(error) || delayMs === undefined) {
-        throw error;
+  const sliceSize = 32;
+  const retryDelaysMs = [20_000, 45_000, 90_000, 120_000];
+  const embeddings: number[][] = [];
+  let retries = 0;
+  for (let offset = 0; offset < texts.length; offset += sliceSize) {
+    const slice = texts.slice(offset, offset + sliceSize);
+    let done = false;
+    for (let attempt = 0; attempt <= retryDelaysMs.length; attempt += 1) {
+      try {
+        const vectors = await ModelGateway.embedTexts(userId, slice, { batchSize: sliceSize });
+        embeddings.push(...vectors);
+        done = true;
+        break;
+      } catch (error) {
+        const delayMs = retryDelaysMs[attempt];
+        if (!isRetryableModelUnavailable(error) || delayMs === undefined) {
+          throw error;
+        }
+        retries += 1;
+        process.stdout.write(
+          `[eval] 向量化 ${label}（${offset + 1}-${offset + slice.length}/${texts.length}）遇到限流/暂时不可用，${Math.round(delayMs / 1000)} 秒后重试（第 ${attempt + 1} 次）\n`,
+        );
+        await new Promise((resolveDelay) => setTimeout(resolveDelay, delayMs));
       }
+    }
+    if (!done) {
+      throw new Error(`向量化 ${label} 重试耗尽`);
+    }
+    if ((offset / sliceSize) % 5 === 0) {
       process.stdout.write(
-        `[eval] 向量化 ${label} 遇到限流/暂时不可用，${Math.round(delayMs / 1000)} 秒后重试（第 ${attempt + 1} 次）\n`,
+        `[eval] 向量化 ${label}：${Math.min(offset + sliceSize, texts.length)}/${texts.length}\n`,
       );
-      await new Promise((resolveDelay) => setTimeout(resolveDelay, delayMs));
     }
   }
-  throw new Error(`向量化 ${label} 重试耗尽`);
+  return { embeddings, retries };
 }
 
 async function cleanupUser(userId: string): Promise<void> {
@@ -758,6 +868,79 @@ async function main(): Promise<void> {
         return { doc, chunks };
       }),
     );
+    const indexEnrichmentEnabled =
+      options.indexEnrichment ?? getServerConfig().rag.indexEnrichmentEnabled;
+    const enrichmentSpecs: Array<{
+      docId: string;
+      sourceChunkIndex: number;
+      specs: ExtraIndexSpec[];
+    }> = [];
+    let enrichmentFailedChunks = 0;
+    if (indexEnrichmentEnabled) {
+      const evalUserId: string = userId;
+      const textModel = await resolveKbTextModel(evalUserId, {
+        embeddingModelId: null,
+        settingsJson: {},
+      });
+      const jobs: Array<{ docId: string; sourceChunkIndex: number; text: string }> = [];
+      for (const { doc, chunks } of preparedDocs) {
+        for (const chunk of chunks) {
+          jobs.push({
+            docId: doc.id ?? doc.name,
+            sourceChunkIndex: chunk.chunk_index,
+            text: chunk.text,
+          });
+        }
+      }
+      process.stdout.write(`[eval] 索引增强：为 ${jobs.length} 个分块生成潜在问题与摘要\n`);
+      const results: Array<(typeof enrichmentSpecs)[number] | null> = new Array(jobs.length).fill(
+        null,
+      );
+      const enrichmentCache = loadEvalCache('enrichment');
+      let cursor = 0;
+      const worker = async () => {
+        for (;;) {
+          const index = cursor;
+          cursor += 1;
+          const job = jobs[index];
+          if (!job) return;
+          try {
+            const prompt = buildAutoIndexPrompt(job.text);
+            const cacheKey = createHash('sha256').update(prompt).digest('hex');
+            const cached = enrichmentCache[cacheKey];
+            const raw =
+              cached ??
+              (await ModelGateway.completeTextWithModel(
+                evalUserId,
+                textModel,
+                [{ role: 'user', content: prompt }],
+                { firstChunkTimeoutMs: 60_000 },
+              ));
+            if (!cached) {
+              enrichmentCache[cacheKey] = raw;
+              saveEvalCache('enrichment', enrichmentCache);
+            }
+            const payload = parseAutoIndexResponse(raw);
+            const specs = payload ? autoIndexesToSpecs(payload) : [];
+            if (specs.length > 0) {
+              results[index] = { docId: job.docId, sourceChunkIndex: job.sourceChunkIndex, specs };
+            }
+          } catch (error) {
+            enrichmentFailedChunks += 1;
+            process.stderr.write(
+              `[eval] 索引增强分块失败（已降级跳过）：${job.docId}#${job.sourceChunkIndex} ${error instanceof Error ? error.message : 'unknown'}\n`,
+            );
+          }
+        }
+      };
+      await Promise.all([worker(), worker(), worker()]);
+      for (const item of results) {
+        if (item) enrichmentSpecs.push(item);
+      }
+      process.stdout.write(
+        `[eval] 索引增强：成功 ${enrichmentSpecs.length}/${jobs.length} 个分块，额外索引 ${enrichmentSpecs.reduce((sum, item) => sum + item.specs.length, 0)} 条\n`,
+      );
+    }
     const documentStats = preparedDocs.map(({ doc, chunks }) => ({
       name: doc.name,
       format: doc.format,
@@ -770,11 +953,33 @@ async function main(): Promise<void> {
       formula_chunk_count: chunks.filter((chunk) => chunk.metadata.region === 'formula').length,
     }));
     const allChunkTexts = preparedDocs.flatMap((item) => item.chunks.map((chunk) => chunk.text));
-    const embeddingResult = await embedCorpusWithRetry(userId, allChunkTexts, '评测语料');
+    const enrichmentTexts = enrichmentSpecs.flatMap((item) =>
+      item.specs.map((spec) => spec.indexText),
+    );
+    const embeddingResult = await embedCorpusWithRetry(
+      userId,
+      [...allChunkTexts, ...enrichmentTexts],
+      '评测语料',
+    );
     embeddingSetupRetries += embeddingResult.retries;
-    if (embeddingResult.embeddings.length !== allChunkTexts.length) {
+    if (embeddingResult.embeddings.length !== allChunkTexts.length + enrichmentTexts.length) {
       throw new Error('评测语料返回的向量数量不匹配');
     }
+    const extraVectorsByChunk = new Map<string, number[][]>();
+    let extraVectorOffset = allChunkTexts.length;
+    for (const item of enrichmentSpecs) {
+      const vectors: number[][] = [];
+      for (let index = 0; index < item.specs.length; index += 1) {
+        const vector = embeddingResult.embeddings[extraVectorOffset];
+        extraVectorOffset += 1;
+        if (!vector || vector.length !== EMBEDDING_DIMENSION) {
+          throw new Error(`索引增强向量维度异常：${vector?.length ?? 0}`);
+        }
+        vectors.push(vector);
+      }
+      extraVectorsByChunk.set(`${item.docId}:${item.sourceChunkIndex}`, vectors);
+    }
+    let corpusExtraIndexCount = 0;
     let embeddingOffset = 0;
     for (const { doc, chunks } of preparedDocs) {
       const [insertedDoc] = await db
@@ -820,10 +1025,49 @@ async function main(): Promise<void> {
           indexStatus: 'indexed',
         });
       }
+      let extraSequence = 0;
+      for (const chunk of chunks) {
+        const extra = enrichmentSpecs.find(
+          (item) =>
+            item.docId === (doc.id ?? doc.name) && item.sourceChunkIndex === chunk.chunk_index,
+        );
+        if (!extra) continue;
+        const vectors = extraVectorsByChunk.get(`${doc.id ?? doc.name}:${chunk.chunk_index}`) ?? [];
+        for (let specIndex = 0; specIndex < extra.specs.length; specIndex += 1) {
+          const spec = extra.specs[specIndex];
+          const embedding = vectors[specIndex];
+          if (!spec || !embedding) continue;
+          extraSequence += 1;
+          await db.insert(schema.chunks).values({
+            userId,
+            documentId: insertedDoc.id,
+            kbId: kb.id,
+            chunkIndex: 100000 + extraSequence,
+            text: spec.indexText,
+            tokenCount: null,
+            tags: ['ai-eval', dataset.version],
+            metadataJson: {
+              ...chunk.metadata,
+              eval_document_id: doc.id,
+              auto_index_kind: spec.kind,
+              auto_index_source_chunk: chunk.chunk_index,
+            },
+            enabled: true,
+            contentHash: createHash('sha256')
+              .update(`${spec.kind}\u0000${spec.indexText}`)
+              .digest('hex'),
+            embedding,
+            indexStatus: 'indexed',
+          });
+          corpusExtraIndexCount += 1;
+        }
+      }
       embeddingOffset += chunks.length;
       corpusChunkCount += chunks.length;
     }
-    process.stdout.write(`[eval] 语料已写入 ${corpusChunkCount} 个真实向量分块\n`);
+    process.stdout.write(
+      `[eval] 语料已写入 ${corpusChunkCount} 个真实向量分块，索引增强额外 ${corpusExtraIndexCount} 条\n`,
+    );
 
     const minCaseIntervalMs = Math.max(
       0,
@@ -997,6 +1241,10 @@ async function main(): Promise<void> {
           chunk_id: citation.chunk_id,
           chunk_index: citation.chunk_index,
           similarity: citation.similarity,
+          ...(citation.quality_score !== undefined
+            ? { quality_score: citation.quality_score }
+            : {}),
+          ...(citation.matched_via !== undefined ? { matched_via: citation.matched_via } : {}),
           text: '',
         })),
         top5_hit: top5Hit,
@@ -1013,6 +1261,7 @@ async function main(): Promise<void> {
         client_first_delta_ms: parsed?.firstDeltaMs ?? null,
         run_latency_ms: done?.latency_ms ?? Math.round(performance.now() - caseStarted),
         usage: done?.usage ?? null,
+        confidence: done?.confidence ?? null,
         upstream_calls: caseCalls,
         human_audit: {
           citation_accuracy: 'pending',
@@ -1117,6 +1366,71 @@ async function main(): Promise<void> {
     }));
     const retrievalAggregate = aggregateRetrievalMetrics(retrievalMetricCases);
     const categoryMetrics = groupRetrievalMetricsByCategory(retrievalMetricCases);
+    const categoryAnswerMetrics: Record<
+      string,
+      {
+        answer_case_count: number;
+        no_hit_case_count: number;
+        citation_accuracy_case_rate: number | null;
+        citation_precision: number | null;
+        usefulness_rate: number | null;
+        no_hit_accuracy: number | null;
+      }
+    > = {};
+    for (const item of caseResults) {
+      const bucket = (categoryAnswerMetrics[item.category] ??= {
+        answer_case_count: 0,
+        no_hit_case_count: 0,
+        citation_accuracy_case_rate: 0,
+        citation_precision: 0,
+        usefulness_rate: 0,
+        no_hit_accuracy: 0,
+      });
+      if (item.expected_behavior === 'refuse_no_hit') {
+        bucket.no_hit_case_count += 1;
+      } else {
+        bucket.answer_case_count += 1;
+      }
+    }
+    for (const [category, bucket] of Object.entries(categoryAnswerMetrics)) {
+      const items = caseResults.filter((item) => item.category === category);
+      const categoryAnswer = items.filter((item) => item.expected_behavior === 'answer');
+      const categoryNoHit = items.filter((item) => item.expected_behavior === 'refuse_no_hit');
+      const categoryCitations = categoryAnswer.reduce(
+        (sum, item) => sum + item.citations.length,
+        0,
+      );
+      const categoryAccurate = categoryAnswer.reduce(
+        (sum, item) => sum + item.citations.filter((citation) => citation.accurate).length,
+        0,
+      );
+      bucket.citation_accuracy_case_rate =
+        categoryAnswer.length > 0
+          ? round(
+              categoryAnswer.filter((item) => item.citation_pass).length / categoryAnswer.length,
+            )
+          : null;
+      bucket.citation_precision =
+        categoryCitations > 0 ? round(categoryAccurate / categoryCitations) : null;
+      bucket.usefulness_rate =
+        categoryAnswer.length > 0
+          ? round(
+              categoryAnswer.filter((item) => item.usefulness_pass).length / categoryAnswer.length,
+            )
+          : null;
+      bucket.no_hit_accuracy =
+        categoryNoHit.length > 0
+          ? round(
+              categoryNoHit.filter((item) => item.status === 'no_hit').length /
+                categoryNoHit.length,
+            )
+          : null;
+    }
+    const confidenceDistribution: Record<string, number> = {};
+    for (const item of caseResults) {
+      const level = item.confidence?.level ?? 'unknown';
+      confidenceDistribution[level] = (confidenceDistribution[level] ?? 0) + 1;
+    }
     const top5Hits = answerCases.filter((item) => item.top5_hit === true).length;
     const allExpectedDocsHits = answerCases.filter(
       (item) => item.all_expected_docs_in_top5 === true,
@@ -1276,6 +1590,12 @@ async function main(): Promise<void> {
           duplicate_policy: 'reject',
           duplicate_policy_applied_in_this_run: false,
           embedding_dimension: EMBEDDING_DIMENSION,
+          index_enrichment: {
+            enabled: indexEnrichmentEnabled,
+            enriched_chunk_count: enrichmentSpecs.length,
+            extra_index_count: corpusExtraIndexCount,
+            failed_chunk_count: enrichmentFailedChunks,
+          },
         },
         rag_parameters: {
           search_mode: 'hybrid',
@@ -1298,6 +1618,9 @@ async function main(): Promise<void> {
           '检索为 hybrid；top_k、threshold、keyword_weight、vector_weight 取自以下环境变量或默认值。',
           '重排启用时由绑定对话模型对候选池前 N（rerank_candidate_limit）零样本打分，重排分阈值替代上面的 fusion threshold；超时/失败自动回落融合分。rerank_timeout_ms 在评测命令里放大是为了吸收 EVAL_AMD_REQUEST_INTERVAL_MS 的限流排队等待，不代表生产默认值。',
           '单轮评测题的每个用例都在新会话首轮执行，没有历史轮次，因此多轮改写不会触发。',
+          '索引增强（RAG_INDEX_ENRICHMENT_ENABLED）：入库时为每个分块生成摘要与潜在问题并写入独立索引行（chunk_index≥100000，metadata 含 auto_index_kind/auto_index_source_chunk）；检索命中索引行时回链到源分块再参与排序与引用，生成失败的单个分块降级跳过。--index-enrichment=off 可对照关闭。',
+          '检索结果会按正文归一化重复度去重（重复分块不占 topK），并输出 quality_score（0.80 相关度 + 0.12 来源结构完整度 + 0.08 双路一致性）与 matched_via（chunk/auto_index_question/auto_index_summary）。',
+          '回答置信度（confidence）由前 3 条引用的相似度/质量分加权均值乘引用接地系数得到；低置信度（<0.60）在正文末尾追加固定提示。',
         ],
       },
       models: {
@@ -1313,10 +1636,21 @@ async function main(): Promise<void> {
         hit_at_k:
           '对每条 answer 用例，前 k 条检索引用中至少出现一份期望资料记为命中，再对全部 answer 用例取平均。',
         no_hit_accuracy: '对所有 refuse_no_hit 用例，返回 no_hit、无引用且回答明确拒答的比例。',
+        category_answer_metrics:
+          '按问题类别（table/hierarchy/cross_doc/prompt_injection/no_hit）拆分：citation_accuracy_case_rate 为该类 answer 用例引用全部准确的比例，citation_precision 为逐条引用准确率，usefulness_rate 为要点覆盖通过率，no_hit_accuracy 为该类无命中拒答正确率。',
+        quality_score:
+          '检索结果质量分（0–1）：0.80×相关度分（融合分/重排分）+ 0.12×来源结构完整度（正文长度与标题/页码/表头等定位元数据）+ 0.08×关键词/向量双路一致性。',
+        confidence:
+          '回答置信度（0–1）：前 3 条引用的（0.75×similarity + 0.25×quality_score）均值 × 引用接地系数（正文含有效 [n] 记 1，无有效引用记 0.85）；≥0.80 high、≥0.60 medium、其余 low（附用户可见提示）。',
         query_classification:
           '按 tests/fixtures/ai_eval_v2_query_plan.json 标注：单问句= single_hop，≥2 个问句= compound，无资料可答= out_of_scope；预检索用 classifyRetrievalQuery 判定单跳/复合，检索后零命中或有效范围为空归为 out_of_scope。overall_accuracy 为 44 题标注与最终分类一致率，pre_retrieval.misclassification_rate 为 38 道可答预分类误判率。',
       },
       category_metrics: categoryMetrics,
+      category_answer_metrics: categoryAnswerMetrics,
+      answer_confidence: {
+        distribution: confidenceDistribution,
+        low_confidence_notice_required: true,
+      },
       query_classification: queryClassification,
       targets,
       gates,

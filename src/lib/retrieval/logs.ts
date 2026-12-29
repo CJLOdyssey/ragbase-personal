@@ -49,6 +49,14 @@ function normalizeSources(value: unknown): RetrievalSourceSummary[] {
           ? (item.metadata as Record<string, unknown>)
           : {},
       similarity: Number(item.similarity ?? 0),
+      quality_score:
+        typeof item.quality_score === 'number' && Number.isFinite(item.quality_score)
+          ? item.quality_score
+          : Number(item.similarity ?? 0),
+      matched_via:
+        item.matched_via === 'auto_index_question' || item.matched_via === 'auto_index_summary'
+          ? item.matched_via
+          : 'chunk',
       document_deleted: Boolean(item.document_deleted),
     }));
 }

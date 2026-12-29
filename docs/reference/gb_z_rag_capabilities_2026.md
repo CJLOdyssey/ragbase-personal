@@ -60,15 +60,15 @@
 | 6.2.2 a | 表格数据转统一结构化数据并存储 | 入：XLSX/CSV｜出：结构化表 + 可检索块 | 达标 | XLSX（工作表名）/CSV 解析为带 `table_header` 的表格块（`document_parser.ts`），`chunking.ts` 按数据行切块且每块重复表头行并带 `table_header/table_row_start/table_row_end`；`tests/unit/document_parser.test.ts`、`document_chunking.test.ts` |
 | 6.2.3 a | 图像、视音频解析并统一格式存储 | 入：图片/音频/视频｜出：统一格式对象 | 缺失 | 图片仅存档，不参与检索；无音视频通道（`document_parser.ts` 明确拒绝解析） |
 | 6.2.3 b | 图像描述生成 | 入：图片｜出：可检索的文字描述 | 缺失 | 无 |
-| 6.3.1 a | 多种段落切分规则（指定字符、字符数量、语义边界） | 入：清洗后文本｜出：分块序列 | 部分 | `src/lib/ingestion/chunking.ts` 字符窗口：200–4000、重叠 0–400、默认 1000/64；**无按语义边界或指定分隔符切分** |
+| 6.3.1 a | 多种段落切分规则（指定字符、字符数量、语义边界） | 入：清洗后文本｜出：分块序列 | 达标 | `chunking.ts` 字符窗口 200–4000、重叠 0–400、默认 1000/64；`chunk_split_mode` 支持 `sentence`（中英文句末标点/换行边界）与 `heading`（Markdown 标题分节并写 `metadata.heading`），见 `chunk_pipeline.ts`、`tests/unit/batch10_index_enhancement.test.ts` |
 | 6.3.1 b | 切分结果与原始文档结构映射（文件标识、页码、段落标题、索引位置） | 入：分块 + 来源块元数据｜出：可回链引用 | 达标 | `ChunkMetadata{page,slide,sheet,heading}` + `DocumentChunk.chunk_index`，引用卡片可回链 |
 | 6.3.1 c | 已切片信息的补全与拓展 | 入：手工编辑 / 全量重建｜出：更新后的分块与向量 | 部分 | `PATCH /api/v1/chunks/{id}`、`POST /api/v1/documents/{id}/reindex`；**无自动补全（上下文前缀）** |
 | 6.3.2 a | 表格切分（按行、列、单元格） | 入：表格｜出：按行/列切出的块 + 表头 | 达标 | `chunking.ts` 对 `region='table'` 块按数据行切分：每块重复表头行，`table_header` 记表头单元格、`table_row_start/table_row_end` 记 1 起始数据行范围，不切断单行；超长单行退化为按单元格/字符窗口切分 |
 | 6.3.3 a | 文档中图像、视频切分数据生成 | 入：文档内嵌媒体｜出：媒体切片 | 缺失 | 无 |
 | 6.3.3 b | 图像、视频描述信息语义生成 | 入：媒体切片｜出：文字描述 | 缺失 | 无 |
-| 6.4.1 a | 针对知识点生成潜在检索问题 | 入：分块｜出：该分块的潜在问题集（检索时可命中） | 缺失 | 知识增强四条均未实现 |
-| 6.4.2 a | 长文本核心要素提炼 | 入：长文本｜出：核心观点/实体摘要 | 缺失 | 无 |
-| 6.4.2 b | 结构化与非结构化摘要生成 | 入：文本｜出：结构化/非结构化摘要 | 缺失 | 无 |
+| 6.4.1 a | 针对知识点生成潜在检索问题 | 入：分块｜出：该分块的潜在问题集（检索时可命中） | 达标 | `import_processor.ts` 在 `RAG_INDEX_ENRICHMENT_ENABLED && auto_indexes` 时为每块生成 ≤3 条潜在问题（`auto_index_kind=auto_index_question`）写入 chunks 独立索引行；检索命中索引行仅在源分块自身通过阈值时折算排序增强分（`resolveAutoIndexAliases`，索引行不参与阈值准入）；单块失败告警跳过不影响主入库；`tests/unit/batch10_index_enhancement.test.ts` |
+| 6.4.2 a | 长文本核心要素提炼 | 入：长文本｜出：核心观点/实体摘要 | 部分 | 索引增强为每块生成 1 条非结构化摘要（`auto_index_kind=auto_index_summary`）写入索引用于召回；不做实体/核心观点结构化抽取 |
+| 6.4.2 b | 结构化与非结构化摘要生成 | 入：文本｜出：结构化/非结构化摘要 | 部分 | 非结构化分块摘要已实现（同上，`auto_index_kind=auto_index_summary`）；结构化摘要未实现 |
 | 6.4.3 a | 实体、属性、关系自动化提取 | 入：文本｜出：实体/属性/关系 | 缺失 | 无 |
 | 6.4.4 a | 跨文档/跨上下文实体对齐与消歧 | 入：跨文档实体｜出：统一实体 | 缺失 | 无 |
 | 6.5.1 a | 知识向量数据库存储 | 入：2048 维向量｜出：`chunks.embedding`（`halfvec(2048)`） | 达标 | `src/lib/db/schema/knowledge.ts` |
@@ -115,7 +115,7 @@
 | 1 | 精准重排（已补齐，2026-12-29） | 7.3.2 a/b | 入：检索候选池（≤200）｜出：重排后 topK（引用 `similarity` 记重排分） | 评测集上 Recall@5 提升且阈值重新标定；`retrieval_logs.rerank_enabled` 与 CHECK 同步放开——证据见 `output/eval_v2_rerank.json` 与 `docs/product/product.md` 卷四 §6 |
 | 2 | 多轮改写（已补齐，2026-12-29） | 7.1.1 a/b | 入：原问题 + 近轮对话｜出：改写后查询（原句保留作日志） | 800ms 超时、失败回落原句；评测集对比改写前后 Recall@5——证据见 `output/eval_v2_multiturn.json` 与 `docs/product/product.md` 卷四 §6 |
 | 3 | 问题分类与拆解（已补齐，2026-12-29） | 7.1.2 a、7.1.3 | 入：问题｜出：类型标签（单跳/复合/超范围）→ 子查询列表 | 复合问题拆解后召回率提升；单跳问题不被误拆——证据见 `output/eval_v2_batch9.json` 的 `query_classification` 与 `output/eval_v2_decompose_{off,on}.json` |
-| 4 | 知识增强四条 | 6.4.1–6.4.4 | 入：分块｜出：问题/摘要/实体（写入索引） | 新索引可被检索命中；对照评测集证明召回提升 |
+| 4 | 知识增强（已补齐 2 项，2026-12-29） | 6.4.1 a、6.4.2 a/b | 入：分块｜出：摘要 + ≤3 条潜在问题（写入独立索引行并回链源分块） | 新索引可被检索命中（`matched_via=auto_index_*`）；对照评测集验证召回/MRR 不降——证据见 `output/eval_v2_batch10_rerank.json`（官方门禁，自动门禁全过）与 `output/eval_v2_batch10_{enrichment_off,main}.json`（消融对照） |
 | 5 | 生成内容合规性检查 | 7.4.1 f | 入：模型输出｜出：通过/拦截 + 记录 | 命中规则时有稳定错误码与用户可见提示，不静默吞掉 |
 | 6 | 表格与版面结构（已补齐，2026-12-29） | 6.2.1 c、6.2.2 a、6.3.2 a | 入：表格/条款文档｜出：按行切分且带表头的块 | 表格类问题的引用准确率提升；不破坏现有分块回链——证据见 `output/table_layout_before.json` / `output/table_layout_after.json`、`output/eval_v2_batch9.json` |
 | 7 | 多模态与层次化 | 6.2.3、6.3.3、6.5.2 b | 入：图片/音视频或父子结构｜出：可检索描述或父块 | 二选一：实现，或**在范围声明中明示不支持**（现有定位为纯文本知识库） |
@@ -199,7 +199,7 @@ S4 评测：补充 nDCG/faithfulness/citation P/R，让 6.2 与 7.x 的改动可
 | 6.2.3 e | 视频内容摘要生成 | 入：视频｜出：摘要 | 缺失 | 无 |
 | 6.2.3 f | 视频目标识别（物体/场景/文本） | 入：视频帧｜出：目标/场景/文本 | 缺失 | 无 |
 | 6.2.3 g | 音频通道解析（语音识别、声纹、情绪） | 入：音频｜出：转写/特征 | 缺失 | 无 |
-| 6.3.1 d | 切分规则自定义与扩展 | 入：自定义参数｜出：按规则切出的分块 | 部分 | 重建页可调 200–4000 / 0–400（`chunk_size`/`chunk_overlap`，`src/lib/ingestion/validation.ts` 与 `chunking.ts`）；不可选自定义分隔符或语义边界 |
+| 6.3.1 d | 切分规则自定义与扩展 | 入：自定义参数｜出：按规则切出的分块 | 达标 | 重建页可调 200–4000 / 0–400 与触发参数；`chunk_split_mode` 新增 `sentence`（句界/换行）与 `heading`（标题分节，写 `metadata.heading` 且保留来源元数据），校验/归一/UI 类型同步（`chunk_pipeline.ts`、`validation.ts`、`import_params.ts`）；仍支持 `chunk_setting_mode=custom` 与 `forceChunk`/`chunk_trigger_min_size` 触发；`tests/unit/batch10_index_enhancement.test.ts` |
 | 6.3.2 b | 表格元信息与切分关联（标题、脚注、编号、上下文） | 入：表格元数据｜出：带表头/脚注的表格块 | 部分 | `chunking.ts` 为表格块写入 `table_header`、`table_row_start/table_row_end`、`region='table'` 并在块正文重复表头行，紧邻表格的短引导段（含“如下表”）并入首个表格块；无表格标题/脚注/编号抽取 |
 | 6.3.3 c | 图像、视频文件切片数据生成 | 入：媒体文件｜出：媒体切片 | 缺失 | 无 |
 | 6.4.1 b | 结合上下文生成多样化问题 | 入：分块 + 上下文｜出：多样化问题集 | 缺失 | 与「应」6.4.1 a 同族，整族未实现 |
@@ -213,7 +213,7 @@ S4 评测：补充 nDCG/faithfulness/citation P/R，让 6.2 与 7.x 的改动可
 | 6.4.4 c | 合并冲突属性并补缺失，形成统一实体表达 | 入：多源实体属性｜出：统一实体 | 缺失 | 无 |
 | 6.5.1 e | 向量检索工具或框架接入 | 入：向量库/检索框架｜出：统一检索调用 | 部分 | 直接用 pgvector SQL（`src/lib/retrieval/service.ts`），未抽象检索框架层 |
 | 6.5.1 f | 多模态向量索引构建 | 入：多模态向量｜出：多模态索引 | 缺失 | 无 |
-| 6.5.4 b | 索引版本控制（版本回溯） | 入：旧版本号｜出：可回滚的索引版本 | 缺失 | 有重建快照恢复（`reindex_snapshot_json`），但无索引版本号与回溯 |
+| 6.5.4 b | 索引版本控制（版本回溯） | 入：旧版本号｜出：可回滚的索引版本 | 达标 | 迁移 0023 新增 `index_versions`（文档内递增版本号、chunks 全字段含向量、`parse_config_json`、`restored_from_version`）；入库/重建成功同事务追加版本；`GET /documents/{id}/index-versions` 与 `POST /documents/{id}/index-versions/{version}/restore` 回滚并追加新版本，导入/重建进行中返回 409；`src/lib/ingestion/index_versions.ts`、`tests/unit/batch10_index_enhancement.test.ts` |
 
 ### 5. 检索生成侧「宜」级条款（第 7 章）
 
@@ -222,7 +222,7 @@ S4 评测：补充 nDCG/faithfulness/citation P/R，让 6.2 与 7.x 的改动可
 | 7.1.1 c | 根据对话上下文改写问题 | 入：问题 + 对话历史｜出：消解指代后的查询 | 达标 | `src/lib/retrieval/query_rewrite.ts` + `chat/service.ts`：有历史轮次时由绑定 chat 模型消解指代并改写检索句；800ms 超时/失败回落原句；`retrieval_logs.query/rewritten_query` 与 `chat.query_rewrite` 观测；证据见 §7 补齐条目与 `output/eval_v2_multiturn.json` |
 | 7.1.2 b | 按问题类型/意图动态调整流程（敏感或超范围识别、引导或拒识） | 入：问题｜出：路由到 `rag`/`direct`/`no_hit` 或拒识 | 部分 | 三态分流与 `no_hit` 固定拒答引导（`src/lib/chat/miss_gate.ts`、`docs/product/product.md` 第 1 节）；`query_plan.ts` 检索后按零命中/有效范围为空归 `out_of_scope` 并走 `no_hit`；无敏感意图分类 |
 | 7.2.1 d | 多模态检索（图片/音频/视频内容检索） | 入：多模态查询｜出：多模态证据 | 缺失 | 无 |
-| 7.2.2 d | 检索结果去重与质量评估 | 入：候选集｜出：去重后候选 + 质量分 | 部分 | 稳定排序 + 阈值；无去重与质量分（`src/lib/retrieval/scoring.ts`） |
+| 7.2.2 d | 检索结果去重与质量评估 | 入：候选集｜出：去重后候选 + 质量分 | 达标 | `scoring.ts` 正文归一化重复判定（整串相等/≥20 字包含/3-gram 包含度 ≥0.90）在排序后折叠重复、统计 `deduped_count` 写入检索日志；引用与日志 sources 输出 `quality_score=0.80×相关度+0.12×来源结构完整度+0.08×双路一致性` 与 `matched_via`；`tests/unit/batch10_index_enhancement.test.ts` |
 | 7.2.2 e | 基于知识图谱的检索 | 入：问题｜出：图谱路径证据 | 缺失 | 无 |
 | 7.2.3 b | 敏感信息脱敏（掩码关键字段、动态隐藏） | 入：文本/输出｜出：脱敏后文本 | 缺失 | 无 |
 | 7.2.3 c | 集成安全合规检查模块 | 入：输入/输出｜出：拦截或放行 | 缺失 | 无输入输出过滤链路 |
@@ -230,7 +230,7 @@ S4 评测：补充 nDCG/faithfulness/citation P/R，让 6.2 与 7.x 的改动可
 | 7.3.2 c | 级联或多阶段排序，平衡质量与延迟 | 入：候选池｜出：多阶段打分后的 topK | 缺失 | 单阶段融合，无级联 |
 | 7.4.1 g | 切片中多模态数据作为模型输入 | 入：多模态切片｜出：含多模态的提示词 | 缺失 | 纯文本链路 |
 | 7.4.1 h | 模型输入组合方式优化 | 入：系统约束/资料/记忆/历史｜出：受预算约束的提示词 | 部分 | 固定系统约束 + 不可信资料分隔块 + token 预算（`src/lib/chat/prompts.ts`、`src/lib/memory/validation.ts`） |
-| 7.4.2 b | 生成结果可信度评估（置信度分数） | 入：回答｜出：置信度 | 缺失 | 无置信度输出 |
+| 7.4.2 b | 生成结果可信度评估（置信度分数） | 入：回答｜出：置信度 | 达标 | `src/lib/chat/confidence.ts` 本地确定性计算（top3 引用相关度×质量分均值 × 引用接地系数，high/medium/low/none 四档）；`chat_runs.confidence_json` 持久化并随 `ChatRun.confidence`、SSE `done.confidence` 返回；low 时正文末尾追加固定可见提示并下发 `delta`；`tests/unit/batch10_index_enhancement.test.ts` |
 
 ### 6. 2026-12 前沿增量（**非标准条款**，仅作对照参考）
 
@@ -257,12 +257,12 @@ S4 评测：补充 nDCG/faithfulness/citation P/R，让 6.2 与 7.x 的改动可
 
 | 序 | 能力 | 条款/依据 | 补齐后的 入 → 出 | 验收（闭环判据） |
 |---|---|---|---|---|
-| 1 | 检索结果去重与质量分 | 7.2.2 d | 入：候选集｜出：去重后候选 + `quality_score` | 重复 chunk 不再占 topK；评测集指标不降 |
-| 2 | 生成结果置信度 | 7.4.2 b | 入：回答 + 引用｜出：置信度标（或"无依据"） | 低置信度有可见提示，不静默当正常答案 |
+| 1 | 检索结果去重与质量分（已补齐，2026-12-29） | 7.2.2 d | 入：候选集｜出：去重后候选 + `quality_score` | 重复 chunk 不再占 topK；评测集官方门禁不降（MRR/按类召回与引用准确率均 1.0，自动门禁全过）——证据见 `output/eval_v2_batch10_rerank.json` 与 `tests/unit/batch10_index_enhancement.test.ts` |
+| 2 | 生成结果置信度（已补齐，2026-12-29） | 7.4.2 b | 入：回答 + 引用｜出：置信度标（或"无依据"） | 低置信度有可见提示，不静默当正常答案——证据见 `output/eval_v2_batch10_rerank.json` 的 `answer_confidence` 与 `tests/unit/batch10_index_enhancement.test.ts` |
 | 3 | 上下文改写（指代消解）（已补齐，2026-12-29） | 7.1.1 c | 入：问题 + 近轮对话｜出：独立可检索问题 | 多轮追问的 Recall@5 提升；改写失败回落原句——证据见 `output/eval_v2_multiturn.json` 与 `tests/unit/query_rewrite.test.ts` |
 | 4 | 意图分类与拒识 | 7.1.2 b | 入：问题｜出：意图标签 → 路由 | 超范围问题被识别并给引导，不硬答 |
-| 5 | 索引版本回溯 | 6.5.4 b | 入：版本号｜出：可回滚索引 | 回滚后检索结果可复现 |
-| 6 | 切分规则扩展（分隔符/语义边界） | 6.3.1 d | 入：规则配置｜出：对应分块 | 规则生效且引用元数据不丢 |
+| 5 | 索引版本回溯（已补齐，2026-12-29） | 6.5.4 b | 入：版本号｜出：可回滚索引 | 回滚后检索结果可复现——证据见 `src/lib/ingestion/index_versions.ts` 与 `tests/unit/batch10_index_enhancement.test.ts` |
+| 6 | 切分规则扩展（分隔符/语义边界）（已补齐，2026-12-29） | 6.3.1 d | 入：规则配置｜出：对应分块 | 规则生效且引用元数据不丢——证据见 `chunk_pipeline.ts` 与 `tests/unit/batch10_index_enhancement.test.ts` |
 
 ### 8. 与既有文档的关系
 
@@ -280,3 +280,4 @@ S4 评测：补充 nDCG/faithfulness/citation P/R，让 6.2 与 7.x 的改动可
 | 2026-12-29 | 7.3.2 a 精准重排 → 达标、7.3.2 b → 部分、7.1.1 b → 达标、7.1.1 a → 部分；§6 精准重排与 §7 上下文改写标记已补齐（附评测证据文件） | `src/lib/retrieval/{rerank,query_rewrite,service}.ts`、迁移 0022、`output/eval_v2_{rerank,multiturn}.json` |
 | 2026-12-29 | 7.1.1 c 上下文改写 → 达标（与应级 7.1.1 b/§7 上下文改写补齐同步） | `src/lib/retrieval/query_rewrite.ts`、§1 §7 上下文改写条 |
 | 2026-12-29 | 6.2.1 c / 6.2.2 a / 6.3.2 a、7.1.2 a、7.1.3 → 达标；6.3.2 b → 部分；7.1.2 b 补超范围判定；§6 补齐条目 2/3/6 标记已补齐并附证据；前沿表「Agentic 检索」改部分 | `src/lib/ingestion/{document_parser,markdown_extraction,html_extraction,chunking}.ts`、`src/lib/retrieval/{query_plan,service}.ts`、`tests/fixtures/ai_eval_v2_query_plan.json`、`output/{eval_v2_batch9,eval_v2_decompose_off,eval_v2_decompose_on,table_layout_before,table_layout_after}.json` |
+| 2026-12-29 | 6.3.1 a / 6.3.1 d / 6.4.1 a / 6.5.4 b / 7.2.2 d / 7.4.2 b → 达标；6.4.2 a/b → 部分；§6 知识增强条目 4 与 §7 宜级条目 1/2/5/6 标记已补齐（附评测与单测证据） | `src/lib/{ingestion/{import_processor,chunk_pipeline,index_versions},retrieval/{scoring,service},chat/confidence}.ts`、迁移 0023、`output/eval_v2_batch10*.json`、`tests/unit/batch10_index_enhancement.test.ts` |

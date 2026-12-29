@@ -485,6 +485,15 @@ components:
           description: 分块表记录的 token 数；缺失时前端以文本长度估算兜底
         similarity:
           type: number
+        quality_score:
+          type: number
+          minimum: 0
+          maximum: 1
+          description: 检索结果质量分＝0.80×相关度分（融合分/重排分）+0.12×来源结构完整度+0.08×关键词/向量双路一致性
+        matched_via:
+          type: string
+          enum: [chunk, auto_index_question, auto_index_summary]
+          description: 命中源分块本身（chunk）还是其索引增强生成的潜在问题/摘要行回链（auto_index_question/auto_index_summary）
         text:
           type: string
         metadata:
@@ -511,6 +520,15 @@ components:
           type: integer
         similarity:
           type: number
+        quality_score:
+          type: number
+          minimum: 0
+          maximum: 1
+          description: 检索结果质量分（0–1）；历史日志未记录时回退为 similarity
+        matched_via:
+          type: string
+          enum: [chunk, auto_index_question, auto_index_summary]
+          description: 命中来源；历史日志未记录时为 chunk
         metadata:
           type: object
           additionalProperties: true
@@ -597,6 +615,11 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Citation'
+        confidence:
+          allOf:
+            - $ref: '#/components/schemas/AnswerConfidence'
+          nullable: true
+          description: 回答置信度快照；历史 run 或直答/无命中无引用时为 null
         model_id:
           type: string
           format: uuid
@@ -614,6 +637,50 @@ components:
           type: string
           format: date-time
 
+    IndexVersion:
+      type: object
+      description: 文档级索引版本快照（仅元数据，不含分块正文快照）
+      properties:
+        id:
+          type: string
+          format: uuid
+        document_id:
+          type: string
+          format: uuid
+        kb_id:
+          type: string
+          format: uuid
+        version_no:
+          type: integer
+          minimum: 1
+          description: 文档内从 1 递增的版本号
+        restored_from_version:
+          type: integer
+          nullable: true
+          description: 该版本由回滚产生时记录被回滚到的版本号；正常导入/重建为 null
+        chunk_count:
+          type: integer
+        parse_config_json:
+          type: object
+          additionalProperties: true
+        created_at:
+          type: string
+          format: date-time
+    IndexVersionList:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/IndexVersion'
+    IndexVersionRestoreResult:
+      type: object
+      properties:
+        restored_from_version:
+          type: integer
+          minimum: 1
+        version:
+          $ref: '#/components/schemas/IndexVersion'
     ChatMemoryRef:
       type: object
       required: [id, content]
@@ -714,6 +781,8 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Citation'
+        confidence:
+          $ref: '#/components/schemas/AnswerConfidence'
         usage:
           type: object
           properties:
@@ -725,6 +794,27 @@ components:
               type: integer
         latency_ms:
           type: integer
+    AnswerConfidence:
+      type: object
+      description: 回答置信度（GB/Z 253—2026 7.4.2 b）；仅本地确定性计算，不额外调用模型
+      properties:
+        level:
+          type: string
+          enum: [high, medium, low, none]
+          description: ≥0.80 high、≥0.60 medium、其余 low；直答/无命中/无引用为 none
+        score:
+          type: number
+          minimum: 0
+          maximum: 1
+          nullable: true
+          description: 前 3 条引用的（0.75×similarity + 0.25×quality_score）均值 × 引用接地系数（正文含有效 [n] 记 1，否则 0.85）；none 时为 null
+        reason:
+          type: string
+          enum: [not_applicable, strong_evidence, moderate_evidence, weak_evidence]
+        notice:
+          type: string
+          nullable: true
+          description: level=low 时的用户可见提示（同时追加到回答正文末尾）；其余为 null
     ChatSseErrorData:
       type: object
       description: SSE error 事件 data；使用正式错误码并携带 request_id 与最终状态 failed/partial；输出合规拦截时 code=OUTPUT_COMPLIANCE_BLOCKED、status=failed 且 message 为固定用户可见提示
@@ -2928,6 +3018,89 @@ paths:
                 $ref: '#/components/schemas/Error'
         '503':
           description: 任务队列暂不可用但 queued 任务已保留（QUEUE_UNAVAILABLE）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /documents/{id}/index-versions:
+    get:
+      tags: [document]
+      summary: 列出资料的索引版本快照（按版本号倒序，仅元数据）
+      description: 需登录。每次导入/重建/分块重建成功提交或回滚成功后追加一个版本；返回该资料全部版本（最多 100 条），最新在前。资料不存在、已删除或属于他人返回 404 DOCUMENT_NOT_FOUND。
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      responses:
+        '200':
+          description: 索引版本列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IndexVersionList'
+        '401':
+          description: 未登录（UNAUTHENTICATED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: 资料不存在、已删除或属于他人（DOCUMENT_NOT_FOUND）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /documents/{id}/index-versions/{version}/restore:
+    post:
+      tags: [document]
+      summary: 回滚资料索引到指定版本号（原子替换分块并追加回滚记录）
+      description: 需登录并携带同源 Origin 或 Sec-Fetch-Site。锁定资料行后校验无 queued/running 进行中导入或重建任务（否则 409 CONFLICT）；用目标版本快照原子替换当前 chunks（含向量）、恢复解析配置并把资料置 indexed，同时追加一条 restored_from_version=目标版本 的新版本记录，历史版本不删除。回滚后同一检索请求得到与目标版本一致的候选分块与排序结果。版本号非正整数返回 400 VALIDATION_FAILED，资料或版本不存在返回 404（DOCUMENT_NOT_FOUND / RESOURCE_NOT_FOUND）。
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+        - name: version
+          in: path
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+          description: 目标索引版本号
+      responses:
+        '200':
+          description: 回滚成功，返回新版本记录
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IndexVersionRestoreResult'
+        '400':
+          description: 资料 ID 或版本号非法（VALIDATION_FAILED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: 未登录（UNAUTHENTICATED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 写请求来源校验失败（FORBIDDEN）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: 资料不存在（DOCUMENT_NOT_FOUND）或索引版本不存在（RESOURCE_NOT_FOUND）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: 资料有进行中的导入或重建任务（CONFLICT）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: 服务暂不可用（SERVICE_UNAVAILABLE）
           content:
             application/json:
               schema:

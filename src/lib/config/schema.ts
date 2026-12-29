@@ -305,6 +305,7 @@ const baseEnvSchema = z.object({
   RAG_RERANK_CANDIDATE_LIMIT: integerWithDefault(20, (schema) => schema.min(1).max(50)),
   RAG_QUERY_REWRITE_ENABLED: booleanWithDefault(true),
   RAG_QUERY_DECOMPOSITION_ENABLED: booleanWithDefault(true),
+  RAG_INDEX_ENRICHMENT_ENABLED: booleanWithDefault(true),
   QUOTA_MAX_FILE_MB: integerWithDefault(20, (schema) => schema.positive()),
   QUOTA_MAX_IMAGE_MB: integerWithDefault(10, (schema) => schema.positive()),
   QUOTA_MAX_FILES_PER_IMPORT: integerWithDefault(5, (schema) => schema.min(1).max(5)),
@@ -624,6 +625,7 @@ export type ServerConfig = {
     rerankCandidateLimit: number;
     queryRewriteEnabled: boolean;
     queryDecompositionEnabled: boolean;
+    indexEnrichmentEnabled: boolean;
   };
   quota: {
     maxFileMb: number;
@@ -753,6 +755,7 @@ export function parseServerEnv(raw: Record<string, string | undefined>): ServerC
       rerankCandidateLimit: value.RAG_RERANK_CANDIDATE_LIMIT,
       queryRewriteEnabled: value.RAG_QUERY_REWRITE_ENABLED,
       queryDecompositionEnabled: value.RAG_QUERY_DECOMPOSITION_ENABLED,
+      indexEnrichmentEnabled: value.RAG_INDEX_ENRICHMENT_ENABLED,
     },
     quota: {
       maxFileMb: value.QUOTA_MAX_FILE_MB,

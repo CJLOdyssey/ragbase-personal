@@ -19,7 +19,7 @@ export const FASTGPT_AUTO_CHUNK_OVERLAP = 200;
 export type ImportTrainingType = 'chunk' | 'qa';
 export type ChunkSettingMode = 'auto' | 'custom';
 export type ChunkTriggerType = 'minSize' | 'forceChunk';
-export type ChunkSplitMode = 'auto' | 'paragraph' | 'size' | 'char';
+export type ChunkSplitMode = 'auto' | 'paragraph' | 'size' | 'char' | 'sentence' | 'heading';
 
 export interface ImportParams {
   training_type: ImportTrainingType;
@@ -53,7 +53,7 @@ export const DEFAULT_IMPORT_PARAMS: ImportParams = {
   chunk_trigger_type: 'minSize',
   chunk_trigger_min_size: FASTGPT_DEFAULT_TRIGGER_SIZE,
   index_prefix_title: false,
-  auto_indexes: false,
+  auto_indexes: true,
   image_index: false,
   chunk_split_mode: 'auto',
   chunk_splitter: '',
@@ -126,7 +126,9 @@ export function normalizeImportParams(raw: unknown): ImportParams {
   const splitMode: ChunkSplitMode =
     record.chunk_split_mode === 'paragraph' ||
     record.chunk_split_mode === 'size' ||
-    record.chunk_split_mode === 'char'
+    record.chunk_split_mode === 'char' ||
+    record.chunk_split_mode === 'sentence' ||
+    record.chunk_split_mode === 'heading'
       ? record.chunk_split_mode
       : 'auto';
   const chunkSize = numberInRange(
@@ -156,7 +158,7 @@ export function normalizeImportParams(raw: unknown): ImportParams {
       FASTGPT_DEFAULT_TRIGGER_SIZE,
     ),
     index_prefix_title: boolValue(record.index_prefix_title, false),
-    auto_indexes: boolValue(record.auto_indexes, false),
+    auto_indexes: boolValue(record.auto_indexes, DEFAULT_IMPORT_PARAMS.auto_indexes),
     image_index: boolValue(record.image_index, false),
     chunk_split_mode: splitMode,
     chunk_splitter:

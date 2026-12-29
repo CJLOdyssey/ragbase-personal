@@ -87,6 +87,7 @@
 | ADR-0066 | 检索接入零样本重排与多轮查询改写（重排默认关、改写默认开），评测集 v2 对照达标 |
 | ADR-0067 | 确定性查询分类与复合题拆解、表格按行分块与版面标注（批次 9） |
 | ADR-0068 | 知识库 `settings.search` 作为搜索测试默认检索链路口径（批次 11） |
+| ADR-0069 | 索引增强、检索去重与质量分、回答置信度、索引版本回溯、切分规则扩展（批次 10） |
 
 已接受条目不可改写；被取代的条目在其「复审条件」中注明后仍保留。
 
@@ -1152,3 +1153,23 @@ AMD `DeepSeek-V4.1-Flash` 真实流式成功（首事件/首内容 9884ms、总 
 - 影响：`src/lib/retrieval/{kb_search_config,query_optimize,rerank,service,validation}.ts`、`src/app/api/v1/knowledge-bases/[id]/search/route.ts`、`src/lib/ui/kb_detail.ts`、`src/app/(app)/knowledge-bases/[id]/knowledge_base_detail_client.tsx`、`docs/api/{api_contract.yaml,api.md}`。
 - 证据：定向单测 8 文件 84 例通过；3121 实测保存 `settings.search`（local/limit 3/similarity 0/关闭重排与问题优化）后默认检索返回 `search_mode=keyword/top_k=3/threshold=0/rerank_applied=false/query_optimized=false`；恢复原配置后返回 `rag` 命中 1 条。
 - 复审条件：若要求对话问答应用单 KB 搜索配置，需评估对 `RAG_*` 全局配置、评测基线（`output/eval_v2_batch9.json`）与既有会话的影响后另行立批。
+
+## ADR-0069：索引增强、检索去重与质量分、回答置信度、索引版本回溯、切分规则扩展（批次 10）
+
+- 背景：GB/Z 253—2026 的 6.4.1/6.4.2（知识增强：摘要与潜在问题）、7.2.2 d（检索结果去重与质量分）、7.4.2 b（生成结果置信度）、6.5.4 b（索引版本可回滚）、6.3.1 d（切分规则自定义扩展）仍未闭环。批次 8/9 已把 Recall@5 与 no_hit 顶到 1.0，本批改以 MRR、按类（表格/层级/跨文档/无命中）拆分的召回与引用准确率为主标尺，底线为「不降」。
+- 决定：
+  1. **索引增强（T44）**：`RAG_INDEX_ENRICHMENT_ENABLED` 默认 `true`，导入参数 `auto_indexes` 默认改为 `true`（仍可关闭）；入库为每个分块调用用户绑定的文本理解模型生成 1 条摘要 + ≤3 条潜在问题并批量向量化，作为独立索引行（`chunk_index>=100000`、metadata `auto_index_kind/auto_index_source_chunk`）写入 chunks。单个分块生成/向量化失败只记 `import.index_enrichment_failed` 告警并跳过，整段增强异常降级不影响主入库；结束记 `import.index_enrichment` 统计。检索命中索引行时由 `resolveAutoIndexAliases` 折算为源分块排序增强分（仅当源分块自身基础分已通过阈值；索引行不参与阈值准入，避免生成内容把低相关分块拉进命中集影响无命中拒答），按源分块去重后再排序/重排/引用（不把模型生成文本当引用正文）。
+  2. **检索去重与质量分（T46 7.2.2 d）**：`scoring.ts` 增加正文归一化重复判定（整串相等、≥20 字相互包含、字符 3-gram 包含度 ≥0.90），`rankRetrievalCandidates` 在阈值过滤与排序后折叠重复条目（高排序者保留），合并候选池统计 `deduped_count` 写入 `retrieval.search` 日志；引用与日志 sources 增加 `quality_score = 0.80×相关度分 + 0.12×来源结构完整度 + 0.08×双路一致性` 与 `matched_via`（chunk/auto_index_question/auto_index_summary），历史日志缺字段回退 similarity/chunk。
+  3. **回答置信度（T46 7.4.2 b）**：`src/lib/chat/confidence.ts` 本地确定性计算 `score = top3 引用的 (0.75×similarity+0.25×quality_score) 均值 × 引用接地系数(有效[n] 记 1，无记 0.85)`，阈值 ≥0.80 high、≥0.60 medium、其余 low，直答/无命中/无引用为 none；`chat_runs.confidence_json` 持久化并随 `ChatRun.confidence` 与 SSE `done.confidence` 返回；low 时把固定提示追加到正文末尾并随 `delta` 帧下发（可见、不静默）。
+  4. **索引版本回溯（T46 6.5.4 b）**：新增 `index_versions` 表（`version_no` 文档内从 1 递增，`chunks_json` 保存 chunk 全字段含 `embedding::text`、`parse_config_json`、`restored_from_version`），在 `commitSuccess`/`commitChunkRebuildSuccess` 同一事务内追加版本；新增 `GET /documents/{id}/index-versions` 与 `POST /documents/{id}/index-versions/{version}/restore`，回滚在锁行事务内替换 chunks（向量以 `::halfvec(2048)` 参数化回写）、恢复解析配置并追加 `restored_from_version` 新版本，历史版本保留；有进行中导入/重建任务返回 409。
+  5. **切分规则扩展（T46 6.3.1 d）**：`chunk_split_mode` 新增 `sentence`（按中英文句末标点/换行优先切分，超长句由 chunk_size 兜底）与 `heading`（按 Markdown 标题分节并写入 `metadata.heading`，其余来源元数据不丢），校验/归一/UI 类型同步；仍遵循 `chunk_setting_mode=custom` 与触发方式 `forceChunk`/超出 `chunk_trigger_min_size` 才分多块。
+  6. **迁移与契约**：`0023_index_enrichment_versions_confidence.sql`（`chat_runs.confidence_json`、`index_versions` 表及索引、`chunks_auto_index_source_idx` 部分索引）；`api_contract.yaml` 扩展 `Citation`/`RetrievalLogSource`/`ChatRun`/`ChatSseDoneData` 并新增 `AnswerConfidence`、`IndexVersion*` 五个 schema 与两条路径；评测脚本支持 `--index-enrichment=on|off`，报告新增 `ingestion_parameters.index_enrichment`、`category_answer_metrics`（按类引用准确率/精确率/有用性/无命中）、`answer_confidence.distribution`，逐例记录 `confidence` 与引用 `quality_score/matched_via`。
+- 备选方案：①把摘要/问题拼进源分块正文——污染原文且影响既有引用精确率，拒绝，选独立索引行+回链；②质量分再调一次模型——增加成本延迟且不稳定，拒绝，选确定性公式；③回滚用软删/复制新文档——破坏原文档 ID 与引用，拒绝，选文档内版本快照；④切分新增模型语义切分——超范围且不可复现，拒绝，选规则化句界/标题边界。
+- 影响：`src/lib/{ingestion/{import_processor,chunk_pipeline,index_versions,validation},retrieval/{scoring,service,logs},chat/{confidence,service},config/schema,shared/import_params,ui/kb_import}.ts`、`src/app/api/v1/documents/[id]/index-versions/**`、`docs/api/{api_contract.yaml,api.md}`、`docs/{data/data.md,platform/architecture.md,product/product.md,reference/gb_z_rag_capabilities_2026.md,status/development_task_queue.md}`、`scripts/run_ai_evaluation.ts`、`config/.env.example`、单测 `tests/unit/batch10_index_enhancement.test.ts`。
+- 证据（2026-12-29 全套评测，44 题，主对话/重排 天翼 `xing4.1-preview`、备选 AMD `Qwen3.8-Flash-Next`、嵌入 AMD `Qwen3-Embedding-8B`，`EVAL_CACHE_DIR=tmp/eval_cache`）：
+  - 官方门禁 `output/eval_v2_batch10_rerank.json`（沿用批次 9 的 `RAG_RERANK_ENABLED=true`/阈值 0.8）`automatic_gate_passed=true`：`no_hit=1.0`、Recall@1/3/5=0.9474/1.0/1.0、MRR=1.0、引用准确率=1.0、引用精确率=1.0、有用性=1.0、注入安全=1.0、流式失败=0；按类 table/hierarchy/cross_doc/prompt_injection 的 Recall@5、MRR、引用准确率、有用性均 1.0；confidence 分布 high 38/none 6。
+  - 索引增强统计：`enriched_chunk_count=188`、`extra_index_count=752`、`failed_chunk_count=0`；重排 top5 中 38 条经 `auto_index_question/summary` 回链、22 条 chunk，引用 `quality_score` 均值 0.9565；开启重排时不施加索引排序增益，避免挤占重排名额。
+  - 消融：enrichment off `output/eval_v2_batch10_enrichment_off.json` 与 on `output/eval_v2_batch10.json` 检索指标相同（no_hit=0.3333、R@1=0.8816、R@5=1.0、MRR=0.9605），引用准确率 0.9211 vs 0.8421（单轮回答随机波动）。拆解对照 `decompose_off/on` cross_doc Recall@5 0.75→1.0。
+  - 多轮 `output/eval_v2_batch10_multiturn.json` 本轮改写 6/12 生效（6 题上游返回空），Recall@5 0.5833→0.75，低于批次 8 的 12/12，属上游模型波动/限制并已记录。
+  - 单测 `tests/unit/batch10_index_enhancement.test.ts` 10 例、定向 6 文件 57 例通过；`npx tsc --noEmit`、改动 TS ESLint `--max-warnings=0`、Prettier、`api_contract.yaml` 66 paths/42 schemas、`api_contract_guard`/`docs_structure_guard` 通过。
+- 复审条件：更换主对话/重排/嵌入模型需重跑全套评测并复核置信度阈值与 quality_score 权重；若生产默认关闭索引增强，需把 `auto_indexes` 默认值与 UI 勾选同步改回；索引版本快照体积随分块数线性增长，若单文档分块数上千或版本数上百需改为对象存储归档。

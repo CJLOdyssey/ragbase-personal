@@ -163,6 +163,8 @@ export async function embedTexts(
 export interface CompleteTextOptions {
   signal?: AbortSignal;
   maxTokens?: number;
+  /** 覆盖默认首字超时，供入库增强等慢生成后台任务放宽等待。 */
+  firstChunkTimeoutMs?: number;
 }
 
 /** Aggregates a streaming chat completion into one text response. */
@@ -192,6 +194,9 @@ export async function completeTextWithModel(
         providerKey: model.provider_key,
         ...(options.signal ? { signal: options.signal } : {}),
         ...(options.maxTokens !== undefined ? { maxTokens: options.maxTokens } : {}),
+        ...(options.firstChunkTimeoutMs !== undefined
+          ? { firstChunkTimeoutMs: options.firstChunkTimeoutMs }
+          : {}),
       },
       messages,
     )) {

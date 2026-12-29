@@ -61,9 +61,13 @@ function sliceBlockBySize(
   return chunks;
 }
 
+/** 语义边界：句末标点（中英文）与换行优先于固定长度切断，再由分块上限兜底。 */
+const SENTENCE_BOUNDARY_PATTERN = /(?<=[。！？!?；;])|\n+/u;
+const MARKDOWN_HEADING_PATTERN = /^(#{1,6})\s+(.+?)\s*#*\s*$/;
+
 function chunkBySeparator(
   blocks: ParsedTextBlock[],
-  separator: string,
+  separator: string | RegExp,
   chunkSize: number,
   chunkOverlap: number,
 ): DocumentChunk[] {
@@ -168,6 +172,52 @@ export function chunkWithImportParams(
       params.chunk_splitter.trim(),
       effective.chunkSize,
       effective.chunkOverlap,
+    );
+  }
+
+  if (effective.chunkSplitMode === 'sentence') {
+    return chunkBySeparator(
+      preparedBlocks,
+      SENTENCE_BOUNDARY_PATTERN,
+      effective.chunkSize,
+      effective.chunkOverlap,
+    );
+  }
+
+  if (effective.chunkSplitMode === 'heading') {
+    const sections: ParsedTextBlock[] = [];
+    for (const block of preparedBlocks) {
+      const metadata = normalizeChunkMetadata(block.metadata);
+      const lines = block.text.split('\n');
+      let currentLines: string[] = [];
+      let currentHeading = metadata.heading;
+      const flush = () => {
+        const text = currentLines.join('\n').trim();
+        if (text) {
+          sections.push({
+            text,
+            metadata: normalizeChunkMetadata({
+              ...metadata,
+              ...(currentHeading ? { heading: currentHeading } : {}),
+            }),
+          });
+        }
+        currentLines = [];
+      };
+      for (const line of lines) {
+        const headingMatch = MARKDOWN_HEADING_PATTERN.exec(line.trim());
+        if (headingMatch) {
+          flush();
+          const heading = headingMatch[2]?.trim();
+          if (heading) currentHeading = heading;
+        }
+        currentLines.push(line);
+      }
+      flush();
+    }
+    return chunkDocument(
+      { blocks: sections },
+      { chunk_size: effective.chunkSize, chunk_overlap: effective.chunkOverlap },
     );
   }
 

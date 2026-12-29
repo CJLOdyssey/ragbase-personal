@@ -162,6 +162,13 @@
       "when": 1798477063418,
       "tag": "0022_rerank_and_rewrite",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1798520000000,
+      "tag": "0023_index_enrichment_versions_confidence",
+      "breakpoints": true
     }
   ]
 }

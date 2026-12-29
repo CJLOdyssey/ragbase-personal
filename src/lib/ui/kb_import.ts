@@ -253,7 +253,7 @@ export interface ImportUiParams {
   includeTitle: boolean;
   autoIndexes: boolean;
   imageIndex: boolean;
-  chunkSplitMode: 'auto' | 'paragraph' | 'size' | 'char';
+  chunkSplitMode: 'auto' | 'paragraph' | 'size' | 'char' | 'sentence' | 'heading';
   chunkSplitter: string;
   preCleanSpace: boolean;
   preRemoveUrl: boolean;
@@ -269,7 +269,7 @@ export const DEFAULT_IMPORT_UI_PARAMS: ImportUiParams = {
   triggerType: 'minSize',
   conditionLength: 1000,
   includeTitle: false,
-  autoIndexes: false,
+  autoIndexes: true,
   imageIndex: false,
   chunkSplitMode: 'auto',
   chunkSplitter: '',
