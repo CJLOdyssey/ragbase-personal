@@ -167,6 +167,23 @@ function retrievalScopeCondition(userId: string, kbIds: readonly string[]) {
   );
 }
 
+/**
+ * 索引增强行（别名）的判定必须与 `autoIndexKind` 一致：只有带合法 kind 与源分块序号的
+ * 行才算别名，其余（含旧数据缺失元数据）一律按源分块处理，避免历史数据被误过滤。
+ * 在 SQL 内过滤，保证别名与源分块各自取 top-N 候选，不让别名占用源分块名额。
+ */
+function autoIndexAliasCondition() {
+  return sql`(COALESCE(${chunks.metadataJson}->>'auto_index_kind', '') IN ('question', 'summary') AND COALESCE(${chunks.metadataJson}->>'auto_index_source_chunk', '') ~ '^[0-9]+$')`;
+}
+
+function autoIndexSourceCondition() {
+  return sql`(NOT ${autoIndexAliasCondition()})`;
+}
+
+function candidateScopeCondition(scope: 'source' | 'alias') {
+  return scope === 'alias' ? autoIndexAliasCondition() : autoIndexSourceCondition();
+}
+
 function candidateSelection() {
   return {
     chunkId: chunks.id,
@@ -220,6 +237,7 @@ async function queryKeywordRows(input: {
   query: string;
   terms: readonly string[];
   limit: number;
+  scope: 'source' | 'alias';
 }): Promise<CandidateRow[]> {
   // 词面匹配与全文匹配合并成一次查询：PostgreSQL 可以对两个 GIN 索引做 BitmapOr，
   // 早先“先全文、不足再补子串”的两次串行查询在中文场景下等于每次都跑两遍全表扫描。
@@ -247,7 +265,13 @@ async function queryKeywordRows(input: {
       knowledgeBases,
       and(eq(knowledgeBases.id, chunks.kbId), eq(knowledgeBases.userId, chunks.userId)),
     )
-    .where(and(retrievalScopeCondition(input.userId, input.kbIds), matchExpression))
+    .where(
+      and(
+        retrievalScopeCondition(input.userId, input.kbIds),
+        candidateScopeCondition(input.scope),
+        matchExpression,
+      ),
+    )
     .orderBy(desc(scoreExpression), asc(chunks.chunkIndex), asc(chunks.id))
     .limit(input.limit);
 
@@ -277,6 +301,7 @@ async function queryVectorRows(input: {
   kbIds: readonly string[];
   vector: readonly number[];
   limit: number;
+  scope: 'source' | 'alias';
 }): Promise<CandidateRow[]> {
   const vectorLiteral = halfvecLiteral(input.vector);
   const scoreExpression = sql<number>`GREATEST(0, LEAST(1, 1 - (${chunks.embedding} <=> ${vectorLiteral}::halfvec(2048))))`;
@@ -295,7 +320,13 @@ async function queryVectorRows(input: {
       knowledgeBases,
       and(eq(knowledgeBases.id, chunks.kbId), eq(knowledgeBases.userId, chunks.userId)),
     )
-    .where(and(retrievalScopeCondition(input.userId, input.kbIds), isNotNull(chunks.embedding)))
+    .where(
+      and(
+        retrievalScopeCondition(input.userId, input.kbIds),
+        candidateScopeCondition(input.scope),
+        isNotNull(chunks.embedding),
+      ),
+    )
     .orderBy(
       asc(sql`${chunks.embedding} <=> ${vectorLiteral}::halfvec(2048)`),
       asc(chunks.chunkIndex),
@@ -424,7 +455,7 @@ function normalizeMetadata(value: unknown): Record<string, unknown> {
   return metadataObject(value);
 }
 
-type MergedCandidateRow = CandidateRow & {
+export type MergedCandidateRow = CandidateRow & {
   keywordScore: number;
   vectorScore: number;
   rankingScore?: number;
@@ -450,8 +481,11 @@ function autoIndexKind(metadata: unknown): 'question' | 'summary' | null {
  * 只有源分块自身通过阈值时才会被增强：索引行不参与阈值准入，避免生成文本把低相关
  * 分块拉进命中集而破坏无命中拒答。源分块缺失或未达阈值时丢弃该索引命中。
  */
-function resolveAutoIndexAliases(input: {
+export function resolveAutoIndexAliases(input: {
+  /** 源分块候选（只含源分块，不再含别名行）。 */
   merged: Map<string, MergedCandidateRow>;
+  /** 别名候选（独立配额取回的索引增强行）。 */
+  aliases: Map<string, MergedCandidateRow>;
   qualifiedBaseScores: Map<string, number>;
   scoreOptions: { mode: SearchMode; keywordWeight?: number; vectorWeight?: number };
   threshold: number;
@@ -460,27 +494,8 @@ function resolveAutoIndexAliases(input: {
    * 排序，避免生成索引改变候选准入挤占重排名额，只保留 matched_via 观测。
    */
   applyRankingBoost: boolean;
-}): void {
-  const aliases: Array<{
-    key: string;
-    kind: 'question' | 'summary';
-    sourceIndex: number;
-    documentId: string;
-    score: number;
-  }> = [];
-  for (const [key, row] of input.merged) {
-    const kind = autoIndexKind(row.metadata);
-    if (!kind) continue;
-    const meta = metadataObject(row.metadata);
-    aliases.push({
-      key,
-      kind,
-      sourceIndex: Number(meta.auto_index_source_chunk),
-      documentId: row.documentId,
-      score: scoreCandidateBase(row, input.scoreOptions),
-    });
-  }
-  if (aliases.length === 0) return;
+}): number {
+  if (input.aliases.size === 0) return 0;
 
   const sourceByKey = new Map<string, MergedCandidateRow>();
   for (const row of input.merged.values()) {
@@ -488,22 +503,29 @@ function resolveAutoIndexAliases(input: {
     sourceByKey.set(`${row.documentId}:${row.chunkIndex}`, row);
   }
 
-  for (const alias of aliases) {
-    input.merged.delete(alias.key);
-    const source = sourceByKey.get(`${alias.documentId}:${alias.sourceIndex}`);
+  let appliedCount = 0;
+  for (const row of input.aliases.values()) {
+    const kind = autoIndexKind(row.metadata);
+    if (!kind) continue;
+    const meta = metadataObject(row.metadata);
+    const sourceIndex = Number(meta.auto_index_source_chunk);
+    const source = sourceByKey.get(`${row.documentId}:${sourceIndex}`);
     if (!source) continue;
     const baseScore = input.qualifiedBaseScores.get(source.chunkId);
     if (baseScore === undefined) continue;
-    if (alias.score < input.threshold) continue;
+    const aliasScore = scoreCandidateBase(row, input.scoreOptions);
+    if (aliasScore < input.threshold) continue;
     const existing = input.merged.get(source.chunkId);
     if (!existing) continue;
+    appliedCount += 1;
     if (input.applyRankingBoost) {
-      existing.rankingScore = Math.max(existing.rankingScore ?? 0, alias.score);
+      existing.rankingScore = Math.max(existing.rankingScore ?? 0, aliasScore);
     }
-    if (alias.score > baseScore) {
-      existing.matchedVia = alias.kind === 'summary' ? 'auto_index_summary' : 'auto_index_question';
+    if (aliasScore > baseScore) {
+      existing.matchedVia = kind === 'summary' ? 'auto_index_summary' : 'auto_index_question';
     }
   }
+  return appliedCount;
 }
 
 /**
@@ -594,18 +616,29 @@ export async function searchKnowledgeChunks(
   }
 
   const merged = new Map<string, MergedCandidateRow>();
-  const mergeRow = (row: CandidateRow, armTerms: readonly string[]) => {
-    const existing = merged.get(row.chunkId);
+  const aliasMerged = new Map<string, MergedCandidateRow>();
+  // 源分块与别名分池取候选：别名有独立配额，绝不计入源分块的 top-N 名额。
+  const aliasPoolSize = poolSize;
+  const mergeInto = (
+    target: Map<string, MergedCandidateRow>,
+    row: CandidateRow,
+    armTerms: readonly string[],
+  ) => {
+    const existing = target.get(row.chunkId);
     const keywordScore =
       actualMode === 'vector' ? 0 : armTerms.length > 0 ? keywordCoverage(row.text, armTerms) : 0;
     const vectorScore = actualMode === 'keyword' ? 0 : Number(row.vectorScore ?? 0);
     if (!existing) {
-      merged.set(row.chunkId, { ...row, keywordScore, vectorScore, matchedVia: 'chunk' });
+      target.set(row.chunkId, { ...row, keywordScore, vectorScore, matchedVia: 'chunk' });
       return;
     }
     existing.keywordScore = Math.max(existing.keywordScore, keywordScore);
     existing.vectorScore = Math.max(existing.vectorScore, vectorScore);
   };
+  const mergeRow = (row: CandidateRow, armTerms: readonly string[]) =>
+    mergeInto(merged, row, armTerms);
+  const mergeAliasRow = (row: CandidateRow, armTerms: readonly string[]) =>
+    mergeInto(aliasMerged, row, armTerms);
 
   if (kbIds.length > 0) {
     const armResults = await Promise.all(
@@ -613,53 +646,102 @@ export async function searchKnowledgeChunks(
         const armTerms = queryTermsList[armIndex] ?? [];
         const keywordPromise =
           actualMode !== 'vector' && armTerms.length > 0
-            ? queryKeywordRows({
-                userId: input.userId,
-                kbIds,
-                query: armQuery,
-                terms: armTerms,
-                limit: poolSize,
-              })
-            : Promise.resolve([] as CandidateRow[]);
-        const queryGroupVectors = async (): Promise<CandidateRow[]> => {
+            ? Promise.all([
+                queryKeywordRows({
+                  userId: input.userId,
+                  kbIds,
+                  query: armQuery,
+                  terms: armTerms,
+                  limit: poolSize,
+                  scope: 'source',
+                }),
+                queryKeywordRows({
+                  userId: input.userId,
+                  kbIds,
+                  query: armQuery,
+                  terms: armTerms,
+                  limit: aliasPoolSize,
+                  scope: 'alias',
+                }),
+              ])
+            : Promise.resolve([[] as CandidateRow[], [] as CandidateRow[]] as const);
+        const queryGroupVectors = async (): Promise<{
+          sourceRows: CandidateRow[];
+          aliasRows: CandidateRow[];
+        }> => {
           const perGroup = await Promise.all(
             embeddingGroups.map(async (group) => {
               const vectors = groupQueryVectors.get(group.key);
-              if (!vectors) return [] as CandidateRow[];
-              return queryVectorRows({
-                userId: input.userId,
-                kbIds: group.kbIds,
-                vector: vectors[armIndex] as number[],
-                limit: poolSize,
-              });
+              if (!vectors) {
+                return { sourceRows: [] as CandidateRow[], aliasRows: [] as CandidateRow[] };
+              }
+              const vector = vectors[armIndex] as number[];
+              const [sourceRows, aliasRows] = await Promise.all([
+                queryVectorRows({
+                  userId: input.userId,
+                  kbIds: group.kbIds,
+                  vector,
+                  limit: poolSize,
+                  scope: 'source',
+                }),
+                queryVectorRows({
+                  userId: input.userId,
+                  kbIds: group.kbIds,
+                  vector,
+                  limit: aliasPoolSize,
+                  scope: 'alias',
+                }),
+              ]);
+              return { sourceRows, aliasRows };
             }),
           );
-          return perGroup.flat();
+          return {
+            sourceRows: perGroup.flatMap((item) => item.sourceRows),
+            aliasRows: perGroup.flatMap((item) => item.aliasRows),
+          };
         };
         if (actualMode === 'vector') {
           const vectorRows = await queryGroupVectors();
-          return { armTerms, keywordRows: [] as CandidateRow[], vectorRows };
+          return {
+            armTerms,
+            keywordSourceRows: [] as CandidateRow[],
+            keywordAliasRows: [] as CandidateRow[],
+            vectorSourceRows: vectorRows.sourceRows,
+            vectorAliasRows: vectorRows.aliasRows,
+          };
         }
         if (actualMode === 'hybrid') {
-          const [keywordRows, vectorRows] = await Promise.all([
+          const [[keywordSourceRows, keywordAliasRows], vectorRows] = await Promise.all([
             keywordPromise,
             queryGroupVectors(),
           ]);
-          return { armTerms, keywordRows, vectorRows };
+          return {
+            armTerms,
+            keywordSourceRows,
+            keywordAliasRows,
+            vectorSourceRows: vectorRows.sourceRows,
+            vectorAliasRows: vectorRows.aliasRows,
+          };
         }
-        const keywordRows = await keywordPromise;
-        return { armTerms, keywordRows, vectorRows: [] as CandidateRow[] };
+        const [keywordSourceRows, keywordAliasRows] = await keywordPromise;
+        return {
+          armTerms,
+          keywordSourceRows,
+          keywordAliasRows,
+          vectorSourceRows: [] as CandidateRow[],
+          vectorAliasRows: [] as CandidateRow[],
+        };
       }),
     );
     for (const arm of armResults) {
-      for (const row of arm.keywordRows) {
-        mergeRow(row, arm.armTerms);
-      }
-      for (const row of arm.vectorRows) {
-        mergeRow(row, arm.armTerms);
-      }
+      for (const row of arm.keywordSourceRows) mergeRow(row, arm.armTerms);
+      for (const row of arm.vectorSourceRows) mergeRow(row, arm.armTerms);
+      for (const row of arm.keywordAliasRows) mergeAliasRow(row, arm.armTerms);
+      for (const row of arm.vectorAliasRows) mergeAliasRow(row, arm.armTerms);
     }
   }
+  const sourceCandidateCount = merged.size;
+  const aliasCandidateCount = aliasMerged.size;
 
   const scoreOptions = {
     mode: actualMode,
@@ -671,8 +753,9 @@ export async function searchKnowledgeChunks(
     const baseScore = scoreCandidateBase(row, scoreOptions);
     if (baseScore >= threshold) qualifiedBaseScores.set(chunkId, baseScore);
   }
-  resolveAutoIndexAliases({
+  const aliasAppliedCount = resolveAutoIndexAliases({
     merged,
+    aliases: aliasMerged,
     qualifiedBaseScores,
     scoreOptions,
     threshold,
@@ -860,7 +943,10 @@ export async function searchKnowledgeChunks(
     max_score: prefilterMaxScore,
     below_threshold_count: belowThresholdCount,
     latency_ms: latencyMs,
-    candidate_count: merged.size,
+    candidate_count: sourceCandidateCount,
+    source_candidate_count: sourceCandidateCount,
+    alias_candidate_count: aliasCandidateCount,
+    alias_matched_count: aliasAppliedCount,
     answer_type: answerType,
     query_rewritten: Boolean(input.rewrittenQuery),
     rerank_requested: rerankRequested,

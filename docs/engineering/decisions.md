@@ -89,6 +89,7 @@
 | ADR-0068 | 知识库 `settings.search` 作为搜索测试默认检索链路口径（批次 11） |
 | ADR-0069 | 索引增强、检索去重与质量分、回答置信度、索引版本回溯、切分规则扩展（批次 10） |
 | ADR-0070 | T36 新索引真实评测复跑口径与非重排候选池挤占发现（批次 12 收尾） |
+| ADR-0071 | 索引增强别名与源分块分池取候选（批次 13 T47） |
 | ADR-0071 | 参照界面复刻取证纳入 `docs/ui/ui.md` §9，参考图与回归基线分离 |
 
 已接受条目不可改写；被取代的条目在其「复审条件」中注明后仍保留。
@@ -1200,3 +1201,16 @@ AMD `DeepSeek-V4.1-Flash` 真实流式成功（首事件/首内容 9884ms、总 
 - 备选方案：①在 `docs/engineering/` 下单独新建一份复刻截图规范——与 `ui.md`「界面还原唯一事实源」重复，且多一份正文要维护，拒绝；②直接追加进 `visual_testing_strategy.md`——那是回归基线治理总纲，与复刻取证属不同活动，混卷会稀释效力，拒绝；③保留用户原命名 `baseline.png` 并加注区分——同仓库两个 `baseline` 语义冲突，靠注释防不住误用，拒绝。
 - 影响：`docs/ui/ui.md`、`docs/engineering/decisions.md`；无代码、无依赖、无迁移变更。
 - 复审条件：若后续把组件层 Showcase（strategy §7 B 批次）接入 Vitest 浏览器模式，需复核 §9 的"一图一态"与 Showcase"一图多态"是否互斥，并在 §9.2 第 4 步补明归属。
+
+## ADR-0071：索引增强别名与源分块分池取候选（批次 13 T47）
+
+- 背景：批次 12 T36 复跑发现 `RAG_RERANK_ENABLED=false` 时，索引增强别名行（问题/摘要）与源分块共用 `LIMIT poolSize(40)` 的向量/关键词候选池；v1 语料 29 源分块 + 116 别名，别名按相似度占满候选后再在应用层删除，导致源分块候选数中位降至 13/29、Top5 命中率 0.9706→0.7353（关闭增强对照 0.9706）。
+- 依据（调研）：FastGPT 官方文档（2026-08-29/2026-12-15，A）以一组源数据多向量、按数据归并取最高分；LlamaIndex Recursive Retriever/IndexNode（A，访问 2026-12-29）索引节点回链源节点；pgvector 过滤在 ANN 扫描后应用会返回不足 k 条，过滤需进入 SQL（A/B，2026-12-08/0.8.1 文档）。本方案采用确定性 SQL 分池，不依赖迭代扫描默认行为。
+- 决定：
+  1. `queryKeywordRows` / `queryVectorRows` 增加 `scope: 'source' | 'alias'`，在 SQL 内按 `metadata_json->>'auto_index_kind' IN ('question','summary')` 且 `auto_index_source_chunk` 为数字判定别名（旧数据缺元数据按源分块），源池 40 / 别名池 40 各自 `LIMIT`，别名不再占用源分块名额。
+  2. `resolveAutoIndexAliases` 改为独立 `aliases` 入参，不再从 `merged` 删除别名；仅对已在源池且自身基础分 ≥ 阈值的源分块施加排序增益（非重排）与 `matched_via` 观测（重排关闭增益），保持“别名不参与阈值准入”。
+  3. 日志新增 `source_candidate_count` / `alias_candidate_count` / `alias_matched_count`，`candidate_count` 语义为源候选数；API 契约与响应不变，无迁移。
+- 备选方案：①扩大总池（40×N）——仍可能被更多别名挤占且放大扫描，拒绝；②默认开重排掩盖——把质量绑定到重排可用性且默认配置仍失真，拒绝；③修改冻结评测集期望让 v1 重排引用自动通过——须用户拍板，本批未改。
+- 证据（2026-12-29）：v1 非重排 `output/eval_v1_batch13.json` Top5 0.9706、无命中 1.0、有用性 0.9706、MRR 0.9412、源候选 29/29、P95 2394ms；v2 官方重排 `output/eval_v2_batch13_rerank.json` 7 项门禁全过（与 `output/eval_v2_batch10_rerank.json` 指标一致）；v1 官方重排 `output/eval_v1_batch13_rerank*.json` Top5 1.0、复跑 P95 1057ms，自动引用 0.8824（`injection_03` 引用的 07 资料实测含同一电话，属评测集 expected_docs 遗漏，未改阈值）；单测 `tests/unit/retrieval_auto_index_pool.test.ts`、集成 `tests/integration/retrieval.integration.test.ts` 8 例通过。
+- 影响：`src/lib/retrieval/service.ts`、`tests/unit/retrieval_auto_index_pool.test.ts`、`tests/integration/retrieval.integration.test.ts`、`docs/status/development_task_queue.md`、`docs/engineering/decisions.md`。
+- 复审条件：索引增强别名条数再扩容或候选配额调整需重跑 v1/v2；若冻结评测集补 `injection_03` 期望资料需重跑对照；别名池 40 为固定配额，若单块生成别名数量显著增加需评估是否调大或按源分块去重。

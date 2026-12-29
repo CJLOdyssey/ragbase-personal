@@ -256,6 +256,7 @@ async function seedChunk(input: {
   indexStatus?: string;
   enabled?: boolean;
   deleted?: boolean;
+  metadata?: Record<string, unknown>;
 }): Promise<string> {
   const result = await pool.query<{ id: string }>(
     `INSERT INTO chunks
@@ -273,7 +274,7 @@ async function seedChunk(input: {
       input.embedding ? vectorLiteral(input.embedding) : null,
       input.indexStatus ?? 'indexed',
       input.enabled ?? true,
-      JSON.stringify({ chunkIndex: input.chunkIndex }),
+      JSON.stringify(input.metadata ?? { chunkIndex: input.chunkIndex }),
       input.deleted ? new Date() : null,
     ],
   );
@@ -293,6 +294,7 @@ async function seedDocumentChunk(input: {
   docStatus?: string;
   docDisabled?: boolean;
   docDeleted?: boolean;
+  metadata?: Record<string, unknown>;
 }): Promise<{ documentId: string; chunkId: string }> {
   const documentId = await seedDocument({
     userId: input.userId,
@@ -312,6 +314,7 @@ async function seedDocumentChunk(input: {
     indexStatus: input.indexStatus,
     enabled: input.enabled,
     deleted: input.chunkDeleted,
+    metadata: input.metadata,
   });
   return { documentId, chunkId };
 }
@@ -457,6 +460,82 @@ afterEach(async () => {
   resetLoggerForTests();
 });
 describe('hybrid retrieval and retrieval logs', () => {
+  it('keeps source chunks in their own candidate quota when many auto-index aliases outscore them', async () => {
+    const user = await login('retrieval-auto-index-pool@example.test');
+    const kbId = await createKb(user.cookie, 'Auto Index Pool KB');
+    await configureEmbeddingModel(user.cookie);
+    embeddingServer.reset();
+    const documentId = await seedDocument({
+      userId: user.user.id,
+      kbId,
+      name: 'crowded.txt',
+    });
+    const queryVec = queryVector();
+    const queryNorm = Math.sqrt(queryVec.reduce((sum, value) => sum + value * value, 0));
+    // 与查询向量余弦相似度约 0.6 的源分块向量：能过 0.35 阈值，但低于所有别名（余弦 1）。
+    const sourceVec = queryVec.map(
+      (value, index) =>
+        (0.6 * value) / queryNorm + (0.8 * (index % 2 === 0 ? 1 : -1)) / Math.sqrt(2048),
+    );
+    for (let index = 0; index < 29; index += 1) {
+      await seedChunk({
+        userId: user.user.id,
+        kbId,
+        documentId,
+        chunkIndex: index,
+        text: `source chunk ${index} unique body`,
+        embedding: sourceVec,
+      });
+    }
+    const weakChunkId = await seedChunk({
+      userId: user.user.id,
+      kbId,
+      documentId,
+      chunkIndex: 29,
+      text: 'weak source chunk',
+      embedding: negativeQueryVector(),
+    });
+    for (let index = 0; index < 116; index += 1) {
+      await seedChunk({
+        userId: user.user.id,
+        kbId,
+        documentId,
+        chunkIndex: 100000 + index,
+        text: `auto index alias ${index}`,
+        embedding: queryVec,
+        metadata: {
+          chunkIndex: 100000 + index,
+          auto_index_kind: index % 2 === 0 ? 'question' : 'summary',
+          auto_index_source_chunk: index === 115 ? 29 : index % 29,
+        },
+      });
+    }
+
+    const response = await search(user.cookie, kbId, {
+      query: 'zzqqxx',
+      search_mode: 'vector',
+      threshold: 0.35,
+      top_k: 5,
+    });
+    expect(response.status).toBe(200);
+    const body = response.body as SearchBody;
+    expect(body.hit_count).toBe(5);
+    expect(body.citations.every((item) => item.chunk_index < 100000)).toBe(true);
+    expect(body.citations.some((item) => item.chunk_id === weakChunkId)).toBe(false);
+    for (const citation of body.citations) {
+      expect(citation.similarity).toBeGreaterThan(0.5);
+      expect(citation.similarity).toBeLessThan(0.7);
+    }
+    const log = retrievalEvents().at(-1);
+    expect(log).toMatchObject({
+      candidate_count: 30,
+      source_candidate_count: 30,
+      alias_candidate_count: 40,
+      alias_matched_count: 40,
+      hit_count: 5,
+    });
+  });
+
   it('enforces authentication, strict validation, explicit Origin and ownership before side effects', async () => {
     const userA = await login('retrieval-owner@example.test');
     const userB = await login('retrieval-other@example.test');
