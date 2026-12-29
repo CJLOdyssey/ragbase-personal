@@ -406,7 +406,8 @@ jobs:
 
       - name: Pack production bundle
         if: github.event_name == 'push'
-        run: tar -czf next-build.tgz .next src/lib/db/migrations package.json next.config.ts
+        # 发布包必须带完整 src：Worker 通过 tsx 直接运行 src/workers/*，只带迁移目录会让 Worker 一直跑旧版本代码。
+        run: tar -czf next-build.tgz .next src package.json next.config.ts
       - name: Upload production bundle
         if: github.event_name == 'push'
         uses: actions/upload-artifact@v4

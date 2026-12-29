@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { readdir, rm } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import type { DestinationStream } from 'pino';
@@ -14,6 +14,8 @@ import {
 } from '@/app/api/v1/knowledge-bases/[id]/route';
 import { GET as listCollectionsRoute } from '@/app/api/v1/knowledge-bases/[id]/collections/route';
 import { POST as createCollectionRoute } from '@/app/api/v1/knowledge-bases/[id]/collections/route';
+import { GET as listKbDocumentsRoute } from '@/app/api/v1/knowledge-bases/[id]/documents/route';
+import { POST as createCustomTextRoute } from '@/app/api/v1/knowledge-bases/[id]/documents/custom-text/route';
 import { POST as searchKbRoute } from '@/app/api/v1/knowledge-bases/[id]/search/route';
 import { POST as importUrlRoute } from '@/app/api/v1/knowledge-bases/[id]/documents/import-url/route';
 import { POST as uploadDocumentsRoute } from '@/app/api/v1/knowledge-bases/[id]/documents/upload/route';
@@ -23,7 +25,28 @@ import {
   GET as getDocumentRoute,
   PATCH as patchDocumentRoute,
 } from '@/app/api/v1/documents/[id]/route';
+import { GET as listDocumentChunksRoute } from '@/app/api/v1/documents/[id]/chunks/route';
+import { GET as exportDocumentChunksRoute } from '@/app/api/v1/documents/[id]/chunks/export/route';
+import { POST as reindexDocumentRoute } from '@/app/api/v1/documents/[id]/reindex/route';
+import { PATCH as patchChunkRoute } from '@/app/api/v1/chunks/[id]/route';
+import {
+  DELETE as deleteCollectionRoute,
+  PATCH as patchCollectionRoute,
+} from '@/app/api/v1/collections/[id]/route';
 import { POST as batchDocumentsRoute } from '@/app/api/v1/documents/batch/route';
+import {
+  DELETE as deleteModelRoute,
+  PATCH as patchModelRoute,
+} from '@/app/api/v1/models/[id]/route';
+import { GET as getModelReferencesRoute } from '@/app/api/v1/models/[id]/references/route';
+import { GET as getModelServiceReferencesRoute } from '@/app/api/v1/model-services/[id]/references/route';
+import { GET as getImportJobRoute } from '@/app/api/v1/import-jobs/[id]/route';
+import { POST as cancelImportJobRoute } from '@/app/api/v1/import-jobs/[id]/cancel/route';
+import { POST as retryImportJobRoute } from '@/app/api/v1/import-jobs/[id]/retry/route';
+import {
+  GET as getMemorySettingsRoute,
+  PATCH as patchMemorySettingsRoute,
+} from '@/app/api/v1/memory-settings/route';
 import { POST as createMemoryRoute, GET as listMemoriesRoute } from '@/app/api/v1/memories/route';
 import {
   DELETE as deleteMemoryRoute,
@@ -1034,6 +1057,423 @@ describe('security and API regression boundaries', () => {
       'TRASH_ITEM_NOT_FOUND',
     );
     expect(await rowSnapshot('knowledge_bases', kb.id)).toEqual(deletedKbSnapshot);
+  });
+
+  it('denies cross-user access to nested document, folder, chunk, model and import endpoints without side effects', async () => {
+    const owner = await login('security-owner-nested@example.test');
+    const intruder = await login('security-intruder-nested@example.test');
+
+    const ownerKbResponse = await createKbRoute(
+      makeRequest('/api/v1/knowledge-bases', {
+        method: 'POST',
+        cookie: owner.cookie,
+        body: { name: 'Owner Nested KB' },
+      }),
+    );
+    expect(ownerKbResponse.status).toBe(201);
+    const ownerKb = (await ownerKbResponse.json()) as { id: string };
+    const intruderKbResponse = await createKbRoute(
+      makeRequest('/api/v1/knowledge-bases', {
+        method: 'POST',
+        cookie: intruder.cookie,
+        body: { name: 'Intruder Nested KB' },
+      }),
+    );
+    expect(intruderKbResponse.status).toBe(201);
+    const intruderKb = (await intruderKbResponse.json()) as { id: string };
+
+    const ownerFolderResponse = await createCollectionRoute(
+      makeRequest(`/api/v1/knowledge-bases/${ownerKb.id}/collections`, {
+        method: 'POST',
+        cookie: owner.cookie,
+        body: { name: 'Owner Folder' },
+      }),
+      { params: Promise.resolve({ id: ownerKb.id }) },
+    );
+    expect(ownerFolderResponse.status).toBe(201);
+    const ownerFolder = (await ownerFolderResponse.json()) as { id: string };
+    const intruderFolderResponse = await createCollectionRoute(
+      makeRequest(`/api/v1/knowledge-bases/${intruderKb.id}/collections`, {
+        method: 'POST',
+        cookie: intruder.cookie,
+        body: { name: 'Intruder Folder' },
+      }),
+      { params: Promise.resolve({ id: intruderKb.id }) },
+    );
+    expect(intruderFolderResponse.status).toBe(201);
+    const intruderFolder = (await intruderFolderResponse.json()) as { id: string };
+
+    const uploadedResponse = await uploadRequest({
+      cookie: owner.cookie,
+      kbId: ownerKb.id,
+      name: 'owner-nested.txt',
+      bytes: 'owner nested document content',
+    });
+    expect(uploadedResponse.status).toBe(202);
+    const uploaded = (await uploadedResponse.json()) as UploadBody;
+    const documentId = uploaded.jobs[0]?.document_id as string;
+    const importJobId = uploaded.jobs[0]?.id as string;
+    expect(documentId).toBeTruthy();
+    expect(importJobId).toBeTruthy();
+    await pool.query("UPDATE documents SET status = 'indexed' WHERE id = $1", [documentId]);
+
+    const chunkInsert = await pool.query<{ id: string }>(
+      `INSERT INTO chunks
+         (user_id, kb_id, document_id, chunk_index, text, content_hash, embedding,
+          index_status, enabled, metadata_json, deleted_at)
+       VALUES ($1, $2, $3, 0, $4, $5, NULL, 'indexed', true, '{}'::jsonb, NULL)
+       RETURNING id`,
+      [
+        owner.user.id,
+        ownerKb.id,
+        documentId,
+        'owner nested private chunk',
+        createHash('sha256').update('owner nested private chunk').digest('hex'),
+      ],
+    );
+    const chunkId = chunkInsert.rows[0]?.id as string;
+    expect(chunkId).toBeTruthy();
+
+    const serviceResponse = await createModelServiceRoute(
+      makeRequest('/api/v1/model-services', {
+        method: 'POST',
+        cookie: owner.cookie,
+        body: {
+          provider_key: 'openai',
+          display_name: 'Owner Nested Provider',
+          base_url: 'https://provider.example.test/v1',
+          api_key: SYNTHETIC_MODEL_KEY,
+        },
+      }),
+    );
+    expect(serviceResponse.status).toBe(201);
+    const service = (await serviceResponse.json()) as { id: string };
+    const modelResponse = await createModelRoute(
+      makeRequest('/api/v1/models', {
+        method: 'POST',
+        cookie: owner.cookie,
+        body: {
+          service_id: service.id,
+          name: 'owner-nested-chat',
+          model_type: 'chat',
+          capabilities: {},
+        },
+      }),
+    );
+    expect(modelResponse.status).toBe(201);
+    const model = (await modelResponse.json()) as { id: string };
+
+    const exportResponse = await exportDocumentChunksRoute(
+      makeRequest(`/api/v1/documents/${documentId}/chunks/export`, { cookie: owner.cookie }),
+      { params: Promise.resolve({ id: documentId }) },
+    );
+    expect(exportResponse.status).toBe(200);
+    expect(exportResponse.headers.get('content-type')).toContain('spreadsheetml');
+    expect(exportResponse.headers.get('cache-control')).toBe('no-store');
+    expect(exportResponse.headers.get('content-disposition')).toContain('attachment');
+    const exportedBytes = Buffer.from(await exportResponse.arrayBuffer());
+    expect(exportedBytes.subarray(0, 2).toString('utf8')).toBe('PK');
+
+    const memorySettingsBefore = await (
+      await getMemorySettingsRoute(makeRequest('/api/v1/memory-settings', { cookie: owner.cookie }))
+    ).json();
+
+    for (const call of [
+      () =>
+        listKbDocumentsRoute(makeRequest(`/api/v1/knowledge-bases/${ownerKb.id}/documents`), {
+          params: Promise.resolve({ id: ownerKb.id }),
+        }),
+      () =>
+        listDocumentChunksRoute(makeRequest(`/api/v1/documents/${documentId}/chunks`), {
+          params: Promise.resolve({ id: documentId }),
+        }),
+      () =>
+        exportDocumentChunksRoute(makeRequest(`/api/v1/documents/${documentId}/chunks/export`), {
+          params: Promise.resolve({ id: documentId }),
+        }),
+      () =>
+        getModelReferencesRoute(makeRequest(`/api/v1/models/${model.id}/references`), {
+          params: Promise.resolve({ id: model.id }),
+        }),
+      () =>
+        getImportJobRoute(makeRequest(`/api/v1/import-jobs/${importJobId}`), {
+          params: Promise.resolve({ id: importJobId }),
+        }),
+      () => getMemorySettingsRoute(makeRequest('/api/v1/memory-settings')),
+    ]) {
+      await expectError(await call(), 401, 'UNAUTHENTICATED');
+    }
+
+    const documentBefore = await rowSnapshot('documents', documentId);
+    const chunkBefore = await rowSnapshot('chunks', chunkId);
+    const folderBefore = await rowSnapshot('collections', ownerFolder.id);
+    const modelBefore = await rowSnapshot('models', model.id);
+    const serviceBefore = await rowSnapshot('model_services', service.id);
+    const countsBefore = (
+      await pool.query<Record<string, number>>(`
+        SELECT
+          (SELECT count(*)::int FROM collections) AS collections,
+          (SELECT count(*)::int FROM documents) AS documents,
+          (SELECT count(*)::int FROM import_jobs) AS import_jobs,
+          (SELECT count(*)::int FROM chunks) AS chunks,
+          (SELECT count(*)::int FROM models) AS models,
+          (SELECT count(*)::int FROM model_services) AS model_services
+      `)
+    ).rows[0];
+
+    await expectError(
+      await listKbDocumentsRoute(
+        makeRequest(`/api/v1/knowledge-bases/${ownerKb.id}/documents`, {
+          cookie: intruder.cookie,
+        }),
+        { params: Promise.resolve({ id: ownerKb.id }) },
+      ),
+      404,
+      'KB_NOT_FOUND',
+    );
+    await expectError(
+      await createCustomTextRoute(
+        makeRequest(`/api/v1/knowledge-bases/${ownerKb.id}/documents/custom-text`, {
+          method: 'POST',
+          cookie: intruder.cookie,
+          body: { name: 'intruder.txt', text: 'intruder text content' },
+        }),
+        { params: Promise.resolve({ id: ownerKb.id }) },
+      ),
+      404,
+      'KB_NOT_FOUND',
+    );
+    await expectError(
+      await listDocumentChunksRoute(
+        makeRequest(`/api/v1/documents/${documentId}/chunks`, { cookie: intruder.cookie }),
+        { params: Promise.resolve({ id: documentId }) },
+      ),
+      404,
+      'DOCUMENT_NOT_FOUND',
+    );
+    const intruderExport = await exportDocumentChunksRoute(
+      makeRequest(`/api/v1/documents/${documentId}/chunks/export`, { cookie: intruder.cookie }),
+      { params: Promise.resolve({ id: documentId }) },
+    );
+    await expectError(intruderExport, 404, 'DOCUMENT_NOT_FOUND');
+    expect(intruderExport.headers.get('content-type')).toContain('application/json');
+    await expectError(
+      await reindexDocumentRoute(
+        makeRequest(`/api/v1/documents/${documentId}/reindex`, {
+          method: 'POST',
+          cookie: intruder.cookie,
+        }),
+        { params: Promise.resolve({ id: documentId }) },
+      ),
+      404,
+      'DOCUMENT_NOT_FOUND',
+    );
+    await expectError(
+      await patchDocumentRoute(
+        makeRequest(`/api/v1/documents/${documentId}`, {
+          method: 'PATCH',
+          cookie: owner.cookie,
+          body: { collection_id: intruderFolder.id },
+        }),
+        { params: Promise.resolve({ id: documentId }) },
+      ),
+      404,
+      'COLLECTION_NOT_FOUND',
+    );
+    await expectError(
+      await patchChunkRoute(
+        makeRequest(`/api/v1/chunks/${chunkId}`, {
+          method: 'PATCH',
+          cookie: intruder.cookie,
+          body: { text: 'hijacked chunk text' },
+        }),
+        { params: Promise.resolve({ id: chunkId }) },
+      ),
+      404,
+      'CHUNK_NOT_FOUND',
+    );
+    await expectError(
+      await patchCollectionRoute(
+        makeRequest(`/api/v1/collections/${ownerFolder.id}`, {
+          method: 'PATCH',
+          cookie: intruder.cookie,
+          body: { name: 'Hijacked Folder' },
+        }),
+        { params: Promise.resolve({ id: ownerFolder.id }) },
+      ),
+      404,
+      'COLLECTION_NOT_FOUND',
+    );
+    await expectError(
+      await deleteCollectionRoute(
+        makeRequest(`/api/v1/collections/${ownerFolder.id}`, {
+          method: 'DELETE',
+          cookie: intruder.cookie,
+        }),
+        { params: Promise.resolve({ id: ownerFolder.id }) },
+      ),
+      404,
+      'COLLECTION_NOT_FOUND',
+    );
+    await expectError(
+      await createCollectionRoute(
+        makeRequest(`/api/v1/knowledge-bases/${intruderKb.id}/collections`, {
+          method: 'POST',
+          cookie: intruder.cookie,
+          body: { name: 'Cross Parent', parent_id: ownerFolder.id },
+        }),
+        { params: Promise.resolve({ id: intruderKb.id }) },
+      ),
+      404,
+      'COLLECTION_NOT_FOUND',
+    );
+    await expectError(
+      await patchModelRoute(
+        makeRequest(`/api/v1/models/${model.id}`, {
+          method: 'PATCH',
+          cookie: intruder.cookie,
+          body: { name: 'hijacked-model' },
+        }),
+        { params: Promise.resolve({ id: model.id }) },
+      ),
+      404,
+      'MODEL_NOT_FOUND',
+    );
+    await expectError(
+      await deleteModelRoute(
+        makeRequest(`/api/v1/models/${model.id}`, {
+          method: 'DELETE',
+          cookie: intruder.cookie,
+        }),
+        { params: Promise.resolve({ id: model.id }) },
+      ),
+      404,
+      'MODEL_NOT_FOUND',
+    );
+    await expectError(
+      await getModelReferencesRoute(
+        makeRequest(`/api/v1/models/${model.id}/references`, { cookie: intruder.cookie }),
+        { params: Promise.resolve({ id: model.id }) },
+      ),
+      404,
+      'MODEL_NOT_FOUND',
+    );
+    await expectError(
+      await getModelServiceReferencesRoute(
+        makeRequest(`/api/v1/model-services/${service.id}/references`, { cookie: intruder.cookie }),
+        { params: Promise.resolve({ id: service.id }) },
+      ),
+      404,
+      'MODEL_SERVICE_NOT_FOUND',
+    );
+    await expectError(
+      await createModelRoute(
+        makeRequest('/api/v1/models', {
+          method: 'POST',
+          cookie: intruder.cookie,
+          body: {
+            service_id: service.id,
+            name: 'cross-service-model',
+            model_type: 'chat',
+            capabilities: {},
+          },
+        }),
+      ),
+      404,
+      'MODEL_SERVICE_NOT_FOUND',
+    );
+    await expectError(
+      await getImportJobRoute(
+        makeRequest(`/api/v1/import-jobs/${importJobId}`, { cookie: intruder.cookie }),
+        { params: Promise.resolve({ id: importJobId }) },
+      ),
+      404,
+      'RESOURCE_NOT_FOUND',
+    );
+    await expectError(
+      await cancelImportJobRoute(
+        makeRequest(`/api/v1/import-jobs/${importJobId}/cancel`, {
+          method: 'POST',
+          cookie: intruder.cookie,
+        }),
+        { params: Promise.resolve({ id: importJobId }) },
+      ),
+      404,
+      'RESOURCE_NOT_FOUND',
+    );
+    await expectError(
+      await retryImportJobRoute(
+        makeRequest(`/api/v1/import-jobs/${importJobId}/retry`, {
+          method: 'POST',
+          cookie: intruder.cookie,
+        }),
+        { params: Promise.resolve({ id: importJobId }) },
+      ),
+      404,
+      'RESOURCE_NOT_FOUND',
+    );
+
+    await expectError(
+      await listKbsRoute(
+        makeRequest('/api/v1/knowledge-bases?sort=name%3BDROP%20TABLE%20users', {
+          cookie: owner.cookie,
+        }),
+      ),
+      400,
+      'VALIDATION_FAILED',
+    );
+    await expectError(
+      await listKbDocumentsRoute(
+        makeRequest(
+          `/api/v1/knowledge-bases/${ownerKb.id}/documents?sort=updated_desc%2C(select%201)`,
+          { cookie: owner.cookie },
+        ),
+        { params: Promise.resolve({ id: ownerKb.id }) },
+      ),
+      400,
+      'VALIDATION_FAILED',
+    );
+    await expectError(
+      await listDocumentsRoute(
+        makeRequest('/api/v1/documents?page_size=100000', { cookie: owner.cookie }),
+      ),
+      400,
+      'VALIDATION_FAILED',
+    );
+
+    const intruderMemoryPatch = await patchMemorySettingsRoute(
+      makeRequest('/api/v1/memory-settings', {
+        method: 'PATCH',
+        cookie: intruder.cookie,
+        body: { enabled: false },
+      }),
+    );
+    expect(intruderMemoryPatch.status).toBe(200);
+    expect(
+      await (
+        await getMemorySettingsRoute(
+          makeRequest('/api/v1/memory-settings', { cookie: owner.cookie }),
+        )
+      ).json(),
+    ).toEqual(memorySettingsBefore);
+
+    expect(await rowSnapshot('documents', documentId)).toEqual(documentBefore);
+    expect(await rowSnapshot('chunks', chunkId)).toEqual(chunkBefore);
+    expect(await rowSnapshot('collections', ownerFolder.id)).toEqual(folderBefore);
+    expect(await rowSnapshot('models', model.id)).toEqual(modelBefore);
+    expect(await rowSnapshot('model_services', service.id)).toEqual(serviceBefore);
+    const countsAfter = (
+      await pool.query<Record<string, number>>(`
+        SELECT
+          (SELECT count(*)::int FROM collections) AS collections,
+          (SELECT count(*)::int FROM documents) AS documents,
+          (SELECT count(*)::int FROM import_jobs) AS import_jobs,
+          (SELECT count(*)::int FROM chunks) AS chunks,
+          (SELECT count(*)::int FROM models) AS models,
+          (SELECT count(*)::int FROM model_services) AS model_services
+      `)
+    ).rows[0];
+    expect(countsAfter).toEqual(countsBefore);
   });
 
   it('blocks stored XSS URLs, SSRF targets, malicious uploads and memory quota overruns', async () => {

@@ -42,35 +42,46 @@ elif [ "${SKIP_BUILD:-0}" != "1" ]; then
 fi
 echo "==> 产物 $(cat .next/BUILD_ID)"
 
-echo "==> 打包 .next 与数据库迁移"
-tar czf "$TARBALL" .next src/lib/db/migrations
+echo "==> 打包 .next、完整 src 与迁移"
+tar czf "$TARBALL" .next src package.json next.config.ts
 "${SCP[@]}" "$TARBALL" "$HOST:/tmp/"
 
-echo "==> 远端切换 release $RELEASE"
+echo "==> 远端准备 release $RELEASE"
 "${SSH[@]}" bash -s <<REMOTE
 set -euo pipefail
 PREV=\$(readlink -f "$REMOTE_ROOT/current")
 DST="$REMOTE_ROOT/releases/$RELEASE"
 rm -rf "\$DST"
 cp -a "\$PREV" "\$DST"
-rm -rf "\$DST/.next" "\$DST/src/lib/db/migrations"
+# 整个 src 一起替换：Worker 用 tsx 直接运行 src/workers/*，只换 .next 会让 Worker 跑旧代码。
+rm -rf "\$DST/.next" "\$DST/src"
 tar xzf "/tmp/$(basename "$TARBALL")" -C "\$DST"
 mkdir -p "\$DST/tmp"
 chown -R ragbase:ragbase "\$DST"
-ln -sfn "\$DST" "$REMOTE_ROOT/current"
 
 cd "\$DST"
+echo "==> 远端配置校验"
+CONFIG_ENV_FILE="$ENV_FILE" NODE_ENV=production NODE_OPTIONS=--max-old-space-size=512 \\
+  timeout 120 ./node_modules/.bin/tsx scripts/check_config.ts
+
+echo "==> 迁移前备份数据库与配置（失败即中止，旧版本保持运行）"
+"\$DST/scripts/backup_database.sh" --root "$REMOTE_ROOT" --config "$ENV_FILE"
+
+echo "==> 执行数据库迁移（失败即中止，current 仍指向旧版本）"
 CONFIG_ENV_FILE="$ENV_FILE" NODE_OPTIONS=--max-old-space-size=512 \\
   timeout 300 ./node_modules/.bin/tsx scripts/db_migrate.ts
 
-systemctl restart ragbase-web ragbase-import-worker ragbase-cleanup-worker
+ln -sfn "\$DST" "$REMOTE_ROOT/current.next"
+mv -Tf "$REMOTE_ROOT/current.next" "$REMOTE_ROOT/current"
+
+systemctl restart ragbase-web ragbase-import-worker ragbase-cleanup-worker ragbase-backup-worker
 # Next 冷启动 1.5–4 秒，固定 sleep 会误判成发布失败（曾因此中断并漏掉 prune）。
 for i in \$(seq 1 20); do
   if curl -fsS -o /dev/null http://127.0.0.1:3000/api/v1/health 2>/dev/null; then break; fi
   sleep 2
 done
 echo "BUILD_ID=\$(cat "\$DST/.next/BUILD_ID")"
-systemctl is-active ragbase-web ragbase-import-worker ragbase-cleanup-worker
+systemctl is-active ragbase-web ragbase-import-worker ragbase-cleanup-worker ragbase-backup-worker
 curl -fsS -o /dev/null -w 'health=%{http_code}\n' http://127.0.0.1:3000/api/v1/health
 REMOTE
 

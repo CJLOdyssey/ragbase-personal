@@ -33,7 +33,11 @@ bash -n scripts/restore_database.sh
 bash -n scripts/deploy_release.sh
 bash -n scripts/rollback_release.sh
 bash -n scripts/deployment_dry_run.sh
-for script in scripts/deploy_release.sh scripts/backup_database.sh scripts/restore_database.sh scripts/rollback_release.sh; do
+bash -n scripts/deploy_prod.sh
+bash -n scripts/release_one_click.sh
+bash -n scripts/build_prod.sh
+bash -n scripts/check_tls_expiry.sh
+for script in scripts/deploy_release.sh scripts/deploy_prod.sh scripts/release_one_click.sh scripts/build_prod.sh scripts/check_tls_expiry.sh scripts/backup_database.sh scripts/restore_database.sh scripts/rollback_release.sh; do
   [[ -x "$script" ]] || fail "missing executable bit: $script"
 done
 
@@ -53,11 +57,12 @@ done
 if grep -Eq 'image:.*:(latest)?$' config/docker-compose.yml; then
   fail 'compose image must use explicit pinned versions'
 fi
-assert_file_contains config/ragbase-web.service 'ExecStart=/usr/bin/npm run start'
-assert_file_contains config/ragbase-import-worker.service 'ExecStart=/usr/bin/npm run worker:import'
-assert_file_contains config/ragbase-cleanup-worker.service 'ExecStart=/usr/bin/npm run worker:cleanup'
-assert_file_contains config/ragbase-backup-worker.service 'ExecStart=/usr/bin/npm run worker:backup'
-assert_file_contains config/ragbase-trash-cleanup.service 'ExecStart=/usr/bin/npm run trash:cleanup'
+assert_file_contains config/ragbase-web.service 'ExecStart=/opt/ragbase-node/bin/npm run start'
+assert_file_contains config/ragbase-import-worker.service 'ExecStart=/opt/ragbase-node/bin/npm run worker:import'
+assert_file_contains config/ragbase-cleanup-worker.service 'ExecStart=/opt/ragbase-node/bin/npm run worker:cleanup'
+assert_file_contains config/ragbase-backup-worker.service 'ExecStart=/opt/ragbase-node/bin/npm run worker:backup'
+assert_file_contains config/ragbase-import-worker.service 'Environment=NODE_OPTIONS=--conditions=react-server'
+assert_file_contains config/ragbase-trash-cleanup.service 'ExecStart=/opt/ragbase-node/bin/npm run trash:cleanup'
 assert_file_contains config/ragbase-trash-cleanup.timer 'OnCalendar='
 assert_file_contains config/ragbase-database-backup.service 'scripts/backup_database.sh'
 assert_file_contains config/ragbase-database-backup.timer 'OnCalendar='
@@ -65,15 +70,30 @@ for job in static unit security integration migration e2e visual build release-g
   grep -Eq "^  ${job}:" .github/workflows/ci.yml || fail "workflow job missing: $job"
 done
 assert_file_contains .github/workflows/ci.yml 'npm run test:visual'
+assert_file_contains .github/workflows/ci.yml 'tar -czf next-build.tgz .next src package.json next.config.ts'
 assert_file_contains package.json '"test:visual": "tsx scripts/verify_visual_baseline.ts"'
 assert_file_contains config/nginx.conf 'http2 on;'
+assert_file_contains scripts/deploy_prod.sh 'systemctl restart ragbase-web ragbase-import-worker ragbase-cleanup-worker ragbase-backup-worker'
+assert_file_contains scripts/deploy_prod.sh 'systemctl is-active ragbase-web ragbase-import-worker ragbase-cleanup-worker ragbase-backup-worker'
+assert_file_contains scripts/deploy_prod.sh 'scripts/check_config.ts'
+assert_file_contains scripts/deploy_prod.sh 'scripts/backup_database.sh'
+assert_file_contains scripts/deploy_prod.sh 'rm -rf "\$DST/.next" "\$DST/src"'
+assert_file_contains scripts/deploy_prod.sh 'mv -Tf'
+assert_file_contains scripts/release_one_click.sh 'gh run download'
+assert_file_contains scripts/release_one_click.sh 'BUILD_ID'
+assert_file_contains scripts/release_one_click.sh 'SKIP_BUILD=1 bash scripts/deploy_prod.sh'
+assert_file_contains scripts/build_prod.sh 'NODE_OPTIONS=--max-old-space-size=1400'
+assert_file_contains scripts/check_tls_expiry.sh 'CRIT_DAYS="${CRIT_DAYS:-7}"'
 
 if command -v systemd-analyze >/dev/null 2>&1; then
   VERIFY_DIR="$WORK_DIR/systemd"
   mkdir -p "$VERIFY_DIR"
+  LOCAL_NPM_BIN="$(command -v npm || true)"
   for unit in config/ragbase-*.service config/ragbase-*.timer; do
     unit_base="$(basename "$unit")"
-    sed "s#/opt/ragbase/current/scripts/#$REPO_ROOT/scripts/#g" "$unit" > "$VERIFY_DIR/$unit_base"
+    sed -e "s#/opt/ragbase/current/scripts/#$REPO_ROOT/scripts/#g" \
+      -e "s#/opt/ragbase-node/bin/npm#${LOCAL_NPM_BIN:-/usr/bin/npm}#g" \
+      "$unit" > "$VERIFY_DIR/$unit_base"
     systemd-analyze verify "$VERIFY_DIR/$unit_base" || fail "systemd unit validation failed: $unit"
   done
 fi

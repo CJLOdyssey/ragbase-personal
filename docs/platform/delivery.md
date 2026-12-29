@@ -111,7 +111,7 @@ test:unit、test:integration、test:e2e、test:visual、db:migrate、config:chec
 | `build` | `npm run build` 并检查 `.next` 不含 `.env*`/私钥文件 |
 | `release-gate` | 仅 PR 目标为 `main` 时运行，依赖以上全部作业 |
 
-真实运行记录（2026-12-23）：最新提交 `0d82adf` 的 push `develop` 运行 [51252854885](https://github.com/CJLOdyssey/ragbase-personal/actions/runs/51252854885) 完成，`static`/`unit`/`security`/`integration`/`migration`/`e2e`/`visual`/`build` 全部 success；`release-gate` 在 push 事件按条件 skipped，仅在 PR→`main` 运行时生效。此前运行 `51251631595`、`51252383332` 分别暴露 test:integration 模块加载前缺 `TEST_DATABASE_URL` 与 migration 测试库名未含 `test`，已由 `8c3ed57`、`0d82adf` 修复；无故障被忽略或绕过。证据见 `output/t37_ci_deployment_report.json` 与 `output/t37_ci_run_51252854885_jobs.json`。
+真实运行记录（2026-12-29）：最新提交 `ec0a5ed` 的 push `develop` 运行 [52472596460](https://github.com/CJLOdyssey/ragbase-personal/actions/runs/52472596460) 全部 success（`static`/`unit`/`security`/`integration (1/4..4/4)`/`migration`/`e2e (1/2)`/`e2e (2/2)`/`visual`/`build`），`release-gate` 在 push 事件按条件 skipped，仅在 PR→`main` 运行时生效。`build` 产物 `next-build`（106,591,823 bytes，`BUILD_ID=muEJKMUk9UMS3Mt9nwT7z`）自批次 12 起携带 `.next`、完整 `src`、`package.json`、`next.config.ts`（Worker 以 tsx 运行 `src/workers/*`，必须随构建同步完整源码）。同批本地复验：`scripts/deployment_dry_run.sh` 退出码 0；在干净克隆中用 `scripts/release_one_click.sh --dry-run` 完成「选定 run → 下载产物 → 校验 BUILD_ID → 解包替换 `.next`」全流程（未部署）；`npm run config:check` 测试配置通过、占位生产配置被拒绝。此前 2026-12-23 运行 `51252854885`（提交 `0d82adf`）同样全绿。证据见 `output/t37_ci_deployment_report.json`、`output/t37_ci_run_52472596460_jobs.json`。
 
 CI 不需要也不配置真实生产 secrets：测试凭据为 workflow 内临时非敏感值，`config/.env.local` 仅在 runner 临时生成并 `chmod 600`，不缓存、不上传、不连接生产。真实模型 Key、阿里云 OSS/SMTP 等生产或联调凭据仍由人类通过受控环境注入，不进入 GitHub Actions 日志。生产手动发布 workflow 与 GitHub `production` Environment 审批由人类创建/确认（AI 不创建或修改生产部署工作流权限），本仓库仅提供可在受控主机执行的部署脚本。
 
@@ -126,7 +126,11 @@ CI 不需要也不配置真实生产 secrets：测试凭据为 workflow 内临�
 | `scripts/backup_database.sh` | `pg_dump --format=custom` + `pg_restore --list` 校验 + 配置副本（600，不打印内容），默认保留 30 天；支持 `--dry-run` |
 | `scripts/restore_database.sh` | 停服 → 先做安全备份 → `pg_restore --clean --if-exists` → 前滚迁移 → 启服 → 健康检查；实际执行必须 `--confirm`，支持 `--dry-run` |
 | `scripts/rollback_release.sh` | 切回上一发布目录/指定目录、重启服务并健康检查；不自动逆转迁移；支持 `--dry-run` |
-| `scripts/deployment_dry_run.sh` | 测试环境 dry-run：Shell 语法、Nginx 语法（1.18 本地临时适配 `http2 on`/端口，目标 1.30.9 静态断言）、systemd verify、配置静态断言、备份/恢复/回滚/发布 dry-run 与秘密脱敏检查 |
+| `scripts/deploy_prod.sh` | 生产发布会话执行脚本（需人类批准）：本地打包 `.next`+完整 `src`+`package.json`+`next.config.ts` → 远端解包前清理旧 `.next`/`src` → `check_config` → 迁移前 `backup_database` → `db_migrate` → `current.next` + `mv -Tf` 原子切换 → 重启并检查 web/import/cleanup/backup 四个 systemd 单元 |
+| `scripts/release_one_click.sh` | 本地一键发布：要求工作树干净且与 `origin/develop` 一致 → 选定当前 HEAD 的绿色 CI run → `gh run download` 取 `next-build`（失败重试一次）→ 校验 `BUILD_ID` → 解包替换 `.next`（`SKIP_BUILD=1`）→ 调用 `deploy_prod.sh` → 线上 `BUILD_ID` 比对与健康检查；`--dry-run` 只校验不部署 |
+| `scripts/build_prod.sh` | 小内存本机构建（改名替代删除、1400 MiB 堆上限、日志落盘 `tmp/build.log`，约 10–12 分钟）；CI 产物可用时不走此路径 |
+| `scripts/check_tls_expiry.sh` | TLS 证书到期巡检：默认 `ragbase.odopen.top:443`，退出码 0=>30 天、2=≤30 天、3=≤7 天、1=读取失败 |
+| `scripts/deployment_dry_run.sh` | 测试环境 dry-run：Shell 语法与可执行位（含上述 4 个脚本）、Nginx 语法（1.18 本地临时适配 `http2 on`/端口，目标 1.30.9 静态断言）、systemd verify（断言 `/opt/ragbase-node/bin/npm` 与 `NODE_OPTIONS=--conditions=react-server`）、配置静态断言（CI 打包行、deploy_prod 四单元/配置校验/迁移前备份/原子切换、release_one_click 产物校验、build_prod 堆限制、TLS 阈值）、备份/恢复/回滚/发布 dry-run 与秘密脱敏检查 |
 
 部署脚本不得打印配置值；dry-run 不写文件、不连接数据库、不改符号链接/服务。生产执行前仍需人类提供服务器、域名/DNS/TLS、OSS、PostgreSQL、Redis 与备份存储并确认分支保护/Secrets/Environment。
 
@@ -204,7 +208,7 @@ CI 不需要也不配置真实生产 secrets：测试凭据为 workflow 内临�
 
 测试环境与生产隔离；测试数据不得使用真实用户隐私资料。测试账号、测试知识库、测试邮件地址集中维护在 `tests/fixtures`（不得含真实密钥）。
 
-E2E 自动化入口：本地先 `npm run build`、启动测试 PostgreSQL/Redis（E2E 使用 Redis `/15`），执行 `PLAYWRIGHT_BROWSERS_PATH=/home/user/.cache/ms-playwright npx playwright test --config playwright.config.ts --reporter=list`（或 `npm run test:e2e`）。当前套件覆盖真实验证码认证 6 个用例 + 登录→模型配置→建库→导入→问答→回收站→Logo 全流程 1 个用例；失败证据（截图、trace、网络/API 日志）保留在 `output/playwright_artifacts/` 与 `output/t35_e2e/`，不得删除或用成功截图覆盖。全流程通过后运行 `npx tsx scripts/generate_e2e_summary_report.ts` 生成 `output/t35_e2e_diff_report.{json,md}`（逐页差异、P0/P1/P2 与结论；沿用 T33 阈值与掩码，不自动修改阈值规避失败）。
+E2E 自动化入口：本地先 `npm run build`、启动测试 PostgreSQL/Redis（E2E 使用 Redis `/15`），执行 `PLAYWRIGHT_BROWSERS_PATH=/home/user/.cache/ms-playwright npx playwright test --config playwright.config.ts --reporter=list`（或 `npm run test:e2e`）。当前套件覆盖真实验证码认证 6 个用例 + 登录→模型配置→建库→导入→问答→回收站→Logo 全流程 1 个用例；失败证据（截图、trace、网络/API 日志）保留在 `output/playwright_artifacts/` 与 `output/t35_e2e/`，不得删除或用成功截图覆盖。全流程通过后先采集当前实现截图（实现站 `127.0.0.1:3121` + `npm run visual:seed` 后执行 `npm run visual:sync -- --out output/ui_acceptance/current`），再运行 `npx tsx scripts/generate_e2e_summary_report.ts` 生成 `output/t35_e2e_diff_report.{json,md}` 与差异图 `output/t35_e2e_diff/`（对照 `output/ui_acceptance/baseline/` 已签署实现基线，按 `docs/engineering/visual_testing_strategy.md` 页面级阈值 threshold 0.2 / maxDiffPixelRatio 0.1%，逐页列出差异、P0/P1/P2 与结论；不自动修改阈值、mask 或重签基线）。
 
 ### 2. 环境
 
