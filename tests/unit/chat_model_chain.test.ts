@@ -44,6 +44,6 @@ describe('模型选择链', () => {
   it('CI 产出可部署产物', async () => {
     const ci = await readFile('.github/workflows/ci.yml', 'utf8');
     expect(ci).toContain('name: next-build');
-    expect(ci).toContain('tar -czf next-build.tgz .next src/lib/db/migrations');
+    expect(ci).toContain('tar -czf next-build.tgz .next src package.json next.config.ts');
   });
 });

@@ -111,7 +111,10 @@ test:unit、test:integration、test:e2e、test:visual、db:migrate、config:chec
 | `build` | `npm run build` 并检查 `.next` 不含 `.env*`/私钥文件 |
 | `release-gate` | 仅 PR 目标为 `main` 时运行，依赖以上全部作业 |
 
-真实运行记录（2026-12-29）：最新提交 `ec0a5ed` 的 push `develop` 运行 [52472596460](https://github.com/CJLOdyssey/ragbase-personal/actions/runs/52472596460) 全部 success（`static`/`unit`/`security`/`integration (1/4..4/4)`/`migration`/`e2e (1/2)`/`e2e (2/2)`/`visual`/`build`），`release-gate` 在 push 事件按条件 skipped，仅在 PR→`main` 运行时生效。`build` 产物 `next-build`（106,591,823 bytes，`BUILD_ID=muEJKMUk9UMS3Mt9nwT7z`）自批次 12 起携带 `.next`、完整 `src`、`package.json`、`next.config.ts`（Worker 以 tsx 运行 `src/workers/*`，必须随构建同步完整源码）。同批本地复验：`scripts/deployment_dry_run.sh` 退出码 0；在干净克隆中用 `scripts/release_one_click.sh --dry-run` 完成「选定 run → 下载产物 → 校验 BUILD_ID → 解包替换 `.next`」全流程（未部署）；`npm run config:check` 测试配置通过、占位生产配置被拒绝。此前 2026-12-23 运行 `51252854885`（提交 `0d82adf`）同样全绿。证据见 `output/t37_ci_deployment_report.json`、`output/t37_ci_run_52472596460_jobs.json`。
+真实运行记录（2026-12-29）：最新提交 `ec0a5ed` 的 push `develop` 运行 [52472596460](https://github.com/CJLOdyssey/ragbase-personal/actions/runs/52472596460) 全部 success（`static`/`unit`/`security`/`integration (1/4..4/4)`/`migration`/`e2e (1/2)`/`e2e (2/2)`/`visual`/`build`），`release-gate` 在 push 事件按条件 skipped，仅在 PR→`main` 运行时生效。
+`build` 产物 `next-build`（106,591,823 bytes，`BUILD_ID=muEJKMUk9UMS3Mt9nwT7z`）自批次 12 起携带 `.next`、完整 `src`、`package.json`、`next.config.ts`（Worker 以 tsx 运行 `src/workers/*`，必须随构建同步完整源码）。
+同批本地复验：`scripts/deployment_dry_run.sh` 退出码 0；在干净克隆中用 `scripts/release_one_click.sh --dry-run` 完成「选定 run → 下载产物 → 校验 BUILD_ID → 解包替换 `.next`」全流程（未部署）；`npm run config:check` 测试配置通过、占位生产配置被拒绝。
+此前 2026-12-23 运行 `51252854885`（提交 `0d82adf`）同样全绿。证据见 `output/t37_ci_deployment_report.json`、`output/t37_ci_run_52472596460_jobs.json`。
 
 CI 不需要也不配置真实生产 secrets：测试凭据为 workflow 内临时非敏感值，`config/.env.local` 仅在 runner 临时生成并 `chmod 600`，不缓存、不上传、不连接生产。真实模型 Key、阿里云 OSS/SMTP 等生产或联调凭据仍由人类通过受控环境注入，不进入 GitHub Actions 日志。生产手动发布 workflow 与 GitHub `production` Environment 审批由人类创建/确认（AI 不创建或修改生产部署工作流权限），本仓库仅提供可在受控主机执行的部署脚本。
 
