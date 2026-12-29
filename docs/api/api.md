@@ -160,7 +160,7 @@
 | `DOCUMENT_DUPLICATE` | 409 | `duplicate_policy=reject` 命中重复文件/同名资料；`details.duplicates` 为 `{file_index,name,reasons,existing_document_id,existing_name}[]`，`reasons` 取值 `name`/`content`，批内前序文件重复时 `existing_document_id=null`；不创建资料或任务并清理临时对象 |
 | `DOCUMENT_TOO_LARGE` | 413 | 单个文件超过 `QUOTA_MAX_FILE_MB`（初始 20MB；图片超过 `QUOTA_MAX_IMAGE_MB` 初始 10MB）或整个 multipart 请求超限；不落库 |
 | `DOCUMENT_TYPE_UNSUPPORTED` | 415 | 扩展名不在白名单（pdf/docx/pptx/xlsx/md/txt/csv/json/html/png/jpg/webp/gif，`.markdown`/`.htm`/`.jpeg` 归一）或服务端魔数/UTF-8 校验失败；不信任客户端 MIME |
-| `DOCUMENT_QUOTA_EXCEEDED` | 409 | 单次文件数、未删除资料数或存储字节合计超配额；`details` 为 `{resource:'files_per_import'|'documents'|'storage_bytes', limit, used, requested?}`，整批事务回滚 |
+| `DOCUMENT_QUOTA_EXCEEDED` | 409 | 单次文件数、未删除资料数或存储字节合计超配额；`details` 为 `{resource:'files_per_import'\|'documents'\|'storage_bytes', limit, used, requested?}`，整批事务回滚 |
 | `DOCUMENT_NOT_READY` | 409 | 资料尚未成功索引或仍在解析/重建中，分块编辑等操作不可执行 |
 | `CHUNK_NOT_FOUND` | 404 | 分块不存在、已删除或不属于当前用户（跨用户与不存在统一返回） |
 | `IMPORT_FAILED` | 422 | 上传、解析、分块参数或 Embedding 导入/重建任务失败。解析库失败时 `details` 含 `{format, reason}`，`reason` 为 `unsupported_format` / `invalid_encoding` / `empty_content` / `no_extractable_text` / `corrupt_file` / `encrypted_file` / `parse_failed` 之一；异步任务 `error_message` 仅保存固定安全摘要（含可重试/配置原因，不含底层异常消息、堆栈、原文、Key 或上游响应体） |

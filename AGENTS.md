@@ -18,14 +18,14 @@
 8. **前端界面必须与原型一致**：以 `docs/prototype/ragbase_personal.html` 为唯一**设计与交互**基线，按 `docs/ui/ui.md` 逐页截图 diff、状态检查并自动修正到阈值达标（**视觉回归基线只收当前实现**，口径见 `docs/engineering/visual_testing_strategy.md`）；**视觉变化必须给出改前/改后截图并由用户拍板，未拍板不算验收、不合入**（阈值达标只是拍板的前置条件，不能替代拍板）。禁止用简化设计、通用组件默认样式或“风格接近”代替还原验收。允许的差异仅限于站点配置/品牌/真实数据/备案合规内容。
 9. **与时俱进但不浮动**：以 `README.md` 的“版本基线与与时俱进规则”为准；每个里程碑开始、每月第一周、发布前和安全公告后复查 npm registry 与官方发布页。先更新文档、锁文件和部署镜像并跑定向测试，再升级。禁止使用 `latest` 浮动标签、禁止把未核验版本写成最新、禁止静默升级。
 
-## 项目事实（现网与模型链，2026-12-27 实测）
+## 项目事实（现网与模型链，2026-12-29 实测）
 
 项目专属事实只写在本文件与 `docs/`，不写进跨项目的用户级长期记忆。
 
 - **定位**：RagBase 是企业知识库问答站（导入 → 分块/向量化 → 混合检索 → 带引用回答），个人版单机上线；同类参照豆包 / Kimi / Cherry Studio。
 - **仓库与分支**：`ragbase-personal`，开发分支 `develop`，CI 见 `.github/workflows/ci.yml`。
 - **上线方式**：CI 出 `next-build.tgz` → `scripts/deploy_prod.sh` 取 artifact 发布（不在服务器上 build）。命令与现网布局见 `docs/platform/architecture.md` §8、§8.1。
-- **现网**：`https://ragbase.odopen.top`；`BUILD_ID` 以 `/api/v1/health` 返回为准（本文写作时 `41YB7Xm_uD4-qLpeghZBm`，2026-12-27 一键发布（文案 v2.1））；已应用迁移 20。
+- **现网**：`https://ragbase.odopen.top`；`BUILD_ID` 以 `/api/v1/health` 返回为准（本文写作时 `l8FcIIPOvh4s51L3L7tqd`，2026-12-29 发布 `20261229T093052Z`）；已应用迁移 23。
 - **模型链**：全部走 `provider_key=amd` 同一把密钥；chat 有 `DeepSeek-V4.1-Flash`、`Qwen3.8-Flash-Next`、`GLM-5.3-Flash`，embedding 为 `Qwen3-Embedding-8B`。`fallback_chat` 未配置——模型不可用即返回 `MODEL_UNAVAILABLE`，禁止静默顶替。
 - **选模型策略**：用户在输入框按会话/按次选择（`model_source=session`），不是账户级默认绑定；知识库默认不选，空选不等于全选。
 
@@ -70,7 +70,7 @@ Skill 根目录：当前环境为 `/home/user/.doubao/agent_mode/workspace/.skil
 1. 分支：`main` 仅用于可发布版本；`develop` 为日常集成分支；较大改动从 `develop` 拉出 `feature/<slug>`、修复用 `fix/<slug>`、文档用 `docs/<slug>`、测试用 `test/<slug>`、工程/依赖用 `chore/<slug>`、紧急修复用 `hotfix/<slug>`，通过 PR 回到 `develop`（`hotfix` 合并后按发布流程进入 `main`）。AI 定时任务在单一执行者且无并行人类改动时，完成同等自检后可直接推送 `develop`，不得直接推 `main`。`slug` 只使用小写字母、数字、连字符，2–5 个英文词，不含中文、空格、人名、里程碑或任务编号。
 2. 提交信息统一使用 Conventional Commits：`<type>(<scope>): <subject>`。`type` 仅用 `feat`、`fix`、`refactor`、`perf`、`test`、`docs`、`chore`、`build`、`ci`、`style`、`revert`；`scope` 用模块名（如 `auth`、`kb`、`documents`、`chat`、`models`、`ui`、`db`、`infra`）；`subject` 用祈使句说明实际变化，不超过 72 个字符，不以句号结尾。破坏性变更在 type/scope 后加 `!`，并在 footer 写 `BREAKING CHANGE: 具体影响`。
 3. 正文按需写“为什么改、影响范围、如何验证”，每行不超过 72 个字符。提交信息必须自洽，不打开任务队列也能理解；禁止只写 `update`、`fix bug`、`完成任务` 等空泛描述。
-4. 外部标识：里程碑编号（`M0`–`M4`）、任务编号（`T00`–`T38`）、对话/定时任务/工具运行 ID 只存在于 `docs/status/development_task_queue.md` 等项目管理文档，不写进分支名、提交标题或正文、PR 标题或正文、代码注释、TODO 和测试名。追踪关系由任务队列的执行记录主动引用提交 hash，Git 历史不反向依赖任务编号。确实需要关联外部 Issue 时可在 footer 写 `Refs: #123`，但标题仍须自述变更。
+4. 外部标识：里程碑编号（`M0`–`M10`）、任务编号（`T00`–`T63`）、对话/定时任务/工具运行 ID 只存在于 `docs/status/development_task_queue.md` 等项目管理文档，不写进分支名、提交标题或正文、PR 标题或正文、代码注释、TODO 和测试名。追踪关系由任务队列的执行记录主动引用提交 hash，Git 历史不反向依赖任务编号。确实需要关联外部 Issue 时可在 footer 写 `Refs: #123`，但标题仍须自述变更。
 5. 一次提交只包含一个逻辑改动；不得提交密钥、`config/.env.local`、`tmp/`、构建产物或无关格式改动；提交前完成改动相关的定向检查。已推送的共享历史禁止 rebase 或 force push。
 6. 发布：里程碑完成后通过 `develop → main` PR 合并，远程 CI 通过后由用户合并；版本标签使用 `vMAJOR.MINOR.PATCH`，仅在用户批准发布时创建。
 

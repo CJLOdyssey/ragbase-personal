@@ -231,7 +231,7 @@
 | 字段/规则 | 规则 |
 |---|---|
 | 注册 | 开放注册（`AUTH_ALLOWED_EMAILS` 留空）；必须提交注册验证码、邮箱与 12–128 位密码；单事务内创建 `users` 与 `credential` 账号并消费注册码，失败整体回滚；成功后自动登录（`method=register`）；已注册邮箱发码或提交注册返回 `409 EMAIL_ALREADY_REGISTERED` |
-| 密码策略 | 12–128 个字符；拒绝控制字符、与邮箱全串或 `@` 前局部相同、常见弱口令；错误返回 `400 PASSWORD_POLICY_VIOLATION`，`details.reason=too_short|too_long|same_as_email|too_common|invalid_characters`；密码使用 Better Auth 加盐哈希，不存明文 |
+| 密码策略 | 12–128 个字符；拒绝控制字符、与邮箱全串或 `@` 前局部相同、常见弱口令；错误返回 `400 PASSWORD_POLICY_VIOLATION`，`details.reason=too_short\|too_long\|same_as_email\|too_common\|invalid_characters`；密码使用 Better Auth 加盐哈希，不存明文 |
 | 登录方式 | 密码登录（`POST /auth/login/password`）与验证码登录（`POST /auth/verify`）双模式；验证码登录仅限已注册且未注销邮箱，未知邮箱发码/校验返回 `404 AUTH_ACCOUNT_NOT_FOUND`，不自动建号；停用账号密码登录直接 `403 ACCOUNT_SUSPENDED`，验证码登录先验码再 `403` |
 | 密码登录限流 | 同邮箱+IP 5 次失败/15 分钟、同 IP 20 次失败/15 分钟；超限 `429 AUTH_LOGIN_RATE_LIMITED` + `Retry-After` + `details.retry_after_seconds`；只对 `AUTH_INVALID_CREDENTIALS` 计失败，成功清理 subject 桶 |
 | 验证码用途 | `login`（Better Auth `verifications`）、`register` / `reset_password`（`auth_email_codes`）、`delete_account`（`account_deletion_codes`），用途绑定、不可混用；公开发送请求需显式同源 Origin；`delete_account` 必须已登录且只能发送到当前账号邮箱 |
@@ -765,7 +765,7 @@ query（多轮先改写 → 分类拆解：单跳 1 路；复合题原句 + 最�
 | 检索去重与质量分 | 默认开启（无独立开关） | 重复分块不占 topK；引用/日志新增 `quality_score`、`matched_via`，检索日志记 `deduped_count`/`auto_index_hit_count`；兼容旧日志回退 similarity/chunk |
 | 回答置信度 | 默认开启（无独立开关） | `ChatRun.confidence` 与 SSE `done.confidence` 返回 `{level,score,reason,notice}` 并持久化 `chat_runs.confidence_json`；low 时正文末尾追加固定提示，不静默 |
 | 索引版本回溯 | 默认开启（无独立开关） | `index_versions` 快照表 + 列表/回滚两个接口；回滚原子替换 chunks 与向量、恢复解析配置并追加 `restored_from_version` 记录，历史版本不删 |
-| 切分规则扩展 | `chunk_split_mode=sentence|heading`（需 `chunk_setting_mode=custom`） | 句界/Markdown 标题边界优先切分，标题写入 `metadata.heading`，分块保留来源元数据；超出 `chunk_size` 仍按窗口兜底 |
+| 切分规则扩展 | `chunk_split_mode=sentence\|heading`（需 `chunk_setting_mode=custom`） | 句界/Markdown 标题边界优先切分，标题写入 `metadata.heading`，分块保留来源元数据；超出 `chunk_size` 仍按窗口兜底 |
 
 仍未实现（配置层不提供开关，界面显示为禁用占位）：
 

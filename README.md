@@ -125,7 +125,7 @@ TypeScript 类型检查使用 `typescript@7.1.2`（npm 别名 `@typescript/nativ
 
 ## 文档索引
 
-正式规范按主题合订为 **8 份正文 + 2 份机器可读文件**；其余每类各 1 份（参考 2、过程 2、留档与发布各 1）。子主题以「卷」承载；逐卷目录、参考基准、留档与旧路径对照见 [`docs/README.md`](docs/README.md)。`README.md`、`AGENTS.md`、`docs/status/development_task_queue.md` 不计入规范；`docs/archive/`、`docs/releases/` 为冻结留档。
+正式规范按主题合订为 **9 份正文 + 2 份机器可读文件**（含 2026-12-28 导入的视觉测试策略总纲）；其余每类各 1 份（参考 2、过程 2、留档与发布各 1）。子主题以「卷」承载；逐卷目录、参考基准、留档与旧路径对照见 [`docs/README.md`](docs/README.md)。`README.md`、`AGENTS.md`、`docs/status/development_task_queue.md` 不计入规范；`docs/archive/`、`docs/releases/` 为冻结留档。
 
 | 文件 | 卷 |
 |---|---|
@@ -136,6 +136,7 @@ TypeScript 类型检查使用 `typescript@7.1.2`（npm 别名 `@typescript/nativ
 | `docs/engineering/engineering.md` | 编码 ／ Git ／ 依赖与许可 ／ 测试 |
 | `docs/platform/delivery.md` | CI/CD 与发布 ／ 验收运维手册 ／ 用例规范与用例集 ／ 线上用例 |
 | `docs/ui/ui.md` + `docs/ui/design_tokens.json` | 界面还原与视觉验收 ／ 设计令牌（机器，色值唯一来源） |
+| `docs/engineering/visual_testing_strategy.md` | 视觉测试策略总纲（基线取舍 ／ CI 比对 ／ 签署与 triage） |
 | `docs/engineering/decisions.md` | 文档治理与 ADR 追加日志 |
 | `docs/reference/`（2 份） | GB/Z 253 应·宜级能力基准 ／ 依赖许可证审计报告 |
 | `docs/status/`（2 份） | 任务队列 ／ 差距登记与改造方案 |
@@ -251,7 +252,7 @@ npm run test:integration
 ### 提交与外部标识规则
 
 - 提交信息统一使用 `<type>(<scope>): <subject>`（如 `feat(auth): add email otp login`），具体 type、scope、破坏性变更和正文要求见 `AGENTS.md` 的「Git 规范」。
-- 分支名、提交信息、PR、代码注释、TODO 和测试名均不引用 `M0`–`M4`、`T00`–`T38`、对话/定时任务 ID；这些编号只用于任务队列。需要追踪时，由任务队列记录对应提交 hash。
+- 分支名、提交信息、PR、代码注释、TODO 和测试名均不引用 `M0`–`M10`、`T00`–`T63`、对话/定时任务 ID；这些编号只用于任务队列。需要追踪时，由任务队列记录对应提交 hash。
 - 代码注释规范见 `AGENTS.md` 的「注释规范」：解释原因、边界和业务不变量，不写任务编号或变更历史。
 
 ## 开发原则

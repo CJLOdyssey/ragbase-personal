@@ -208,7 +208,7 @@ Route Handler 顺序固定为：解析请求 → 身份认证 → 归属/角色�
 - `slug` 使用小写英文字母、数字和连字符，2–5 个英文词，例如 `auth-email-otp`、`kb-upload-dedupe`、`chat-sse-cancel`。
 - 禁止中文、空格、下划线、括号、emoji、人名、日期和任务编号。
 - 禁止使用 `feature/new`、`fix/bug`、`update` 等无法表达范围的名字。
-- 禁止在分支名中写 `M0`–`M4`、`T00`–`T38`、对话 ID、定时任务 ID。
+- 禁止在分支名中写 `M0`–`M10`、`T00`–`T63`、对话 ID、定时任务 ID。
 
 示例：
 
@@ -275,7 +275,7 @@ BREAKING CHANGE: existing 4096-dimensional vector rows must be re-embedded into 
 
 #### 4.5 外部标识禁令
 
-- `M0`–`M4`、`T00`–`T38`、对话 ID、定时任务 ID、工具运行 ID 不得出现在分支名、提交标题/正文、PR 标题/正文、代码注释、TODO 和测试名中。
+- `M0`–`M10`、`T00`–`T63`、对话 ID、定时任务 ID、工具运行 ID 不得出现在分支名、提交标题/正文、PR 标题/正文、代码注释、TODO 和测试名中。
 - 提交信息不得只写“完成任务”“按计划修改”“fix bug”“update”等空泛内容。
 - 追踪关系由 `docs/status/development_task_queue.md` 的执行记录主动记录提交 hash；Git 历史不反向依赖任务编号。
 - 关联外部 Issue 时仅在 footer 写 `Refs: #123`；标题和正文仍须完整自述变更，不得让 Issue 编号代替描述。
@@ -333,7 +333,7 @@ PR 标题使用与提交相同的 `<type>(<scope>): <subject>` 格式，正文�
 - [ ] 未提交密钥、`.env.local`、临时文件、构建产物或真实用户数据。
 - [ ] 已运行改动相关检查，失败项有解释与证据。
 - [ ] PR 包含范围、验证、风险、回滚与必要决策记录。
-- [ ] 不引用 `M0`–`M4`、`T00`–`T38`、对话或定时任务 ID；追踪由任务队列记录提交 hash。
+- [ ] 不引用 `M0`–`M10`、`T00`–`T63`、对话或定时任务 ID；追踪由任务队列记录提交 hash。
 <!-- source: docs/engineering/engineering.md -->
 ## 3. 依赖与许可证管理（原 dependency_and_license_policy.md）
 

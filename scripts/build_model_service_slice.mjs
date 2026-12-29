@@ -3,13 +3,12 @@
  * 从原型导出「仅模型服务」只读切片。
  *
  * 真源：docs/prototype/ragbase_personal.html（唯一基准，本脚本不改它）
- * 中间件：output/preview/model_service_only.html（由 scripts/build_model_service_preview.py 生成）
+ * 入口：直接打开主原型的单模块预览参数 ?pv=model-service（锁定逻辑内建在主原型 v45 层）
  * 产物：docs/prototype/slices/model_service_provider.html
  *
  * 定位：只读参照物，不是第二份原型，不参与视觉基线判据。
  *
  * 用法：
- *   python3 scripts/build_model_service_preview.py
  *   node scripts/build_model_service_slice.mjs
  *
  * 做法：把原型 CSS 全量内联，DOM 取「外壳 + 三个页签面板」静态快照，
@@ -17,12 +16,14 @@
  */
 import { chromium } from 'playwright';
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { dirname, resolve } from 'node:path';
 
 const ROOT = resolve(dirname(new URL(import.meta.url).pathname), '..');
 const PROTOTYPE = resolve(ROOT, 'docs/prototype/ragbase_personal.html');
-const PREVIEW = resolve(ROOT, 'output/preview/model_service_only.html');
+const PREVIEW_URL = `file://${PROTOTYPE}?pv=model-service`;
 const OUT = resolve(ROOT, 'docs/prototype/slices/model_service_provider.html');
+const SOURCE_SHA = createHash('sha256').update(readFileSync(PROTOTYPE)).digest('hex');
 
 const stripInlineHandlers = (el) => {
   el.querySelectorAll('*').forEach((node) => {
@@ -39,7 +40,7 @@ const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
 const errors = [];
 page.on('pageerror', (e) => errors.push(String(e)));
-await page.goto(`file://${PREVIEW}`, { waitUntil: 'domcontentloaded' });
+await page.goto(PREVIEW_URL, { waitUntil: 'domcontentloaded' });
 await page.waitForTimeout(1200);
 
 const panels = [];
@@ -141,7 +142,7 @@ const runtime = `
 `;
 
 const html = `<!DOCTYPE html>
-<html lang="zh-CN" data-theme="light">
+<html lang="zh-CN" data-theme="light" data-pv="model-service">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -149,7 +150,9 @@ const html = `<!DOCTYPE html>
 <!--
   仅模型服务模块的静态切片，由 docs/prototype/ragbase_personal.html 导出。
   定位：只读参照物，不是第二份原型，也不参与视觉基线判据。
-  重新导出：python3 scripts/build_model_service_preview.py && node scripts/build_model_service_slice.mjs
+  data-pv="model-service"：沿用主原型 v45 单模块预览的样式锁（隐藏其它入口），只读切片不带走 v45 脚本。
+  重新导出：node scripts/build_model_service_slice.mjs
+  source-sha256: ${SOURCE_SHA}
 -->
 <style>
 ${css}

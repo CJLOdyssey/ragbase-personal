@@ -244,17 +244,17 @@ bash scripts/deploy_prod.sh
 
 本地/测试环境仍只跑 `scripts/deployment_dry_run.sh` 或各脚本 `--dry-run`；数据库迁移由部署脚本内的 `db:migrate` 执行，不手工在线上建库改表。
 
-#### 8.1 现网事实（2026-12-27 实测）
+#### 8.1 现网事实（2026-12-29 实测）
 
 | 项 | 值 |
 |---|---|
 | 主机 | `39.108.61.123`（root，22），生产 2 核 / 1.6 GiB |
 | 部署根 | `/opt/ragbase/{releases,shared,bin,current}`，配置 `/opt/ragbase/shared/config.env` |
 | 站点 | `https://ragbase.odopen.top`，健康检查 `/api/v1/health` → 200 |
-| 当前 BUILD_ID | `41YB7Xm_uD4-qLpeghZBm`（2026-12-27 一键发布，含政策文案 v2.1；以页面 `/api/v1/health` 返回为准） |
-| 当前 release | `20261227T090114Z`（`/opt/ragbase/releases/` 下实存，prune 只保留当前一份） |
-| 已应用迁移 | 20（生产库 `drizzle.__drizzle_migrations` 计数；仓库 `src/lib/db/migrations` 含 meta 共 23 条目） |
-| systemd 单元 | `ragbase-web`、`ragbase-import-worker`、`ragbase-cleanup-worker` 均 active |
+| 当前 BUILD_ID | `l8FcIIPOvh4s51L3L7tqd`（2026-12-29 发布 `20261229T093052Z`，批次 12 T38；以页面 `/api/v1/health` 返回为准） |
+| 当前 release | `20261229T093052Z`（`/opt/ragbase/releases/` 下实存，prune 只保留当前一份） |
+| 已应用迁移 | 23（生产库 `drizzle.__drizzle_migrations` 计数；仓库 `src/lib/db/migrations` 25 个迁移 `0000`～`0024`） |
+| systemd 单元 | `ragbase-web`、`ragbase-import-worker`、`ragbase-cleanup-worker`、`ragbase-backup-worker` 4 个 unit active（另 `ragbase-trash-cleanup.timer`、`ragbase-database-backup.timer`） |
 | 数据服务 | docker `ragbase-core-postgres` / `ragbase-core-redis`，库名/用户 `ragbase` |
 
 **模型链现状（`models` / `model_bindings` 实测）**：全部 `provider_key=amd`、共用同一把密钥、`model_services.status=active`、`enabled=true`、`deleted_at` 为空。chat 模型 `DeepSeek-V4.1-Flash`(`ff47d9c0-fe1f-428e-a8b2-a0882c7b7ce7`)、`GLM-5.3-Flash`(`45a5f8e6-d1c2-4b94-aba1-4b69e7918c09`)、`Qwen3.8-Flash-Next`(`ab4528c5-8a7f-47c0-8f51-7e6ebebc3307`)，embedding 模型 `Qwen3-Embedding-8B`(`78af78d5-b843-4e66-b701-7d7316270252`)。`model_bindings` 只有 `chat` 与 `embedding` 两类（各 2 行，分属两个账号），**`fallback_chat` 未配置**：模型不可用时直接返回 `MODEL_UNAVAILABLE`，不做静默顶替。模型由用户在输入框按会话/按次选择（`model_source=session`），不是账户级绑定；默认不选知识库。
@@ -270,7 +270,7 @@ bash scripts/deploy_prod.sh
 ### 9. 已知限制与待确认
 
 - 子域名前缀未定：不写死，使用环境变量。
-- AMD 接口无 Rerank 模型：不启用重排，混合检索使用向量与关键词分数融合。
+- 重排：平台无独立 rerank 模型，重排由用户绑定的 chat 模型零样本打分实现；`RAG_RERANK_ENABLED` 默认 `false`（可在配置中开启），评测集 v2 已完成对照，口径以 `docs/product/product.md` 卷四为准。
 - 天翼 AI 曾有一次旧密钥 401；新密钥已实测可用，上线时使用有效 Key 并轮换历史暴露密钥。
 - OSS/PostgreSQL/Redis 的具体资源规格需根据实际访问量评估，不在文档中编造容量承诺。
 ### 本机复现向量检索（与线上一致）

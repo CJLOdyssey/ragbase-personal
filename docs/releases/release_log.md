@@ -1,4 +1,4 @@
-# 发布记录（按时间倒序追加，不维护版本号）
+# 发布记录（按时间顺序追加，不维护版本号）
 
 <!-- source: docs/releases/release_log.md -->
 ## 1. 2026-12-26 发布（develop / b59b476，原 releases/release_log.md）

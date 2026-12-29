@@ -565,7 +565,7 @@ API 语义：`GET/PATCH /api/v1/settings/general` 仅读写本人行，缺失时
 
 #### 9.1 迁移链
 
-迁移链（`0000`～`0023`，共 24 个，含各迁移目的、锁风险与前滚/回滚说明）与运行器行为见本文件卷二 §9.1；本节只列对象清单（索引、CHECK、外键、触发器），不重复迁移叙述。
+迁移链（`0000`～`0024`，共 25 个，含各迁移目的、锁风险与前滚/回滚说明）与运行器行为见本文件卷二 §9.1；本节只列对象清单（索引、CHECK、外键、触发器），不重复迁移叙述。
 
 #### 9.2 显式索引（59 个，2026-12-29 实测）
 
@@ -741,12 +741,13 @@ API 语义：`GET/PATCH /api/v1/settings/general` 仅读写本人行，缺失时
   11. `0021_drop_kb_avatar.sql`：删除 `knowledge_bases.avatar`（无任何读取方，前端库图标为固定组件而非字段）。`DROP COLUMN IF EXISTS` 幂等；回滚需重建可空列（历史值不恢复，备份包中的 `avatar` 字段已改为可选并忽略）。
   12. `0022_rerank_and_rewrite.sql`：`retrieval_logs` 去掉仅允许 `rerank_enabled=false` 的占位 CHECK 并新增 `rewritten_query`（1–500 字符或 NULL）。
   13. `0023_index_enrichment_versions_confidence.sql`：`chat_runs` 新增 `confidence_json`（回答置信度快照，可空）；新增 `index_versions` 表（文档级索引版本快照：`version_no` 文档内唯一、`restored_from_version`、`chunk_count`、`parse_config_json`、`chunks_json`，含 `chunk_index/text/token_count/tags/metadata_json/enabled/content_hash/embedding_text/index_status`）及 `(user_id, document_id, version_no DESC)` 索引；新增部分索引 `chunks_auto_index_source_idx` 加速索引增强行按 `auto_index_source_chunk` 回链。`chunks_json` 保存 `embedding::text`（halfvec 字面量），回滚时以 `::halfvec(2048)` 参数化回写，保证检索分数可复现。
+  14. `0024_model_service_cherry_fields.sql`：模型服务回流字段——`model_services` 增 `interface_type`（CHECK openai/anthropic/custom）、`request_timeout_seconds`、`stream_enabled`、`custom_headers`；`models` 增 `model_group`、`display_name`、`model_kinds`、`context_window`、`max_output_tokens`；新增 `model_service_keys` 表（多 API 密钥，含 `trg_model_service_keys_updated_at` 触发器与 `model_service_keys_service_idx` 索引）并回填旧单密钥。
 - `npm run db:migrate` 读取 `config/.env.local`（非生产环境，或 `CONFIG_ENV_FILE` 指定文件）中的校验后配置；连接后校验 PostgreSQL 主版本必须为 19，获取会话级 advisory lock `842736251` 防止并发迁移竞争，调用 Drizzle 迁移器记录到 `drizzle.__drizzle_migrations`，最后校验 `vector` 扩展版本为 `1.0.0`。重复执行由迁移表保护，不重复建对象。
 - 每个迁移文件头部均写有目的、影响对象、锁风险、回滚/前滚说明、验证查询与数据字典更新说明；已提交或已应用迁移不可修改/删除，只能追加前向迁移（即使是注释变更也会改变迁移哈希，禁止对已发布文件做“只改注释”的修改）。
 
 #### 9.2 验证、回滚与前滚
 
-- 全新环境验证：准备 PostgreSQL 19 空库并安装 pgvector 1.0.0，执行 `npm run db:migrate`，应输出 `24/24 applied`（28 张表、59 个显式索引、20 个 `updated_at` 触发器）；再次执行仍输出 `24/24 applied` 且对象数量不变。
+- 全新环境验证：准备 PostgreSQL 19 空库并安装 pgvector 1.0.0，执行 `npm run db:migrate`，应输出 `25/25 applied`（29 张表、60 个显式索引、21 个 `updated_at` 触发器）；再次执行仍输出 `24/24 applied` 且对象数量不变。
 - 独立集成测试：`TEST_DATABASE_URL` 必须指向数据库名包含 `test` 的专用测试库；`npm run test:integration` 会清理专用库后验证迁移、表/索引/触发器目录（含 T03 认证表与注销验证码表）、约束/部分唯一索引、`updated_at` 触发器、2048 维 `halfvec` 读写与 HNSW/GIN 查询计划、重复迁移幂等；认证集成测试另在同一测试库验证真实迁移、Redis 限流与本地 SMTP sink 的完整验证码登录链路。测试前需由管理员在测试库预先 `CREATE EXTENSION vector`。
 - 前滚（首选）：对已运行环境的修正，使用新序号迁移文件，先备份，再执行 `npm run db:migrate`；结构加列/加索引优先可空/带默认值/非阻塞方式，长回填拆后台任务。
 - 回滚：禁止直接删除已写入业务数据来逆向迁移；优先回滚应用代码并保留兼容结构，或恢复迁移前备份并评估数据丢失范围。仅在一次性开发/测试环境可按 `docs/data/data.md` 第 9 节清理 public 对象与 `drizzle` schema 后重跑完整迁移链。
