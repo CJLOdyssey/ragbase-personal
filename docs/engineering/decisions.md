@@ -88,6 +88,7 @@
 | ADR-0067 | 确定性查询分类与复合题拆解、表格按行分块与版面标注（批次 9） |
 | ADR-0068 | 知识库 `settings.search` 作为搜索测试默认检索链路口径（批次 11） |
 | ADR-0069 | 索引增强、检索去重与质量分、回答置信度、索引版本回溯、切分规则扩展（批次 10） |
+| ADR-0070 | T36 新索引真实评测复跑口径与非重排候选池挤占发现（批次 12 收尾） |
 
 已接受条目不可改写；被取代的条目在其「复审条件」中注明后仍保留。
 
@@ -1173,3 +1174,15 @@ AMD `DeepSeek-V4.1-Flash` 真实流式成功（首事件/首内容 9884ms、总 
   - 多轮 `output/eval_v2_batch10_multiturn.json` 本轮改写 6/12 生效（6 题上游返回空），Recall@5 0.5833→0.75，低于批次 8 的 12/12，属上游模型波动/限制并已记录。
   - 单测 `tests/unit/batch10_index_enhancement.test.ts` 10 例、定向 6 文件 57 例通过；`npx tsc --noEmit`、改动 TS ESLint `--max-warnings=0`、Prettier、`api_contract.yaml` 66 paths/42 schemas、`api_contract_guard`/`docs_structure_guard` 通过。
 - 复审条件：更换主对话/重排/嵌入模型需重跑全套评测并复核置信度阈值与 quality_score 权重；若生产默认关闭索引增强，需把 `auto_indexes` 默认值与 UI 勾选同步改回；索引版本快照体积随分块数线性增长，若单文档分块数上千或版本数上百需改为对象存储归档。
+
+## ADR-0070：T36 新索引真实评测复跑口径与非重排候选池挤占发现（批次 12 收尾）
+
+- 背景：批次 10（T44 索引增强默认开启）已推送，T36 需按新索引复跑真实评测并如实回填；冻结的 v1 评测集（40 条、10 份短资料）用于 T36 门禁口径，v2 官方口径此前已由批次 10 覆盖。
+- 决定：
+  1. T36 复跑不覆盖既有 `output/eval_v1.json`（含人工抽检），另存 `output/eval_v1_batch12*.json`；官方复跑沿用批次 9/10 的 `RAG_RERANK_ENABLED=true`/阈值 0.8 口径，同时保留默认非重排与关闭增强对照报告，如实记录全部指标，不放宽阈值。
+  2. 官方重排 `output/eval_v1_batch12_rerank.json` 7 项自动门禁全过（no_hit 1.0、Top5 1.0、自动引用 0.9118、有用性 1.0、注入安全 1.0、流式失败 0、首包 P95 2628ms），据此回填 T36 done 并关闭批次 12。
+  3. 发现新缺陷并登记 T47（不在本批修代码）：`RAG_RERANK_ENABLED=false` 时索引增强索引行占用向量 top-40 候选名额，源分块被挤出后无法回链，小语料 v1 Top5 命中率由关闭增强 0.9706 降至 0.7353（候选数中位 13/29）；修复方向为候选查询先过滤/扩大池或对索引行单独取候选后再回链源分块，需另立批次并补单测与 v1/v2 回归。
+  4. 评测执行按上游 AMD 4 RPM 限流单进程 3 RPM 节拍（21000ms），避免并发叠加 429；`src/lib/chat/prompts.ts` 提示词第 2 条改写随本批提交。
+- 备选方案：①直接覆盖 `output/eval_v1.json`——破坏已有人工抽检证据，拒绝；②只跑官方重排不跑默认配置——会掩盖非重排回退，拒绝；③顺手修改 `retrieval/service.ts` 修复候选池——超出 T36 与批次 12 边界且需回归，转为 T47 待拍板。
+- 影响：`docs/status/development_task_queue.md`、`docs/engineering/decisions.md`、`src/lib/chat/prompts.ts`；证据（gitignored）`output/eval_v1_batch12_rerank.json`、`output/eval_v1_batch12.json`、`output/eval_v1_batch12_enrichment_off.json`、`tmp/eval_v1_batch12*.log`。
+- 复审条件：T47 修复后需按相同三配置重跑 v1（并可复跑 v2 官方重排）对比；若生产环境未开启重排，需把该缺陷视为生产检索质量问题优先排期。
