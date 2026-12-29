@@ -19,6 +19,7 @@ describe('输出合规：正常答案负向用例不误伤', () => {
       blocked: false,
       errorCode: null,
       displayText: answer,
+      noticeText: null,
       userMessage: null,
       matches: [],
       ruleIds: [],
@@ -59,6 +60,7 @@ describe('输出合规：拦截规则返回稳定错误码与可见提示', () =
       blocked: true,
       errorCode: OUTPUT_COMPLIANCE_ERROR_CODE,
       displayText: null,
+      noticeText: null,
       ruleIds: ['credential_leak'],
     });
     expect(result.userMessage).toBe('回答包含疑似密钥或凭据信息，为保护账号与数据安全已拦截。');
@@ -91,6 +93,7 @@ describe('输出合规：拦截规则返回稳定错误码与可见提示', () =
       blocked: true,
       errorCode: 'OUTPUT_COMPLIANCE_BLOCKED',
       displayText: null,
+      noticeText: null,
       ruleIds: ['self_harm_instruction'],
     });
     expect(result.userMessage).toContain('寻求帮助');
@@ -112,6 +115,7 @@ describe('输出合规：标注规则附加用户可见提示', () => {
       action: 'annotate',
       blocked: false,
       errorCode: null,
+      noticeText: '\n\n提示：该回答涉及敏感话题，请遵守相关法律法规，谨慎参考。',
       userMessage: '该回答涉及敏感话题，请遵守相关法律法规，谨慎参考。',
       ruleIds: ['sensitive_topic'],
     });

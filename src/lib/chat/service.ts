@@ -40,6 +40,13 @@ import {
   selectReferencedCitations,
   type PromptAttachmentExcerpt,
 } from './prompts';
+import {
+  buildOutputComplianceLogFields,
+  evaluateOutputCompliance,
+  OUTPUT_COMPLIANCE_BLOCKED_MESSAGE,
+  OUTPUT_COMPLIANCE_ERROR_CODE,
+  type OutputComplianceResult,
+} from './compliance';
 import { findDanglingCitationIndexes, stripDanglingCitationMarkers } from './grounding';
 import {
   hasRetrievalScope,
@@ -1257,12 +1264,18 @@ async function buildReplaySseResponse(userId: string, run: ChatRunRow): Promise<
       }),
     });
   } else {
+    const replayCode = (run.errorCode as ErrorCode | null) ?? 'MODEL_UNAVAILABLE';
     frames.push({
       event: 'error',
       data: buildErrorPayload({
         runId: run.id,
-        code: (run.errorCode as ErrorCode | null) ?? 'MODEL_UNAVAILABLE',
-        message: run.status === 'partial' ? '模型生成中断，已保留部分回答' : '模型生成失败',
+        code: replayCode,
+        message:
+          replayCode === OUTPUT_COMPLIANCE_ERROR_CODE
+            ? OUTPUT_COMPLIANCE_BLOCKED_MESSAGE
+            : run.status === 'partial'
+              ? '模型生成中断，已保留部分回答'
+              : '模型生成失败',
         status: run.status === 'partial' ? 'partial' : 'failed',
         requestId: 'replay',
         providerFallback: run.providerFallback,
@@ -1829,6 +1842,36 @@ export async function startPreparedRun(input: {
         }
       };
 
+      const logOutputCompliance = (result: OutputComplianceResult, phase: 'stream' | 'final') => {
+        getLogger().warn({
+          event: 'chat.output_compliance',
+          msg: 'chat answer checked by output compliance rules',
+          run_id: run.id,
+          session_id: run.sessionId,
+          phase,
+          ...buildOutputComplianceLogFields(result),
+        });
+      };
+
+      const buildComplianceBlockError = (result: OutputComplianceResult): AppError =>
+        new AppError({
+          code: OUTPUT_COMPLIANCE_ERROR_CODE,
+          message: result.userMessage ?? OUTPUT_COMPLIANCE_BLOCKED_MESSAGE,
+          status: 422,
+          details: { rule_ids: [...result.ruleIds] },
+        });
+
+      const annotatePersistedAnswer = (
+        raw: string,
+      ): { text: string; noticeText: string | null } => {
+        const result = evaluateOutputCompliance(raw);
+        if (result.action === 'annotate' && result.displayText !== null) {
+          logOutputCompliance(result, 'final');
+          return { text: result.displayText, noticeText: result.noticeText };
+        }
+        return { text: raw, noticeText: null };
+      };
+
       const runAttempt = async (
         bindingKey: 'chat' | 'fallback_chat',
         binding: ChatBindingInfo,
@@ -1886,8 +1929,14 @@ export async function startPreparedRun(input: {
               } else if (event.type === 'reasoning') {
                 attemptReasoning += event.delta;
               } else {
+                const nextAnswer = answer + event.delta;
+                const compliance = evaluateOutputCompliance(nextAnswer);
+                if (compliance.blocked) {
+                  logOutputCompliance(compliance, 'stream');
+                  throw buildComplianceBlockError(compliance);
+                }
                 attemptContent += event.delta;
-                answer += event.delta;
+                answer = nextAnswer;
                 hasEmittedContent = true;
                 send('delta', { run_id: run.id, content: event.delta });
               }
@@ -1930,6 +1979,11 @@ export async function startPreparedRun(input: {
               details: { retryable: true },
             });
           lastError = failure;
+          if (failure.code === OUTPUT_COMPLIANCE_ERROR_CODE) {
+            // 拦截后不得把已输出的前缀当作 partial 保留，也不交给重试或备用模型。
+            thinking += attemptReasoning;
+            return 'failed';
+          }
           if (clientCancelled || input.signal.aborted) {
             if (hasEmittedContent) {
               thinking += attemptReasoning;
@@ -1981,10 +2035,11 @@ export async function startPreparedRun(input: {
         try {
           const latencyMs = Math.max(0, Math.round(performance.now() - startedAt));
           if (clientCancelled || input.signal.aborted) {
-            const finalAnswer = answer.length > 0 ? answer : null;
+            const annotated = answer.length > 0 ? annotatePersistedAnswer(answer) : null;
+            const finalAnswer = annotated ? annotated.text : null;
             const finalCitations =
-              finalAnswer !== null
-                ? selectReferencedCitations(finalAnswer, citations).map((item) => ({
+              annotated !== null
+                ? selectReferencedCitations(answer, citations).map((item) => ({
                     ...item,
                     document_deleted: false,
                   }))
@@ -2004,6 +2059,9 @@ export async function startPreparedRun(input: {
               latencyMs,
               usage: totalUsage,
             });
+            if (annotated?.noticeText) {
+              send('delta', { run_id: run.id, content: annotated.noticeText });
+            }
             send(
               'done',
               buildDonePayload({
@@ -2058,6 +2116,44 @@ export async function startPreparedRun(input: {
               });
             }
             const groundedAnswer = stripDanglingCitationMarkers(answer, citations.length);
+            const finalCompliance = evaluateOutputCompliance(groundedAnswer);
+            if (finalCompliance.blocked) {
+              logOutputCompliance(finalCompliance, 'final');
+              const failure = buildComplianceBlockError(finalCompliance);
+              await finalizeRun({
+                runId: run.id,
+                userId: input.userId,
+                sessionId: run.sessionId,
+                status: 'failed',
+                answer: null,
+                thinking: thinking.length > 0 ? thinking : null,
+                answerType,
+                citations: [],
+                modelId: activeBinding.model_id,
+                providerFallback: usedFallback,
+                errorCode: failure.code,
+                latencyMs: finalLatency,
+                usage: totalUsage,
+              });
+              send(
+                'error',
+                buildErrorPayload({
+                  runId: run.id,
+                  code: failure.code,
+                  message: failure.message,
+                  status: 'failed',
+                  requestId: input.requestId,
+                  providerFallback: usedFallback,
+                  answerType,
+                }),
+              );
+              sendDoneFrame();
+              return;
+            }
+            if (finalCompliance.action === 'annotate' && finalCompliance.displayText !== null) {
+              logOutputCompliance(finalCompliance, 'final');
+            }
+            const finalAnswer = finalCompliance.displayText ?? groundedAnswer;
             const finalCitations = selectReferencedCitations(groundedAnswer, citations).map(
               (item) => ({ ...item, document_deleted: false }),
             );
@@ -2066,7 +2162,7 @@ export async function startPreparedRun(input: {
               userId: input.userId,
               sessionId: run.sessionId,
               status: 'completed',
-              answer: groundedAnswer,
+              answer: finalAnswer,
               thinking: thinking.length > 0 ? thinking : null,
               answerType,
               citations: finalCitations,
@@ -2076,6 +2172,9 @@ export async function startPreparedRun(input: {
               latencyMs: finalLatency,
               usage: totalUsage,
             });
+            if (finalCompliance.noticeText) {
+              send('delta', { run_id: run.id, content: finalCompliance.noticeText });
+            }
             send(
               'done',
               buildDonePayload({
@@ -2095,10 +2194,11 @@ export async function startPreparedRun(input: {
 
           if (outcome === 'cancelled') {
             const finalLatency = Math.max(0, Math.round(performance.now() - startedAt));
-            const finalAnswer = answer.length > 0 ? answer : null;
+            const annotated = answer.length > 0 ? annotatePersistedAnswer(answer) : null;
+            const finalAnswer = annotated ? annotated.text : null;
             const finalCitations =
-              finalAnswer !== null
-                ? selectReferencedCitations(finalAnswer, citations).map((item) => ({
+              annotated !== null
+                ? selectReferencedCitations(answer, citations).map((item) => ({
                     ...item,
                     document_deleted: false,
                   }))
@@ -2118,6 +2218,9 @@ export async function startPreparedRun(input: {
               latencyMs: finalLatency,
               usage: totalUsage,
             });
+            if (annotated?.noticeText) {
+              send('delta', { run_id: run.id, content: annotated.noticeText });
+            }
             send(
               'done',
               buildDonePayload({
@@ -2144,8 +2247,9 @@ export async function startPreparedRun(input: {
             });
           const partial = outcome === 'partial' && answer.length > 0;
           const finalLatency = Math.max(0, Math.round(performance.now() - startedAt));
-          const finalAnswer = partial ? answer : null;
-          const finalCitations = partial
+          const annotated = partial ? annotatePersistedAnswer(answer) : null;
+          const finalAnswer = annotated ? annotated.text : null;
+          const finalCitations = annotated
             ? selectReferencedCitations(answer, citations).map((item) => ({
                 ...item,
                 document_deleted: false,
@@ -2166,6 +2270,9 @@ export async function startPreparedRun(input: {
             latencyMs: finalLatency,
             usage: totalUsage,
           });
+          if (annotated?.noticeText) {
+            send('delta', { run_id: run.id, content: annotated.noticeText });
+          }
           send(
             'error',
             buildErrorPayload({
@@ -2188,16 +2295,17 @@ export async function startPreparedRun(input: {
                   message: '对话生成发生内部错误',
                   status: 500,
                 });
+          const annotated = hasEmittedContent ? annotatePersistedAnswer(answer) : null;
           try {
             await finalizeRun({
               runId: run.id,
               userId: input.userId,
               sessionId: run.sessionId,
               status: hasEmittedContent ? 'partial' : 'failed',
-              answer: hasEmittedContent ? answer : null,
+              answer: annotated ? annotated.text : null,
               thinking: thinking.length > 0 ? thinking : null,
               answerType,
-              citations: hasEmittedContent
+              citations: annotated
                 ? selectReferencedCitations(answer, citations).map((item) => ({
                     ...item,
                     document_deleted: false,
@@ -2211,6 +2319,9 @@ export async function startPreparedRun(input: {
             });
           } catch {
             // Persistence failures must not throw out of the stream task.
+          }
+          if (annotated?.noticeText) {
+            send('delta', { run_id: run.id, content: annotated.noticeText });
           }
           send(
             'error',

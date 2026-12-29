@@ -187,6 +187,7 @@
 | `FEEDBACK_NOT_FOUND` | 404 | 反馈不存在或不属于当前用户 |
 | `MEMORY_NOT_FOUND` | 404 | 长期记忆不存在或不属于当前用户 |
 | `MEMORY_LIMIT_EXCEEDED` | 409 | 长期记忆数量或长度超过上限 |
+| `OUTPUT_COMPLIANCE_BLOCKED` | 422 / SSE | 生成回答命中输出侧合规拦截规则（凭据/私钥泄露、系统提示泄露、危险操作指引、自伤指引）；不提交违规增量、不保留回答，run 持久化 `status=failed`、`answer=null`、`citations=[]`，不重试/不降级，以 `error` 事件返回固定可见提示且 `details.rule_ids` 仅列规则 ID、不回显原文；命中标注规则（敏感话题、身份证件号码）不拦截，回答末尾追加可见提示 |
 
 #### 6.5 备份、回收站与站点
 
@@ -211,11 +212,12 @@
 - 请求体严格校验：`question` 去首尾空白后 1–4000 字符；`kb_ids` 省略时沿用会话 `kb_ids`（仅保留当前仍为本人 active 的知识库），显式传 `[]` 表示不选知识库；`attachments` 最多 5 项，仅允许本人 `indexed` 且未禁用的文本资料，非本人/不存在统一 404 `DOCUMENT_NOT_FOUND`，图片资料返回 400 `VALIDATION_FAILED`，未就绪/禁用返回 409 `DOCUMENT_NOT_READY`。实际检索范围为 `kb_ids` 与附件所属知识库并集去重；未选任何范围或检索无命中时按无命中处理且仍写 `retrieval_logs`。
 - 多轮改写与重排：检索前若会话存在 `completed`/`partial` 且回答非空的历史轮次且 `RAG_QUERY_REWRITE_ENABLED=true`（默认），先由用户绑定的主对话模型把追问改写为独立检索问题（取最近 4 轮，总预算 800ms，超时/失败/空响应/非法/未变化回落原句）；原句写 `retrieval_logs.query`、改写句写 `rewritten_query`。开启重排时按 §8.4 约定对融合候选池重排，失败回落融合分；改写与重排调用记 `usage_events`。
 - 事件顺序固定：`meta` → `retrieval` → `delta*` → `done`；上游失败时发送 `error` 后以 `data: [DONE]` 结束，不再发送 `done`。每帧格式 `event: <name>\ndata: <json>\n\n`，结尾 `data: [DONE]`。事件 data 字段以 OpenAPI 的 `ChatSseMetaData`/`ChatSseRetrievalData`/`ChatSseDeltaData`/`ChatSseDoneData`/`ChatSseErrorData` 为准。
+- 输出侧合规检查：对累计生成的回答执行确定性规则（不调用外部模型或网络）。命中拦截规则时不提交违规增量、不保留该回答（run 持久化 `status=failed`、`answer=null`、`citations=[]`、`error_code=OUTPUT_COMPLIANCE_BLOCKED`），不重试/不降级，发送 `error`（`code=OUTPUT_COMPLIANCE_BLOCKED`，固定可见提示），幂等重放同码同提示；命中标注规则时保留回答，在 `done` 前追加一次仅含提示的 `delta` 并将提示随回答持久化。`chat.output_compliance` 日志只记 `action`/`error_code`/`rule_ids` 与 run/session ID，不记回答原文或命中词。
 - `meta` 含 `run_id`、`session_id`、计划使用的主模型 `model_id`/`model_name`/`provider_key`/`binding_key`、`provider_fallback=false`、`fallback_available`；若运行中切换到备用模型，`done`/`error` 的 `provider_fallback=true` 且 `model_id` 为实际使用的备用模型。`retrieval` 含 `answer_type`、`search_mode`、`degraded`、`top_k`、`threshold`、`hit_count`、`latency_ms` 与引用快照数组；`delta` 含 `{run_id, content}`；`done` 含最终 `status`（`completed`/`cancelled`）、`answer_type`、实际 `model_id`、`provider_fallback`、校验后的 `citations`、`usage` 与 `latency_ms`；`error` 含 `code`、`message`、`status`（`failed`/`partial`）、`request_id`、`provider_fallback` 与 `answer_type`。
 - 无命中不调用模型，通过 `done` 的 `status=completed` + `answer_type=no_hit` 表达，固定拒答文案作为一次 `delta` 发出，`citations=[]`、`usage` 为零、不写 `usage_events`，仍写检索日志。
 - 有命中的 RAG run 在建立 SSE 流前解析主对话模型绑定；缺少可用绑定或配置无效时 run 持久化为 `failed`（`error_code=MODEL_NOT_CONFIGURED` 等）并返回对应 503/错误 JSON，不建立假的流式成功，也不生成占位回答。
 - 对话模型调用为真实 OpenAI 兼容 `POST {base_url}/chat/completions`（`stream:true`、`stream_options.include_usage:true`；`teleai` 使用 `max_completion_tokens`，其余使用 `max_tokens`，输出预留 2000）。每次 HTTP 尝试连接/首字超时 15 秒；仅网络错误、超时、429、5xx 可重试，首次之外最多 2 次（总尝试 ≤3），退避 500ms/1500ms；4xx 与配置错误不重试、不降级；仅在尚未向客户端发出任何有效 `content` delta 时允许重试与降级。主模型重试耗尽且已配置有效 `fallback_chat` 时切换备用（同样最多 3 次、共用 120 秒阶段总预算），并标记 `provider_fallback=true`。
-- 用户点击停止或客户端断开时立即中止上游请求并保存 `cancelled`，保留已收回答与引用校验结果，不重试/降级/计费；连接仍可写时发送 `done`（`status=cancelled`）后 `[DONE]`。上游在产生任何有效 `content` delta 之前失败保存 `failed`（`answer=null`），已产生有效 `content` delta 后失败保存 `partial`（保留已收回答与已引用快照），均发送 `error` 后 `[DONE]`；`thinking` 单独保存，不混入正式回答。SSE 中断后的重试通过 `POST /chat/runs/{id}/retry` 创建新 run，复制原问题/范围/附件，原 run 及内容不变；原 run 进行中或会话已有进行中 run 返回 409 `CHAT_RUN_IN_PROGRESS`。
+- 用户点击停止或客户端断开时立即中止上游请求并保存 `cancelled`，保留已收回答与引用校验结果，不重试/降级/计费；连接仍可写时发送 `done`（`status=cancelled`）后 `[DONE]`。上游在产生任何有效 `content` delta 之前失败保存 `failed`（`answer=null`），已产生有效 `content` delta 后失败保存 `partial`（保留已收回答与已引用快照），均发送 `error` 后 `[DONE]`；输出合规拦截例外，始终保存 `failed` 且不保留回答；`thinking` 单独保存，不混入正式回答。SSE 中断后的重试通过 `POST /chat/runs/{id}/retry` 创建新 run，复制原问题/范围/附件，原 run 及内容不变；原 run 进行中或会话已有进行中 run 返回 409 `CHAT_RUN_IN_PROGRESS`。
 - `Idempotency-Key` 为可选请求头（1–128 可打印字符），同一用户+端点+键在 24 小时内同内容重放返回原 run 的 SSE（`meta.replay=true`，不再调用模型/不新建 run），同键异内容返回 409 `IDEMPOTENCY_CONFLICT`；重放时若原 run 仍在进行返回 409 `CHAT_RUN_IN_PROGRESS`。重试接口幂等键同样以原 run 与请求内容计算冲突。
 - 引用只在回答实际出现合法 `[编号]`（1..本次检索引用数）时保存对应快照，丢弃不存在的编号；`citations_json` 保存资料 ID/分块 ID/资料名/分块序号/相似度/片段文本/metadata 快照/`document_deleted`，资料删除后会话详情仍返回快照并动态标记 `document_deleted=true`。
 - 会话列表仅返回本人 active 且未删除会话，按 `updated_at DESC, id DESC`，默认 20/最大 100；会话详情 run 按创建时间升序；会话存在进行中 run 时禁止删除，返回 409 `CHAT_RUN_IN_PROGRESS`。所有会话/run 跨用户访问统一 404（`CHAT_SESSION_NOT_FOUND`/`CHAT_RUN_NOT_FOUND`）。
@@ -288,6 +290,10 @@
 #### 8.7 资料详情 DTO 扩展
 
 `DocumentDto` 新增 `parse_config`（对象，资料当前解析/分块参数）与 `raw_text_length`（整数）；`GET /api/v1/documents/{id}` 的详情响应额外包含 `raw_text`（字符串或 null，自定义文本资料保留的原始文本，其他来源无安全原文时为 null；仍不返回私有 `oss_key`）。其他列表/写接口响应不返回 `raw_text`。分块编辑、重建参数校验与幂等语义沿用既有接口，不新增路由/错误码/迁移。
+
+#### 8.8 资料标签筛选与批量标签下线
+
+`GET /api/v1/knowledge-bases/{kbId}/documents` 与 `GET /api/v1/documents` 的 `tag` 查询参数已删除，传入按未知参数忽略；`POST /api/v1/documents/batch` 仅支持 `delete`/`move`，`add_tags`/`remove_tags` 动作与 `tags` 字段按严格 schema 返回 400 `VALIDATION_FAILED`。单条 `PATCH /api/v1/documents/{id}` 的 `tags` 编辑保留。
 
 ### 9. 版本兼容与废弃
 

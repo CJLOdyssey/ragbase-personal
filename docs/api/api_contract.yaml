@@ -684,7 +684,7 @@ components:
             $ref: '#/components/schemas/Citation'
     ChatSseDeltaData:
       type: object
-      description: SSE delta 事件 data；content 为增量回答文本
+      description: SSE delta 事件 data；content 为增量回答文本；命中标注规则时在 done 前追加一次仅含合规提示的 delta
       properties:
         run_id:
           type: string
@@ -727,7 +727,7 @@ components:
           type: integer
     ChatSseErrorData:
       type: object
-      description: SSE error 事件 data；使用正式错误码并携带 request_id 与最终状态 failed/partial
+      description: SSE error 事件 data；使用正式错误码并携带 request_id 与最终状态 failed/partial；输出合规拦截时 code=OUTPUT_COMPLIANCE_BLOCKED、status=failed 且 message 为固定用户可见提示
       properties:
         run_id:
           type: string
@@ -1891,7 +1891,7 @@ paths:
     get:
       tags: [document]
       summary: 知识库资料列表
-      description: 仅返回当前用户所属 active 知识库中未删除的资料，按 updated_at DESC、id DESC 排序；q 去除首尾空白后最长 80 字符，按资料名称或所属知识库名称做字面 ILIKE 包含匹配（%/_/! 已转义）；知识库不存在、已删除或属于他人统一返回 404 KB_NOT_FOUND。
+      description: 仅返回当前用户所属 active 知识库中未删除的资料，按 updated_at DESC、id DESC 排序；q 去除首尾空白后最长 80 字符，按资料名称或所属知识库名称做字面 ILIKE 包含匹配（%/_/! 已转义）；知识库不存在、已删除或属于他人统一返回 404 KB_NOT_FOUND；tag 查询参数已下线，传入按未知参数忽略。
       parameters:
         - $ref: '#/components/parameters/Page'
         - $ref: '#/components/parameters/PageSize'
@@ -1922,11 +1922,6 @@ paths:
           schema:
             type: string
             enum: [pdf, docx, pptx, xlsx, md, txt, csv, json, html, png, jpg, webp, gif]
-        - name: tag
-          in: query
-          schema:
-            type: string
-            maxLength: 50
       responses:
         '200':
           description: 资料列表
@@ -2153,7 +2148,7 @@ paths:
     get:
       tags: [document]
       summary: 全局资料列表（仅本人）
-      description: 仅返回当前用户所属 active 且未删除知识库内的未删除资料，按 updated_at DESC、id DESC 排序；q 去除首尾空白后最长 80 字符，按资料名称或所属知识库名称做字面 ILIKE 包含匹配（%/_/! 已转义）；传入他人的 kb_id/collection_id 只会得到空列表，不泄露资源存在性。
+      description: 仅返回当前用户所属 active 且未删除知识库内的未删除资料，按 updated_at DESC、id DESC 排序；q 去除首尾空白后最长 80 字符，按资料名称或所属知识库名称做字面 ILIKE 包含匹配（%/_/! 已转义）；传入他人的 kb_id/collection_id 只会得到空列表，不泄露资源存在性；tag 查询参数已下线，传入按未知参数忽略。
       parameters:
         - $ref: '#/components/parameters/Page'
         - $ref: '#/components/parameters/PageSize'
@@ -2182,11 +2177,6 @@ paths:
           schema:
             type: string
             enum: [pdf, docx, pptx, xlsx, md, txt, csv, json, html, png, jpg, webp, gif]
-        - name: tag
-          in: query
-          schema:
-            type: string
-            maxLength: 50
       responses:
         '200':
           description: 资料列表
@@ -2229,8 +2219,8 @@ paths:
   /documents/batch:
     post:
       tags: [document]
-      summary: 批量操作资料（删除/移动/增删标签）
-      description: 需登录并携带同源 Origin 或 Sec-Fetch-Site。ids 为 1–100 个不重复 UUID；任一资料不存在、已删除或属于他人时整批返回 404 DOCUMENT_NOT_FOUND 且不产生部分成功。delete 不接受 collection_id/tags；move 必须提供 collection_id（UUID 或 null），所有资料必须与目标文件夹同知识库，否则 400 VALIDATION_FAILED；add_tags/remove_tags 必须提供 1–20 个去重后各 1–50 字符的 tags，新增后超过 20 个标签整批 400 VALIDATION_FAILED。updated 为匹配并处理的资料数量。
+      summary: 批量操作资料（删除/移动）
+      description: 需登录并携带同源 Origin 或 Sec-Fetch-Site。ids 为 1–100 个不重复 UUID；任一资料不存在、已删除或属于他人时整批返回 404 DOCUMENT_NOT_FOUND 且不产生部分成功。action 仅允许 delete/move：delete 不接受 collection_id；move 必须提供 collection_id（UUID 或 null），所有资料必须与目标文件夹同知识库，否则 400 VALIDATION_FAILED；批量增删标签已下线，action=add_tags/remove_tags 或携带 tags 字段等未知字段按严格 schema 返回 400 VALIDATION_FAILED。updated 为匹配并处理的资料数量。
       requestBody:
         required: true
         content:
@@ -2250,21 +2240,12 @@ paths:
                     format: uuid
                 action:
                   type: string
-                  enum: [delete, move, add_tags, remove_tags]
+                  enum: [delete, move]
                 collection_id:
                   type: string
                   format: uuid
                   nullable: true
                   description: action=move 时必填；null 表示移动到知识库根目录
-                tags:
-                  type: array
-                  minItems: 1
-                  maxItems: 20
-                  items:
-                    type: string
-                    minLength: 1
-                    maxLength: 50
-                  description: action=add_tags/remove_tags 时必填；重复项按首次出现去重
       responses:
         '200':
           description: 批量操作结果
@@ -2276,7 +2257,7 @@ paths:
                   updated:
                     type: integer
         '400':
-          description: 参数或 action 专属字段非法、标签超限或跨知识库移动（VALIDATION_FAILED）
+          description: 参数或 action 专属字段非法、未知字段或跨知识库移动（VALIDATION_FAILED）
           content:
             application/json:
               schema:
@@ -3442,6 +3423,7 @@ paths:
         未选择知识库/附件或检索无命中时返回 completed + answer_type=no_hit 固定拒答文案，不调用模型且仍写检索日志；同一会话存在 pending/retrieving/generating run 时返回 409 CHAT_RUN_IN_PROGRESS。
         检索前若存在历史轮次且 RAG_QUERY_REWRITE_ENABLED=true，先由绑定的主对话模型把追问改写为独立检索问题（800ms 总预算，超时/失败/空响应/非法/未变化回落原句），原句写入检索日志 query、改写句写入 rewritten_query；开启重排时对融合候选池调用绑定对话模型零样本重排，失败回落融合分；改写与重排调用计入 usage_events。
         SSE 事件 data 依次为 ChatSseMetaData → ChatSseRetrievalData → ChatSseDeltaData* → ChatSseDoneData；失败时发送 ChatSseErrorData（failed/partial）后结束。每帧格式为 event: <name>\ndata: <json>\n\n，最终以 data: [DONE] 结束；不得包含密钥、内部提示词原文或未脱敏日志。
+        输出侧合规检查：命中拦截规则时不提交违规增量、不保留该回答（run 持久化 status=failed、answer=null、citations=[]、error_code=OUTPUT_COMPLIANCE_BLOCKED），不重试/不降级，发送 error（code=OUTPUT_COMPLIANCE_BLOCKED，固定可见提示），幂等重放同样返回该错误码与提示；命中标注规则时保留回答，在 done 前追加一次仅含提示的 delta 并随回答持久化。
       parameters:
         - name: id
           in: path
@@ -3482,7 +3464,7 @@ paths:
       responses:
         '200':
           description: >
-            SSE 流。事件顺序：meta -> retrieval -> delta* -> done；失败时 error（status=failed/partial）且不再发 done。
+            SSE 流。事件顺序：meta -> retrieval -> delta* -> done；失败时 error（status=failed/partial）且不再发 done；输出合规拦截固定返回 error（code=OUTPUT_COMPLIANCE_BLOCKED，status=failed）且不持久化回答，标注规则在 done 前追加提示 delta。
             每行以 data: 开头，结束为 data: [DONE]；事件 data 结构见 ChatSseMetaData/ChatSseRetrievalData/ChatSseDeltaData/ChatSseDoneData/ChatSseErrorData。
           content:
             text/event-stream:

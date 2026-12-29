@@ -134,6 +134,9 @@ describe('chat page helpers', () => {
     expect(resolveChatErrorText('MODEL_TIMEOUT')).toContain('超时');
     expect(resolveChatErrorText('RETRIEVAL_FAILED')).toContain('检索失败');
     expect(resolveChatErrorText('MODEL_UNAVAILABLE')).toContain('暂时不可用');
+    expect(resolveChatErrorText('OUTPUT_COMPLIANCE_BLOCKED')).toBe(
+      '回答未通过内容合规检查，已拦截。',
+    );
     expect(resolveChatErrorText('SOMETHING_NEW')).toBe('回答生成失败，请稍后重试。');
   });
 });

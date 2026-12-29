@@ -716,6 +716,7 @@ export function ChatClient({
                 ...run,
                 status,
                 error_code: code,
+                ...(code === 'OUTPUT_COMPLIANCE_BLOCKED' ? { answer: null, citations: [] } : {}),
               }));
             }
           }

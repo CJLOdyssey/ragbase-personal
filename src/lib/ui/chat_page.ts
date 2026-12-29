@@ -271,6 +271,8 @@ export function resolveChatErrorText(errorCode: string | null): string {
       return '模型服务暂时不可用，请稍后重试。';
     case 'MODEL_CREDENTIAL_UNAVAILABLE':
       return '模型服务凭据不可用，请在模型服务中重新填写 API Key。';
+    case 'OUTPUT_COMPLIANCE_BLOCKED':
+      return '回答未通过内容合规检查，已拦截。';
     default:
       return '回答生成失败，请稍后重试。';
   }

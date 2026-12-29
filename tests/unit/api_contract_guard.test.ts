@@ -196,3 +196,65 @@ describe('检索日志契约字段与实现一致', () => {
     expect(implFields).toEqual(expect.arrayContaining(['rewritten_query', 'rerank_enabled']));
   });
 });
+
+/** 契约 paths 段内某个路径 + 方法的操作块（含缩进原文）。 */
+function contractOperationBlock(path: string, verb: string): string {
+  const lines = readFileSync(join(ROOT, CONTRACT), 'utf8').split('\n');
+  const pathIndex = lines.indexOf(`  ${path}:`);
+  if (pathIndex === -1) throw new Error(`${CONTRACT} 未找到路径 ${path}`);
+  let verbIndex = -1;
+  for (let index = pathIndex + 1; index < lines.length; index += 1) {
+    if (/^ {2}\S/.test(lines[index] ?? '')) break;
+    if (lines[index] === `    ${verb}:`) {
+      verbIndex = index;
+      break;
+    }
+  }
+  if (verbIndex === -1) throw new Error(`${CONTRACT} 未找到 ${verb.toUpperCase()} ${path}`);
+  let end = lines.length;
+  for (let index = verbIndex + 1; index < lines.length; index += 1) {
+    if (/^ {4}[a-z]+:\s*$/.test(lines[index] ?? '') || /^ {2}\S/.test(lines[index] ?? '')) {
+      end = index;
+      break;
+    }
+  }
+  return lines.slice(verbIndex, end).join('\n');
+}
+
+describe('资料标签后端残留与契约同步', () => {
+  it('两处资料列表契约不再声明 tag 查询参数', () => {
+    for (const path of ['/knowledge-bases/{kbId}/documents', '/documents']) {
+      const block = contractOperationBlock(path, 'get');
+      expect(block, `${CONTRACT} 的 GET ${path} 仍声明 tag 查询参数`).not.toMatch(
+        /^\s+- name: tag\s*$/m,
+      );
+    }
+  });
+
+  it('批量操作契约与实现仅允许 delete/move，且不再接受 tags 字段', () => {
+    const block = contractOperationBlock('/documents/batch', 'post');
+    const actionEnum = /action:\s*\n\s+type: string\s*\n\s+enum: \[([^\]]+)\]/.exec(block);
+    expect(
+      actionEnum?.[1]?.split(',').map((value) => value.trim()),
+      'POST /documents/batch 的 action 枚举应仅为 delete/move',
+    ).toEqual(['delete', 'move']);
+    expect(block, 'POST /documents/batch 契约仍声明 tags 字段').not.toMatch(/^\s+tags:\s*$/m);
+
+    const validation = readFileSync(join(ROOT, 'src/lib/ingestion/validation.ts'), 'utf8');
+    const batchAction = /export type BatchAction =([^;]+);/.exec(validation)?.[1] ?? '';
+    expect(batchAction.match(/'[^']+'/g)).toEqual(["'delete'", "'move'"]);
+    const listFields = interfaceFields('src/lib/ingestion/validation.ts', 'DocumentListQuery');
+    expect(listFields, 'DocumentListQuery 不应再包含 tag 字段').not.toContain('tag');
+    const batchFields = interfaceFields('src/lib/ingestion/validation.ts', 'BatchDocumentInput');
+    expect(batchFields, 'BatchDocumentInput 不应再包含 tags 字段').not.toContain('tags');
+  });
+
+  it('输出合规拦截错误码已登记到错误码目录、实现与契约', () => {
+    const apiDoc = readFileSync(join(ROOT, 'docs/api/api.md'), 'utf8');
+    const errors = readFileSync(join(ROOT, 'src/lib/errors/app_error.ts'), 'utf8');
+    const contract = readFileSync(join(ROOT, CONTRACT), 'utf8');
+    expect(apiDoc).toMatch(/^\|\s*`OUTPUT_COMPLIANCE_BLOCKED`\s*\|/m);
+    expect(errors).toContain("'OUTPUT_COMPLIANCE_BLOCKED'");
+    expect(contract).toContain('OUTPUT_COMPLIANCE_BLOCKED');
+  });
+});

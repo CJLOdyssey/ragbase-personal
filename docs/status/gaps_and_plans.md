@@ -479,7 +479,7 @@ F14 / F18 / F19 / F23 / F30 / F33 / F36 与 R04 中「条目页」那一半随�
 | --- | --- | --- |
 | F12 详情页「评测」tab | **已闭环**：删除页签、评测面板、`ActiveTab` 的 `'eval'` 成员；全仓无 `eval` 路由的现状未变 | `git diff` 中 `knowledge_base_detail_client.tsx` 无 `eval` 残留；`grep -n "评测" src/app` 为空 |
 | 结构化标签（标签筛选按钮、名称列 chips、批量加/移除标签、`FiltersState.tag`） | **已闭环删除**：标签筛选按钮与浮层、chips、批量标签弹窗与 `submitBatchTags`、`allTags`/`tagOpen`/`batchTagText`/`MAX_TAGS` 一并移除；列表请求不再带 `tag` | 同上文件；`grep -n "tag" src/app/(app)/knowledge-bases/\[id\]/knowledge_base_detail_client.tsx` 只剩注释级与无参数名 |
-| R11 资料列表按标签筛 | 随之**作废**（两端入口都不存在，后端 `documents?tag=` 保留但无前端调用） | 详情页查询体无 `tag` |
+| R11 资料列表按标签筛 | 随之**作废**（两端入口都不存在，后端 `documents?tag=` 已随后删除，见 §17） | 详情页查询体无 `tag` |
 | R04 单文档移动 | **已闭环**：行级「移动」弹窗 + `PATCH /api/v1/documents/{id} {collection_id}`；实测 toast「资料已移动」 | `tmp/tag_shots/verify_impl_row_ops.mjs` 输出 |
 | 行级重命名 / 删除 | **新增入口**：`PATCH {name}`、`DELETE`（入回收站）；实测 toast「已重命名」「已删除资料」 | 同上 |
 | 行级「导出分块」 | **新增**：`GET /api/v1/documents/{id}/chunks/export` → 单表 `Data`、表头 `q/a`、上限 50000 行、文件名 `<资料名去扩展名>.xlsx`；空文档导出表头有效 | `output/ui_evidence/apply_impl/after/exported_chunks.xlsx`（openpyxl 校验：`['Data']`，首行 `['q','a']`） |
@@ -493,7 +493,7 @@ F14 / F18 / F19 / F23 / F30 / F33 / F36 与 R04 中「条目页」那一半随�
 | F37 | 图片理解模型无数据源 | **已闭环（§13）**：`models.model_type` CHECK 扩 `'image'`（迁移 `0020_model_type_image`，21/21 已应用）；`binding_key` 显式收敛为 `chat/embedding/fallback_chat`，图片模型不参与全局默认 | 模型服务页可建图片模型，知识库创建弹窗与详情右栏可选/可显示真实模型名 | 已闭环 |
 | F38 | 创建知识库弹窗字段未对齐 | **已闭环（§13）**：`POST/PATCH /knowledge-bases` 接受 `embedding_model_id` 与 `settings.dataset_text_model_id`/`dataset_image_model_id`，并校验「文本↔chat、图片↔image」归属 | 创建弹窗为「名称 + 索引模型 + 文本理解模型 + 图片理解模型」，三项默认「未配置」；编辑信息仍为「名称 + 介绍」，不放开模型字段 | 已闭环 |
 
-保留说明：`documents?tag=` 与 `POST /documents/batch {add_tags/remove_tags}` 后端仍在，前端已无入口；按「删就删彻底」的口径，后端这两处列入下一批评估，不在本批擅改。
+保留说明（已闭环）：`documents?tag=` 与 `POST /documents/batch {add_tags/remove_tags}` 后端残留已在 2026-12-29 批次 7 彻底删除，校验/持久化/契约同步移除，见 §17。
 
 ### 13. 2026-12-28 创建知识库四段 + 图片模型类别（F37/F38 闭环）
 
@@ -510,7 +510,7 @@ F14 / F18 / F19 / F23 / F30 / F33 / F36 与 R04 中「条目页」那一半随�
 | 图片模型不设全局默认 | 模型表「默认」列对 image 显示「知识库内按库选择」而非「设为默认」 | `04_service_detail.png`；探针 `hasSetDefaultBtn=false` |
 | 知识库侧校验 | `settings.dataset_text_model_id` 必须是 chat、`dataset_image_model_id` 必须是 image（`VALIDATION_FAILED`）；模型占用判定覆盖 `settings_json` 两个键 | `tests/unit/knowledge_validation.test.ts` |
 
-保留说明：`documents?tag=` 与 `POST /documents/batch {add_tags/remove_tags}` 仍在（前端无入口），按「删就删彻底」仍待下一批评估删除。
+保留说明（已闭环）：`documents?tag=` 与 `POST /documents/batch {add_tags/remove_tags}` 已在 2026-12-29 批次 7 删除，见 §17。
 
 ### 14. 2026-12-28 导入分块参数与 avatar 下线（F11/F22 闭环）
 
@@ -528,7 +528,7 @@ F14 / F18 / F19 / F23 / F30 / F33 / F36 与 R04 中「条目页」那一半随�
 | F22 旧备份兼容 | 备份校验里 `avatar` 改为可选并注明「0021 起下线、导入忽略」——含该字段的旧备份包仍可导入 | `tests/unit/backup_validation.test.ts` 新增「legacy backups」用例 |
 | 契约 | `docs/api/api_contract.yaml`：两个导入端点补 `chunk_size`/`chunk_overlap`（含范围与交叉约束说明），`KnowledgeBase` 删 `avatar` | `tests/unit/api_contract_guard.test.ts` 2/2 |
 
-**保留说明**：`documents?tag=` 与 `POST /documents/batch {add_tags/remove_tags}` 仍在（前端无入口），按「删就删彻底」仍待下一批评估删除。
+**保留说明（已闭环）**：`documents?tag=` 与 `POST /documents/batch {add_tags/remove_tags}` 已在 2026-12-29 批次 7 删除，见 §17。
 
 <!-- source: docs/status/gaps_and_plans.md -->
 ## 2. 模型服务页 Cherry Studio v2 对齐改造方案（原 status/gaps_and_plans.md）
@@ -1073,3 +1073,12 @@ grep -n "tmp\|output" .gitignore     → tmp/*、output/* 已忽略
 - 用户拍板：F01–F07、R01、F24、F25、F31 以及扩展的图片自动索引、分块策略、文本预处理规则、PDF 增强解析、详情页图片理解模型选择器共 16 项**全部实现**，语义/参数/默认值/联动/回落对齐调研参考实现（不照搬源码）；`avatar` 契约残留清理（迁移 0021 已删列，不恢复）。
 - 实现落点：导入参数统一进入 `parse_config_json` 与处理链（`import_params.ts`/`chunk_pipeline.ts`/`enrichment.ts`/`import_processor.ts`）；知识库模型绑定用于导入处理与检索（`kb_models.ts`/`retrieval/service.ts`），索引模型切换触发全库向量重建；详情页模型选择器与分块上限按模型能力展示；契约已单独推送 `766ac56`。
 - 上述 F 项的「仅前端/假控件/恒 8000/跳转」旧结论均已作废，以本节与 `docs/status/development_task_queue.md` 批次 3 记录为准；代码与单测已完成，2026-12-29 已提交推送 `develop`。
+
+### 17. 2026-12-29 批次 7：输出侧合规检查与资料标签后端残留删除
+
+| 项 | 结论 | 证据 |
+| --- | --- | --- |
+| T43 输出侧合规 | 新增确定性规则模块 `src/lib/chat/compliance.ts` 并接入 `src/lib/chat/service.ts`：拦截凭据/私钥、系统提示泄露、危险操作指引、自伤指引，命中后不提交违规增量、不保留回答（run `failed`、`answer=null`、`citations=[]`、`error_code=OUTPUT_COMPLIANCE_BLOCKED`），不重试/不降级，SSE `error` 与重放均返回固定可见提示，前端按错误码展示同一提示；敏感话题与合法身份证号码仅标注，在 `done` 前追加一次提示 `delta` 并随回答持久化 | `tests/unit/chat_compliance.test.ts`、`tests/integration/chat.integration.test.ts`、`tests/unit/ui_chat_page.test.ts` |
+| 日志脱敏 | `chat.output_compliance` 仅记录 `action`/`error_code`/`rule_ids` 与 run/session ID，不记回答原文、命中词或密钥 | 集成测试断言日志不含合成凭据 |
+| 资料标签后端残留 | 删除 `documents?tag=` 解析/校验/过滤与 `POST /documents/batch` 的 `add_tags`/`remove_tags`/`tags` 校验与持久化；批量动作严格只收 `delete`/`move`，单条 PATCH `tags` 保留；契约与 API 文档同步，守卫断言契约不再声明 `tag` 查询参数、批量 `tags` 字段与标签动作 | `tests/unit/ingestion_validation.test.ts`、`tests/integration/documents.integration.test.ts`、`tests/unit/api_contract_guard.test.ts` |
+| AI 生成标识 | 按 T38 原口径保留为独立缺口，不在本批宣称闭环 | `docs/status/development_task_queue.md` |

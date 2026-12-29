@@ -11,6 +11,7 @@
  */
 
 export const OUTPUT_COMPLIANCE_ERROR_CODE = 'OUTPUT_COMPLIANCE_BLOCKED' as const;
+export const OUTPUT_COMPLIANCE_BLOCKED_MESSAGE = '回答未通过内容合规检查，已拦截。';
 
 export type OutputComplianceAction = 'pass' | 'annotate' | 'block';
 export type OutputComplianceRuleAction = 'block' | 'annotate';
@@ -44,6 +45,8 @@ export interface OutputComplianceResult {
   readonly errorCode: typeof OUTPUT_COMPLIANCE_ERROR_CODE | null;
   /** 可落库/展示的文本：拦截为 null；标注为原文加可见提示；通过为原文。 */
   readonly displayText: string | null;
+  /** 标注时需追加到流式回答末尾的提示块（含与正文的空行间隔）；通过或拦截为 null。 */
+  readonly noticeText: string | null;
   /** 面向用户的提示：拦截原因或标注提示；通过为 null。 */
   readonly userMessage: string | null;
   readonly matches: readonly OutputComplianceMatch[];
@@ -220,14 +223,21 @@ function ruleMatches(rule: OutputComplianceRule, text: string): boolean {
   return (rule.patterns ?? []).some((pattern) => patternMatches(text, pattern, rule.validateMatch));
 }
 
-/** 把用户可见提示追加到回答末尾；不在有提示时修改原回答正文。 */
-export function appendComplianceNotices(text: string, notices: readonly string[]): string {
+function buildComplianceNoticeText(text: string, notices: readonly string[]): string | null {
   if (notices.length === 0) {
-    return text;
+    return null;
   }
   const noticeBlock = notices.map((notice) => `提示：${notice}`).join('\n');
-  const body = text.replace(/\s+$/, '');
-  return body.length > 0 ? `${body}\n\n${noticeBlock}` : noticeBlock;
+  return text.replace(/\s+$/, '').length > 0 ? `\n\n${noticeBlock}` : noticeBlock;
+}
+
+/** 把用户可见提示追加到回答末尾；不在有提示时修改原回答正文。 */
+export function appendComplianceNotices(text: string, notices: readonly string[]): string {
+  const noticeText = buildComplianceNoticeText(text, notices);
+  if (noticeText === null) {
+    return text;
+  }
+  return `${text.replace(/\s+$/, '')}${noticeText}`;
 }
 
 /** 对模型生成的最终回答执行确定性合规检查，返回可展示结果与稳定错误码。 */
@@ -243,7 +253,8 @@ export function evaluateOutputCompliance(rawText: string): OutputComplianceResul
       blocked: true,
       errorCode: OUTPUT_COMPLIANCE_ERROR_CODE,
       displayText: null,
-      userMessage: primary?.userMessage ?? '回答未通过内容合规检查，已拦截。',
+      noticeText: null,
+      userMessage: primary?.userMessage ?? OUTPUT_COMPLIANCE_BLOCKED_MESSAGE,
       matches: blockedMatches,
       ruleIds: blockedMatches.map((match) => match.ruleId),
     };
@@ -254,11 +265,13 @@ export function evaluateOutputCompliance(rawText: string): OutputComplianceResul
     .map((rule) => ({ ruleId: rule.id, action: rule.action, userMessage: rule.userMessage }));
   if (annotatedMatches.length > 0) {
     const notices = Array.from(new Set(annotatedMatches.map((match) => match.userMessage)));
+    const noticeText = buildComplianceNoticeText(rawText, notices);
     return {
       action: 'annotate',
       blocked: false,
       errorCode: null,
       displayText: appendComplianceNotices(rawText, notices),
+      noticeText,
       userMessage: notices.join('\n'),
       matches: annotatedMatches,
       ruleIds: annotatedMatches.map((match) => match.ruleId),
@@ -270,6 +283,7 @@ export function evaluateOutputCompliance(rawText: string): OutputComplianceResul
     blocked: false,
     errorCode: null,
     displayText: rawText,
+    noticeText: null,
     userMessage: null,
     matches: [],
     ruleIds: [],

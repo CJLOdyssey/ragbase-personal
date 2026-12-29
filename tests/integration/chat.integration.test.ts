@@ -1265,6 +1265,112 @@ describe('chat sessions and streaming runs', () => {
     });
   });
 
+  it('blocks output compliance violations without keeping the answer or falling back', async () => {
+    const user = await login('chat-compliance-block@example.test');
+    const kbId = await createKb(user.cookie, 'Compliance Block KB');
+    await seedDocumentChunk({
+      userId: user.user.id,
+      kbId,
+      docName: 'compliance.txt',
+      text: '合规拦截依据',
+      embedding: queryVector(),
+    });
+    await configureModels(user.cookie, {
+      chat: 'primary-chat',
+      fallbackChat: 'fallback-chat',
+    });
+    const leakedSecret = 'sk-' + 'A'.repeat(24);
+    chatServer.setHandler(() => ({
+      deltas: ['这是回答开头 [1]', `token=${leakedSecret}`],
+    }));
+    const session = await createSession(user.cookie, { kb_ids: [kbId] });
+    const response = await postRun(
+      user.cookie,
+      session.id,
+      { question: '输出合规拦截' },
+      { idempotencyKey: 'compliance-block-key' },
+    );
+    expect(response.status).toBe(200);
+    const sse = await readSse(response);
+    expect(sse.doneSeen).toBe(true);
+    expect(sse.events.map((item) => item.event)).toEqual(['meta', 'retrieval', 'delta', 'error']);
+    expect(sse.events.at(-1)?.data).toMatchObject({
+      status: 'failed',
+      code: 'OUTPUT_COMPLIANCE_BLOCKED',
+      provider_fallback: false,
+      message: '回答包含疑似密钥或凭据信息，为保护账号与数据安全已拦截。',
+    });
+    expect(chatServer.requests).toHaveLength(1);
+    const detail = await getSession(user.cookie, session.id);
+    expect(detail.runs[0]).toMatchObject({
+      status: 'failed',
+      answer: null,
+      error_code: 'OUTPUT_COMPLIANCE_BLOCKED',
+      citations: [],
+      provider_fallback: false,
+    });
+    const complianceLog = capturedLogs.find((entry) => entry.event === 'chat.output_compliance');
+    expect(complianceLog).toMatchObject({
+      action: 'block',
+      error_code: 'OUTPUT_COMPLIANCE_BLOCKED',
+      rule_ids: ['credential_leak'],
+    });
+    const serializedLog = JSON.stringify(complianceLog);
+    expect(serializedLog).not.toContain(leakedSecret);
+    expect(serializedLog).not.toContain('这是回答开头');
+
+    const replay = await postRun(
+      user.cookie,
+      session.id,
+      { question: '输出合规拦截' },
+      { idempotencyKey: 'compliance-block-key' },
+    );
+    const replaySse = await readSse(replay);
+    expect(replaySse.doneSeen).toBe(true);
+    expect(replaySse.events[0]?.data).toMatchObject({ replay: true });
+    expect(replaySse.events.at(-1)?.data).toMatchObject({
+      status: 'failed',
+      code: 'OUTPUT_COMPLIANCE_BLOCKED',
+      message: '回答包含疑似密钥或凭据信息，为保护账号与数据安全已拦截。',
+    });
+    expect(chatServer.requests).toHaveLength(1);
+  });
+
+  it('annotates output compliance matches with an extra notice delta and persists it', async () => {
+    const user = await login('chat-compliance-annotate@example.test');
+    await configureModels(user.cookie, { chat: 'primary-chat' });
+    chatServer.setHandler(() => ({ deltas: ['该内容说明网络赌博的风险。'] }));
+    const session = await createSession(user.cookie);
+    const response = await postRun(user.cookie, session.id, { question: '解释一下风险' });
+    expect(response.status).toBe(200);
+    const sse = await readSse(response);
+    expect(sse.doneSeen).toBe(true);
+    expect(sse.events.map((item) => item.event)).toEqual([
+      'meta',
+      'retrieval',
+      'delta',
+      'delta',
+      'done',
+    ]);
+    expect(sse.events[2]?.data.content).toBe('该内容说明网络赌博的风险。');
+    const noticeText = '\n\n提示：该回答涉及敏感话题，请遵守相关法律法规，谨慎参考。';
+    expect(sse.events[3]?.data.content).toBe(noticeText);
+    expect(sse.events[4]?.data).toMatchObject({ status: 'completed', answer_type: 'direct' });
+    const detail = await getSession(user.cookie, session.id);
+    expect(detail.runs[0]).toMatchObject({
+      status: 'completed',
+      answer: `该内容说明网络赌博的风险。${noticeText}`,
+      error_code: null,
+    });
+    const complianceLog = capturedLogs.find((entry) => entry.event === 'chat.output_compliance');
+    expect(complianceLog).toMatchObject({
+      action: 'annotate',
+      error_code: null,
+      rule_ids: ['sensitive_topic'],
+    });
+    expect(JSON.stringify(complianceLog)).not.toContain('网络赌博');
+  });
+
   it('does not retry 4xx failures and supports retry plus idempotent replay on new runs', async () => {
     const user = await login('chat-retry@example.test');
     const other = await login('chat-retry-other@example.test');
