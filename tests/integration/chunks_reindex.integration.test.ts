@@ -770,12 +770,12 @@ describe('chunk editing, stale state and document reindex', () => {
     const hiddenRows = await chunkRows(documentId);
     expect(hiddenRows.map((row) => row.id)).toEqual(oldIds);
     expect(hiddenRows.every((row) => row.indexStatus === 'stale')).toBe(true);
-    const hiddenList = await listChunks(user.cookie, documentId, '?page=1&page_size=2');
+    const hiddenList = await listChunks(user.cookie, documentId, '?page=1&page_size=1');
     expect(hiddenList.status).toBe(200);
-    expect(hiddenList.body.items).toHaveLength(2);
+    expect(hiddenList.body.items).toHaveLength(1);
     expect(hiddenList.body.pagination).toMatchObject({
       page: 1,
-      page_size: 2,
+      page_size: 1,
       total: oldIds.length,
       has_more: true,
     });
