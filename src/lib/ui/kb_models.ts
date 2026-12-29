@@ -46,7 +46,8 @@ export function resolveModelBrandKey(
     ? services.find((item) => item.id === model.service_id)
     : undefined;
   if (service) {
-    const text = `${service.provider_key ?? ''} ${service.display_name ?? ''} ${service.base_url ?? ''}`.toLowerCase();
+    const text =
+      `${service.provider_key ?? ''} ${service.display_name ?? ''} ${service.base_url ?? ''}`.toLowerCase();
     if (/deepseek/.test(text)) return 'deepseek';
     if (/silicon|硅基/.test(text)) return 'siliconflow';
     if (/qwen|通义|千问|dashscope|aliyuncs/.test(text)) return 'qwen';

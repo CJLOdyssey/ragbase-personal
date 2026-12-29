@@ -17,10 +17,7 @@ export interface QueryOptimizeResult {
   latencyMs: number;
 }
 
-export function buildQueryOptimizeMessages(
-  query: string,
-  background: string,
-): ChatMessage[] {
+export function buildQueryOptimizeMessages(query: string, background: string): ChatMessage[] {
   const system = [
     '你是知识库检索问题优化器。请根据给定的对话背景，把用户问题补全为一条独立、完整、适合知识库检索的中文问题。',
     '要求：',

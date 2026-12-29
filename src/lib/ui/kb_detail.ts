@@ -193,8 +193,16 @@ export function effectiveSearchConfig(
       0,
       1,
     ),
-    quote_max: boundedInt(record.quote_max ?? record.quoteMax, DEFAULT_SEARCH_CONFIG.quote_max, 100, 20000),
-    using_rerank: pickBool(record.using_rerank ?? record.usingReRank, DEFAULT_SEARCH_CONFIG.using_rerank),
+    quote_max: boundedInt(
+      record.quote_max ?? record.quoteMax,
+      DEFAULT_SEARCH_CONFIG.quote_max,
+      100,
+      20000,
+    ),
+    using_rerank: pickBool(
+      record.using_rerank ?? record.usingReRank,
+      DEFAULT_SEARCH_CONFIG.using_rerank,
+    ),
     embedding_weight: boundedFloat(
       record.embedding_weight ?? record.embeddingWeight,
       DEFAULT_SEARCH_CONFIG.embedding_weight,
@@ -205,7 +213,10 @@ export function effectiveSearchConfig(
       record.using_query_optimize ?? record.usingQueryOptimize,
       DEFAULT_SEARCH_CONFIG.using_query_optimize,
     ),
-    rerank_model: pickString(record.rerank_model ?? record.rerankModel, DEFAULT_SEARCH_CONFIG.rerank_model),
+    rerank_model: pickString(
+      record.rerank_model ?? record.rerankModel,
+      DEFAULT_SEARCH_CONFIG.rerank_model,
+    ),
     rerank_candidate_num: boundedInt(
       record.rerank_candidate_num ?? record.rerankCandidateNum,
       DEFAULT_SEARCH_CONFIG.rerank_candidate_num,

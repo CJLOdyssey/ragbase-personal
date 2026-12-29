@@ -591,9 +591,14 @@ test('runs the full product flow through the real UI and backing services', asyn
     await page.waitForSelector('[role="dialog"]');
     await page.fill('#kbNameInput', KB_NAME);
     // 创建弹窗已改为四段（名称 + 索引/文本/图片模型），不再收「介绍」，文本模型必填
-    await page.locator('#kbIndexModelSelect').selectOption({ label: EMBED_MODEL_NAME });
-    await page.locator('#kbTextModelSelect').selectOption({ index: 1 });
-    await page.locator('[role="dialog"] button.btn-primary').click();
+    // 创建弹窗的模型选择器已改为按钮式下拉（v13-mpick），点开触发器后在菜单中选模型。
+    await page.locator('#kbIndexModelPicker').click();
+    await page
+      .locator('[role="dialog"] .v13-mpick-menu .v13-mpick-item', { hasText: EMBED_MODEL_NAME })
+      .click();
+    await page.locator('#kbTextModelPicker').click();
+    await page.locator('[role="dialog"] .v13-mpick-menu .v13-mpick-item').nth(1).click();
+    await page.locator('[role="dialog"] .modal-foot button.fg-btn-primary').click();
     await page.waitForSelector('[role="dialog"]', { state: 'detached' });
     await page.waitForFunction(
       (name) => [...document.querySelectorAll('.fg-kb-name')].some((el) => el.textContent === name),

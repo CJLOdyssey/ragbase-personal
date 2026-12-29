@@ -38,12 +38,7 @@ export interface PaginationDto {
 }
 
 export type KnowledgeBaseSortKey =
-  | 'updated_desc'
-  | 'updated_asc'
-  | 'created_desc'
-  | 'created_asc'
-  | 'name_asc'
-  | 'name_desc';
+  'updated_desc' | 'updated_asc' | 'created_desc' | 'created_asc' | 'name_asc' | 'name_desc';
 
 export const KNOWLEDGE_BASE_SORT_VALUES: readonly KnowledgeBaseSortKey[] = [
   'updated_desc',

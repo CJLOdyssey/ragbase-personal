@@ -1,8 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import {
-  kbSearchModeToApiMode,
-  parseKbSearchSettings,
-} from '@/lib/retrieval/kb_search_config';
+import { kbSearchModeToApiMode, parseKbSearchSettings } from '@/lib/retrieval/kb_search_config';
 import {
   buildQueryOptimizeMessages,
   optimizeSearchQuery,

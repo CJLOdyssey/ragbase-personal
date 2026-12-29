@@ -45,7 +45,10 @@ export function KbModelBadge({ brandKey, size = 18, className }: KbModelBadgePro
     return <ProviderBrandIcon brandKey={brandKey} size={size} className={className} />;
   }
   return (
-    <span className={className} style={{ display: 'inline-flex', color: 'var(--color-text-subtle)' }}>
+    <span
+      className={className}
+      style={{ display: 'inline-flex', color: 'var(--color-text-subtle)' }}
+    >
       <HexYIcon size={size} />
     </span>
   );

@@ -56,11 +56,7 @@ export function parseKbSearchSettings(settings: unknown): KbSearchSettings {
     modeRaw === 'local' || modeRaw === 'embedding' || modeRaw === 'mixed' ? modeRaw : 'mixed';
   const limit = clampNumber(record.limit, 1, 20);
   const similarity = clampNumber(record.similarity, 0, 1);
-  const embeddingWeight = clampNumber(
-    record.embeddingWeight ?? record.embedding_weight,
-    0,
-    1,
-  );
+  const embeddingWeight = clampNumber(record.embeddingWeight ?? record.embedding_weight, 0, 1);
   const rerankCandidate = clampNumber(
     record.rerankCandidateNum ?? record.rerank_candidate_num,
     1,
@@ -78,7 +74,8 @@ export function parseKbSearchSettings(settings: unknown): KbSearchSettings {
     rerankCandidateNum:
       rerankCandidate === null ? null : Math.max(1, Math.min(100, Math.round(rerankCandidate))),
     rerankWeight,
-    usingQueryOptimize: readBoolean(record.usingQueryOptimize ?? record.using_query_optimize) === true,
+    usingQueryOptimize:
+      readBoolean(record.usingQueryOptimize ?? record.using_query_optimize) === true,
     queryOptimizeBg: typeof bgRaw === 'string' ? bgRaw.trim().slice(0, 2000) : '',
   };
 }

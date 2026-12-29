@@ -175,7 +175,11 @@ describe('search configuration', () => {
       rerank_weight: 1,
     };
     expect(validateSearchConfig(full)).toEqual({ valid: true, error: null, value: full });
-    const normalized = validateSearchConfig({ ...base, similarity: 0.4567, embedding_weight: 0.555 });
+    const normalized = validateSearchConfig({
+      ...base,
+      similarity: 0.4567,
+      embedding_weight: 0.555,
+    });
     expect(normalized.valid).toBe(true);
     expect(normalized.value.similarity).toBe(0.46);
     expect(normalized.value.embedding_weight).toBe(0.56);
@@ -198,7 +202,12 @@ describe('search configuration', () => {
 
   it('serializes settings.search with prototype camelCase fields', () => {
     expect(
-      serializeSearchConfig({ ...base, search_mode: 'local', using_rerank: true, rerank_model: 'rr' }),
+      serializeSearchConfig({
+        ...base,
+        search_mode: 'local',
+        using_rerank: true,
+        rerank_model: 'rr',
+      }),
     ).toEqual({
       searchMode: 'local',
       limit: 5,

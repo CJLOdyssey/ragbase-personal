@@ -67,9 +67,7 @@ export async function POST(
 
       const vectorWeight = kbSearch.embeddingWeight ?? rag.hybridVectorWeight;
       const keywordWeight =
-        kbSearch.embeddingWeight !== null
-          ? 1 - kbSearch.embeddingWeight
-          : rag.hybridKeywordWeight;
+        kbSearch.embeddingWeight !== null ? 1 - kbSearch.embeddingWeight : rag.hybridKeywordWeight;
       const rerankEnabled = kbSearch.usingRerank ?? rag.rerankEnabled;
 
       const result = await searchKnowledgeChunks({

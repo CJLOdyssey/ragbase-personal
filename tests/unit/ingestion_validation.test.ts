@@ -329,8 +329,14 @@ describe('upload form, query, patch and batch validation', () => {
       no_index: false,
       format: 'pdf',
       updated_after: new Date('2026-12-15T00:00:00.000Z'),
+      sort: 'updated_desc',
     });
     expect(parsedQuery).not.toHaveProperty('tag');
+    expectAppError(
+      () => parseDocumentListQuery(new URL('http://localhost/api/v1/documents?sort=bogus')),
+      'VALIDATION_FAILED',
+      400,
+    );
     expect(
       parseDocumentListQuery(new URL('http://localhost/api/v1/documents?status=none')),
     ).toMatchObject({ status: null, no_index: true, updated_after: null });

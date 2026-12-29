@@ -1279,9 +1279,7 @@ export function KnowledgeBasesClient() {
                                 <span className="v13-mpick-ico">
                                   <KbModelBadge brandKey="" size={20} />
                                 </span>
-                                <span
-                                  className={`v13-mpick-name${config.value ? ' ph' : ''}`}
-                                >
+                                <span className={`v13-mpick-name${config.value ? ' ph' : ''}`}>
                                   未配置
                                 </span>
                                 {!config.value ? (
@@ -1319,9 +1317,7 @@ export function KnowledgeBasesClient() {
                                     </span>
                                     <span className="v13-mpick-name">{option.name}</span>
                                     {option.providerLabel ? (
-                                      <span className="v13-mpick-prov">
-                                        {option.providerLabel}
-                                      </span>
+                                      <span className="v13-mpick-prov">{option.providerLabel}</span>
                                     ) : null}
                                     {on ? (
                                       <span className="v13-mpick-check">

@@ -48,6 +48,10 @@
       "light": "#6537b5",
       "dark": "#b79bf0"
     },
+    "color-mix-end": {
+      "light": "#f9518e",
+      "dark": "#f9518e"
+    },
     "color-rerank-container": {
       "light": "color-mix(in srgb, #6537b5 12%, #ffffff)",
       "dark": "color-mix(in srgb, #b79bf0 18%, transparent)"

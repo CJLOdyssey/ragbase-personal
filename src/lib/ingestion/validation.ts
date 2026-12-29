@@ -112,12 +112,7 @@ export interface DocumentSkippedDto {
 }
 
 export type DocumentSortKey =
-  | 'updated_desc'
-  | 'updated_asc'
-  | 'created_desc'
-  | 'created_asc'
-  | 'name_asc'
-  | 'name_desc';
+  'updated_desc' | 'updated_asc' | 'created_desc' | 'created_asc' | 'name_asc' | 'name_desc';
 
 export const DOCUMENT_SORT_VALUES: readonly DocumentSortKey[] = [
   'updated_desc',

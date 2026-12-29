@@ -153,11 +153,18 @@ describe('重排结果排序与回落选择', () => {
     const fusedA = pool.find((item) => item.candidate.chunkId === 'a')!.score;
     const fusedB = pool.find((item) => item.candidate.chunkId === 'b')!.score;
     // 重排分 b 更高，但权重 0.2 时融合分高的 a 仍排前。
-    const ranked = applyRerankScores(pool, new Map([['a', 0.4], ['b', 0.9]]), {
-      topK: 5,
-      threshold: 0.1,
-      rerankWeight: 0.2,
-    });
+    const ranked = applyRerankScores(
+      pool,
+      new Map([
+        ['a', 0.4],
+        ['b', 0.9],
+      ]),
+      {
+        topK: 5,
+        threshold: 0.1,
+        rerankWeight: 0.2,
+      },
+    );
     expect(ranked.map((item) => item.candidate.chunkId)).toEqual(['a', 'b']);
     expect(ranked[0]!.score).toBeCloseTo(0.2 * 0.4 + 0.8 * fusedA, 6);
     expect(ranked[1]!.score).toBeCloseTo(0.2 * 0.9 + 0.8 * fusedB, 6);

@@ -8,7 +8,12 @@ import {
 
 const services = [
   { id: 'svc-1', provider_key: 'deepseek', display_name: 'DeepSeek 主账号', base_url: null },
-  { id: 'svc-2', provider_key: 'custom', display_name: '自建服务', base_url: 'http://localhost:11434/v1' },
+  {
+    id: 'svc-2',
+    provider_key: 'custom',
+    display_name: '自建服务',
+    base_url: 'http://localhost:11434/v1',
+  },
 ];
 
 describe('kb model option helpers', () => {
@@ -48,7 +53,13 @@ describe('kb model option helpers', () => {
         brandKey: 'deepseek',
         providerLabel: 'DeepSeek 主账号',
       },
-      { id: 'm2', name: 'bge-m3', type: 'embedding', brandKey: 'ollama', providerLabel: '自建服务' },
+      {
+        id: 'm2',
+        name: 'bge-m3',
+        type: 'embedding',
+        brandKey: 'ollama',
+        providerLabel: '自建服务',
+      },
     ]);
     expect(kbModelOptionsByType(options, 'chat').map((item) => item.id)).toEqual(['m1']);
     expect(kbModelOptionsByType(options, 'rerank')).toEqual([]);

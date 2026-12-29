@@ -495,20 +495,21 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
 
   const bootstrap = useCallback(async () => {
     try {
-      const [kbRaw, docsRaw, collectionsRaw, modelsRaw, bindingsRaw, servicesRaw] = await Promise.all([
-        apiRequest<unknown>(`/api/v1/knowledge-bases/${kbId}`),
-        apiRequest<unknown>(
-          `/api/v1/knowledge-bases/${kbId}/documents${buildQuery({
-            page: 1,
-            page_size: DOC_PAGE_SIZE,
-            sort: documentServerSort('time', 'desc'),
-          })}`,
-        ),
-        apiRequest<unknown>(`/api/v1/knowledge-bases/${kbId}/collections`),
-        apiRequest<unknown>('/api/v1/models'),
-        apiRequest<unknown>('/api/v1/model-bindings'),
-        apiRequest<unknown>('/api/v1/model-services').catch(() => []),
-      ]);
+      const [kbRaw, docsRaw, collectionsRaw, modelsRaw, bindingsRaw, servicesRaw] =
+        await Promise.all([
+          apiRequest<unknown>(`/api/v1/knowledge-bases/${kbId}`),
+          apiRequest<unknown>(
+            `/api/v1/knowledge-bases/${kbId}/documents${buildQuery({
+              page: 1,
+              page_size: DOC_PAGE_SIZE,
+              sort: documentServerSort('time', 'desc'),
+            })}`,
+          ),
+          apiRequest<unknown>(`/api/v1/knowledge-bases/${kbId}/collections`),
+          apiRequest<unknown>('/api/v1/models'),
+          apiRequest<unknown>('/api/v1/model-bindings'),
+          apiRequest<unknown>('/api/v1/model-services').catch(() => []),
+        ]);
       if (!isRecord(kbRaw) || typeof kbRaw.id !== 'string') {
         throw new Error('知识库响应格式不正确');
       }
@@ -710,7 +711,10 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
     : null;
   const textOption = textModelId ? modelOptionMap.get(textModelId) : undefined;
   const imageOption = imageModelId ? modelOptionMap.get(imageModelId) : undefined;
-  const chatModelOptions = useMemo(() => kbModelOptionsByType(modelOptions, 'chat'), [modelOptions]);
+  const chatModelOptions = useMemo(
+    () => kbModelOptionsByType(modelOptions, 'chat'),
+    [modelOptions],
+  );
   const rerankModelOptions = useMemo(
     () => kbModelOptionsByType(modelOptions, 'rerank'),
     [modelOptions],
@@ -852,10 +856,13 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
     setModalError(null);
     try {
       if (modal.type === 'folder_edit') {
-        const updated = await apiRequest<CollectionItem>(`/api/v1/collections/${modal.collectionId}`, {
-          method: 'PATCH',
-          body: { name },
-        });
+        const updated = await apiRequest<CollectionItem>(
+          `/api/v1/collections/${modal.collectionId}`,
+          {
+            method: 'PATCH',
+            body: { name },
+          },
+        );
         setCollections((prev) =>
           prev.map((collection) => (collection.id === updated.id ? updated : collection)),
         );
@@ -907,7 +914,11 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
       while (grew) {
         grew = false;
         for (const collection of collections) {
-          if (collection.parent_id && idsToRemove.has(collection.parent_id) && !idsToRemove.has(collection.id)) {
+          if (
+            collection.parent_id &&
+            idsToRemove.has(collection.parent_id) &&
+            !idsToRemove.has(collection.id)
+          ) {
             idsToRemove.add(collection.id);
             grew = true;
           }
@@ -940,10 +951,13 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
     setBusy(true);
     setModalError(null);
     try {
-      const updated = await apiRequest<CollectionItem>(`/api/v1/collections/${modal.collectionId}`, {
-        method: 'PATCH',
-        body: { parent_id: target || null },
-      });
+      const updated = await apiRequest<CollectionItem>(
+        `/api/v1/collections/${modal.collectionId}`,
+        {
+          method: 'PATCH',
+          body: { parent_id: target || null },
+        },
+      );
       setCollections((prev) =>
         prev.map((collection) => (collection.id === updated.id ? updated : collection)),
       );
@@ -957,6 +971,7 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
   };
 
   const retrainDocument = async (documentId: string) => {
+    setDocActionError(null);
     try {
       await apiRequest<unknown>(`/api/v1/documents/${documentId}/reindex`, {
         method: 'POST',
@@ -965,7 +980,7 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
       showToast('已重新加入训练队列', 'success');
       await refreshAfterMutation();
     } catch (error) {
-      showToast(getApiErrorMessage(error), 'error');
+      setDocActionError(getApiErrorMessage(error));
     }
   };
 
@@ -2012,7 +2027,8 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
                           ‹
                         </button>
                         <span>
-                          {historyPage} / {Math.max(1, Math.ceil(historyPagination.total / HISTORY_PAGE_SIZE))}
+                          {historyPage} /{' '}
+                          {Math.max(1, Math.ceil(historyPagination.total / HISTORY_PAGE_SIZE))}
                         </span>
                         <button
                           type="button"
@@ -2197,7 +2213,9 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
               <Icon name="chevron-down" size={12} />
             </span>
           </button>
-          {embeddingOption && modelNames.embedding && embeddingOption.name !== modelNames.embedding ? (
+          {embeddingOption &&
+          modelNames.embedding &&
+          embeddingOption.name !== modelNames.embedding ? (
             <div className="fg-kb-info-sub">全局默认：{modelNames.embedding}</div>
           ) : null}
         </div>
@@ -2255,7 +2273,10 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
                 <div
                   className="fg-sort-menu fg-row-menu"
                   role="menu"
-                  style={{ left: Math.min(rowMenuPos.x, window.innerWidth - 190), top: rowMenuPos.y }}
+                  style={{
+                    left: Math.min(rowMenuPos.x, window.innerWidth - 190),
+                    top: rowMenuPos.y,
+                  }}
                 >
                   <button type="button" role="menuitem" onClick={() => openFolderEdit(folder)}>
                     重命名
@@ -2380,7 +2401,13 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
           <div className="fg-field">
             <div className="fg-field-label">头像 &amp; 名称</div>
             <div className="fg-name-row">
-              <input type="file" id="kb-detail-avatar-file" hidden accept="image/png,image/jpeg,image/webp" onChange={(event) => void handleAvatarPick(event, setEditAvatar)} />
+              <input
+                type="file"
+                id="kb-detail-avatar-file"
+                hidden
+                accept="image/png,image/jpeg,image/webp"
+                onChange={(event) => void handleAvatarPick(event, setEditAvatar)}
+              />
               <button
                 type="button"
                 className="fg-avatar-btn fg-avatar-pick"
@@ -2507,9 +2534,7 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
       >
         <div className="fg-queue-list">
           {trainingDocs.length === 0 ? (
-            <div className="fg-queue-empty">
-              {kb.name} 当前没有排队或处理中的任务
-            </div>
+            <div className="fg-queue-empty">{kb.name} 当前没有排队或处理中的任务</div>
           ) : (
             trainingDocs.map((doc) => {
               const status = documentStatusMeta(doc.status);
@@ -3027,12 +3052,17 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
                 const active = configDraft.search_mode === option.value;
                 const mixedExtra =
                   option.value === 'mixed' ? (
-                    <div className="fg-cfg-radio-extra" onClick={(event) => event.stopPropagation()}>
+                    <div
+                      className="fg-cfg-radio-extra"
+                      onClick={(event) => event.stopPropagation()}
+                    >
                       <div className="fg-cfg-mixweight">
                         <div className="fg-cfg-mixweight-top">
                           <div>
                             <span className="lbl">语义检索</span>
-                            <span className="val">{Number(configDraft.embedding_weight).toFixed(2)}</span>
+                            <span className="val">
+                              {Number(configDraft.embedding_weight).toFixed(2)}
+                            </span>
                           </div>
                           <div>
                             <span className="lbl">全文检索</span>
@@ -3482,7 +3512,9 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
                     <textarea
                       id="fgCfg_queryOptimizeBg"
                       className="fg-textarea"
-                      placeholder={'例如：\n关于 Python 的介绍和使用等问题。\n当前对话与游戏《GTA5》有关。'}
+                      placeholder={
+                        '例如：\n关于 Python 的介绍和使用等问题。\n当前对话与游戏《GTA5》有关。'
+                      }
                       value={configDraft.query_optimize_bg}
                       onChange={(event) =>
                         setConfigDraft((prev) => ({
@@ -3530,14 +3562,14 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
           {(() => {
             const current =
               modelPicker === 'embedding'
-                ? embeddingOption?.id ?? ''
+                ? (embeddingOption?.id ?? '')
                 : modelPicker === 'text'
-                  ? (typeof kb?.settings?.dataset_text_model_id === 'string'
-                      ? (kb.settings.dataset_text_model_id as string)
-                      : '')
-                  : (typeof kb?.settings?.dataset_image_model_id === 'string'
-                      ? (kb.settings.dataset_image_model_id as string)
-                      : '');
+                  ? typeof kb?.settings?.dataset_text_model_id === 'string'
+                    ? (kb.settings.dataset_text_model_id as string)
+                    : ''
+                  : typeof kb?.settings?.dataset_image_model_id === 'string'
+                    ? (kb.settings.dataset_image_model_id as string)
+                    : '';
             const items: KbModelOption[] =
               modelPicker === 'embedding'
                 ? kbModelOptionsByType(modelOptions, 'embedding')

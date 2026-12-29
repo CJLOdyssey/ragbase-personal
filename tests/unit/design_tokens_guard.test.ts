@@ -30,7 +30,7 @@ const HEX = /#[0-9a-fA-F]{3,8}\b/g;
  */
 const HEX_BASELINE: Record<string, number> = {
   'src/app/globals.css': 264,
-  'src/app/(app)/knowledge-bases/[id]/knowledge_base_detail_client.tsx': 31,
+  'src/app/(app)/knowledge-bases/[id]/knowledge_base_detail_client.tsx': 28,
   'src/components/icons.tsx': 5,
   'src/lib/ui/provider_brand_glyphs.ts': 20,
 };
