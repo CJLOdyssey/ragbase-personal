@@ -19,6 +19,7 @@ const DOC_NAME = 'E2E校验资料.md';
 const MARKER = `ragbase-t35-${RUN_ID}`;
 const API_KEY = `sk-e2e-flow-${RUN_ID.slice(-8)}`;
 const EMBED_MODEL_NAME = 'e2e-embedding';
+const CHAT_MODEL_NAME = 'e2e-chat';
 const ARTIFACT_DIR = resolve(process.cwd(), 'output/t35_e2e');
 
 let server: ChildProcess | undefined;
@@ -548,14 +549,20 @@ test('runs the full product flow through the real UI and backing services', asyn
     expect(createResponse.status()).toBe(201);
     await providerDrawer.waitFor({ state: 'hidden', timeout: 8_000 });
 
-    await page.getByRole('button', { name: '模型检测' }).first().click();
-    await page.waitForFunction(() => document.body.innerText.includes('连接正常'), null, {
-      timeout: 15_000,
-    });
-    expect(upstreamRequests.some((item) => !item.stream)).toBe(true);
-
     await page.click('#fgAiNavDefault');
     await page.waitForSelector('#fgAiPanelDefault');
+    // 新工作区创建服务商不再自动预置模型：先通过默认页签创建会话模型并自动绑定 chat
+    await page.locator('.fg-ai-bindadd').filter({ hasText: '添加对话模型' }).click();
+    await page.waitForSelector('#fgAiModelEditor');
+    await page.fill('#paModelName', CHAT_MODEL_NAME);
+    const chatPromise = page.waitForResponse(
+      (response) =>
+        response.url().endsWith('/api/v1/models') && response.request().method() === 'POST',
+    );
+    await page.locator('.fg-ai-modeleditfoot button.btn-primary').click();
+    expect((await chatPromise).status()).toBe(201);
+    await page.waitForFunction(() => !document.querySelector('#fgAiModelEditor'));
+
     await page.locator('.fg-ai-bindadd').filter({ hasText: '添加向量模型' }).click();
     // 绑定角色改为统一「新建模型」弹窗（fgAiModelEditor），模型 ID 字段为 #paModelName
     await page.waitForSelector('#fgAiModelEditor');
@@ -568,6 +575,14 @@ test('runs the full product flow through the real UI and backing services', asyn
     await page.locator('.fg-ai-modeleditfoot button.btn-primary').click();
     expect((await embedPromise).status()).toBe(201);
     await page.waitForFunction(() => !document.querySelector('#fgAiModelEditor'));
+
+    // 回到服务商页签，对刚创建的服务商执行真实模型检测（非流式请求打到本地上游）
+    await page.click('#fgAiNavService');
+    await page.getByRole('button', { name: '模型检测' }).first().click();
+    await page.waitForFunction(() => document.body.innerText.includes('连接正常'), null, {
+      timeout: 15_000,
+    });
+    expect(upstreamRequests.some((item) => !item.stream)).toBe(true);
 
     const bindings = await waitForDb(
       () =>
@@ -596,7 +611,10 @@ test('runs the full product flow through the real UI and backing services', asyn
       .locator('[role="dialog"] .v13-mpick-menu .v13-mpick-item', { hasText: EMBED_MODEL_NAME })
       .click();
     await page.locator('#kbTextModelPicker').click();
-    await page.locator('[role="dialog"] .v13-mpick-menu .v13-mpick-item').nth(1).click();
+    await page
+      .locator('[role="dialog"] .v13-mpick-menu .v13-mpick-item', { hasText: CHAT_MODEL_NAME })
+      .first()
+      .click();
     await page.locator('[role="dialog"] .modal-foot button.fg-btn-primary').click();
     await page.waitForSelector('[role="dialog"]', { state: 'detached' });
     await page.waitForFunction(
