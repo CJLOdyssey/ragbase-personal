@@ -1974,3 +1974,32 @@ scripts/check_tls_expiry.sh
 - 可以立刻以「真实、可核查」的方式交付的，是**这份自评估底稿**与**证书巡检脚本**；
 - 不能交付的是**备案回执**——那需要真实申报；
 - 当前服务形态（公开注册 + 无内容审核 + 无 AI 标识）直接申报备案不具备条件，先按第 4 节选路径。
+
+## 8. 批次 12 T38 生产上线与验收记录（2026-12-29）
+
+> 授权：用户消息「T38 授权；差异已过目，修复指纹并重签」「T38 授权」。本记录只陈述实测与未完成项，不将未取证项写成已完成。
+
+### 8.1 视觉指纹修复与重签（T35 收尾）
+
+- `scripts/visual_fingerprint.mjs` 的 `hashFileList()` 由 `hash.toString('hex')` 修复为 `hash.digest('hex')`；`tests/unit/visual_screens_guard.test.ts` 增补源码断言与 64 位十六进制哈希功能断言。
+- 在 HEAD 干净导出树 + CI 产物 `BUILD_ID=zwXV5nYCyUsByTFpa5S3b` 上重采 74/74 张（0 错 0 缺图）；用户重签 `tests/fixtures/ui/visual_signoff.json`（`2026-12-29T08:58:46Z`，指纹 `fbc23d831645a6ecb2e7b837923c9f6c8bead66351ab1c6dfa0599047731777f`）；`npm run test:visual` 通过；最终 diff 报告 74/74 不变，P0/P1/P2=0。
+- 修复后首次进入 CI 同机 base-vs-head 差分，连续修复 3 个潜伏问题：base worktree 的 `node_modules` 改 `cp -al` 硬链接、base/head 服务注入 `TZ=Asia/Shanghai`、`withServer()` 返回 `fn()` 结果；随后 CI run `52489650755` 全绿。证据：`output/t35_e2e_diff_report.{json,md}`、`tmp/t35_*`。
+
+### 8.2 生产发布与密钥轮换
+
+- 发布脚本 `scripts/release_one_click.sh`（`SKIP_BUILD=1`）选定 CI run `52489650755`，下载 artifact `next-build` 103MB，`BUILD_ID=l8FcIIPOvh4s51L3L7tqd`；release `20261229T093052Z`；迁移 20→23（`0020_model_type_image`、`0021_drop_kb_avatar`、`0022_rerank_and_rewrite`）；4 个 unit active、health 200；日志 `tmp/t38_release_one_click.log`。
+- 备份：`/opt/ragbase/shared/backups/database_20261229T093157Z.dump`（127K，`pg_restore --list` 通过）；实际恢复到临时库 `ragbase_t38_restore_check` 校验 27 张公共表、20 条迁移后删除。配置备份 `config_20261229T093157Z.env` 已 shredded。
+- 轮换：原仅 `APP_ENCRYPTION_KEY`（k1）+ `SESSION_SECRET`；更新为 k2 主密钥+新 `SESSION_SECRET`，k1 暂入 `APP_ENCRYPTION_PREVIOUS_KEYS`；`rotate_model_keys` dry-run 2 条 pending/unreadable 0 → apply reencrypted 2/unreadable 0 → verify already_primary 2/pending 0/unreadable 0；移除 PREVIOUS_KEYS 后 4 units 重启 active、health 200；旧配置备份 shredded 删除，密钥未入库（`tmp/t38_rotate_{dryrun,apply,verify}.log`）。
+
+### 8.3 生产冒烟与限流排障
+
+- 前几轮冒烟出现检索 `embedding_fallback`（`MODEL_UNAVAILABLE`）与导入失败；从生产日志和临时库 `import_jobs.error_message` 确认上游 AMD OneClick 返回 `HTTP 429`（`Retry-After: 10`，上限 4 请求/分钟），应用直连 Embedding 返回 2048 维成功。按 4 RPM 节拍（模型调用间隔 16–45s）重跑。
+- 最终冒烟 `output/t38_prod_smoke_report.json` 30/30 通过（日志 `tmp/t38_prod_smoke_run5.log`）：公网/站点配置 6 项；注册/密码登录/SMTP 接口（register 与 delete_account 204）；克隆模型并逐测（DeepSeek 14732ms、GLM 10289ms、Qwen 28740ms 均 ok；Embedding 939ms ok）；建库/上传/异步索引进度 100；混合检索 `hybrid degraded=false hit_count=1 citations=1`（1022ms）；流式问答 200/14794ms/关键字命中；回收站软删与恢复；注销与残留核验 0。
+- 清理：合成账号/知识库/会话/验证码全部清除（`auth_email_codes` 按设计保留 30 天仅哈希，合成行随后删除）；生产临时脚本 `t38_admin_ops.cjs`、`embed_probe.ts`、`embed_http_probe.ts`、`dbg_query.cjs` 与 `shared/config.env.t38k2` 已删除，数据库复核 `t38-smoke-*`/`t38probe-*` 全 0；本地私有 PG 55434、Redis 6380、3121 next server 已停止，`/home/user/resign_tree`、`/home/user/t38_deploy_clone` 已删除。
+
+### 8.4 未完成与已披露限制
+
+- 上游 AI/Embedding/SMTP/OSS 凭据需人类在服务商控制台吊销更换；AI 无法生成真实上游 Key。
+- 外部监控告警通道未配置（仅 systemd 定时器与手工健康检查）；上线后 30 分钟观察未做；SMTP 实测到接口 204，收件箱实际到达未人工确认。
+- 回滚受 `0021_drop_kb_avatar` 破坏性迁移、旧 release 已 prune、k1 旧密钥已销毁限制，只能依赖 `database_20261229T093157Z.dump` 恢复库后重部署旧代码（会丢失发布后数据）。
+- AMD 限流 4 RPM 未加自动 Retry-After 重试，突发时限流会导致检索降级关键词、导入快速重试失败；T36 真实评测仍待批次 10（T44/T46）推送后执行。

@@ -31,7 +31,7 @@
 - 适用：GitHub Actions、构建产物、测试环境、生产发布与回滚
 - 关联文档：`docs/engineering/engineering.md`、`docs/platform/architecture.md`、`docs/platform/delivery.md`
 
-> 当前状态：`.github/workflows/ci.yml` 已建立并在 GitHub Actions 真实运行（2026-12-23）；Compose/systemd/Nginx 配置与部署、备份、恢复、回滚脚本已落地并完成本地 dry-run。生产部署仍须人类批准与提供资源，AI 不执行生产上线。
+> 当前状态：`.github/workflows/ci.yml` 已建立并在 GitHub Actions 真实运行；Compose/systemd/Nginx 配置与部署、备份、恢复、回滚脚本已落地并完成 dry-run。2026-12-29 经人类授权完成生产发布（`develop@ba8e98d`，release `20261229T093052Z`，`BUILD_ID=l8FcIIPOvh4s51L3L7tqd`，迁移 23/23）与密钥轮换，生产冒烟 30/30，详见 `docs/releases/release_log.md` 第 3 节；AI 定时任务与任何无人值守流程仍不得自行部署生产或修改生产数据库。
 
 ### 1. 原则
 
@@ -111,10 +111,10 @@ test:unit、test:integration、test:e2e、test:visual、db:migrate、config:chec
 | `build` | `npm run build` 并检查 `.next` 不含 `.env*`/私钥文件 |
 | `release-gate` | 仅 PR 目标为 `main` 时运行，依赖以上全部作业 |
 
-真实运行记录（2026-12-29）：最新提交 `ec0a5ed` 的 push `develop` 运行 [52472596460](https://github.com/CJLOdyssey/ragbase-personal/actions/runs/52472596460) 全部 success（`static`/`unit`/`security`/`integration (1/4..4/4)`/`migration`/`e2e (1/2)`/`e2e (2/2)`/`visual`/`build`），`release-gate` 在 push 事件按条件 skipped，仅在 PR→`main` 运行时生效。
-`build` 产物 `next-build`（106,591,823 bytes，`BUILD_ID=muEJKMUk9UMS3Mt9nwT7z`）自批次 12 起携带 `.next`、完整 `src`、`package.json`、`next.config.ts`（Worker 以 tsx 运行 `src/workers/*`，必须随构建同步完整源码）。
-同批本地复验：`scripts/deployment_dry_run.sh` 退出码 0；在干净克隆中用 `scripts/release_one_click.sh --dry-run` 完成「选定 run → 下载产物 → 校验 BUILD_ID → 解包替换 `.next`」全流程（未部署）；`npm run config:check` 测试配置通过、占位生产配置被拒绝。
-此前 2026-12-23 运行 `51252854885`（提交 `0d82adf`）同样全绿。证据见 `output/t37_ci_deployment_report.json`、`output/t37_ci_run_52472596460_jobs.json`。
+真实运行记录（2026-12-29，批次 12 收尾）：最新提交 `ba8e98d` 的 push `develop` 运行 [52489650755](https://github.com/CJLOdyssey/ragbase-personal/actions/runs/52489650755) 全部 success（`static`/`unit`/`security`/`integration (1/4..4/4)`/`migration`/`e2e (1/2)`/`e2e (2/2)`/`visual`（含同机 base-vs-head 差分 5m49s）/`build`），`release-gate` 在 push 事件按条件 skipped，仅在 PR→`main` 运行时生效。
+`build` 产物 `next-build`（103MB，`BUILD_ID=l8FcIIPOvh4s51L3L7tqd`）自批次 12 起携带 `.next`、完整 `src`、`package.json`、`next.config.ts`（Worker 以 tsx 运行 `src/workers/*`，必须随构建同步完整源码）。该产物已于 2026-12-29 部署生产（release `20261229T093052Z`）。
+同批本地复验：`scripts/deployment_dry_run.sh` 退出码 0；在干净克隆中用 `scripts/release_one_click.sh --dry-run` 完成「选定 run → 下载产物 → 校验 BUILD_ID → 解包替换 `.next`」全流程；实发后 `release_one_click.sh` 完成真实部署与线上 BUILD_ID 比对；`npm run config:check` 测试配置通过、占位生产配置被拒绝。
+此前 2026-12-29 提交 `ec0a5ed` 的运行 `52472596460`、2026-12-23 提交 `0d82adf` 的运行 `51252854885` 同样全绿。证据见 `output/t37_ci_deployment_report.json`、`output/t37_ci_run_52472596460_jobs.json`、`tmp/t38_release_one_click.log`。
 
 CI 不需要也不配置真实生产 secrets：测试凭据为 workflow 内临时非敏感值，`config/.env.local` 仅在 runner 临时生成并 `chmod 600`，不缓存、不上传、不连接生产。真实模型 Key、阿里云 OSS/SMTP 等生产或联调凭据仍由人类通过受控环境注入，不进入 GitHub Actions 日志。生产手动发布 workflow 与 GitHub `production` Environment 审批由人类创建/确认（AI 不创建或修改生产部署工作流权限），本仓库仅提供可在受控主机执行的部署脚本。
 
@@ -380,6 +380,19 @@ E2E 自动化入口：本地先 `npm run build`、启动测试 PostgreSQL/Redis�
 - OCR、视觉理解作为按需能力，未配置时明确提示，不伪造识别结果。
 - 生成式 AI 备案/安全评估要求待合规负责人确认，文档不代替主管部门意见。
 - 子域名最终前缀未定，部署前由人类提供 DNS 解析与证书配置。
+- AMD OneClick 上游账号限流 4 请求/分钟（HTTP 429，`Retry-After: 10`）；应用未实现自动 `Retry-After` 重试，突发时限流会使检索降级为关键词、导入任务 3 次快速重试可能失败；建议升级 AMD 额度或后续补 429 退避重试。
+- 生产未配置外部监控告警通道（现有 systemd 定时器 `ragbase-database-backup.timer`、`ragbase-trash-cleanup.timer`、`ragbase-prune.timer` 与公网健康检查，无 5xx/模型失败/SMTP 失败主动告警）；上线后 30 分钟观察未执行。
+- SMTP 生产实测到发送接口 204；收件箱实际到达未人工确认。上游 AI/Embedding/SMTP/OSS 凭据轮换需人类在服务商控制台完成。
+- 回滚受 `0021_drop_kb_avatar` 破坏性迁移、旧 release 已 prune 与 k1 旧密钥已销毁限制：只能以 `database_20261229T093157Z.dump` 恢复数据库并重新部署旧代码，会丢失发布后新写入数据。
+
+### 10. T38 生产发布与上线实测（2026-12-29）
+
+- 发布：`develop@ba8e98d` / CI run `52489650755` / artifact `next-build` 103MB / `BUILD_ID=l8FcIIPOvh4s51L3L7tqd` / release `/opt/ragbase/releases/20261229T093052Z`；迁移 20→23（`0020_model_type_image`、`0021_drop_kb_avatar`、`0022_rerank_and_rewrite`）；4 个 systemd unit active，公网 `/api/v1/health` 200。
+- 备份与恢复：`database_20261229T093157Z.dump`（127K）`pg_restore --list` 通过；另恢复到临时库 `ragbase_t38_restore_check` 校验 27 张公共表、20 条迁移记录（`pg_restore --exit-on-error`）后删除临时库。
+- 密钥轮换：主密钥信封 k1→k2（`APP_ENCRYPTION_KEY_ID=k2`）+ `SESSION_SECRET` 轮换；`rotate_model_keys` 扫描 2 条模型密钥：dry-run pending 2 → apply reencrypted 2 / unreadable 0 → verify already_primary 2 / pending 0 / unreadable 0；移除 `APP_ENCRYPTION_PREVIOUS_KEYS` 后 4 units 重启 active、health 200；旧配置备份已 shredded 删除、密钥未入库。
+- 生产冒烟 `output/t38_prod_smoke_report.json` 30/30：公网/站点配置、注册/密码登录/SMTP 接口（register 与 delete_account 204）、模型逐测（DeepSeek 14732ms、GLM 10289ms、Qwen 28740ms 均 ok；Embedding 939ms ok）、建库/上传/索引进度 100、混合检索 `mode=hybrid degraded=false hit_count=1 citations=1`（1022ms）、流式问答 200/14794ms/命中关键字、回收站恢复、注销残留 0。
+- 上游限流排障：前几轮冒烟 `retrieval.embedding_fallback MODEL_UNAVAILABLE`、导入失败经日志与 `import_jobs.error_message` 定位为 AMD `HTTP 429`（4 请求/分钟），非代码路径故障；按 16–45s 模型调用间隔重跑全部通过。所有合成数据与生产临时脚本已清理；本地临时 PG/Redis/next 服务与导出树/克隆目录已停止删除。
+- 完整记录见 `docs/releases/release_log.md` 第 3 节与 `docs/archive/history.md` 第 8 节。
 <!-- source: docs/platform/delivery.md -->
 ## 3. 企业级测试用例规范与用例集（原 enterprise_test_case_spec_v2.md）
 

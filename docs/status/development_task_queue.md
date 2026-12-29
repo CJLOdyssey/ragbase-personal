@@ -73,8 +73,7 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 |---|---|---|---|---|
 | 02 检索与问答 > 召回 > 索引增强（问题生成 + 摘要） | T44 | pending | 未开工；批次 10 | — |
 | 02 检索与问答 > 混合检索 > 宜级快速项 | T46 | pending | 未开工；批次 10 | — |
-| 02 检索与问答 > 评测基线 > AI 评测与真实模型联调 | T36 | pending | 待批次 10 推送：截至 2026-12-29 远端 develop 仍为 `ec0a5ed`（T44/T46 未推），须等其推完再跑真实评测，否则测的是旧索引 | 批次 10 |
-| 03 上线 > 发布 > 上线总验收与生产发布 | T38 | pending | 已就绪待授权：T34/T37/T35 于 2026-12-29 完成并推送；生产部署与密钥轮换须先取得用户明确授权，未授权前不执行任何生产操作 | —（T34–T37 已完成） |
+| 02 检索与问答 > 评测基线 > AI 评测与真实模型联调 | T36 | pending | 待批次 10 推送：截至 2026-12-29 远端 develop 已含批次 12 的 `ba8e98d`，但批次 10（T44/T46）仍未推送，须等其推完再跑真实评测，否则测的是旧索引 | 批次 10 |
 
 ### 4.2 卡点归并
 
@@ -83,9 +82,9 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 | 等你截图拍板（批次 3） | 0 | — | 2026-12-29 用户确认提交，批次 3 已完成并推送 |
 | 无（T39/T40/T41/T42/T43/T45 已完成） | 0 | — | T44/T46 按批次 10 排队；批次 7、8、9 已关闭 |
 | 可立即开工、无外部依赖 | 2 项（1 批） | T44、T46 | **批次 10（T44、T46）**；批次 11 已完成 |
-| 可与批次 10 并行 | 0 项 | — | 批次 12 前三项 T34/T37/T35 已于 2026-12-29 完成并推送（证据 `output/t34_security_report.json`、`output/t37_ci_deployment_report.json`、`output/t35_e2e_diff_report.md`） |
-| 等批次 10 推完 | 2 项 | T44、T46、T36 | 批次 10（T44、T46）未推送；T36 须等批次 10 推完再跑真实评测 |
-| 等你授权 | 1 项 | T38 | 生产部署与密钥轮换需明确授权；T34–T37 已完成，授权后按批次 12 收尾 |
+| 批次 12 已闭环部分 | 0 项 | — | T34/T37/T35/T38 已于 2026-12-29 完成并推送（生产发布 record `20261229T093052Z`，冒烟 30/30；证据 `output/t34_security_report.json`、`output/t37_ci_deployment_report.json`、`output/t35_e2e_diff_report.md`、`output/t38_prod_smoke_report.json`） |
+| 等批次 10 推完 | 1 项 | T36 | 批次 10（T44、T46）未推送；T36 须等批次 10 推完再跑真实评测（T44/T46 自身属批次 10） |
+| 等你授权 | 0 项 | — | T38 已于 2026-12-29 按用户授权完成生产发布、密钥轮换、冒烟与清理 |
 
 ### 4.3 窗口批次（一批一窗；2026-12-28 排定，2026-12-29 调整）
 
@@ -103,12 +102,12 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 | 08 | T40、T41 | 已完成 | 评测集 v2 指标门禁 + 单测 + 契约守卫 |
 | 09 | T42、T45 | 已完成 | 评测集 v2 指标门禁（`output/eval_v2_batch9.json` 自动门禁全过）+ 单测 |
 | 10 | T44、T46 | 第 4 顺位 | 评测集 v2 指标门禁 + 单测 |
-| 12 | T34、T35、T37、T36、T38 | 执行中（T34/T37/T35 已完成，T36 等批次 10、T38 待授权） | T34 安全用例通过且跨用户读写拒绝 ✅；T37 CI/部署脚本 dry-run 通过 ✅；T35 E2E 通过 + 按已签署实现基线重生成 diff 报告 ✅（18 张超阈值待用户复核）；T36 真实模型评测待批次 10 推完；T38 上线总验收待用户授权 |
+| 12 | T34、T35、T37、T36、T38 | T34/T37/T35/T38 已完成；T36 等批次 10 | T34 安全用例通过且跨用户读写拒绝 ✅；T37 CI/部署脚本 dry-run 通过 ✅；T35 指纹修复并重签后 E2E 通过 + diff 报告 74/74 不变 ✅；T38 生产发布 release `20261229T093052Z`（`BUILD_ID=l8FcIIPOvh4s51L3L7tqd`，迁移 23/23）、主密钥信封与 SESSION_SECRET 轮换、生产冒烟 30/30、临时资源清理归零 ✅；T36 待批次 10 推完 |
 | 11 | P09–P15 | 已完成 | P09–P11 改前/改后截图拍板；P12–P15 定向单测 + 运行态接口/页面截图 + 本地 build + 文档写回 |
 
 批次结论索引：
 - 已完成：批次 1（2026-12-28，74/74 张基线已签署，`test:visual` 绿）、批次 2（2026-12-29，导入页截图与探针已拍板）、批次 3（2026-12-29，假控件与装饰字段 16 项落地并推送）、批次 6（2026-12-28，评测集 v2 基线）、批次 7（2026-12-29，T43 输出合规接入 + 资料标签残留删除与契约同步，`b4a8027`/`b4a4dad`/`96c2011`/`6dae1e7`）、批次 8（2026-12-29，重排 + 多轮改写）、批次 9（2026-12-29，T42 分类拆解 + T45 表格版面，自动门禁全过）、批次 11（2026-12-29，P09–P15 知识库视觉对齐与分页排序/搜索配置/编辑数据/测试历史全栈落地）。
-- 进行中：批次 12（M4 验证与上线）：T34/T37/T35 已于 2026-12-29 完成并随本批一次推送；T36 待批次 10 推完，T38 待用户授权，未关闭。
+- 进行中：批次 12（M4 验证与上线）：T34/T37/T35/T38 已于 2026-12-29 完成并推送（T35 指纹修复并重签、T38 生产上线与轮换已完成）；仅余 T36，待批次 10（T44/T46）推完后补跑真实评测。
 - 待开工：批次 10（T44、T46）。批次 4、5 已随批次 11 关闭，不再单独开工。
 
 ## 5. 任务清单
@@ -174,10 +173,10 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 | ID | 任务/交付 | 验收标准 | 人类操作 | 依赖 | 状态 |
 |---|---|---|---|---|---|
 | T34 | 安全与接口回归测试：越权、认证/限流、SSRF、上传、XSS/CSRF、配额、密钥泄漏扫描、备份回滚 | 相关安全用例通过；跨用户读写均拒绝且无副作用；日志/响应/备份无密钥或验证码；定向测试记录真实；不跑全量本地测试 | 无 | T03–T16 | done（批次 12 复验 2026-12-29：新增嵌套资源跨用户安全回归用例一次通过，无需改生产代码；证据 `output/t34_security_report.json`） |
-| T35 | E2E 全流程与截图 diff 报告：登录→建库→导入→问答→模型→回收站→Logo；生成汇总报告 | E2E 在本地/测试环境通过；失败截图与 diff 保留；报告列出每页差异、P0/P1/P2 与结论；不自动修改阈值或 mask 规避失败 | 无用户逐页确认；UI 最终验收由 T33 的 AI 自检记录收口 | T33,T34 | done（批次 12 复验 2026-12-29：全流程 E2E 在 CI 构建产物上重跑通过；逐页 diff 报告改按已签署实现基线生成，47/74 张变化、18 张超阈值待用户复核；证据 `output/t35_e2e_diff_report.md`、`output/t35_e2e_flow_result.json`） |
+| T35 | E2E 全流程与截图 diff 报告：登录→建库→导入→问答→模型→回收站→Logo；生成汇总报告 | E2E 在本地/测试环境通过；失败截图与 diff 保留；报告列出每页差异、P0/P1/P2 与结论；不自动修改阈值或 mask 规避失败 | 无用户逐页确认；UI 最终验收由 T33 的 AI 自检记录收口 | T33,T34 | done（批次 12：用户已复核差异并授权重签；修复视觉指纹 `hash.digest('hex')` 后干净重采 74/74 并重签，`npm run test:visual` 通过；最终 diff 报告 74 不变、P0/P1/P2=0；证据 `output/t35_e2e_diff_report.md`、`output/t35_e2e_flow_result.json`） |
 | T36 | AI 评测与真实模型联调：30–50 条脱敏评测集，直接命中/跨文档/无命中/冲突/噪声/注入；AMD/天翼/Embedding 实测 | 输出 `output/eval_<version>.json` 含模型、参数、样本数、指标、日期；无命中拒答率 100%、Top5 命中率 ≥85%、引用准确率 ≥90%、有用性 ≥80%、流式失败率 <2%、上游首包延迟 P95 ≤5 秒（可读首字延迟单独记录）或记录未达标原因；不伪造分数 | 已完成：AI 生成 40 条评测资料并完成真实评测；人类于 2026-12-23 接受评测集 v1、不要求修订并逐条完成人工抽检：引用准确率 97.50%（39/40）、有用性 87.50%（35/40）、无命中拒答 6/6；自动引用代理 88.24% 与主模型首包 P95 14994ms 的未达标原因保留记录（真实 Key 未入库/入报告） | T14,T09,T08 | done（2026-12-23）；批次 12 复跑待批次 10 推送后执行（截至 2026-12-29 批次 10 未推，未执行、不伪造新结果） |
 | T37 | 远程 CI 与部署脚本：按 ci_cd_and_release_standard、testing_standards、observability 规范建立 GitHub Actions 全量检查、Compose/systemd/Nginx 配置、迁移/备份/恢复/回滚脚本、环境变量校验 | CI 执行 `npm ci`、config:check、typecheck、lint、format:check、全量单元/集成测试、构建和发布前全量 gate；部署脚本在测试环境 dry-run 通过；Nginx 上传 ≥25MB、SSE 关闭缓冲、HTTPS 跳转配置；回滚和恢复步骤有记录；CI 已推送并在 GitHub Actions 真实运行；同时为 `main` 增加 required status checks（`main` 已开启 PR、禁直推、禁强推、禁删除；`develop` 已开启禁强推、禁删除） | 必须：确认分支保护与 CI secrets；提供服务器/域名/DNS/TLS/OSS/PG/Redis 资源后才能生产部署 | T34,T35 | done（批次 12 复验 2026-12-29：CI run 52472596460 全绿；`deployment_dry_run.sh` 与干净克隆内 `release_one_click.sh --dry-run` 通过；修复部署脚本三处缺口，证据 `output/t37_ci_deployment_report.json`） |
-| T38 | 上线总验收与生产发布：全部检查清单、生产部署、冒烟、监控与回滚记录 | 全部正式开发规范（见 README 文档索引）与代码一致；P0 成功/失败/边界通过；UI AI 自检逐页记录齐全且阈值达标；模型/Embedding/SMTP 生产实测；密钥轮换未入库；域名/HTTPS/ICP/隐私政策/用户协议/Logo 配置；备份可恢复；监控告警与回滚已确认；无未披露限制 | 人类已于 2026-12-27 决策：暂不进行生成式 AI 备案、按个人使用定位、保持公开注册开放，后续备案由本人补齐（见 `docs/archive/history.md` 第 4 节）；证书续签已由 `scripts/check_tls_expiry.sh` 巡检替代；AI 不自行上线、不伪造官方回执 | T33,T36,T37 | done（域名/HTTPS/ICP/隐私政策/用户协议/Logo 均已实测具备，见 `docs/archive/history.md`；生成式 AI 备案已由人类决策「暂不办理、本人后续补齐」，该项不计为已完成合规，残留风险如实登记）；批次 12 上线总验收与生产发布待用户明确授权后执行（未授权前不做任何生产操作） |
+| T38 | 上线总验收与生产发布：全部检查清单、生产部署、冒烟、监控与回滚记录 | 全部正式开发规范（见 README 文档索引）与代码一致；P0 成功/失败/边界通过；UI AI 自检逐页记录齐全且阈值达标；模型/Embedding/SMTP 生产实测；密钥轮换未入库；域名/HTTPS/ICP/隐私政策/用户协议/Logo 配置；备份可恢复；监控告警与回滚已确认；无未披露限制 | 人类已于 2026-12-27 决策：暂不进行生成式 AI 备案、按个人使用定位、保持公开注册开放，后续备案由本人补齐（见 `docs/archive/history.md` 第 4 节）；证书续签已由 `scripts/check_tls_expiry.sh` 巡检替代；AI 不自行上线、不伪造官方回执 | T33,T36,T37 | done（批次 12，2026-12-29 用户授权后执行）：release `20261229T093052Z` / `BUILD_ID=l8FcIIPOvh4s51L3L7tqd` / `develop@ba8e98d`，迁移 20→23，备份可恢复（临时库恢复 27 表/20 迁移通过）；主密钥 k1→k2 信封与 `SESSION_SECRET` 轮换并重启验证，未入库、旧备份已销毁；生产冒烟 30/30（模型/Embedding 实测通过、混合检索未降级命中、流式问答命中关键字、注销残留 0）；限制与未取证项见 §8 与 `docs/archive/history.md` 第 8 节（AMD 上游 4 RPM 限流、SMTP 收件箱未人工确认、外部监控告警未配置、30 分钟观察未做、0021 破坏性迁移下仅备份恢复回退） |
 
 ### M5-P 前置修复组（实验组：结论待验证，2026-12-27 立项）
 
@@ -230,7 +229,7 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 3. **UI 页面（T18–T33）**：不需要人类逐页确认。高保真原型已存在，AI 自己以 `docs/prototype/ragbase_personal.html` 为基准采集截图、做 diff、修正到阈值达标并保存记录；P2 逐条登记即可。
 4. **T32/T38 上线材料（2026-12-27 收敛）**：子域名 `ragbase.odopen.top`、DNS/TLS 证书、ICP 备案号 `湘ICP备2026028528号-1`、隐私政策/用户协议正文均已实测具备（见 `docs/archive/history.md` 第 1–2 节）；`assets/logo/default_logo.svg` 为已冻结的正式品牌资产（守卫 `tests/unit/brand_assets.test.ts`）。备案主体已由人类确认为**个人备案**，公开文本改为「运营方：RagBase（个人运营者）」并升 v2.1（不公开姓名，沿用既有守卫）。证书续签改为 `scripts/check_tls_expiry.sh` 巡检（实跑剩余 364 天）。备案路径已决策为暂不备案、个人自用；**待办**：确认是否关闭公开注册（当前仍公开可注册，与个人自用定位冲突），并在扩大开放时重新评估。
 5. **T36 评测集（已解除）**：2026-12-23 人类接受评测集 v1 并完成人工抽检（引用准确率 97.50%、有用性 87.50%、无命中拒答 6/6）；后续评测沿用同一口径，不阻塞。
-6. **T37/T38 发布控制**：`main` required status checks 已配置、CI 真实运行通过且不需要真实 secrets；生产部署前仍需人类确认分支保护与生产 secrets/Environment、提供服务器/域名/DNS/TLS/OSS/PostgreSQL/Redis 资源并批准发布；T38 还需法务文本、ICP/生成式 AI 合规确认与密钥轮换，AI 不自行上线。**批次 12 收尾待办**：① T38 生产部署与密钥轮换已获用户授权，执行记录见 §8；② T36 真实评测待批次 10（T44/T46）推送后复跑；③ T35 差异已由用户复核，`visual_fingerprint.mjs` 指纹缺陷已修复并重签基线。
+6. **T37/T38 发布控制（T38 已执行）**：`main` required status checks 已配置、CI 真实运行通过且不需要真实 secrets；T38 已按用户授权完成生产发布（release `20261229T093052Z`）、主密钥信封与 `SESSION_SECRET` 轮换、生产冒烟 30/30 与临时资源清理，记录见 §8、`docs/archive/history.md` 第 8 节。**批次 12 余项**：① T36 真实评测待批次 10（T44/T46）推送后复跑；② 上游 AI/Embedding/SMTP/OSS 凭据需人类在服务商控制台吊销更换（AI 无法生成真实上游 Key）；③ 外部监控告警通道未配置、30 分钟观察未做、SMTP 收件箱到达未人工确认；④ 是否关闭公开注册（与个人自用定位冲突）仍需人类确认，并在扩大开放时重新评估。
 
 ## 7. 进度记录模板
 
@@ -629,7 +628,7 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 - 未跑/边界：全量单测与 `tests/integration` 本地未整套跑（随 CI）；视觉基线 `scripts/capture_ui_baseline.ts` 基线图未重采；对话链路未改为按 KB `settings.search`（记 ADR-0068 复审条件）。
 - 状态：已完成并随本批一次提交推送 `develop`。
 
-### 2026-12-29 批次 12 M4 验证与上线（T34 → T37 → T35 → T36 → T38，执行中：T34/T37/T35 done；T36 阻塞、T38 执行中）
+### 2026-12-29 批次 12 M4 验证与上线（T34 → T37 → T35 → T36 → T38，T34/T37/T35/T38 done；T36 等批次 10）
 
 - 范围：按 §4.3 批次 12 执行，内部顺序 T34 → T37 → T35 → T36 → T38；避开批次 10 正在改的 `src/lib/ingestion/*`、`src/lib/retrieval/*`、迁移与契约，未 stage/commit 批次 10 的任何改动。
 - T34（安全与接口回归，done）：先写安全用例，新增 `tests/integration/security_regression.integration.test.ts` 第 6 例（嵌套资源跨用户访问：知识库/文档/分块/导出/重建/文件夹/模型/模型服务/导入任务/记忆设置等，owner 可用而 intruder 一律 404/400 且无副作用，最后对数据库做行快照与计数比对），一次通过、无需改生产代码。验证：原集成文件 6 例 + 静态扫描 3 例全过（79s，私有 PG 19 + pgvector 1.0.0 + Redis 6380），14 个安全相关单测文件 60 例全过；`output/t34_security_report.json` 已重写为本次真实结果；日志 `tmp/t34_security_run.log`、`tmp/t34_security_integration.log`、`tmp/t34_security_unit.log`。
@@ -649,7 +648,13 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
   - 新实现指纹：`fbc23d831645a6ecb2e7b837923c9f6c8bead66351ab1c6dfa0599047731777f`（sourceHash `fcf40403…`、lockfileHash `793f5b01…`、configHash `46696dba…`、buildHash `d3958ef4…`，均有效十六进制）；用户已按代表截图重签（`tests/fixtures/ui/visual_signoff.json`，2026-12-29T08:58:46Z），`npm run test:visual` 通过（74 shots signed）。
   - CI 红灯修复：修复后首次 CI（run `52486847448`）进入同机 base-vs-head 差分，暴露 `scripts/visual_ci_diff.mjs` 在 base worktree 仅软链 `node_modules` 被 Turbopack 拒解析（此前指纹 bug 一直走跳过路径未暴露）；改为 `cp -al` 硬链接复制 node_modules 并补守卫断言；随后 run `52487506390` 的 base 采集出现 18 个页面 `pageerror`（服务端默认 UTC 与浏览器 `Asia/Shanghai` 时区不一致触发水合报错），为同机 base/head 服务显式注入 `TZ=Asia/Shanghai` 并在采集脚本输出页面错误明细。随后 run `52488461120` 的 base/head 采集均通过（各约 2 分钟），差分比较前暴露 `withServer()` 未把 `fn()` 结果返回导致 manifest 为 undefined；补 `return await fn()` 并由守卫断言。
   - 当前采集 `output/ui_acceptance/current/` 同步为同一份采集，重生成 `output/t35_e2e_diff_report.{json,md}`：不变 74、变化 0、P0=0、P1=0、P2=0；重签前 47 张变化（18 张超阈值）的复核报告与差异图归档在 `tmp/t35_e2e_diff_report_before_resign.*`、`tmp/t35_e2e_diff_before_resign/`。`scripts/generate_e2e_summary_report.ts` 改为按实现哈希是否有效与签署是否匹配动态登记 P2。
-- T36（AI 评测与真实模型联调，未执行）：截至本批收尾远端 `origin/develop` 仍为 `ec0a5ed`，批次 10（T44/T46）未推送，按窗口约定不跑真实评测、不伪造新结果；待批次 10 推送后复跑并输出 `output/eval_<version>.json`。
-- T38（上线总验收与生产发布，执行中）：用户已授权生产部署、密钥轮换与重签；部署与轮换结果记录随后回填。
-- 清理：私有 PG（55434）/Redis（6380）与临时克隆 `/home/user/t37_dryrun_clone`、临时视觉库按本批收尾处理；`input/` 与 `output/` 为 gitignored 证据目录。
-- 状态：T34/T37/T35 已完成并随本批一次提交推送 `develop`；T36 阻塞（等批次 10）、T38 待用户授权，批次 12 未关闭。
+- T36（AI 评测与真实模型联调，未执行）：截至本批收尾远端 `origin/develop` 为批次 12 的 `ba8e98d`，批次 10（T44/T46）仍未推送，按窗口约定不跑真实评测、不伪造新结果；待批次 10 推送后复跑并输出 `output/eval_<version>.json`。
+- T38（上线总验收与生产发布，done）：用户授权「T38 授权；差异已过目，修复指纹并重签」与「T38 授权」后执行。
+  - 部署：运行 `scripts/release_one_click.sh` 选定 CI run `52489650755`（`develop@ba8e98d`，全绿），下载 `next-build` 产物 103MB，`BUILD_ID=l8FcIIPOvh4s51L3L7tqd`；release `/opt/ragbase/releases/20261229T093052Z`；迁移 20→23（`0020_model_type_image`、`0021_drop_kb_avatar`、`0022_rerank_and_rewrite`）；4 个 unit active、健康检查 200；prune 后仅保留当前 release。日志 `tmp/t38_release_one_click.log`。
+  - 备份与恢复：发布前生成 `/opt/ragbase/shared/backups/database_20261229T093157Z.dump`（127K，`pg_restore --list` 通过）；另将备份实际恢复到临时库 `ragbase_t38_restore_check` 验证 27 张公共表、20 条迁移记录（`pg_restore --exit-on-error`）后删除临时库；`config_20261229T093157Z.env` 已销毁。
+  - 密钥轮换：原生产仅有 `APP_ENCRYPTION_KEY`（默认 k1）与 `SESSION_SECRET`；生成新 32 字节主密钥（`APP_ENCRYPTION_KEY_ID=k2`）与新 `SESSION_SECRET`，k1 暂入 `APP_ENCRYPTION_PREVIOUS_KEYS`，重启后执行 `rotate_model_keys`：dry-run 扫描 2 行（pending_reencrypt=2、unreadable=0）→ apply reencrypted=2、unreadable=0 → verify already_primary=2、pending=0、unreadable=0；随后移除 PREVIOUS_KEYS 并重启 4 units，`config.env` 保持 `ragbase:ragbase 600`；旧配置备份 shredded 删除、密钥未入库。日志 `tmp/t38_rotate_{dryrun,apply,verify}.log`。
+  - 生产冒烟排障：前几轮冒烟出现 `retrieval.embedding_fallback` 的 `MODEL_UNAVAILABLE`、导入任务失败；查生产日志与临时库 `import_jobs.error_message` 确认是上游 AMD OneClick 限流 `HTTP 429`（响应头 `Retry-After: 10`，文案「maximum 4 requests per minute for this OneClick user」），非代码路径故障；应用代码直连 Embedding 返回 2048 维成功。按上游 4 RPM 节拍（模型调用间隔 16–45s）重跑，所有合成账号均清理；`auth_email_codes` 按 `docs/platform/architecture.md` 设计保留 30 天仅哈希，合成验证码已随后主动清理。
+  - 最终生产冒烟 30/30（`output/t38_prod_smoke_report.json`，日志 `tmp/t38_prod_smoke_run5.log`）：公网/站点配置 6 项；注册/登录/SMTP 接口 4 项（SMTP 发送 204）；克隆模型配置并逐模型实测：DeepSeek 14732ms、GLM 10289ms、Qwen 28740ms 均 ok，Embedding 939ms ok；建库/上传/异步索引进度 100；混合检索 `mode=hybrid degraded=false hit_count=1 citations=1`（1022ms）；流式问答 HTTP 200 14794ms 命中关键字；回收站软删/恢复；注销与残留核验全 0。
+  - 清理与未完成项：生产临时脚本 `current/tmp/{t38_admin_ops.cjs,embed_probe.ts,embed_http_probe.ts,dbg_query.cjs}` 与新配置备份 `shared/config.env.t38k2` 已删除，数据库复核无 `t38-smoke-*`/`t38probe-*` 残留；本地停私有 PG 55434、Redis 6380、3121 服务并删除 `/home/user/resign_tree`（含本地配置副本）与 `/home/user/t38_deploy_clone`。未完成/限制：上游 AI/Embedding/SMTP/OSS 凭据需人类控制台轮换；外部监控告警未配置、30 分钟观察未做；SMTP 收件箱到达未人工确认；回滚因 `0021_drop_kb_avatar` 破坏性迁移、旧 release 已 prune 且 k1 已销毁，仅能依赖 `database_20261229T093157Z.dump` 恢复库后重部署；AMD 4 RPM 限流未加自动 Retry-After 重试（突发时检索降级关键词、导入快速重试可能失败）。
+- 清理：私有 PG（55434）/Redis（6380）与临时克隆 `/home/user/t37_dryrun_clone`、`/home/user/t38_deploy_clone`、`/home/user/resign_tree` 均已停止/删除；`input/` 与 `output/` 为 gitignored 证据目录。
+- 状态：T34/T37/T35/T38 已完成并推送 `develop`；T36 阻塞（等批次 10）；批次 12 仅余 T36。

@@ -178,3 +178,45 @@ bash scripts/rollback_release.sh --root /opt/ragbase \
 - **核验**：从远端全新 `--mirror` 克隆后 `git log --all -S` 对姓名与邮箱均为 **0**；提交总数 185 与改写前一致。
 - **哈希变更**：全部提交哈希已变化，`develop` 现为 `8062584`。文档里引用的旧哈希已按 `.git/filter-repo/commit-map` 精确重映射（`development_task_queue`、`online_test_report_20261224`、`release_20261226`、`release_20261227`、`t38_compliance_checklist`、`testing_standards`、`ui_fidelity_and_acceptance` 共 7 份），校验后无令牌仍指向旧哈希。
 - **残留边界**：GitHub 侧被丢弃的对象在服务端 GC 前仍可能通过旧 SHA 直接访问，且任何既有 clone/fork 仍保有旧历史。彻底消除需 GitHub 支持介入或删除重建仓库；本仓库为 public，若仍需强保障，可再执行「改 private」。
+
+## 3. 2026-12-29 发布（develop / ba8e98d，批次 12 T38 上线总验收）
+
+> 记录人：AI（生成摘要）；批准与执行：项目负责人（授权「T38 授权；差异已过目，修复指纹并重签」）+ 受控生产主机。
+> 本批含 T35 视觉指纹修复与重签后、T38 生产部署、密钥轮换、生产冒烟与资源清理。
+
+### 1. 发布基准
+
+| 项 | 值 |
+| --- | --- |
+| 分支 | `develop` |
+| 提交 | `ba8e98d`（fix(ci): 同机视觉差分返回采集结果参与比较） |
+| CI | run `52489650755` success（build、e2e 2 shard、integration 4 shard、migration、security、static、unit、visual 5m49s 全绿；`release-gate` push 事件 skipped） |
+| 构建产物 | GitHub Actions artifact `next-build`（103MB），`BUILD_ID=l8FcIIPOvh4s51L3L7tqd` |
+| release 目录 | `/opt/ragbase/releases/20261229T093052Z` |
+| 迁移 | 20 → 23 applied（`0020_model_type_image`、`0021_drop_kb_avatar`、`0022_rerank_and_rewrite`） |
+| 备份 | `/opt/ragbase/shared/backups/database_20261229T093157Z.dump`（127K，`pg_restore --list` 通过；并实际恢复到临时库 `ragbase_t38_restore_check`，校验 27 张公共表/20 条迁移后删除） |
+
+### 2. 密钥轮换（未入库）
+
+- 主密钥信封：原生产仅有 `APP_ENCRYPTION_KEY`（默认 k1）；轮换生成新 32 字节密钥并设 `APP_ENCRYPTION_KEY_ID=k2`，旧 k1 暂置 `APP_ENCRYPTION_PREVIOUS_KEYS`。
+- 模型密钥重加密：`rotate_model_keys` dry-run 扫描 2 行（pending_reencrypt=2、unreadable=0）→ apply（reencrypted=2、unreadable=0）→ verify（already_primary=2、pending=0、unreadable=0）。
+- `SESSION_SECRET` 同步轮换为新随机值；随后移除 `APP_ENCRYPTION_PREVIOUS_KEYS`，重启 web/import-worker/cleanup-worker/backup-worker 4 个 unit 均 active、health 200，`config.env` 为 `ragbase:ragbase 600`。
+- 旧配置备份 `config.env.t38bak`、`backups/config_20261229T093157Z.env` 已 shredded 删除；日志 `tmp/t38_rotate_{dryrun,apply,verify}.log`。
+
+### 3. 生产冒烟（30/30）
+
+- 报告 `output/t38_prod_smoke_report.json`（日志 `tmp/t38_prod_smoke_run5.log`）：公网/站点配置 6 项；注册、密码登录、SMTP 接口（register 与 delete_account 均返回 204，收件箱到达未人工确认）4 项；克隆管理员模型配置并逐模型连接测试：DeepSeek 14732ms、GLM 10289ms、Qwen 28740ms 均 ok，Embedding 939ms ok；建库/小文件上传/异步索引进度 100；混合检索 `mode=hybrid degraded=false hit_count=1 citations=1`（1022ms）；流式问答 HTTP 200、14794ms、命中关键字；回收站软删/恢复；注销后残余核验全 0。
+- 排障记录：前几轮冒烟出现 `retrieval.embedding_fallback` 的 `MODEL_UNAVAILABLE` 与导入失败；查日志与 `import_jobs.error_message` 确认是上游 AMD OneClick 限流 `HTTP 429`（`Retry-After: 10`，文案上限 4 请求/分钟），非代码路径故障；直连 Embedding 得 2048 维成功。按 4 RPM 节拍（模型调用间隔 16–45s）重跑通过。
+- 清理：合成账号/知识库/会话/验证码全部清除（`auth_email_codes` 按设计保留 30 天仅哈希，合成记录随后主动删除）；生产临时脚本与 `shared/config.env.t38k2` 已删除。
+
+### 4. 已知限制与回滚口径
+
+- 上游凭据（AI/Embedding/SMTP/OSS）需人类在服务商控制台吊销更换；AI 无法生成真实上游 Key。
+- AMD OneClick 账号上游限流 4 请求/分钟；应用未加自动 Retry-After 重试，突发时检索降级为关键词、导入任务 3 次快速重试可能失败，建议升级 AMD 额度或后续批次补 429 退避重试。
+- 外部监控告警通道未配置、上线后 30 分钟观察未执行；SMTP 实测到发送接口 204，收件箱到达未人工确认。
+- 回滚限制：本次新增迁移 `0021_drop_kb_avatar` 为破坏性丢列；旧 release 已被 `prune_releases.sh` 清理，k1 旧密钥已销毁。代码回退不可直接切旧目录，只能先以 `database_20261229T093157Z.dump` 恢复数据库并重新部署旧代码；恢复会丢失发布后新写入数据。
+
+### 5. 关联提交与验证
+
+- T34 安全回归、T37 部署/CI 脚本修复、T35 E2E 与指纹修复/基线重签：`ebe2926`、`bb682f8`、`33dcaa8`、`235303a`、`c76e7d3`、`ba8e98d`；配套 CI 红灯修复记录见 `docs/status/development_task_queue.md` §8。
+- 生产部署后 4 units active、公网 `/api/v1/health` 200、线上 `BUILD_ID` 与产物一致；`docs/platform/delivery.md`、`docs/archive/history.md`、`docs/status/development_task_queue.md` 已同步。
