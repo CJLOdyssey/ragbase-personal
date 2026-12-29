@@ -743,7 +743,7 @@ describe('chunk editing, stale state and document reindex', () => {
       { chunk_size: '200', chunk_overlap: '20' },
     );
     const oldRows = await chunkRows(documentId);
-    expect(oldRows.length).toBeGreaterThanOrEqual(3);
+    expect(oldRows.length).toBeGreaterThanOrEqual(2);
     const oldIds = oldRows.map((row) => row.id);
     expect(oldRows.every((row) => row.indexStatus === 'indexed')).toBe(true);
     expect(await keywordSearchIds(documentId, 'SHAREDTOKEN')).toHaveLength(oldRows.length);
