@@ -109,6 +109,12 @@ describe('实现视觉基线页面锚层（L2）守卫', () => {
     }
   });
 
+  it('CI 同机差分的 base worktree 在 worktree 内准备 node_modules（不越界软链）', () => {
+    const ci = readFileSync(resolve(process.cwd(), 'scripts/visual_ci_diff.mjs'), 'utf8');
+    expect(ci).not.toContain('symlinkSync');
+    expect(ci).toContain("['-al', resolve(ROOT, 'node_modules')");
+  });
+
   it('screens.json 的固定实体路由对应实现种子 ID', () => {
     const routes = [...config.screens, ...config.states].map((entry) => entry.route);
     expect(routes).toContain('/chat/00000000-0000-4000-8000-000000000301');

@@ -16,15 +16,7 @@
  */
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import {
-  cpSync,
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import pixelmatch from 'pixelmatch';
 import { PNG } from 'pngjs';
@@ -359,7 +351,9 @@ async function main() {
     if (lockChanged) {
       exec('npm', ['ci', '--no-audit', '--no-fund'], { cwd: WORKTREE, env });
     } else {
-      symlinkSync(resolve(ROOT, 'node_modules'), join(WORKTREE, 'node_modules'));
+      // Turbopack 以最近 lockfile 所在目录为 workspace root，拒绝解析指向 root 外的
+      // node_modules 软链；用硬链接复制目录树，既留在 worktree root 内又几乎不占额外构建时间。
+      exec('cp', ['-al', resolve(ROOT, 'node_modules'), join(WORKTREE, 'node_modules')], { env });
     }
     if (existsSync(resolve(ROOT, 'config/.env.local'))) {
       cpSync(resolve(ROOT, 'config/.env.local'), join(WORKTREE, 'config/.env.local'));
