@@ -2,7 +2,7 @@
 
 > **一句话**：界面还原、截图 diff 阈值与逐页视觉验收规范。
 >
-> **读法**：做页面前读 §2 视觉基线与 §3 页面范围；验收读 §4 环境基准、§5 方法、§7 门禁。逐轮验收流水已移档，不做依据。
+> **读法**：做页面前读 §2 视觉基线与 §3 页面范围；验收读 §4 环境基准、§5 方法、§7 门禁；复刻外部参照界面前读 §9。逐轮验收流水已移档，不做依据。
 >
 > **红线（不可违反）**：
 > 1. 原型 `docs/prototype/` 是唯一**设计与交互**基线，禁止另建副本；**视觉回归基线**只收当前实现、须人工签署（见 `engineering/visual_testing_strategy.md` §0.2 / §6）。
@@ -237,10 +237,47 @@
 12 项核心交互全部通过：查看全部/内联引用/点击第二条来源均可打开来源弹窗并聚焦对应条目、Escape/X/遮罩关闭及焦点恢复、附件选择生成/移除 chip、知识库选择更新工具栏、无 console error；刷新后历史反馈仍回显选中态（`aria-pressed=true`）。修复真实缺陷：前端反馈原提交 `good|bad` 被后端 400，改为提交 `up|down`、历史 `up→good/down→bad` 映射；handoff 后 `router.refresh()` 会恢复 `?ask=`，改为 `router.replace` 清理；「查看全部」改为聚焦第 1 条。
 - 证据：`output/ui_acceptance/current/chat/diff_report.json`、`output/ui_acceptance/current/chat/{desktop_1440x900,mobile_390x844}/`、`output/ui_acceptance/current/chat/functional/{streaming_active,failure_retry}.png`、`functional_report.json`（13 项）、`core_interactions_report.json`（12 项）、`feedback_history_report.json`、`output/t21_unit.log`、`output/t21_build.log`（均 gitignored）；临时验证脚本 `tmp/t21_*.mjs|py` 与本地兼容数据库/服务不提交。
 
-### 9. 与其他文档的关系
+### 9. 参照界面复刻取证（逆向复刻截图）
+
+适用：把外部参照产品的真实界面作为复刻对象、需要用 HTML/CSS 对位重建时（例：模型服务模块按 Cherry Studio 2.2.12 复刻）。
+边界：本节产出的图是**取证用参考图（`ref`）**，不是本项目的回归基线；`baseline` 一词专指实现侧、须人工签署的 golden（见 `engineering/visual_testing_strategy.md` §0 与 §6）。
+
+#### 9.1 前置固定项（缺一项则整组作废重拍）
+
+| 项 | 要求 |
+|---|---|
+| 视口 | 取参照来源的真实视口并写明 px（如 1440×900、1104×722、390×844）；浏览器缩放 100% |
+| DPR | 参照图与自建稿**同 DPR**；官图多为 2 倍密度，自建稿用 `deviceScaleFactor=2` 同倍率出图后再比。回归基线仍按 §4 固定 `deviceScaleFactor=1`，两套图不混用 |
+| 动画/动态 | `reducedMotion=reduce`、禁用 transition/animation、隐藏 caret、等 `document.fonts.ready` 后再截 |
+| 干扰 | 关掉悬浮提示、选中态与闪烁光标；一图只截一个状态，不用长滚动图充当多态证据 |
+
+#### 9.2 六步流程
+
+1. 采参考图：单状态单张（组件优先，辅以整页与细节图），命名 `<组件>-<状态>-ref.png`。
+2. 对位开发：把 `ref` 半透明叠加（Overlay）在自建页面之上写 HTML/CSS；量测值（控件尺寸、列宽、内外距、节距）逐项写进表格，不靠目测。
+3. 截实现图：同一视口、同 DPR、同状态截 `<组件>-<状态>-actual.png`。
+4. 验收：拼成 `ref | actual | diff` 三列状态对比矩阵；diff 只用于查漏，阈值与门禁仍按 §5、§7 执行。
+5. 响应式：每个断点重复第 1–4 步，断点取 §4 的 1440/1280/390 与本页实际断点（如左栏 ≤1080 降宽）。
+6. 收尾：`ref` 放 `tmp/`（gitignored，兼顾版权与体积），只把结论数值与对比图摘要写回文档；`actual` 与对比图按 §8 证据路径存 `output/`。
+
+#### 9.3 来源与冲突裁定
+
+- 每条参考图标注来源、日期与等级：官方仓库/官网一手图 A、第三方 B、推断 C（C 必须写"推断"，未取到时写"未获取实图"）。
+- 一手来源优先：官方仓库图（`.github/images`、docs assets）> 官网产品页 > 第三方文章；官方图缺失时可用源码类值换算，但必须标注"未获取实图"。
+- 官方图与源码版本冲突时：**结构以实图、尺寸以源码**。先用已知令牌反推倍率证伪（如开关 44×22、行高 32 在图上恰为 88×44、64，即 2 倍密度无误），据此判定官图是否来自另一构建。
+- 取色：用取色器对真实界面取实测色值，不凭观感转述；色值写入 `ui/design_tokens.json` 并记来源。对齐范围不含配色，主色沿用本项目体系（§1.1）。
+
+#### 9.4 红线
+
+1. 截图只作参考：文字与图标优先原生资源（真实字体、SVG 图标、真实 logo），禁止描图或用截图贴片冒充控件。
+2. `ref` 图不得命名 `baseline`、不得放进 `output/ui_acceptance/baseline/`、不得参与 `verify_visual_baseline` 与签署。
+3. 复刻取证不等于验收：仍需按 §7.3 交改前/改后截图由用户拍板。
+
+### 10. 与其他文档的关系
 
 - 功能与范围：`docs/product/product.md`
 - 接口与字段：`docs/api/api_contract.yaml`、`docs/data/data.md`
 - 业务状态与异常：`docs/product/product.md`
 - 测试与发布：`docs/platform/delivery.md`
+- 视觉基线与 CI：`docs/engineering/visual_testing_strategy.md`
 - 本规范与上述文档冲突时，以用户确认的范围与最新指令为准；界面还原要求以本规范为强制验收依据。

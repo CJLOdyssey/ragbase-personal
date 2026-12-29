@@ -89,6 +89,7 @@
 | ADR-0068 | 知识库 `settings.search` 作为搜索测试默认检索链路口径（批次 11） |
 | ADR-0069 | 索引增强、检索去重与质量分、回答置信度、索引版本回溯、切分规则扩展（批次 10） |
 | ADR-0070 | T36 新索引真实评测复跑口径与非重排候选池挤占发现（批次 12 收尾） |
+| ADR-0071 | 参照界面复刻取证纳入 `docs/ui/ui.md` §9，参考图与回归基线分离 |
 
 已接受条目不可改写；被取代的条目在其「复审条件」中注明后仍保留。
 
@@ -1186,3 +1187,16 @@ AMD `DeepSeek-V4.1-Flash` 真实流式成功（首事件/首内容 9884ms、总 
 - 备选方案：①直接覆盖 `output/eval_v1.json`——破坏已有人工抽检证据，拒绝；②只跑官方重排不跑默认配置——会掩盖非重排回退，拒绝；③顺手修改 `retrieval/service.ts` 修复候选池——超出 T36 与批次 12 边界且需回归，转为 T47 待拍板。
 - 影响：`docs/status/development_task_queue.md`、`docs/engineering/decisions.md`、`src/lib/chat/prompts.ts`；证据（gitignored）`output/eval_v1_batch12_rerank.json`、`output/eval_v1_batch12.json`、`output/eval_v1_batch12_enrichment_off.json`、`tmp/eval_v1_batch12*.log`。
 - 复审条件：T47 修复后需按相同三配置重跑 v1（并可复跑 v2 官方重排）对比；若生产环境未开启重排，需把该缺陷视为生产检索质量问题优先排期。
+
+## ADR-0071：参照界面复刻取证纳入 `docs/ui/ui.md` §9，参考图与回归基线分离
+
+- 背景：模型服务模块按 Cherry Studio 2.2.12 复刻时，取证流程散在会话里：视口/DPR/动画口径、单态单张、Overlay 对位、状态对比矩阵、来源等级与"官图 vs 源码冲突"的裁定都没有落文档；同时用户给的极简版把参考图命名为 `baseline.png`，与本项目 `baseline`（实现侧、须人工签署的 golden）同名，易混为一谈。
+- 决定：
+  1. 不新建第 10 份正文（`README.md` 七.1「能并入就不新建」），并入 `docs/ui/ui.md` 新增 §9「参照界面复刻取证（逆向复刻截图）」，原 §9「与其他文档的关系」顺延为 §10；速读卡「读法」与 §10 交叉引用同步。
+  2. 命名改造：参考图统一 `<组件>-<状态>-ref.png`，禁叫 `baseline`，禁入 `output/ui_acceptance/baseline/`，禁参与 `verify_visual_baseline` 与签署；`ref` 存 `tmp/`（gitignored，版权与体积），`actual` 与对比图按 §8 证据路径存 `output/`。
+  3. 口径固定：视口写明 px、缩放 100%、参照图与自建稿同 DPR（官图 2 倍则稿件 `deviceScaleFactor=2`）、`reducedMotion=reduce` 且禁动画/隐藏 caret/等 `document.fonts.ready`、一图一态不用长滚动图。
+  4. 冲突裁定写成规则：官方实图与源码版本冲突时结构以实图、尺寸以源码，先用已知令牌反推倍率证伪（开关 44×22 在图上为 88×44 即 2 倍密度），再判官图是否来自另一构建。
+  5. 来源分级沿用 `engineering/visual_testing_strategy.md` §2：官方一手 A、第三方 B、推断 C；未取到实图须写"未获取实图"。
+- 备选方案：①在 `docs/engineering/` 下单独新建一份复刻截图规范——与 `ui.md`「界面还原唯一事实源」重复，且多一份正文要维护，拒绝；②直接追加进 `visual_testing_strategy.md`——那是回归基线治理总纲，与复刻取证属不同活动，混卷会稀释效力，拒绝；③保留用户原命名 `baseline.png` 并加注区分——同仓库两个 `baseline` 语义冲突，靠注释防不住误用，拒绝。
+- 影响：`docs/ui/ui.md`、`docs/engineering/decisions.md`；无代码、无依赖、无迁移变更。
+- 复审条件：若后续把组件层 Showcase（strategy §7 B 批次）接入 Vitest 浏览器模式，需复核 §9 的"一图一态"与 Showcase"一图多态"是否互斥，并在 §9.2 第 4 步补明归属。
