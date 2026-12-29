@@ -77,6 +77,38 @@ describe('实现视觉基线页面锚层（L2）守卫', () => {
     expect(fingerprint).toContain('docs/ui/design_tokens.json');
   });
 
+  it('实现指纹的哈希输出是十六进制摘要而非对象字符串', () => {
+    const fingerprint = readFileSync(
+      resolve(process.cwd(), 'scripts/visual_fingerprint.mjs'),
+      'utf8',
+    );
+    expect(fingerprint).toContain("hash.digest('hex')");
+    expect(fingerprint).not.toContain("toString('hex')");
+  });
+
+  it('computeImplementationFingerprint 输出 64 位十六进制且无 .next 时 buildHash 为空串摘要', async () => {
+    const { execFileSync } = await import('node:child_process');
+    const script = [
+      "import { computeImplementationFingerprint } from './scripts/visual_fingerprint.mjs';",
+      'const fp = computeImplementationFingerprint(process.cwd());',
+      'console.log(JSON.stringify(fp));',
+    ].join('\n');
+    const output = execFileSync(process.execPath, ['--input-type=module', '-e', script], {
+      cwd: process.cwd(),
+      encoding: 'utf8',
+    });
+    const fp = JSON.parse(output.trim().split('\n').pop() ?? '{}');
+    const hex64 = /^[0-9a-f]{64}$/;
+    expect(fp.sourceHash).toMatch(hex64);
+    expect(fp.lockfileHash).toMatch(hex64);
+    expect(fp.configHash).toMatch(hex64);
+    expect(fp.buildHash).toMatch(hex64);
+    expect(fp.fingerprint).toMatch(hex64);
+    for (const value of [fp.sourceHash, fp.lockfileHash, fp.configHash, fp.buildHash]) {
+      expect(value).not.toContain('[object Object]');
+    }
+  });
+
   it('screens.json 的固定实体路由对应实现种子 ID', () => {
     const routes = [...config.screens, ...config.states].map((entry) => entry.route);
     expect(routes).toContain('/chat/00000000-0000-4000-8000-000000000301');

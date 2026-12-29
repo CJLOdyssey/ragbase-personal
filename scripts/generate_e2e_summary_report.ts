@@ -298,27 +298,41 @@ function main(): void {
       description: `与已签署实现基线（2026-12-28）差异 ${shot.diffRatioPct ?? 0}%（${shot.diffPixels ?? 0} 像素）超过页面级阈值 0.1%，差异图 ${shot.diffImage ?? '无'}`,
       status: 'awaiting_user_review',
     }));
-  const p2: Array<{ id: string; area: string; description: string; status: string }> = [
-    {
+  const implementation = (baseline.implementation ?? {}) as Record<string, unknown>;
+  const fingerprintValid = ['sourceHash', 'lockfileHash', 'configHash', 'buildHash'].every(
+    (key) =>
+      typeof implementation[key] === 'string' && /^[0-9a-f]{64}$/.test(String(implementation[key])),
+  );
+  const fingerprintSigned =
+    fingerprintValid &&
+    baseline.signoff?.fingerprint != null &&
+    baseline.signoff.fingerprint === implementation.fingerprint;
+  const p2: Array<{ id: string; area: string; description: string; status: string }> = [];
+  if (!fingerprintSigned) {
+    p2.push({
       id: 'P2-01',
       area: '视觉指纹',
-      description: `scripts/visual_fingerprint.mjs 的 hashFileList() 使用 hash.toString('hex') 而非 hash.digest('hex')，sourceHash/configHash/buildHash 均为 "[object Object]"，指纹实际只绑定 lockfileHash：本次采集指纹仍等于已签署的 ${String(baseline.implementation?.fingerprint ?? '').slice(0, 8)}…，即使已有 ${counts.changed} 张截图与基线不同。修复会导致既有签署指纹失配，需用户决策后连同重签一并处理（本批未修改）。`,
+      description: `scripts/visual_fingerprint.mjs 的 hashFileList() 未输出有效十六进制摘要（sourceHash/configHash/buildHash 非法），或签署指纹与实现指纹不一致：当前实现指纹 ${String(implementation.fingerprint ?? '未知')}。需修复后重采重签。`,
       status: 'awaiting_user_decision',
-    },
-    {
+    });
+  }
+  if (counts.withinThreshold > 0) {
+    p2.push({
       id: 'P2-02',
       area: '视觉差异',
-      description: `${counts.withinThreshold} 张截图存在阈值内差异（≤0.1%），多为 12-28 签署后的字体渲染/文案微调；已保留差异图供复核，不自动重签基线。`,
+      description: `${counts.withinThreshold} 张截图存在阈值内差异（≤0.1%），已保留差异图供复核。`,
       status: 'registered',
-    },
-  ];
+    });
+  }
 
   const conclusion =
-    p0.length === 0 && counts.exceedsThreshold === 0
-      ? 'E2E 全流程通过，当前实现与已签署实现基线无超阈值差异，无需重签。'
-      : p0.length === 0
-        ? `E2E 全流程通过；当前实现（${String(current.implementation?.buildId ?? '未知')}）相对 2026-12-28 已签署实现基线有 ${counts.changed}/${counts.totalShots} 张截图变化，其中 ${counts.exceedsThreshold} 张超过页面级阈值，需用户逐页复核差异图后决定是否重签新基线。`
-        : `存在 ${p0.length} 项 P0 问题，报告不通过，需先修复后重跑。`;
+    p0.length === 0 && counts.exceedsThreshold === 0 && fingerprintSigned
+      ? 'E2E 全流程通过，当前实现与已签署实现基线一致（无超阈值差异），无需重签。'
+      : p0.length === 0 && counts.exceedsThreshold === 0
+        ? `E2E 全流程通过且无超阈值截图差异；视觉指纹仍待修复/重签（当前实现指纹 ${String(implementation.fingerprint ?? '未知')}）。`
+        : p0.length === 0
+          ? `E2E 全流程通过；当前实现（${String(current.implementation?.buildId ?? '未知')}）相对已签署实现基线有 ${counts.changed}/${counts.totalShots} 张截图变化，其中 ${counts.exceedsThreshold} 张超过页面级阈值，需用户逐页复核差异图后决定是否重签新基线。`
+          : `存在 ${p0.length} 项 P0 问题，报告不通过，需先修复后重跑。`;
 
   const report = {
     task: 'T35',
@@ -370,7 +384,9 @@ function main(): void {
     p2,
     findings: [
       '旧版报告（2026-12-23）基于已出库的原型基准 output/t33_ui_closure_report.json，已由本次按实现基线的报告取代。',
-      'visual_fingerprint.mjs 指纹缺陷（见 P2-01）需用户决策，本批不静默修复。',
+      fingerprintSigned
+        ? `视觉指纹缺陷已修复（hashFileList 使用 digest('hex')）并由用户复核差异后重签：基线指纹 ${String(implementation.fingerprint ?? '').slice(0, 12)}…，sourceHash/configHash/buildHash 均为有效十六进制摘要。`
+        : 'visual_fingerprint.mjs 指纹缺陷（见 P2-01）需修复并重签。',
     ],
     conclusion,
   };

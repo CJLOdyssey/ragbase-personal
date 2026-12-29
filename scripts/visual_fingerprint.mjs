@@ -46,7 +46,7 @@ function hashFileList(root, files) {
     hash.update(readFileSync(join(root, file)));
     hash.update('\0');
   }
-  return hash.toString('hex');
+  return hash.digest('hex');
 }
 
 const CONFIG_FILES = [

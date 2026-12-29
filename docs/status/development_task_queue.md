@@ -230,7 +230,7 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 3. **UI 页面（T18–T33）**：不需要人类逐页确认。高保真原型已存在，AI 自己以 `docs/prototype/ragbase_personal.html` 为基准采集截图、做 diff、修正到阈值达标并保存记录；P2 逐条登记即可。
 4. **T32/T38 上线材料（2026-12-27 收敛）**：子域名 `ragbase.odopen.top`、DNS/TLS 证书、ICP 备案号 `湘ICP备2026028528号-1`、隐私政策/用户协议正文均已实测具备（见 `docs/archive/history.md` 第 1–2 节）；`assets/logo/default_logo.svg` 为已冻结的正式品牌资产（守卫 `tests/unit/brand_assets.test.ts`）。备案主体已由人类确认为**个人备案**，公开文本改为「运营方：RagBase（个人运营者）」并升 v2.1（不公开姓名，沿用既有守卫）。证书续签改为 `scripts/check_tls_expiry.sh` 巡检（实跑剩余 364 天）。备案路径已决策为暂不备案、个人自用；**待办**：确认是否关闭公开注册（当前仍公开可注册，与个人自用定位冲突），并在扩大开放时重新评估。
 5. **T36 评测集（已解除）**：2026-12-23 人类接受评测集 v1 并完成人工抽检（引用准确率 97.50%、有用性 87.50%、无命中拒答 6/6）；后续评测沿用同一口径，不阻塞。
-6. **T37/T38 发布控制**：`main` required status checks 已配置、CI 真实运行通过且不需要真实 secrets；生产部署前仍需人类确认分支保护与生产 secrets/Environment、提供服务器/域名/DNS/TLS/OSS/PostgreSQL/Redis 资源并批准发布；T38 还需法务文本、ICP/生成式 AI 合规确认与密钥轮换，AI 不自行上线。**批次 12 收尾待办**：① T38 生产部署与密钥轮换待用户明确授权；② T36 真实评测待批次 10（T44/T46）推送后复跑；③ T35 视觉差异 18 张超阈值与 `visual_fingerprint.mjs` 指纹缺陷待用户复核后决定是否修复并重签基线。
+6. **T37/T38 发布控制**：`main` required status checks 已配置、CI 真实运行通过且不需要真实 secrets；生产部署前仍需人类确认分支保护与生产 secrets/Environment、提供服务器/域名/DNS/TLS/OSS/PostgreSQL/Redis 资源并批准发布；T38 还需法务文本、ICP/生成式 AI 合规确认与密钥轮换，AI 不自行上线。**批次 12 收尾待办**：① T38 生产部署与密钥轮换已获用户授权，执行记录见 §8；② T36 真实评测待批次 10（T44/T46）推送后复跑；③ T35 差异已由用户复核，`visual_fingerprint.mjs` 指纹缺陷已修复并重签基线。
 
 ## 7. 进度记录模板
 
@@ -629,7 +629,7 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 - 未跑/边界：全量单测与 `tests/integration` 本地未整套跑（随 CI）；视觉基线 `scripts/capture_ui_baseline.ts` 基线图未重采；对话链路未改为按 KB `settings.search`（记 ADR-0068 复审条件）。
 - 状态：已完成并随本批一次提交推送 `develop`。
 
-### 2026-12-29 批次 12 M4 验证与上线（T34 → T37 → T35 → T36 → T38，部分完成：T34/T37/T35 done；T36 阻塞、T38 待授权）
+### 2026-12-29 批次 12 M4 验证与上线（T34 → T37 → T35 → T36 → T38，执行中：T34/T37/T35 done；T36 阻塞、T38 执行中）
 
 - 范围：按 §4.3 批次 12 执行，内部顺序 T34 → T37 → T35 → T36 → T38；避开批次 10 正在改的 `src/lib/ingestion/*`、`src/lib/retrieval/*`、迁移与契约，未 stage/commit 批次 10 的任何改动。
 - T34（安全与接口回归，done）：先写安全用例，新增 `tests/integration/security_regression.integration.test.ts` 第 6 例（嵌套资源跨用户访问：知识库/文档/分块/导出/重建/文件夹/模型/模型服务/导入任务/记忆设置等，owner 可用而 intruder 一律 404/400 且无副作用，最后对数据库做行快照与计数比对），一次通过、无需改生产代码。验证：原集成文件 6 例 + 静态扫描 3 例全过（79s，私有 PG 19 + pgvector 1.0.0 + Redis 6380），14 个安全相关单测文件 60 例全过；`output/t34_security_report.json` 已重写为本次真实结果；日志 `tmp/t34_security_run.log`、`tmp/t34_security_integration.log`、`tmp/t34_security_unit.log`。
@@ -644,8 +644,11 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
   - 视觉 diff 口径：按现行 `docs/engineering/visual_testing_strategy.md`（不再引用已出库的原型基准 `t33_ui_closure_report.json`），在实现站 3121 + `visual:seed`（私有视觉库 `ragbase_visual_t35`）采当前实现 74/74 张（0 错误 0 缺图，采集时间 08:12:32Z，指纹因下述缺陷仍为 `99376b7b…`），与 12-28 用户签署的实现基线逐张比对。
   - 比对结果：不变 27、变化 47（阈值内 29、超阈值 18），超阈值集中在 `knowledge_base_detail`（3 视口）、`kb_detail_*` 弹窗/搜索态、`kb_list_create_modal`、`knowledge_bases` 手机视口、`shell_user_menu` 手机视口；P0=0、P1=18（待用户复核差异图后决定是否重签基线）、P2=2；差异图保留在 `output/t35_e2e_diff/`（47 张），报告 `output/t35_e2e_diff_report.{json,md}`。
   - `scripts/generate_e2e_summary_report.ts` 已改写为按实现基线与当前采集生成（附 `scripts/types/pngjs.d.ts` 类型声明），README 与 `docs/platform/delivery.md` 入口说明同步；未自动改阈值/mask/基线、未自动重签。
-- T35 发现（待用户决策）：`scripts/visual_fingerprint.mjs` 的 `hashFileList()` 写作 `hash.toString('hex')`（应为 `hash.digest('hex')`），`sourceHash/configHash/buildHash` 均为 `"[object Object]"`，指纹实际只绑定 `lockfileHash`，因此 47 张截图已变但指纹仍等于已签署值；修复会使现有签署指纹失配，需与重签基线一并由用户拍板，本批未静默修改。
+- T35 指纹修复与重签（用户授权「T38 授权；差异已过目，修复指纹并重签」）：`scripts/visual_fingerprint.mjs` 的 `hashFileList()` 由 `hash.toString('hex')` 改为 `hash.digest('hex')`，`tests/unit/visual_screens_guard.test.ts` 增加源码断言与 `computeImplementationFingerprint` 输出 64 位十六进制断言（单文件通过）。
+  - 重采环境：HEAD 干净导出树 + run `52481923915` 的 `next-build` 产物（`BUILD_ID=zwXV5nYCyUsByTFpa5S3b`）+ 私有 PG `ragbase_visual_t35` / Redis 6380，`visual:seed` 后重采 74/74 张（0 错误 0 缺图，采集时间 08:55:58Z）。
+  - 新实现指纹：`fbc23d831645a6ecb2e7b837923c9f6c8bead66351ab1c6dfa0599047731777f`（sourceHash `fcf40403…`、lockfileHash `793f5b01…`、configHash `46696dba…`、buildHash `d3958ef4…`，均有效十六进制）；用户已按代表截图重签（`tests/fixtures/ui/visual_signoff.json`，2026-12-29T08:58:46Z），`npm run test:visual` 通过（74 shots signed）。
+  - 当前采集 `output/ui_acceptance/current/` 同步为同一份采集，重生成 `output/t35_e2e_diff_report.{json,md}`：不变 74、变化 0、P0=0、P1=0、P2=0；重签前 47 张变化（18 张超阈值）的复核报告与差异图归档在 `tmp/t35_e2e_diff_report_before_resign.*`、`tmp/t35_e2e_diff_before_resign/`。`scripts/generate_e2e_summary_report.ts` 改为按实现哈希是否有效与签署是否匹配动态登记 P2。
 - T36（AI 评测与真实模型联调，未执行）：截至本批收尾远端 `origin/develop` 仍为 `ec0a5ed`，批次 10（T44/T46）未推送，按窗口约定不跑真实评测、不伪造新结果；待批次 10 推送后复跑并输出 `output/eval_<version>.json`。
-- T38（上线总验收与生产发布，未执行）：涉及生产部署与密钥轮换，按用户要求动手前须先取得明确授权；本批未做任何生产 SSH/重启/改配置/轮换操作，待用户授权后执行。
+- T38（上线总验收与生产发布，执行中）：用户已授权生产部署、密钥轮换与重签；部署与轮换结果记录随后回填。
 - 清理：私有 PG（55434）/Redis（6380）与临时克隆 `/home/user/t37_dryrun_clone`、临时视觉库按本批收尾处理；`input/` 与 `output/` 为 gitignored 证据目录。
 - 状态：T34/T37/T35 已完成并随本批一次提交推送 `develop`；T36 阻塞（等批次 10）、T38 待用户授权，批次 12 未关闭。
