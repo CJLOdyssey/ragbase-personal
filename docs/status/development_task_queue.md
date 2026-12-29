@@ -599,7 +599,7 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 - 提交：`b4a8027`（合规规则模块）、`b4a4dad`（documents 标签残留删除）、`96c2011`（测试夹具修复：安全扫描误报），同批推送 `develop`。
 - 补尾（批次 9 推送后，`6dae1e7`）：`src/lib/chat/service.ts` 在流式增量与成功落库前执行 `evaluateOutputCompliance`；拦截时抛出 422 `OUTPUT_COMPLIANCE_BLOCKED`，不持久化违规前缀（run `failed`、`answer=null`、`citations=[]`）、不重试/不降级，SSE `error` 与幂等重放均返回固定可见提示，日志 `chat.output_compliance` 仅记 `action`/`error_code`/`rule_ids`；标注时保留回答并在 `done` 前追加一次仅含提示的 `delta`、随回答持久化（取消/部分失败分支同样标注）。前端 `resolveChatErrorText` 展示同一可见提示，流式收到拦截错误时清空已流出前缀。契约与文档同步移除两处 `tag` 查询参数及批量标签动作/字段（`api_contract.yaml`、`api.md` §6.4/§7/§8.8、`product.md`、`gaps_and_plans.md` §17），`api_contract_guard` 新增 3 条守卫断言。
 - 补尾验证：`chat_compliance` 14 例、`ingestion_validation` 5 例、`api_contract_guard` 6 例、`ui_chat_page` 7 例、`security_regression_scan` 3 例、`docs_structure_guard` 10 例、`error_response` 2 例、`chat_grounding` 9 例通过；`npx tsc --noEmit`、改动文件 ESLint/Prettier 通过；OpenAPI YAML 可解析（64 条路径，batch 动作仅 `delete`/`move`）。`tests/integration/chat.integration.test.ts` 新增拦截/重放/标注 2 例，本地无 PostgreSQL/Redis 未实跑，随本批推送交 CI 验证。
-- 提交：`6dae1e7`（合规接入、契约同步、守卫与集成用例），同批推送 `develop`。
+- 提交：`6dae1e7`（合规接入、契约同步、守卫与集成用例）、`e659171`（重放拦截提示对齐通用固定文案与 API 文档口径），同批推送 `develop`。
 - 状态：**已完成并提交推送 `develop`（2026-12-29）**；T43 关闭，AI 生成标识缺口仍按 T38 原口径保留。
 
 ### 2026-12-29 批次 9 问题分类拆解 + 表格版面结构（T42、T45）
