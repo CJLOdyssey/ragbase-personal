@@ -3,6 +3,8 @@ import {
   buildSearchRequestBody,
   childCollections,
   chunkLimitFromSettings,
+  resolveEmbeddingChunkLimit,
+  resolveKbEmbeddingModelItem,
   collectionChain,
   documentStatusMeta,
   effectiveSearchConfig,
@@ -76,7 +78,6 @@ function kb(overrides: Partial<KnowledgeBaseDetailItem>): KnowledgeBaseDetailIte
     id: 'kb-1',
     name: '产品手册',
     description: '',
-    avatar: null,
     embedding_model_id: null,
     status: 'active',
     deleted_at: null,
@@ -376,10 +377,43 @@ describe('model names, history and settings', () => {
     expect(replaced.filter((item) => item.id === '5')).toHaveLength(1);
   });
 
-  it('reads chunk limits only from valid positive numeric settings', () => {
-    expect(chunkLimitFromSettings(null)).toBe(8000);
-    expect(chunkLimitFromSettings({ chunk_limit: 4000 })).toBe(4000);
-    expect(chunkLimitFromSettings({ chunk_limit: 0 })).toBe(8000);
-    expect(chunkLimitFromSettings({ chunk_limit: '4000' })).toBe(8000);
+  it('reads chunk limits from embedding model capabilities (F24) with 8000 fallback', () => {
+    expect(resolveEmbeddingChunkLimit(null)).toBe(8000);
+    expect(resolveEmbeddingChunkLimit(model({ capabilities: { max_tokens: 4096 } }))).toBe(4096);
+    expect(resolveEmbeddingChunkLimit(model({ capabilities: { maxTokens: 16384 } }))).toBe(16384);
+    expect(resolveEmbeddingChunkLimit(model({ capabilities: { max_tokens: 0 } }))).toBe(8000);
+    expect(resolveEmbeddingChunkLimit(model({ capabilities: { max_tokens: '4096' } }))).toBe(8000);
+    // 旧 settings.chunk_limit 不再参与；传入模型时忽略历史 settings 字段。
+    expect(
+      chunkLimitFromSettings(
+        { chunk_limit: 4000 },
+        model({ capabilities: { context_window: 2048 } }),
+      ),
+    ).toBe(2048);
+  });
+
+  it('resolves the KB embedding model item: KB pin first, then global binding', () => {
+    const models = [
+      model({ id: 'embed-kb', name: 'KB-Embed' }),
+      model({ id: 'embed-global', name: 'Global-Embed' }),
+    ];
+    expect(
+      resolveKbEmbeddingModelItem(kb({ embedding_model_id: 'embed-kb' }), models, {
+        chat: null,
+        embedding: 'embed-global',
+      })?.id,
+    ).toBe('embed-kb');
+    expect(
+      resolveKbEmbeddingModelItem(kb({ embedding_model_id: null }), models, {
+        chat: null,
+        embedding: 'embed-global',
+      })?.id,
+    ).toBe('embed-global');
+    expect(
+      resolveKbEmbeddingModelItem(kb({ embedding_model_id: null }), models, {
+        chat: null,
+        embedding: null,
+      }),
+    ).toBeNull();
   });
 });

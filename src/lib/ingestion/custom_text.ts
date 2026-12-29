@@ -9,6 +9,11 @@ import { getLogger } from '@/lib/logger';
 import { toImportJobDto } from './documents';
 import { enqueueQueuedImportJobs } from './queue';
 import type { ImportJobDto } from './validation';
+import {
+  importParamsToParseConfig,
+  normalizeImportParams,
+  type ImportParams,
+} from '@/lib/shared/import_params';
 
 type CustomTextTx = Parameters<Parameters<Database['transaction']>[0]>[0];
 
@@ -23,6 +28,7 @@ export function buildCustomTextRequestHash(input: {
   /** 幂等指纹需覆盖分块参数，否则同文不同分块会被误判为重放（P02）。 */
   chunkSize?: number | null;
   chunkOverlap?: number | null;
+  importParams?: ImportParams | null;
 }): string {
   return createHash('sha256')
     .update(
@@ -32,6 +38,7 @@ export function buildCustomTextRequestHash(input: {
         text: input.text,
         chunk_size: input.chunkSize ?? null,
         chunk_overlap: input.chunkOverlap ?? null,
+        import_params: input.importParams ?? null,
       }),
     )
     .digest('hex');
@@ -157,6 +164,7 @@ export async function createCustomTextImport(input: {
   /** 可选分块参数（P02）；缺省回落到全局 RAG 配置。 */
   chunkSize?: number;
   chunkOverlap?: number;
+  importParams?: ImportParams;
   idempotencyKey: string | null;
   requestHash: string;
 }): Promise<{ job: ImportJobDto; replayed: boolean }> {
@@ -242,10 +250,13 @@ export async function createCustomTextImport(input: {
         ossKey: null,
         contentHash,
         rawText: input.text,
-        parseConfigJson: {
-          chunk_size: input.chunkSize ?? config.rag.chunkSize,
-          chunk_overlap: input.chunkOverlap ?? config.rag.chunkOverlap,
-        },
+        parseConfigJson: importParamsToParseConfig(
+          input.importParams ??
+            normalizeImportParams({
+              chunk_size: input.chunkSize ?? config.rag.chunkSize,
+              chunk_overlap: input.chunkOverlap ?? config.rag.chunkOverlap,
+            }),
+        ),
         status: 'pending',
         errorCode: null,
         errorMessage: null,

@@ -8,7 +8,6 @@ export interface KnowledgeBaseListItem {
   id: string;
   name: string;
   description: string;
-  avatar: string | null;
   embedding_model_id: string | null;
   status: string;
   deleted_at: string | null;

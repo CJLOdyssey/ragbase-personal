@@ -13,9 +13,30 @@ import { AppError, type ErrorCode } from '@/lib/errors/app_error';
 import { getLogger } from '@/lib/logger';
 import { ModelGateway } from '@/lib/model/gateway';
 import { EMBEDDING_DIMENSION } from '@/lib/model/provider_client';
-import { chunkDocument, type DocumentChunk } from './chunking';
+import { hashChunkText, type DocumentChunk, type ParsedTextBlock } from './chunking';
+import { buildChunkIndexText, chunkWithImportParams } from './chunk_pipeline';
 import { parseDocument } from './document_parser';
-import { MAX_CHUNK_OVERLAP, MAX_CHUNK_SIZE, MIN_CHUNK_SIZE } from './validation';
+import {
+  autoIndexesToSpecs,
+  buildAutoIndexPrompt,
+  buildImageCaptionPrompt,
+  buildQaPrompt,
+  parseAutoIndexResponse,
+  parseQaResponse,
+  qaPairsToChunks,
+  reindexChunks,
+  type ExtraIndexSpec,
+} from './enrichment';
+import {
+  normalizeImportParams,
+  resolveEffectiveChunkParams,
+  type ImportParams,
+} from '@/lib/shared/import_params';
+import {
+  resolveKbEmbeddingModel,
+  resolveKbImageModel,
+  resolveKbTextModel,
+} from '@/lib/model/kb_models';
 import { createPrivateObjectStorage } from './storage';
 import {
   markEditedChunkRebuildFailed,
@@ -89,6 +110,8 @@ interface JobSnapshot {
   rawText: string;
   documentTags: string[];
   parseConfig: unknown;
+  kbEmbeddingModelId: string | null;
+  kbSettings: unknown;
   reindexSnapshot: ReindexSnapshot | null;
   chunkRebuild: (ChunkRebuildSnapshot & { text: string }) | null;
 }
@@ -226,7 +249,11 @@ async function startAttempt(
       });
     }
     const [kb] = await tx
-      .select({ id: knowledgeBases.id })
+      .select({
+        id: knowledgeBases.id,
+        embeddingModelId: knowledgeBases.embeddingModelId,
+        settingsJson: knowledgeBases.settingsJson,
+      })
       .from(knowledgeBases)
       .where(
         and(
@@ -309,6 +336,8 @@ async function startAttempt(
           rawText: doc.rawText ?? '',
           documentTags: Array.isArray(doc.tags) ? doc.tags : [],
           parseConfig: doc.parseConfigJson,
+          kbEmbeddingModelId: kb.embeddingModelId ?? null,
+          kbSettings: kb.settingsJson ?? {},
           reindexSnapshot,
           chunkRebuild: { ...reindexSnapshot, text: chunk.text },
         },
@@ -349,6 +378,8 @@ async function startAttempt(
         rawText: doc.rawText ?? '',
         documentTags: Array.isArray(doc.tags) ? doc.tags : [],
         parseConfig: doc.parseConfigJson,
+        kbEmbeddingModelId: kb.embeddingModelId ?? null,
+        kbSettings: kb.settingsJson ?? {},
         reindexSnapshot,
         chunkRebuild: null,
       },
@@ -365,31 +396,17 @@ function readWebSelector(raw: unknown): string | undefined {
   return trimmed ? trimmed : undefined;
 }
 
-function resolveChunkConfig(raw: unknown): { chunkSize: number; chunkOverlap: number } {
+function resolveJobImportParams(raw: unknown): ImportParams {
   const config = getServerConfig();
-  let chunkSize = config.rag.chunkSize;
-  let chunkOverlap = config.rag.chunkOverlap;
-  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
-    const record = raw as Record<string, unknown>;
-    if (
-      typeof record.chunk_size === 'number' &&
-      Number.isInteger(record.chunk_size) &&
-      record.chunk_size >= MIN_CHUNK_SIZE &&
-      record.chunk_size <= MAX_CHUNK_SIZE
-    ) {
-      chunkSize = record.chunk_size;
-    }
-    if (
-      typeof record.chunk_overlap === 'number' &&
-      Number.isInteger(record.chunk_overlap) &&
-      record.chunk_overlap >= 0 &&
-      record.chunk_overlap <= MAX_CHUNK_OVERLAP &&
-      record.chunk_overlap < chunkSize
-    ) {
-      chunkOverlap = record.chunk_overlap;
-    }
-  }
-  return { chunkSize, chunkOverlap };
+  const base = normalizeImportParams({
+    chunk_size: config.rag.chunkSize,
+    chunk_overlap: config.rag.chunkOverlap,
+    ...(raw && typeof raw === 'object' && !Array.isArray(raw)
+      ? (raw as Record<string, unknown>)
+      : {}),
+  });
+  const effective = resolveEffectiveChunkParams(base);
+  return { ...base, chunk_size: effective.chunkSize, chunk_overlap: effective.chunkOverlap };
 }
 
 async function commitSuccess(input: {
@@ -399,6 +416,11 @@ async function commitSuccess(input: {
   cleanedText: string | null;
   chunks: DocumentChunk[];
   embeddings: number[][];
+  extraIndexes?: Array<{
+    sourceIndex: number;
+    specs: ExtraIndexSpec[];
+    embeddings: number[][];
+  }>;
   sourceMetadata?: { sizeBytes: number; mimeType: string; contentHash: string };
 }): Promise<void> {
   await getDb().transaction(async (tx: ImportTx) => {
@@ -458,27 +480,60 @@ async function commitSuccess(input: {
       .where(
         and(eq(chunksTable.userId, input.userId), eq(chunksTable.documentId, input.documentId)),
       );
-    if (input.chunks.length > 0) {
-      const rows = input.chunks.map((chunk, index) => {
-        const embedding = input.embeddings[index];
+    const rows: Array<typeof chunksTable.$inferInsert> = input.chunks.map((chunk, index) => {
+      const embedding = input.embeddings[index];
+      if (!embedding || embedding.length !== EMBEDDING_DIMENSION) {
+        throw new Error('Invalid embedding vector');
+      }
+      return {
+        userId: input.userId,
+        documentId: input.documentId,
+        kbId: job.kbId,
+        chunkIndex: chunk.chunk_index,
+        text: chunk.text,
+        tokenCount: null,
+        tags: doc.tags ?? [],
+        metadataJson: chunk.metadata,
+        enabled: true,
+        contentHash: chunk.content_hash,
+        embedding,
+        indexStatus: 'indexed',
+      };
+    });
+    let extraSequence = 0;
+    for (const extra of input.extraIndexes ?? []) {
+      const source = input.chunks[extra.sourceIndex];
+      if (!source) continue;
+      if (extra.specs.length !== extra.embeddings.length) {
+        throw new Error('Embedding count does not match auto index count');
+      }
+      extra.specs.forEach((spec, specIndex) => {
+        const embedding = extra.embeddings[specIndex];
         if (!embedding || embedding.length !== EMBEDDING_DIMENSION) {
           throw new Error('Invalid embedding vector');
         }
-        return {
+        extraSequence += 1;
+        rows.push({
           userId: input.userId,
           documentId: input.documentId,
           kbId: job.kbId,
-          chunkIndex: chunk.chunk_index,
-          text: chunk.text,
+          chunkIndex: 100000 + extraSequence,
+          text: spec.indexText,
           tokenCount: null,
           tags: doc.tags ?? [],
-          metadataJson: chunk.metadata,
+          metadataJson: {
+            ...source.metadata,
+            auto_index_kind: spec.kind,
+            auto_index_source_chunk: source.chunk_index,
+          },
           enabled: true,
-          contentHash: chunk.content_hash,
+          contentHash: hashChunkText(`${spec.kind}\u0000${spec.indexText}`),
           embedding,
           indexStatus: 'indexed',
-        };
+        });
       });
+    }
+    if (rows.length > 0) {
       await tx.insert(chunksTable).values(rows);
     }
     const now = new Date();
@@ -488,7 +543,7 @@ async function commitSuccess(input: {
         status: 'indexed',
         errorCode: null,
         errorMessage: null,
-        chunkCount: input.chunks.length,
+        chunkCount: rows.length,
         rawText: input.cleanedText,
         ...(input.sourceMetadata
           ? {
@@ -852,9 +907,16 @@ export async function processImportJob(
         progress: 60,
         signal: input.signal,
       });
-      const embeddings = await ModelGateway.embedTexts(job.userId, [rebuild.text], {
-        signal: input.signal,
+      const embeddingModel = await resolveKbEmbeddingModel(job.userId, {
+        embeddingModelId: job.kbEmbeddingModelId,
+        settingsJson: job.kbSettings,
       });
+      const embeddings = await ModelGateway.embedTextsWithModel(
+        job.userId,
+        embeddingModel,
+        [rebuild.text],
+        { signal: input.signal },
+      );
       const vector = embeddings[0];
       if (
         embeddings.length !== 1 ||
@@ -897,8 +959,110 @@ export async function processImportJob(
       return { status: 'succeeded', chunkCount: 1 };
     }
 
-    // Image files are archived only; OCR/image indexing is explicitly out of scope.
     if (job.documentType === 'image') {
+      const imageParams = resolveJobImportParams(job.parseConfig);
+      if (!imageParams.image_index) {
+        await updateStage({
+          jobId: job.id,
+          userId: job.userId,
+          stage: 'index',
+          progress: 90,
+          signal: input.signal,
+        });
+        await commitSuccess({
+          jobId: job.id,
+          userId: job.userId,
+          documentId: job.documentId,
+          cleanedText: null,
+          chunks: [],
+          embeddings: [],
+        });
+        getLogger().info({
+          event: 'import.job_succeeded',
+          msg: 'image document archived without parsing',
+          request_id: input.requestId,
+          job_id: job.id,
+          document_id: job.documentId,
+          chunk_count: 0,
+        });
+        return { status: 'succeeded', chunkCount: 0 };
+      }
+      await updateStage({
+        jobId: job.id,
+        userId: job.userId,
+        stage: 'parse',
+        progress: 15,
+        signal: input.signal,
+      });
+      if (!job.ossKey) {
+        throw new AppError({
+          code: 'IMPORT_FAILED',
+          message: '图片原始文件不存在',
+          status: 422,
+          details: { reason: 'source_missing', retryable: false },
+        });
+      }
+      const imageModel = await resolveKbImageModel(job.userId, {
+        embeddingModelId: job.kbEmbeddingModelId,
+        settingsJson: job.kbSettings,
+      });
+      if (!imageModel) {
+        throw new AppError({
+          code: 'MODEL_NOT_CONFIGURED',
+          message: '已开启图片自动索引，但知识库未配置图片理解模型',
+          status: 422,
+          details: { retryable: false },
+        });
+      }
+      const storage = createPrivateObjectStorage(getServerConfig());
+      const buffer = await storage.getObject(job.ossKey);
+      await assertNotCancelled(job.id, input.signal);
+      const mimeType =
+        job.documentFormat === 'jpg' ? 'image/jpeg' : `image/${job.documentFormat || 'png'}`;
+      const description = await ModelGateway.describeImageWithModel(job.userId, imageModel, {
+        signal: input.signal,
+        base64: buffer.toString('base64'),
+        mimeType,
+        prompt: buildImageCaptionPrompt(),
+      });
+      if (!description) {
+        throw new AppError({
+          code: 'IMPORT_FAILED',
+          message: '图片理解模型未返回有效描述',
+          status: 422,
+          details: { reason: 'empty_image_caption', retryable: false },
+        });
+      }
+      const imageChunks: DocumentChunk[] = [
+        {
+          chunk_index: 0,
+          text: description,
+          content_hash: hashChunkText(description),
+          metadata: { image_caption: true } as DocumentChunk['metadata'],
+        },
+      ];
+      const embeddingModel = await resolveKbEmbeddingModel(job.userId, {
+        embeddingModelId: job.kbEmbeddingModelId,
+        settingsJson: job.kbSettings,
+      });
+      await updateStage({
+        jobId: job.id,
+        userId: job.userId,
+        stage: 'embed',
+        progress: 60,
+        signal: input.signal,
+      });
+      const imageEmbeddings = await ModelGateway.embedTextsWithModel(
+        job.userId,
+        embeddingModel,
+        imageChunks.map((chunk) =>
+          buildChunkIndexText(chunk.text, job.documentName, imageParams.index_prefix_title),
+        ),
+        { signal: input.signal },
+      );
+      if (imageEmbeddings.length !== imageChunks.length) {
+        throw new Error('Embedding count mismatch');
+      }
       await updateStage({
         jobId: job.id,
         userId: job.userId,
@@ -910,23 +1074,23 @@ export async function processImportJob(
         jobId: job.id,
         userId: job.userId,
         documentId: job.documentId,
-        cleanedText: null,
-        chunks: [],
-        embeddings: [],
+        cleanedText: description,
+        chunks: imageChunks,
+        embeddings: imageEmbeddings,
       });
       getLogger().info({
         event: 'import.job_succeeded',
-        msg: 'image document archived without parsing',
+        msg: 'image document described by vision model and indexed',
         request_id: input.requestId,
         job_id: job.id,
         document_id: job.documentId,
-        chunk_count: 0,
+        chunk_count: imageChunks.length,
       });
-      return { status: 'succeeded', chunkCount: 0 };
+      return { status: 'succeeded', chunkCount: imageChunks.length };
     }
 
     let cleanedText: string;
-    let parsedBlocks: Parameters<typeof chunkDocument>[0]['blocks'];
+    let parsedBlocks: ParsedTextBlock[];
     let sourceMetadata: { sizeBytes: number; mimeType: string; contentHash: string } | undefined;
     if (job.sourceType === 'custom_text') {
       await updateStage({
@@ -997,9 +1161,13 @@ export async function processImportJob(
         const storage = createPrivateObjectStorage(getServerConfig());
         const buffer = await storage.getObject(job.ossKey);
         await assertNotCancelled(job.id, input.signal);
+        const fileParams = resolveJobImportParams(job.parseConfig);
         const parsed = await parseDocument({
           format: job.documentFormat as Parameters<typeof parseDocument>[0]['format'],
           buffer,
+          ...(fileParams.custom_pdf_parse && job.documentFormat === 'pdf'
+            ? { enhancedPdf: true }
+            : {}),
         });
         cleanedText = parsed.cleanedText;
         parsedBlocks = parsed.blocks;
@@ -1022,14 +1190,8 @@ export async function processImportJob(
       progress: 40,
       signal: input.signal,
     });
-    const chunkConfig = resolveChunkConfig(job.parseConfig);
-    const docChunks = chunkDocument(
-      { blocks: parsedBlocks },
-      {
-        chunk_size: chunkConfig.chunkSize,
-        chunk_overlap: chunkConfig.chunkOverlap,
-      },
-    );
+    const importParams = resolveJobImportParams(job.parseConfig);
+    let docChunks = chunkWithImportParams(parsedBlocks, importParams);
     if (docChunks.length === 0) {
       throw new AppError({
         code: 'IMPORT_FAILED',
@@ -1037,6 +1199,43 @@ export async function processImportJob(
         status: 422,
         details: { reason: 'empty_content' },
       });
+    }
+
+    // F01: QA extraction replaces raw chunks; failures fall back to raw chunks.
+    if (importParams.training_type === 'qa') {
+      const textModel = await resolveKbTextModel(job.userId, {
+        embeddingModelId: job.kbEmbeddingModelId,
+        settingsJson: job.kbSettings,
+      });
+      const qaChunks: DocumentChunk[] = [];
+      for (const chunk of docChunks) {
+        await assertNotCancelled(job.id, input.signal);
+        try {
+          const raw = await ModelGateway.completeTextWithModel(
+            job.userId,
+            textModel,
+            [{ role: 'user', content: buildQaPrompt(chunk.text) }],
+            { signal: input.signal },
+          );
+          const pairs = parseQaResponse(raw);
+          if (pairs.length > 0) {
+            qaChunks.push(...qaPairsToChunks(pairs, chunk));
+            continue;
+          }
+        } catch (error) {
+          if (error instanceof ImportJobCancelledError) throw error;
+          getLogger().warn({
+            event: 'import.qa_extraction_fallback',
+            msg: 'QA extraction failed or empty; keeping raw chunk',
+            job_id: job.id,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+        qaChunks.push(chunk);
+      }
+      if (qaChunks.length > 0) {
+        docChunks = reindexChunks(qaChunks);
+      }
     }
     await assertNotCancelled(job.id, input.signal);
 
@@ -1047,9 +1246,65 @@ export async function processImportJob(
       progress: 50,
       signal: input.signal,
     });
-    const embeddings = await ModelGateway.embedTexts(
+    const embeddingModel = await resolveKbEmbeddingModel(job.userId, {
+      embeddingModelId: job.kbEmbeddingModelId,
+      settingsJson: job.kbSettings,
+    });
+
+    // F04: generate summary/question extra indexes for each chunk.
+    let extraIndexes:
+      | Array<{
+          sourceIndex: number;
+          specs: ExtraIndexSpec[];
+          embeddings: number[][];
+        }>
+      | undefined;
+    if (importParams.auto_indexes && importParams.training_type === 'chunk') {
+      const textModel = await resolveKbTextModel(job.userId, {
+        embeddingModelId: job.kbEmbeddingModelId,
+        settingsJson: job.kbSettings,
+      });
+      const extras: Array<{
+        sourceIndex: number;
+        specs: ExtraIndexSpec[];
+        embeddings: number[][];
+      }> = [];
+      for (let index = 0; index < docChunks.length; index += 1) {
+        const chunk = docChunks[index];
+        if (!chunk) continue;
+        await assertNotCancelled(job.id, input.signal);
+        const raw = await ModelGateway.completeTextWithModel(
+          job.userId,
+          textModel,
+          [{ role: 'user', content: buildAutoIndexPrompt(chunk.text) }],
+          { signal: input.signal },
+        );
+        const payload = parseAutoIndexResponse(raw);
+        if (!payload) continue;
+        const specs = autoIndexesToSpecs(payload);
+        if (specs.length === 0) continue;
+        const vectors = await ModelGateway.embedTextsWithModel(
+          job.userId,
+          embeddingModel,
+          specs.map((spec) => spec.indexText),
+          { signal: input.signal },
+        );
+        if (vectors.length !== specs.length) {
+          throw new Error('Embedding count mismatch');
+        }
+        extras.push({ sourceIndex: index, specs, embeddings: vectors });
+      }
+      if (extras.length > 0) {
+        extraIndexes = extras;
+      }
+    }
+
+    const embeddings = await ModelGateway.embedTextsWithModel(
       job.userId,
-      docChunks.map((chunk) => chunk.text),
+      embeddingModel,
+      docChunks.map((chunk) =>
+        buildChunkIndexText(chunk.text, job.documentName, importParams.index_prefix_title),
+      ),
       {
         signal: input.signal,
         onBatch: async ({ completed, total }) => {
@@ -1095,6 +1350,7 @@ export async function processImportJob(
       cleanedText,
       chunks: docChunks,
       embeddings,
+      ...(extraIndexes ? { extraIndexes } : {}),
       ...(sourceMetadata ? { sourceMetadata } : {}),
     });
     getLogger().info({

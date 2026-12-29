@@ -1,7 +1,14 @@
 import { z } from 'zod';
 import { AppError } from '@/lib/errors/app_error';
 import { SUPPORTED_DOCUMENT_FORMATS, type DocumentFormat } from './file_validation';
-import { DEFAULT_CHUNK_OVERLAP, DEFAULT_CHUNK_SIZE } from './chunking';
+import { DEFAULT_CHUNK_SIZE } from './chunking';
+import {
+  MAX_CHUNK_TRIGGER_SIZE,
+  MIN_CHUNK_TRIGGER_SIZE,
+  normalizeImportParams,
+  resolveEffectiveChunkParams,
+  type ImportParams,
+} from '@/lib/shared/import_params';
 import { MAX_IMPORT_URLS, normalizeHttpUrl } from './url_policy';
 
 export type DocumentStatus = 'pending' | 'processing' | 'indexed' | 'failed';
@@ -92,9 +99,8 @@ export interface ImportUrlInput {
   urls: string[];
   /** 可选 CSS 选择器：抓取后只取该元素内部的正文（F26）。 */
   selector?: string;
-  /** 可选分块参数（P02）：缺省时按服务端全局 RAG 配置。 */
-  chunk_size?: number;
-  chunk_overlap?: number;
+  /** 归一化后的导入参数（参考实现 对齐）。 */
+  params: ImportParams;
 }
 
 export interface DocumentSkippedDto {
@@ -138,6 +144,7 @@ export interface ParsedUploadForm {
   collection_id?: string | null;
   chunk_size: number;
   chunk_overlap: number;
+  params: ImportParams;
   duplicate_policy: DuplicatePolicy;
 }
 
@@ -158,7 +165,53 @@ const ALLOWED_UPLOAD_FIELDS = new Set([
   'chunk_size',
   'chunk_overlap',
   'duplicate_policy',
+  'training_type',
+  'chunk_setting_mode',
+  'chunk_trigger_type',
+  'chunk_trigger_min_size',
+  'index_prefix_title',
+  'auto_indexes',
+  'image_index',
+  'chunk_split_mode',
+  'chunk_splitter',
+  'pre_clean_space',
+  'pre_remove_url',
+  'pre_trim_empty',
+  'custom_pdf_parse',
 ]);
+
+const importParamFields = {
+  chunk_size: z
+    .number()
+    .int('分块大小必须为整数')
+    .min(MIN_CHUNK_SIZE, `分块大小不能小于 ${MIN_CHUNK_SIZE}`)
+    .max(MAX_CHUNK_SIZE, `分块大小不能超过 ${MAX_CHUNK_SIZE}`)
+    .optional(),
+  chunk_overlap: z
+    .number()
+    .int('分块重叠必须为整数')
+    .min(0, '分块重叠不能小于 0')
+    .max(MAX_CHUNK_OVERLAP, `分块重叠不能超过 ${MAX_CHUNK_OVERLAP}`)
+    .optional(),
+  training_type: z.enum(['chunk', 'qa']).optional(),
+  chunk_setting_mode: z.enum(['auto', 'custom']).optional(),
+  chunk_trigger_type: z.enum(['minSize', 'forceChunk']).optional(),
+  chunk_trigger_min_size: z
+    .number()
+    .int('分块条件阈值必须为整数')
+    .min(MIN_CHUNK_TRIGGER_SIZE, `分块条件阈值不能小于 ${MIN_CHUNK_TRIGGER_SIZE}`)
+    .max(MAX_CHUNK_TRIGGER_SIZE, `分块条件阈值不能超过 ${MAX_CHUNK_TRIGGER_SIZE}`)
+    .optional(),
+  index_prefix_title: z.boolean().optional(),
+  auto_indexes: z.boolean().optional(),
+  image_index: z.boolean().optional(),
+  chunk_split_mode: z.enum(['auto', 'paragraph', 'size', 'char']).optional(),
+  chunk_splitter: z.string().trim().min(1, '分隔符不能为空').max(100, '分隔符过长').optional(),
+  pre_clean_space: z.boolean().optional(),
+  pre_remove_url: z.boolean().optional(),
+  pre_trim_empty: z.boolean().optional(),
+  custom_pdf_parse: z.boolean().optional(),
+} as const;
 
 const uuidSchema = z.string().uuid('ID 必须为合法的 UUID');
 
@@ -429,31 +482,111 @@ export function parseUploadForm(
     collectionId = parsed.data.toLowerCase();
   }
 
-  const chunkSizeRaw = parseSingleFormString(form, 'chunk_size');
-  let chunkSize = config.defaultChunkSize;
-  if (chunkSizeRaw !== undefined) {
-    const parsed = integerQuerySchema('chunk_size', MIN_CHUNK_SIZE, MAX_CHUNK_SIZE).safeParse(
-      chunkSizeRaw,
-    );
+  const parseOptionalNumberField = (
+    field: string,
+    min: number,
+    max: number,
+  ): number | undefined => {
+    const raw = parseSingleFormString(form, field);
+    if (raw === undefined) return undefined;
+    const parsed = integerQuerySchema(field, min, max).safeParse(raw);
     if (!parsed.success) {
       throw validationError(mapZodIssues(parsed.error));
     }
-    chunkSize = parsed.data;
-  }
-  const overlapRaw = parseSingleFormString(form, 'chunk_overlap');
-  let chunkOverlap = config.defaultChunkOverlap;
-  if (overlapRaw !== undefined) {
-    const parsed = integerQuerySchema('chunk_overlap', 0, MAX_CHUNK_OVERLAP).safeParse(overlapRaw);
-    if (!parsed.success) {
-      throw validationError(mapZodIssues(parsed.error));
+    return parsed.data;
+  };
+  const parseOptionalBoolField = (field: string): boolean | undefined => {
+    const raw = parseSingleFormString(form, field);
+    if (raw === undefined) return undefined;
+    if (raw === 'true' || raw === '1') return true;
+    if (raw === 'false' || raw === '0') return false;
+    throw validationError([{ field, message: `${field} 必须为 true 或 false` }]);
+  };
+  const parseOptionalEnumField = <T extends string>(
+    field: string,
+    values: readonly T[],
+  ): T | undefined => {
+    const raw = parseSingleFormString(form, field);
+    if (raw === undefined) return undefined;
+    if (!values.includes(raw as T)) {
+      throw validationError([{ field, message: `${field} 取值不合法` }]);
     }
-    chunkOverlap = parsed.data;
-  }
-  if (chunkOverlap >= chunkSize) {
-    throw validationError([
-      { field: 'chunk_overlap', message: 'chunk_overlap 必须小于 chunk_size' },
-    ]);
-  }
+    return raw as T;
+  };
+  const chunkSizeInput = parseOptionalNumberField('chunk_size', MIN_CHUNK_SIZE, MAX_CHUNK_SIZE);
+  const chunkOverlapInput = parseOptionalNumberField('chunk_overlap', 0, MAX_CHUNK_OVERLAP);
+  const triggerMinSize = parseOptionalNumberField(
+    'chunk_trigger_min_size',
+    MIN_CHUNK_TRIGGER_SIZE,
+    MAX_CHUNK_TRIGGER_SIZE,
+  );
+  const splitterRaw = parseSingleFormString(form, 'chunk_splitter');
+  const params = resolveImportParams({
+    ...(chunkSizeInput !== undefined ? { chunk_size: chunkSizeInput } : {}),
+    ...(chunkOverlapInput !== undefined ? { chunk_overlap: chunkOverlapInput } : {}),
+    ...(parseOptionalEnumField('training_type', ['chunk', 'qa'] as const) !== undefined
+      ? { training_type: parseOptionalEnumField('training_type', ['chunk', 'qa'] as const) }
+      : {}),
+    ...(parseOptionalEnumField('chunk_setting_mode', ['auto', 'custom'] as const) !== undefined
+      ? {
+          chunk_setting_mode: parseOptionalEnumField('chunk_setting_mode', [
+            'auto',
+            'custom',
+          ] as const),
+        }
+      : {}),
+    ...(parseOptionalEnumField('chunk_trigger_type', ['minSize', 'forceChunk'] as const) !==
+    undefined
+      ? {
+          chunk_trigger_type: parseOptionalEnumField('chunk_trigger_type', [
+            'minSize',
+            'forceChunk',
+          ] as const),
+        }
+      : {}),
+    ...(triggerMinSize !== undefined ? { chunk_trigger_min_size: triggerMinSize } : {}),
+    ...(parseOptionalBoolField('index_prefix_title') !== undefined
+      ? { index_prefix_title: parseOptionalBoolField('index_prefix_title') }
+      : {}),
+    ...(parseOptionalBoolField('auto_indexes') !== undefined
+      ? { auto_indexes: parseOptionalBoolField('auto_indexes') }
+      : {}),
+    ...(parseOptionalBoolField('image_index') !== undefined
+      ? { image_index: parseOptionalBoolField('image_index') }
+      : {}),
+    ...(parseOptionalEnumField('chunk_split_mode', [
+      'auto',
+      'paragraph',
+      'size',
+      'char',
+    ] as const) !== undefined
+      ? {
+          chunk_split_mode: parseOptionalEnumField('chunk_split_mode', [
+            'auto',
+            'paragraph',
+            'size',
+            'char',
+          ] as const),
+        }
+      : {}),
+    ...(splitterRaw !== undefined && splitterRaw.trim() !== ''
+      ? { chunk_splitter: splitterRaw.trim() }
+      : {}),
+    ...(parseOptionalBoolField('pre_clean_space') !== undefined
+      ? { pre_clean_space: parseOptionalBoolField('pre_clean_space') }
+      : {}),
+    ...(parseOptionalBoolField('pre_remove_url') !== undefined
+      ? { pre_remove_url: parseOptionalBoolField('pre_remove_url') }
+      : {}),
+    ...(parseOptionalBoolField('pre_trim_empty') !== undefined
+      ? { pre_trim_empty: parseOptionalBoolField('pre_trim_empty') }
+      : {}),
+    ...(parseOptionalBoolField('custom_pdf_parse') !== undefined
+      ? { custom_pdf_parse: parseOptionalBoolField('custom_pdf_parse') }
+      : {}),
+  });
+  const chunkSize = params.chunk_size;
+  const chunkOverlap = params.chunk_overlap;
 
   const duplicateRaw = parseSingleFormString(form, 'duplicate_policy');
   const duplicatePolicy =
@@ -466,6 +599,7 @@ export function parseUploadForm(
     ...(collectionId !== undefined ? { collection_id: collectionId } : {}),
     chunk_size: chunkSize,
     chunk_overlap: chunkOverlap,
+    params,
     duplicate_policy: duplicatePolicy,
   };
 }
@@ -556,7 +690,8 @@ export function parseReindexDocumentInput(raw: unknown): ReindexDocumentInput {
   }
   const input = parseWithSchema(reindexDocumentSchema, raw);
   const chunkSize = input.chunk_size ?? DEFAULT_CHUNK_SIZE;
-  const chunkOverlap = input.chunk_overlap ?? DEFAULT_CHUNK_OVERLAP;
+  const chunkOverlap =
+    input.chunk_overlap ?? Math.min(MAX_CHUNK_OVERLAP, Math.round(chunkSize * 0.2));
   if (chunkOverlap >= chunkSize) {
     throw validationError([
       { field: 'chunk_overlap', message: 'chunk_overlap 必须小于 chunk_size' },
@@ -572,58 +707,29 @@ const importUrlSchema = z
       .min(1, '至少需要提供一个 URL')
       .max(MAX_IMPORT_URLS, `单次最多导入 ${MAX_IMPORT_URLS} 个 URL`),
     selector: z.string().trim().min(1, '内容选择器不能为空').max(200, '内容选择器过长').optional(),
-    chunk_size: z
-      .number()
-      .int('分块大小必须为整数')
-      .min(MIN_CHUNK_SIZE, `分块大小不能小于 ${MIN_CHUNK_SIZE}`)
-      .max(MAX_CHUNK_SIZE, `分块大小不能超过 ${MAX_CHUNK_SIZE}`)
-      .optional(),
-    chunk_overlap: z
-      .number()
-      .int('分块重叠必须为整数')
-      .min(0, '分块重叠不能小于 0')
-      .max(MAX_CHUNK_OVERLAP, `分块重叠不能超过 ${MAX_CHUNK_OVERLAP}`)
-      .optional(),
+    ...importParamFields,
   })
   .strict();
 
-/**
- * Validates the strict URL import body, normalizes http/https URLs and rejects
- * duplicated, credentialed, localhost, metadata or literal private-IP targets.
- * DNS answers are revalidated by the worker immediately before each connection.
- */
 export interface CustomTextInput {
   name: string;
   text: string;
-  /** 可选分块参数（P02）：缺省时按服务端全局 RAG 配置。 */
-  chunk_size?: number;
-  chunk_overlap?: number;
+  params: ImportParams;
 }
 
 const customTextSchema = z
   .object({
     name: z.string().trim().min(1, '资料名称不能为空').max(255, '资料名称最多 255 个字符'),
     text: z.string().min(1, '资料内容不能为空').max(500000, '资料内容最多 500000 个字符'),
-    chunk_size: z
-      .number()
-      .int('分块大小必须为整数')
-      .min(MIN_CHUNK_SIZE, `分块大小不能小于 ${MIN_CHUNK_SIZE}`)
-      .max(MAX_CHUNK_SIZE, `分块大小不能超过 ${MAX_CHUNK_SIZE}`)
-      .optional(),
-    chunk_overlap: z
-      .number()
-      .int('分块重叠必须为整数')
-      .min(0, '分块重叠不能小于 0')
-      .max(MAX_CHUNK_OVERLAP, `分块重叠不能超过 ${MAX_CHUNK_OVERLAP}`)
-      .optional(),
+    ...importParamFields,
   })
   .strict();
 
-/** 显式传入分块参数时做交叉校验；两者都缺省则交给服务端全局配置（P02）。 */
-function resolveImportChunkParams(input: { chunk_size?: number; chunk_overlap?: number }): {
+function resolveImportParams(input: {
   chunk_size?: number;
   chunk_overlap?: number;
-} {
+  [key: string]: unknown;
+}): ImportParams {
   if (
     input.chunk_size !== undefined &&
     input.chunk_overlap !== undefined &&
@@ -633,10 +739,9 @@ function resolveImportChunkParams(input: { chunk_size?: number; chunk_overlap?: 
       { field: 'chunk_overlap', message: 'chunk_overlap 必须小于 chunk_size' },
     ]);
   }
-  const resolved: { chunk_size?: number; chunk_overlap?: number } = {};
-  if (input.chunk_size !== undefined) resolved.chunk_size = input.chunk_size;
-  if (input.chunk_overlap !== undefined) resolved.chunk_overlap = input.chunk_overlap;
-  return resolved;
+  const params = normalizeImportParams(input);
+  const effective = resolveEffectiveChunkParams(params);
+  return { ...params, chunk_size: effective.chunkSize, chunk_overlap: effective.chunkOverlap };
 }
 
 /** Validates a custom-text import body; whitespace-only content is rejected. */
@@ -651,7 +756,11 @@ export function parseCustomTextInput(raw: unknown): CustomTextInput {
   if (!parsed.data.text.trim()) {
     throw validationError([{ field: 'text', message: '资料内容不能为空' }]);
   }
-  return { ...parsed.data, ...resolveImportChunkParams(parsed.data) };
+  return {
+    name: parsed.data.name,
+    text: parsed.data.text,
+    params: resolveImportParams(parsed.data),
+  };
 }
 
 export function parseImportUrlInput(raw: unknown): ImportUrlInput {
@@ -687,6 +796,6 @@ export function parseImportUrlInput(raw: unknown): ImportUrlInput {
     urls.push(normalized.href);
   }
   const selector = parsed.data.selector?.trim();
-  const chunk = resolveImportChunkParams(parsed.data);
-  return selector ? { urls, selector, ...chunk } : { urls, ...chunk };
+  const params = resolveImportParams(parsed.data);
+  return selector ? { urls, selector, params } : { urls, params };
 }

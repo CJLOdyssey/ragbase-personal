@@ -196,7 +196,7 @@ describe('upload form, query, patch and batch validation', () => {
     expect(parsed.files).toHaveLength(1);
     expect(parsed).toMatchObject({
       chunk_size: 1000,
-      chunk_overlap: 64,
+      chunk_overlap: 200,
       duplicate_policy: 'reject',
     });
     expect('collection_id' in parsed).toBe(false);
@@ -461,7 +461,7 @@ describe('chunk edit and reindex input validation', () => {
     expectAppError(() => parseUpdateChunkPatch({ tags: [''] }), 'VALIDATION_FAILED', 400);
     expectAppError(() => parseUpdateChunkPatch('no'), 'VALIDATION_FAILED', 400);
 
-    expect(parseReindexDocumentInput({})).toEqual({ chunk_size: 1000, chunk_overlap: 64 });
+    expect(parseReindexDocumentInput({})).toEqual({ chunk_size: 1000, chunk_overlap: 200 });
     expect(parseReindexDocumentInput({ chunk_size: 400, chunk_overlap: 20 })).toEqual({
       chunk_size: 400,
       chunk_overlap: 20,

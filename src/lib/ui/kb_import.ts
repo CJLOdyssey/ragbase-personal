@@ -1,3 +1,9 @@
+import {
+  defaultChunkOverlap,
+  resolveEffectiveChunkParams,
+  type ImportParams,
+} from '@/lib/shared/import_params';
+
 /**
  * Pure helpers for the knowledge-base import wizard (UI-05). File reading,
  * uploads and queue polling stay in the page client; deterministic validation,
@@ -17,10 +23,10 @@ export const IMPORT_MIN_CHUNK_SIZE = 200;
 export const IMPORT_MAX_CHUNK_SIZE = 4000;
 export const IMPORT_DEFAULT_CHUNK_SIZE = 1000;
 /**
- * 导入向导提交的分块重叠默认值（P02）。
- * 必须与后端 `DEFAULT_CHUNK_OVERLAP` 相等，由 `tests/unit/kb_import_chunk_guard.test.ts` 守住。
+ * 导入向导默认分块重叠（R01）：对齐 参考实现 overlapRatio=0.2，chunk_size 1000 → 200。
+ * 由 `tests/unit/kb_import_chunk_guard.test.ts` 守住。
  */
-export const IMPORT_DEFAULT_CHUNK_OVERLAP = 64;
+export const IMPORT_DEFAULT_CHUNK_OVERLAP = 200;
 /**
  * 与后端 SUPPORTED_DOCUMENT_FORMATS + EXTENSION_ALIASES 必须一一对应：
  * backend/src/lib/ingestion/file_validation.ts。tests/unit 有一条守卫用例
@@ -144,7 +150,11 @@ export function validateCustomText(name: string, text: string): string | null {
 }
 
 /** Client-side preview that mirrors the backend paragraph/length chunking. */
-export function buildPreviewChunks(text: string, chunkSize = 1000): ParsedPreview {
+export function buildPreviewChunks(
+  text: string,
+  chunkSize = 1000,
+  chunkOverlap = defaultChunkOverlap(chunkSize),
+): ParsedPreview {
   const normalized = text
     .replace(/\r\n?/g, '\n')
     .replace(/\u00a0/g, ' ')
@@ -160,7 +170,7 @@ export function buildPreviewChunks(text: string, chunkSize = 1000): ParsedPrevie
       all.push({ q: block, a: '' });
       continue;
     }
-    const step = Math.max(1, chunkSize - Math.round(chunkSize * 0.2));
+    const step = Math.max(1, chunkSize - chunkOverlap);
     for (let index = 0; index < block.length; index += step) {
       const part = block.slice(index, index + chunkSize).trim();
       if (part) all.push({ q: part, a: '' });
@@ -231,4 +241,132 @@ export function stepButtonLabel(
     return `共 ${count} 个文件 | 开始上传`;
   }
   return count > 0 ? `共 ${count} 个文件 | 下一步` : '下一步';
+}
+
+export interface ImportUiParams {
+  trainingType: 'chunk' | 'qa';
+  chunkSettingMode: 'auto' | 'custom';
+  chunkSize: number;
+  chunkOverlap: number;
+  triggerType: 'minSize' | 'forceChunk';
+  conditionLength: number;
+  includeTitle: boolean;
+  autoIndexes: boolean;
+  imageIndex: boolean;
+  chunkSplitMode: 'auto' | 'paragraph' | 'size' | 'char';
+  chunkSplitter: string;
+  preCleanSpace: boolean;
+  preRemoveUrl: boolean;
+  preTrimEmpty: boolean;
+  customPdfParse: boolean;
+}
+
+export const DEFAULT_IMPORT_UI_PARAMS: ImportUiParams = {
+  trainingType: 'chunk',
+  chunkSettingMode: 'auto',
+  chunkSize: IMPORT_DEFAULT_CHUNK_SIZE,
+  chunkOverlap: IMPORT_DEFAULT_CHUNK_OVERLAP,
+  triggerType: 'minSize',
+  conditionLength: 1000,
+  includeTitle: false,
+  autoIndexes: false,
+  imageIndex: false,
+  chunkSplitMode: 'auto',
+  chunkSplitter: '',
+  preCleanSpace: true,
+  preRemoveUrl: false,
+  preTrimEmpty: true,
+  customPdfParse: false,
+};
+
+/** Maps UI params to shared 对齐参考实现 ImportParams. */
+export function importUiToImportParams(ui: ImportUiParams): ImportParams {
+  return {
+    training_type: ui.trainingType,
+    chunk_setting_mode: ui.chunkSettingMode,
+    chunk_size: ui.chunkSize,
+    chunk_overlap: ui.chunkOverlap,
+    chunk_trigger_type: ui.triggerType,
+    chunk_trigger_min_size: ui.conditionLength,
+    index_prefix_title: ui.includeTitle,
+    auto_indexes: ui.autoIndexes,
+    image_index: ui.imageIndex,
+    chunk_split_mode: ui.chunkSplitMode,
+    chunk_splitter: ui.chunkSplitter.trim(),
+    pre_clean_space: ui.preCleanSpace,
+    pre_remove_url: ui.preRemoveUrl,
+    pre_trim_empty: ui.preTrimEmpty,
+    custom_pdf_parse: ui.customPdfParse,
+  };
+}
+
+/**
+ * Request payload for upload/import-url/custom-text. Always settles auto mode
+ * to 1000/200 so switching back to default never submits stale custom values.
+ */
+export function buildImportPayload(ui: ImportUiParams): Record<string, unknown> {
+  const params = importUiToImportParams(ui);
+  const effective = resolveEffectiveChunkParams(params);
+  return {
+    training_type: params.training_type,
+    chunk_setting_mode: params.chunk_setting_mode,
+    chunk_size: effective.chunkSize,
+    chunk_overlap: effective.chunkOverlap,
+    chunk_trigger_type: params.chunk_trigger_type,
+    chunk_trigger_min_size: params.chunk_trigger_min_size,
+    index_prefix_title: params.index_prefix_title,
+    auto_indexes: params.auto_indexes,
+    image_index: params.image_index,
+    chunk_split_mode: effective.chunkSplitMode,
+    ...(effective.chunkSplitMode === 'char' && params.chunk_splitter
+      ? { chunk_splitter: params.chunk_splitter }
+      : {}),
+    pre_clean_space: params.pre_clean_space,
+    pre_remove_url: params.pre_remove_url,
+    pre_trim_empty: params.pre_trim_empty,
+    custom_pdf_parse: params.custom_pdf_parse,
+  };
+}
+
+function preprocessForPreview(text: string, ui: ImportUiParams): string {
+  let value = text.replace(/\r\n?/g, '\n').replace(/\u00a0/g, ' ');
+  if (ui.preCleanSpace) {
+    value = value.replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n');
+  }
+  if (ui.preRemoveUrl) {
+    value = value
+      .replace(/https?:\/\/[^\s<>"')]+/giu, '')
+      .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/giu, '');
+  }
+  if (ui.preTrimEmpty) {
+    value = value
+      .split('\n')
+      .map((line) => line.trimEnd())
+      .filter((line) => line.trim().length > 0)
+      .join('\n');
+  }
+  return value.trim();
+}
+
+/** Preview uses the same effective chunk size / trigger / pre-clean as backend. */
+export function buildPreviewForImportParams(text: string, ui: ImportUiParams): ParsedPreview {
+  if (ui.trainingType === 'qa') {
+    const pairs: ImportPreviewChunk[] = [];
+    const lines = preprocessForPreview(text, ui)
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(Boolean);
+    for (let index = 0; index + 1 < lines.length; index += 2) {
+      pairs.push({ q: lines[index] ?? '', a: lines[index + 1] ?? '' });
+    }
+    return { total: pairs.length, chunks: pairs.slice(0, 10) };
+  }
+  const cleaned = preprocessForPreview(text, ui);
+  if (!cleaned) return { total: 0, chunks: [] };
+  const params = importUiToImportParams(ui);
+  const effective = resolveEffectiveChunkParams(params);
+  if (ui.triggerType === 'minSize' && cleaned.length < ui.conditionLength) {
+    return { total: 1, chunks: [{ q: cleaned, a: '' }] };
+  }
+  return buildPreviewChunks(cleaned, effective.chunkSize, effective.chunkOverlap);
 }

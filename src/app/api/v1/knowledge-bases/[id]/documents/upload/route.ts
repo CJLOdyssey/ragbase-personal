@@ -83,6 +83,7 @@ export async function POST(request: Request, context: UploadRouteContext): Promi
         collectionId: parsed.collection_id,
         chunkSize: parsed.chunk_size,
         chunkOverlap: parsed.chunk_overlap,
+        importParams: parsed.params,
         duplicatePolicy: parsed.duplicate_policy,
         files,
       });
@@ -94,6 +95,7 @@ export async function POST(request: Request, context: UploadRouteContext): Promi
         collectionId: parsed.collection_id,
         chunkSize: parsed.chunk_size,
         chunkOverlap: parsed.chunk_overlap,
+        importParams: parsed.params,
         duplicatePolicy: parsed.duplicate_policy,
         idempotencyKey,
         requestHash,

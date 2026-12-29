@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_CHUNK_OVERLAP, DEFAULT_CHUNK_SIZE } from '@/lib/ingestion/chunking';
+import { DEFAULT_CHUNK_SIZE } from '@/lib/ingestion/chunking';
+import { defaultChunkOverlap } from '@/lib/shared/import_params';
 import {
   MAX_CHUNK_OVERLAP,
   MAX_CHUNK_SIZE,
@@ -19,7 +20,7 @@ import {
 
 describe('import chunk parameters (P02)', () => {
   it('keeps the client overlap default and size range equal to the server boundary', () => {
-    expect(IMPORT_DEFAULT_CHUNK_OVERLAP).toBe(DEFAULT_CHUNK_OVERLAP);
+    expect(IMPORT_DEFAULT_CHUNK_OVERLAP).toBe(defaultChunkOverlap(DEFAULT_CHUNK_SIZE));
     // 前端输入框的 min/max 直接引这三个常量，越界不再「界面放行 → 提交 400」。
     expect(IMPORT_MIN_CHUNK_SIZE).toBe(MIN_CHUNK_SIZE);
     expect(IMPORT_MAX_CHUNK_SIZE).toBe(MAX_CHUNK_SIZE);
@@ -32,14 +33,16 @@ describe('import chunk parameters (P02)', () => {
       chunk_size: 800,
       chunk_overlap: 80,
     });
-    expect(parsed).toEqual({ urls: ['https://example.com/a'], chunk_size: 800, chunk_overlap: 80 });
+    expect(parsed.urls).toEqual(['https://example.com/a']);
+    expect(parsed.params.chunk_size).toBe(800);
+    expect(parsed.params.chunk_overlap).toBe(80);
   });
 
   it('passes explicit chunk parameters through custom text import', () => {
     const parsed = parseCustomTextInput({ name: 'notes', text: '正文', chunk_size: 2000 });
-    expect(parsed.chunk_size).toBe(2000);
-    // 只给 chunk_size 时不补 chunk_overlap，交由服务端全局配置兜底。
-    expect(parsed.chunk_overlap).toBeUndefined();
+    expect(parsed.params.chunk_size).toBe(2000);
+    // R01：custom 模式只给 chunk_size 时按 FastGPT 20% 对齐（2000 → 400）。
+    expect(parsed.params.chunk_overlap).toBe(400);
   });
 
   it('rejects out-of-range and contradictory chunk parameters', () => {

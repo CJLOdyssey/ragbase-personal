@@ -7,10 +7,12 @@ import { Icon } from '@/components/icons';
 import { useToast } from '@/components/ui/toast';
 import { ApiError, apiRequest, getApiErrorMessage } from '@/lib/ui/api_client';
 import {
-  buildPreviewChunks,
+  buildImportPayload,
+  buildPreviewForImportParams,
+  DEFAULT_IMPORT_UI_PARAMS,
   detectImportDuplicates,
-  IMPORT_DEFAULT_CHUNK_OVERLAP,
   IMPORT_DEFAULT_CHUNK_SIZE,
+  type ImportUiParams,
   IMPORT_MAX_CHUNK_SIZE,
   IMPORT_MIN_CHUNK_SIZE,
   duplicatePolicyForItem,
@@ -53,23 +55,9 @@ interface SourceItem {
   /** 后端 import_jobs.stage 原值，展示时再翻译成中文。 */
   stage: string | null;
 }
-interface Params {
-  trainingType: 'chunk' | 'qa';
-  chunkSettingMode: 'auto' | 'custom';
-  chunkSize: number;
-  conditionLength: number;
-  includeTitle: boolean;
-  autoIndexes: boolean;
-}
+type Params = ImportUiParams;
 
-const DEFAULT_PARAMS: Params = {
-  trainingType: 'chunk',
-  chunkSettingMode: 'auto',
-  chunkSize: IMPORT_DEFAULT_CHUNK_SIZE,
-  conditionLength: 1000,
-  includeTitle: false,
-  autoIndexes: false,
-};
+const DEFAULT_PARAMS: Params = DEFAULT_IMPORT_UI_PARAMS;
 const STEP_LABELS = ['选择文件', '参数设置', '数据预览', '确认上传'] as const;
 interface QueuedImportJob {
   id: string;
@@ -301,8 +289,8 @@ export function KnowledgeBaseImportClient({
     const item = sources.find((entry) => entry.id === previewId);
     if (!item || item.kind === 'url' || isImageImportName(item.name))
       return { total: 0, chunks: [] };
-    return buildPreviewChunks(item.text, params.chunkSize);
-  }, [params.chunkSize, previewId, sources]);
+    return buildPreviewForImportParams(item.text, params);
+  }, [params, previewId, sources]);
 
   const patchSource = (id: string, patch: Partial<SourceItem>) =>
     setSources((cur) => cur.map((item) => (item.id === id ? { ...item, ...patch } : item)));
@@ -432,8 +420,11 @@ export function KnowledgeBaseImportClient({
           if (!item.file) throw new Error('文件不存在');
           const form = new FormData();
           form.append('files', item.file, item.name);
-          form.append('chunk_size', String(params.chunkSize));
-          form.append('chunk_overlap', String(IMPORT_DEFAULT_CHUNK_OVERLAP));
+          for (const [key, value] of Object.entries(buildImportPayload(params))) {
+            if (value !== undefined && value !== null) {
+              form.append(key, String(value));
+            }
+          }
           const policy = duplicatePolicyForItem(
             item.duplicateChoice,
             existing.some((d) => d.name.toLowerCase() === item.name.toLowerCase()),
@@ -476,8 +467,7 @@ export function KnowledgeBaseImportClient({
             body: {
               urls: sources.map((item) => item.url ?? item.name),
               ...(selector.trim() ? { selector: selector.trim() } : {}),
-              chunk_size: params.chunkSize,
-              chunk_overlap: IMPORT_DEFAULT_CHUNK_OVERLAP,
+              ...buildImportPayload(params),
             },
             headers: { 'Idempotency-Key': `import-urls-${Date.now().toString(36)}` },
           },
@@ -514,8 +504,7 @@ export function KnowledgeBaseImportClient({
               body: {
                 name: item.name,
                 text: item.text,
-                chunk_size: params.chunkSize,
-                chunk_overlap: IMPORT_DEFAULT_CHUNK_OVERLAP,
+                ...buildImportPayload(params),
               },
               headers: { 'Idempotency-Key': `import-custom-${item.id}` },
             },
@@ -1070,7 +1059,10 @@ export function KnowledgeBaseImportClient({
                               className={`fgi-radio ${params.trainingType === 'qa' ? 'on' : ''}`}
                             />
                             <span className="fgi-opt-title">问答对提取</span>
-                            <span className="fgi-tip" title="按本地规则每两行提取一组问答对">
+                            <span
+                              className="fgi-tip"
+                              title="由文本理解模型将分块生成为问答对索引，替代原文分块"
+                            >
                               <Icon name="info" size={13} />
                             </span>
                           </button>
@@ -1093,11 +1085,17 @@ export function KnowledgeBaseImportClient({
                                 <div className="fgi-selwrap">
                                   <select
                                     className="fgi-select fgi-select-sm"
-                                    value="minSize"
-                                    disabled
+                                    value={params.triggerType}
                                     aria-label="分块条件"
+                                    onChange={(event) =>
+                                      setParams((p) => ({
+                                        ...p,
+                                        triggerType: event.target.value as 'minSize' | 'forceChunk',
+                                      }))
+                                    }
                                   >
                                     <option value="minSize">原文长度大于</option>
+                                    <option value="forceChunk">强制切分</option>
                                   </select>
                                   <span className="sel-chev">
                                     <Icon name="chevron-down" size={13} />
@@ -1135,7 +1133,10 @@ export function KnowledgeBaseImportClient({
                                 />
                                 <span>
                                   将标题加入索引
-                                  <span className="fgi-tip" title="自动为所有分块附加资料标题">
+                                  <span
+                                    className="fgi-tip"
+                                    title="为分块索引附加 “# 资料名称” 前缀，不修改原文分块"
+                                  >
                                     <Icon name="info" size={13} />
                                   </span>
                                 </span>
@@ -1150,7 +1151,49 @@ export function KnowledgeBaseImportClient({
                                 />
                                 <span>
                                   自动生成补充索引
-                                  <span className="fgi-tip" title="提升语义召回覆盖面">
+                                  <span
+                                    className="fgi-tip"
+                                    title="由文本理解模型为每个分块生成摘要与问题补充索引"
+                                  >
+                                    <Icon name="info" size={13} />
+                                  </span>
+                                </span>
+                              </label>
+                              <label className="fgi-checkline">
+                                <input
+                                  type="checkbox"
+                                  checked={params.imageIndex}
+                                  onChange={(event) =>
+                                    setParams((p) => ({ ...p, imageIndex: event.target.checked }))
+                                  }
+                                />
+                                <span>
+                                  图片自动索引
+                                  <span
+                                    className="fgi-tip"
+                                    title="图片资料使用知识库的图片理解模型生成描述并建立索引；未配置图片理解模型时请勿开启"
+                                  >
+                                    <Icon name="info" size={13} />
+                                  </span>
+                                </span>
+                              </label>
+                              <label className="fgi-checkline">
+                                <input
+                                  type="checkbox"
+                                  checked={params.customPdfParse}
+                                  onChange={(event) =>
+                                    setParams((p) => ({
+                                      ...p,
+                                      customPdfParse: event.target.checked,
+                                    }))
+                                  }
+                                />
+                                <span>
+                                  PDF 增强解析
+                                  <span
+                                    className="fgi-tip"
+                                    title="仅对 PDF 生效：修复断词并合并被换行拆开的段落"
+                                  >
                                     <Icon name="info" size={13} />
                                   </span>
                                 </span>
@@ -1214,8 +1257,123 @@ export function KnowledgeBaseImportClient({
                                 }
                               />
                             </div>
+                            <div className="fgi-cfield">
+                              <div className="fgi-clabel">分块重叠（字符）</div>
+                              <input
+                                className="fgi-input fgi-input-sm"
+                                type="number"
+                                min={0}
+                                max={400}
+                                step={10}
+                                value={params.chunkOverlap}
+                                onChange={(event) =>
+                                  setParams((p) => ({
+                                    ...p,
+                                    chunkOverlap: Math.max(
+                                      0,
+                                      Math.min(400, Number(event.target.value) || 0),
+                                    ),
+                                  }))
+                                }
+                              />
+                            </div>
+                            <div className="fgi-cfield">
+                              <div className="fgi-clabel">分块策略</div>
+                              <div className="fgi-selwrap">
+                                <select
+                                  className="fgi-select fgi-select-sm"
+                                  value={params.chunkSplitMode}
+                                  aria-label="分块策略"
+                                  onChange={(event) =>
+                                    setParams((p) => ({
+                                      ...p,
+                                      chunkSplitMode: event.target.value as
+                                        'auto' | 'paragraph' | 'size' | 'char',
+                                    }))
+                                  }
+                                >
+                                  <option value="auto">自动（按段落）</option>
+                                  <option value="paragraph">按段落</option>
+                                  <option value="size">按长度</option>
+                                  <option value="char">按分隔符</option>
+                                </select>
+                                <span className="sel-chev">
+                                  <Icon name="chevron-down" size={13} />
+                                </span>
+                              </div>
+                            </div>
+                            {params.chunkSplitMode === 'char' ? (
+                              <div className="fgi-cfield">
+                                <div className="fgi-clabel">分隔符</div>
+                                <input
+                                  className="fgi-input fgi-input-sm"
+                                  type="text"
+                                  maxLength={100}
+                                  value={params.chunkSplitter}
+                                  placeholder="例如：###"
+                                  onChange={(event) =>
+                                    setParams((p) => ({
+                                      ...p,
+                                      chunkSplitter: event.target.value,
+                                    }))
+                                  }
+                                />
+                              </div>
+                            ) : null}
                           </div>
                         ) : null}
+                        <div className="fgi-pgroup">
+                          <div className="fgi-plabel">
+                            文本预处理规则
+                            <span
+                              className="fgi-tip"
+                              title="在分块前对原文做本地清洗，不改变原始存档内容"
+                            >
+                              <Icon name="info" size={13} />
+                            </span>
+                          </div>
+                          <div className="fgi-checkgrid">
+                            <label className="fgi-checkline">
+                              <input
+                                type="checkbox"
+                                checked={params.preCleanSpace}
+                                onChange={(event) =>
+                                  setParams((p) => ({
+                                    ...p,
+                                    preCleanSpace: event.target.checked,
+                                  }))
+                                }
+                              />
+                              <span>合并连续空格与换行</span>
+                            </label>
+                            <label className="fgi-checkline">
+                              <input
+                                type="checkbox"
+                                checked={params.preRemoveUrl}
+                                onChange={(event) =>
+                                  setParams((p) => ({
+                                    ...p,
+                                    preRemoveUrl: event.target.checked,
+                                  }))
+                                }
+                              />
+                              <span>移除 URL 与邮箱地址</span>
+                            </label>
+                            <label className="fgi-checkline">
+                              <input
+                                type="checkbox"
+                                checked={params.preTrimEmpty}
+                                onChange={(event) =>
+                                  setParams((p) => ({
+                                    ...p,
+                                    preTrimEmpty: event.target.checked,
+                                  }))
+                                }
+                              />
+                              <span>移除空行</span>
+                            </label>
+                          </div>
+                        </div>
                       </div>
                     </div>
                   ) : null}

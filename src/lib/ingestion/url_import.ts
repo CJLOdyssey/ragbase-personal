@@ -10,6 +10,11 @@ import { toImportJobDto } from './documents';
 import { enqueueQueuedImportJobs } from './queue';
 import { deriveUrlDocumentName } from './url_policy';
 import type { ImportJobDto } from './validation';
+import {
+  importParamsToParseConfig,
+  normalizeImportParams,
+  type ImportParams,
+} from '@/lib/shared/import_params';
 
 type ImportUrlTx = Parameters<Parameters<Database['transaction']>[0]>[0];
 
@@ -58,6 +63,7 @@ export function buildImportUrlRequestHash(input: {
   /** 幂等指纹需覆盖分块参数，否则同 URL 不同分块会被误判为重放（P02）。 */
   chunkSize?: number | null;
   chunkOverlap?: number | null;
+  importParams?: ImportParams | null;
 }): string {
   return createHash('sha256')
     .update(
@@ -67,6 +73,7 @@ export function buildImportUrlRequestHash(input: {
         selector: input.selector ?? null,
         chunk_size: input.chunkSize ?? null,
         chunk_overlap: input.chunkOverlap ?? null,
+        import_params: input.importParams ?? null,
       }),
     )
     .digest('hex');
@@ -153,6 +160,7 @@ export async function createUrlImports(input: {
   /** 可选分块参数（P02）；缺省回落到全局 RAG 配置。 */
   chunkSize?: number;
   chunkOverlap?: number;
+  importParams?: ImportParams;
   idempotencyKey: string | null;
   requestHash: string;
 }): Promise<ImportUrlResult> {
@@ -217,8 +225,13 @@ export async function createUrlImports(input: {
           contentHash: null,
           rawText: null,
           parseConfigJson: {
-            chunk_size: input.chunkSize ?? config.rag.chunkSize,
-            chunk_overlap: input.chunkOverlap ?? config.rag.chunkOverlap,
+            ...importParamsToParseConfig(
+              input.importParams ??
+                normalizeImportParams({
+                  chunk_size: input.chunkSize ?? config.rag.chunkSize,
+                  chunk_overlap: input.chunkOverlap ?? config.rag.chunkOverlap,
+                }),
+            ),
             ...(input.selector ? { web_selector: input.selector } : {}),
           },
           status: 'pending',

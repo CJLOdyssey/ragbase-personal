@@ -1066,3 +1066,10 @@ find tmp -maxdepth 1 -name "*.png" | wc -l → 297（28M）
 pgrep -a postgres / redis-server     → 无运行进程
 grep -n "tmp\|output" .gitignore     → tmp/*、output/* 已忽略
 ```
+
+
+## 批次 3 定性结论与落地状态（2026-12-29，已完成并提交推送）
+
+- 用户拍板：F01–F07、R01、F24、F25、F31 以及扩展的图片自动索引、分块策略、文本预处理规则、PDF 增强解析、详情页图片理解模型选择器共 16 项**全部实现**，语义/参数/默认值/联动/回落对齐调研参考实现（不照搬源码）；`avatar` 契约残留清理（迁移 0021 已删列，不恢复）。
+- 实现落点：导入参数统一进入 `parse_config_json` 与处理链（`import_params.ts`/`chunk_pipeline.ts`/`enrichment.ts`/`import_processor.ts`）；知识库模型绑定用于导入处理与检索（`kb_models.ts`/`retrieval/service.ts`），索引模型切换触发全库向量重建；详情页模型选择器与分块上限按模型能力展示；契约已单独推送 `766ac56`。
+- 上述 F 项的「仅前端/假控件/恒 8000/跳转」旧结论均已作废，以本节与 `docs/status/development_task_queue.md` 批次 3 记录为准；代码与单测已完成，2026-12-29 已提交推送 `develop`。

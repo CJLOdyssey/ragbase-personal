@@ -15,6 +15,7 @@ import {
 } from '@/lib/db/schema';
 import { AppError } from '@/lib/errors/app_error';
 import { isUniqueConstraintViolation } from '@/lib/db/errors';
+import { getLogger } from '@/lib/logger';
 import type {
   CollectionDto,
   CreateCollectionInput,
@@ -27,6 +28,7 @@ import type {
   UpdateKnowledgeBasePatch,
 } from './validation';
 import { buildLikeContainsPattern } from './validation';
+import { SETTINGS_IMAGE_MODEL_KEY, SETTINGS_TEXT_MODEL_KEY } from './settings_keys';
 
 type KnowledgeTransaction = Parameters<Parameters<Database['transaction']>[0]>[0];
 
@@ -190,8 +192,7 @@ async function lockActiveKnowledgeBase(
 }
 
 /** Settings keys storing the per-knowledge-base text / image understanding models. */
-export const SETTINGS_TEXT_MODEL_KEY = 'dataset_text_model_id';
-export const SETTINGS_IMAGE_MODEL_KEY = 'dataset_image_model_id';
+export { SETTINGS_IMAGE_MODEL_KEY, SETTINGS_TEXT_MODEL_KEY } from './settings_keys';
 
 const UUID_SETTING_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -453,11 +454,12 @@ export async function updateKnowledgeBase(
   kbId: string,
   patch: UpdateKnowledgeBasePatch,
 ): Promise<KnowledgeBaseDto> {
+  let embeddingModelChanged = false;
   try {
-    return await getDb().transaction(async (tx) => {
+    const result = await getDb().transaction(async (tx) => {
       await lockUser(tx, userId);
       const [existing] = await tx
-        .select({ id: knowledgeBases.id })
+        .select({ id: knowledgeBases.id, embeddingModelId: knowledgeBases.embeddingModelId })
         .from(knowledgeBases)
         .where(and(eq(knowledgeBases.id, kbId), activeKbCondition(userId)))
         .limit(1)
@@ -465,6 +467,10 @@ export async function updateKnowledgeBase(
       if (!existing) {
         throw kbNotFound();
       }
+      const switchingEmbeddingModel =
+        patch.embedding_model_id !== undefined &&
+        patch.embedding_model_id !== null &&
+        patch.embedding_model_id !== existing.embeddingModelId;
       if (patch.embedding_model_id) {
         await assertEmbeddingModelAssignable(tx, userId, patch.embedding_model_id);
       }
@@ -508,8 +514,29 @@ export async function updateKnowledgeBase(
       if (!updated) {
         throw kbNotFound();
       }
+      if (switchingEmbeddingModel) {
+        // F25: vectors belong to the old embedding model; hide them and rebuild.
+        await tx
+          .update(chunks)
+          .set({ indexStatus: 'stale' })
+          .where(and(eq(chunks.userId, userId), eq(chunks.kbId, kbId), isNull(chunks.deletedAt)));
+        embeddingModelChanged = true;
+      }
       return selectActiveKnowledgeBaseDto(tx, userId, kbId);
     });
+    if (embeddingModelChanged) {
+      void import('@/lib/ingestion/reindex')
+        .then((mod) => mod.scheduleKbEmbeddingRebuild(userId, kbId))
+        .catch((error: unknown) => {
+          getLogger().warn({
+            event: 'kb.embedding_rebuild_schedule_failed',
+            msg: 'failed to schedule KB embedding rebuild',
+            kb_id: kbId,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        });
+    }
+    return result;
   } catch (error) {
     if (isUniqueConstraintViolation(error, ['knowledge_bases_user_name_unique'])) {
       throw kbNameConflict();

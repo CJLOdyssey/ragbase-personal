@@ -47,7 +47,6 @@ export interface KnowledgeBaseDetailItem {
   id: string;
   name: string;
   description: string;
-  avatar: string | null;
   embedding_model_id: string | null;
   status: string;
   deleted_at: string | null;
@@ -62,7 +61,7 @@ export interface ModelListItem {
   id: string;
   service_id: string;
   name: string;
-  model_type: 'chat' | 'embedding';
+  model_type: 'chat' | 'embedding' | 'image';
   enabled: boolean;
   capabilities: Record<string, boolean | string | number | null>;
   created_at: string;
@@ -412,9 +411,71 @@ export function resolveModelNames(
   };
 }
 
+const DEFAULT_EMBEDDING_CHUNK_LIMIT = 8000;
+
+/**
+ * F24: index chunk token limit comes from the selected embedding model's
+ * capability (参考实现 getMaxIndexSize = embeddingModel.config.maxToken).
+ */
+export function resolveEmbeddingChunkLimit(
+  embeddingModel: ModelListItem | null | undefined,
+): number {
+  const caps = embeddingModel?.capabilities;
+  if (caps) {
+    for (const key of [
+      'max_tokens',
+      'maxTokens',
+      'context_window',
+      'context_length',
+      'max_input_tokens',
+    ]) {
+      const raw = caps[key];
+      if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) {
+        return Math.floor(raw);
+      }
+    }
+  }
+  return DEFAULT_EMBEDDING_CHUNK_LIMIT;
+}
+
+export function resolveKbEmbeddingModelItem(
+  kb: KnowledgeBaseDetailItem,
+  models: readonly ModelListItem[],
+  bindings: { chat: string | null; embedding: string | null },
+): ModelListItem | null {
+  const byId = new Map(models.map((model) => [model.id, model]));
+  return (
+    (kb.embedding_model_id ? byId.get(kb.embedding_model_id) : null) ??
+    (bindings.embedding ? byId.get(bindings.embedding) : null) ??
+    null
+  );
+}
+
+export function buildKnowledgeBaseModelPatch(
+  kind: 'embedding' | 'text' | 'image',
+  modelId: string,
+  settings: Record<string, unknown>,
+): Record<string, unknown> {
+  if (kind === 'embedding') {
+    return { embedding_model_id: modelId };
+  }
+  const next = { ...settings };
+  const key = kind === 'text' ? 'dataset_text_model_id' : 'dataset_image_model_id';
+  if (modelId) {
+    next[key] = modelId;
+  } else {
+    delete next[key];
+  }
+  return { settings: next };
+}
+
 export function chunkLimitFromSettings(
   settings: Record<string, unknown> | null | undefined,
+  embeddingModel?: ModelListItem | null,
 ): number {
+  if (embeddingModel !== undefined) {
+    return resolveEmbeddingChunkLimit(embeddingModel);
+  }
   const raw = settings && typeof settings.chunk_limit === 'number' ? settings.chunk_limit : null;
-  return raw && raw > 0 ? raw : 8000;
+  return raw && raw > 0 ? raw : DEFAULT_EMBEDDING_CHUNK_LIMIT;
 }

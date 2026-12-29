@@ -206,6 +206,10 @@ async function getKnowledgeBaseIdsReferencingModels(
             sql`${knowledgeBases.settingsJson}->>'dataset_text_model_id'`,
             modelIds.map((id) => sql`${id}`),
           ),
+          inArray(
+            sql`${knowledgeBases.settingsJson}->>'dataset_image_model_id'`,
+            modelIds.map((id) => sql`${id}`),
+          ),
         ),
       ),
     )
@@ -908,6 +912,65 @@ export async function resolveBoundModel(
   }
   return {
     binding_key: row.bindingKey as (typeof BINDING_KEYS)[number],
+    model_id: row.modelId,
+    model_name: row.modelName,
+    model_type: row.modelType as ModelType,
+    capabilities: normalizeCapabilities(row.capabilitiesJson),
+    service_id: row.serviceId,
+    provider_key: row.providerKey,
+    display_name: row.displayName,
+    base_url: row.baseUrl,
+    api_key: decryptApiKey(row.apiKeyCiphertext),
+  };
+}
+
+/**
+ * Resolves one explicitly referenced enabled model owned by the user.
+ * Used by knowledge bases that pin their own embedding / text / image model.
+ */
+export async function resolveModelById(
+  userId: string,
+  modelId: string,
+  expectedType: ModelType,
+): Promise<ResolvedModelConfig> {
+  const [row] = await getDb()
+    .select({
+      modelId: models.id,
+      modelName: models.name,
+      modelType: models.modelType,
+      capabilitiesJson: models.capabilitiesJson,
+      serviceId: modelServices.id,
+      providerKey: modelServices.providerKey,
+      displayName: modelServices.displayName,
+      baseUrl: modelServices.baseUrl,
+      apiKeyCiphertext: modelServices.apiKeyCiphertext,
+    })
+    .from(models)
+    .innerJoin(
+      modelServices,
+      and(eq(models.serviceId, modelServices.id), eq(models.userId, modelServices.userId)),
+    )
+    .where(
+      and(
+        eq(models.id, modelId),
+        eq(models.userId, userId),
+        eq(models.modelType, expectedType),
+        eq(models.enabled, true),
+        isNull(models.deletedAt),
+        eq(modelServices.status, 'active'),
+        isNull(modelServices.deletedAt),
+      ),
+    )
+    .limit(1);
+  if (!row) {
+    throw new AppError({
+      code: 'MODEL_CONFIG_INVALID',
+      message: '知识库绑定的模型不可用，请检查模型服务配置',
+      status: 503,
+    });
+  }
+  return {
+    binding_key: expectedType === 'embedding' ? 'embedding' : 'chat',
     model_id: row.modelId,
     model_name: row.modelName,
     model_type: row.modelType as ModelType,

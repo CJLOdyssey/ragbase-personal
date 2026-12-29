@@ -34,6 +34,8 @@ interface ParseInput {
   buffer: Buffer | Uint8Array;
   /** 仅 html 生效：抓取后先按该 CSS 选择器裁剪正文范围（F26）。 */
   htmlSelector?: string;
+  /** 仅 pdf 生效：增强解析（断词修复与段落行合并，对应 参考实现 customPdfParse）。 */
+  enhancedPdf?: boolean;
 }
 
 interface OfficeNode {
@@ -198,7 +200,39 @@ interface PdfTextItem {
   width?: number;
 }
 
-async function extractPdfBlocks(bytes: Buffer | Uint8Array): Promise<ParsedTextBlock[]> {
+/** Enhanced PDF line repair: de-hyphenation and paragraph re-flow (参考实现 customPdfParse). */
+export function enhancePdfLines(lines: string[]): string[] {
+  const merged: string[] = [];
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const previous = merged[merged.length - 1];
+    if (previous !== undefined) {
+      // Join words broken with a trailing hyphen, e.g. "informa-" + "tion".
+      if (/[A-Za-z]-$/u.test(previous) && /^[a-z]/u.test(line)) {
+        merged[merged.length - 1] = previous.slice(0, -1) + line;
+        continue;
+      }
+      // Re-flow wrapped paragraph lines that do not start a new sentence/bullet.
+      const prevEndsSentence = /[。！？.!?:：；;）)】\]]$/u.test(previous);
+      const nextStartsNew =
+        /^([-*•●▪#]|\d+[.、)]|[一二三四五六七八九十]+[、.]|第[一二三四五六七八九十]+)/u.test(line);
+      if (!prevEndsSentence && !nextStartsNew) {
+        const separator =
+          /[\u4e00-\u9fff]$/u.test(previous) && /^[\u4e00-\u9fff]/u.test(line) ? '' : ' ';
+        merged[merged.length - 1] = previous + separator + line;
+        continue;
+      }
+    }
+    merged.push(line);
+  }
+  return merged;
+}
+
+async function extractPdfBlocks(
+  bytes: Buffer | Uint8Array,
+  enhanced = false,
+): Promise<ParsedTextBlock[]> {
   const loadingTask = getDocument({
     data: Uint8Array.from(bytes),
     useWorkerFetch: false,
@@ -246,7 +280,7 @@ async function extractPdfBlocks(bytes: Buffer | Uint8Array): Promise<ParsedTextB
           lines.push(trimmed);
         }
       }
-      pageTexts.push(lines.join('\n'));
+      pageTexts.push((enhanced ? enhancePdfLines(lines) : lines).join('\n'));
       page.cleanup();
     }
     const stripped = stripRepeatedPageMargins(pageTexts);
@@ -476,7 +510,7 @@ export async function parseDocument(input: ParseInput): Promise<ParsedDocument> 
         blocks = extractHtmlBlocks(htmlText);
       }
     } else if (format === 'pdf') {
-      blocks = await extractPdfBlocks(buffer);
+      blocks = await extractPdfBlocks(buffer, input.enhancedPdf === true);
     } else if (format === 'docx') {
       blocks = await extractDocxBlocks(buffer);
     } else {

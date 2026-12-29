@@ -15,6 +15,7 @@ import { getLogger } from '@/lib/logger';
 import { toImportJobDto } from './documents';
 import { enqueueQueuedImportJobs } from './queue';
 import type { ChunkIndexStatus, ImportJobDto } from './validation';
+import { normalizeImportParams, resolveEffectiveChunkParams } from '@/lib/shared/import_params';
 
 type ReindexTx = Parameters<Parameters<Database['transaction']>[0]>[0];
 type DocumentRow = typeof documents.$inferSelect;
@@ -346,8 +347,14 @@ export async function createDocumentReindex(input: {
           ? (doc.parseConfigJson as Record<string, unknown>)
           : {},
       target_parse_config: {
+        ...(doc.parseConfigJson &&
+        typeof doc.parseConfigJson === 'object' &&
+        !Array.isArray(doc.parseConfigJson)
+          ? (doc.parseConfigJson as Record<string, unknown>)
+          : {}),
         chunk_size: input.chunkSize,
         chunk_overlap: input.chunkOverlap,
+        chunk_setting_mode: 'custom',
       },
       previous_error_code: doc.errorCode ?? null,
       previous_error_message: doc.errorMessage ?? null,
@@ -373,10 +380,7 @@ export async function createDocumentReindex(input: {
         status: 'processing',
         errorCode: null,
         errorMessage: null,
-        parseConfigJson: {
-          chunk_size: input.chunkSize,
-          chunk_overlap: input.chunkOverlap,
-        },
+        parseConfigJson: snapshot.target_parse_config,
       })
       .where(and(eq(documents.id, doc.id), eq(documents.userId, input.userId)));
 
@@ -562,3 +566,54 @@ export async function prepareChunkRebuildRetry(
 }
 
 export { findActiveJobForDocument, lockOwnedDocument };
+
+/**
+ * F25: after a KB switches its embedding model, enqueue document reindex jobs
+ * so every document's vectors are rebuilt with the new model in background.
+ */
+export async function scheduleKbEmbeddingRebuild(
+  userId: string,
+  kbId: string,
+  requestId = 'kb-embedding-rebuild',
+): Promise<{ scheduled: number; failed: number }> {
+  const docs = await getDb()
+    .select({ id: documents.id, parseConfigJson: documents.parseConfigJson })
+    .from(documents)
+    .where(
+      and(eq(documents.userId, userId), eq(documents.kbId, kbId), isNull(documents.deletedAt)),
+    );
+  let scheduled = 0;
+  let failed = 0;
+  for (const doc of docs) {
+    const raw =
+      doc.parseConfigJson &&
+      typeof doc.parseConfigJson === 'object' &&
+      !Array.isArray(doc.parseConfigJson)
+        ? (doc.parseConfigJson as Record<string, unknown>)
+        : {};
+    const base = normalizeImportParams(raw);
+    const effective = resolveEffectiveChunkParams(base);
+    try {
+      await createDocumentReindex({
+        requestId,
+        userId,
+        documentId: doc.id,
+        chunkSize: effective.chunkSize,
+        chunkOverlap: effective.chunkOverlap,
+        idempotencyKey: null,
+        requestHash: createHash('sha256').update(`${kbId}:${doc.id}:${Date.now()}`).digest('hex'),
+      });
+      scheduled += 1;
+    } catch (error) {
+      failed += 1;
+      getLogger().warn({
+        event: 'kb.embedding_rebuild_skipped',
+        msg: 'document reindex could not be scheduled after embedding model switch',
+        kb_id: kbId,
+        document_id: doc.id,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+  return { scheduled, failed };
+}

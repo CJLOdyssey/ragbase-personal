@@ -15,7 +15,6 @@ function kb(
 ): KnowledgeBaseListItem {
   return {
     description: '',
-    avatar: null,
     embedding_model_id: null,
     status: 'active',
     deleted_at: null,

@@ -46,8 +46,9 @@ export async function POST(request: Request, context: ImportUrlRouteContext): Pr
         kbId,
         urls: input.urls,
         selector: input.selector,
-        chunkSize: input.chunk_size ?? null,
-        chunkOverlap: input.chunk_overlap ?? null,
+        chunkSize: input.params.chunk_size,
+        chunkOverlap: input.params.chunk_overlap,
+        importParams: input.params,
       });
       const result = await createUrlImports({
         requestId,
@@ -55,8 +56,9 @@ export async function POST(request: Request, context: ImportUrlRouteContext): Pr
         kbId,
         urls: input.urls,
         selector: input.selector ?? null,
-        chunkSize: input.chunk_size,
-        chunkOverlap: input.chunk_overlap,
+        chunkSize: input.params.chunk_size,
+        chunkOverlap: input.params.chunk_overlap,
+        importParams: input.params,
         idempotencyKey,
         requestHash,
       });

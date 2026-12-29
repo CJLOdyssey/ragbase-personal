@@ -65,10 +65,11 @@ describe('kb import pure helpers', () => {
   });
 
   it('keeps server custom-text input strict and trims only the name', () => {
-    expect(parseCustomTextInput({ name: ' 手册 ', text: ' 正文\n' })).toEqual({
-      name: '手册',
-      text: ' 正文\n',
-    });
+    const parsed = parseCustomTextInput({ name: ' 手册 ', text: ' 正文\n' });
+    expect(parsed.name).toBe('手册');
+    expect(parsed.text).toBe(' 正文\n');
+    expect(parsed.params.chunk_setting_mode).toBe('auto');
+    expect(parsed.params.chunk_overlap).toBe(200);
     expect(() => parseCustomTextInput({ name: '手册', text: '   ' })).toThrow('请求参数校验失败');
     expect(() => parseCustomTextInput({ name: '手册', text: '正文', extra: 1 })).toThrow(
       '请求参数校验失败',

@@ -7,6 +7,7 @@
   /* 主题令牌：浅色取原字面值（像素不变），深色映射语义令牌 */
   :root {
     color-scheme: light;
+    --radius-md: 8px;
     --color-accent: #1c4fc2;
     --color-accent-text: #1c4fc2;
     --color-accent-container: color-mix(in srgb, #1c4fc2 16%, transparent);
@@ -19643,4 +19644,52 @@
 }
 .modal .fg-ai-modeleditor .fg-ai-pricegroup {
   align-items: stretch;
+}
+
+/* Batch 3: knowledge base model picker */
+.fg-model-picker-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 340px;
+  overflow: auto;
+}
+.fg-model-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-card);
+  color: var(--color-text);
+  cursor: pointer;
+  text-align: left;
+}
+.fg-model-option:hover {
+  border-color: var(--color-accent);
+  background: var(--color-accent-soft);
+}
+.fg-model-option.active {
+  border-color: var(--color-accent);
+  background: var(--color-accent-container);
+}
+.fg-model-option .m-sub {
+  color: var(--color-text-muted);
+  font-size: 12px;
+}
+.fg-model-picker-hint {
+  margin: 0 0 8px;
+  color: var(--color-text-muted);
+  font-size: 13px;
+}
+.fg-model-picker-warning {
+  margin: 0 0 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--color-warning-border);
+  border-radius: var(--radius-md);
+  background: var(--color-warning-tint);
+  color: var(--color-text-warning);
+  font-size: 13px;
 }

@@ -127,8 +127,8 @@ describe('URL normalization, document naming and import request validation', () 
     expect(
       parseImportUrlInput({
         urls: ['https://example.com/a#one', 'https://example.com/b'],
-      }),
-    ).toEqual({ urls: ['https://example.com/a', 'https://example.com/b'] });
+      }).urls,
+    ).toEqual(['https://example.com/a', 'https://example.com/b']);
 
     expectAppError(() => parseImportUrlInput({ urls: [] }), 'VALIDATION_FAILED', 400);
     expectAppError(

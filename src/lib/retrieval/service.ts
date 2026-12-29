@@ -5,6 +5,7 @@ import { chunks, documents, knowledgeBases, retrievalLogs } from '@/lib/db/schem
 import { AppError } from '@/lib/errors/app_error';
 import { getLogger } from '@/lib/logger';
 import { ModelGateway } from '@/lib/model/gateway';
+import { resolveKbEmbeddingModel } from '@/lib/model/kb_models';
 import { EMBEDDING_DIMENSION } from '@/lib/model/provider_client';
 import {
   fuseScores,
@@ -321,10 +322,67 @@ function isFallbackableEmbeddingError(error: unknown): boolean {
   );
 }
 
-async function embedQuery(userId: string, query: string, signal?: AbortSignal): Promise<number[]> {
-  const vectors = await ModelGateway.embedTexts(userId, [query], signal ? { signal } : {});
-  const vector = vectors[0];
-  if (!vector) {
+interface KbEmbeddingGroup {
+  key: string;
+  kbIds: string[];
+  embeddingModelId: string | null;
+  settingsJson: unknown;
+}
+
+async function loadKbEmbeddingGroups(
+  userId: string,
+  kbIds: readonly string[],
+): Promise<KbEmbeddingGroup[]> {
+  const rows = await getDb()
+    .select({
+      id: knowledgeBases.id,
+      embeddingModelId: knowledgeBases.embeddingModelId,
+      settingsJson: knowledgeBases.settingsJson,
+    })
+    .from(knowledgeBases)
+    .where(
+      and(
+        eq(knowledgeBases.userId, userId),
+        inArray(knowledgeBases.id, [...kbIds]),
+        isNull(knowledgeBases.deletedAt),
+      ),
+    );
+  const groups = new Map<string, KbEmbeddingGroup>();
+  for (const row of rows) {
+    const key = row.embeddingModelId ?? '__default__';
+    const existing = groups.get(key);
+    if (existing) {
+      existing.kbIds.push(row.id);
+    } else {
+      groups.set(key, {
+        key,
+        kbIds: [row.id],
+        embeddingModelId: row.embeddingModelId ?? null,
+        settingsJson: row.settingsJson ?? {},
+      });
+    }
+  }
+  return [...groups.values()];
+}
+
+async function embedQueries(
+  userId: string,
+  queries: readonly string[],
+  signal?: AbortSignal,
+  embeddingModel?: Awaited<ReturnType<typeof resolveKbEmbeddingModel>>,
+): Promise<number[][]> {
+  const vectors = embeddingModel
+    ? await ModelGateway.embedTextsWithModel(
+        userId,
+        embeddingModel,
+        queries,
+        signal ? { signal } : {},
+      )
+    : await ModelGateway.embedTexts(userId, queries, signal ? { signal } : {});
+  if (
+    vectors.length !== queries.length ||
+    vectors.some((vector) => !Array.isArray(vector) || vector.length === 0)
+  ) {
     throw new AppError({
       code: 'MODEL_UNAVAILABLE',
       message: 'Embedding 服务未返回查询向量，请稍后重试',
@@ -332,7 +390,7 @@ async function embedQuery(userId: string, query: string, signal?: AbortSignal): 
       details: { retryable: true },
     });
   }
-  return vector;
+  return vectors;
 }
 
 function normalizeMetadata(value: unknown): Record<string, unknown> {
@@ -364,7 +422,8 @@ export async function searchKnowledgeChunks(
 
   let actualMode: SearchMode = input.searchMode;
   let degraded = false;
-  let queryVector: number[] | undefined;
+  let embeddingGroups: KbEmbeddingGroup[] = [];
+  const groupQueryVectors = new Map<string, number[]>();
 
   if (kbIds.length === 0) {
     actualMode = input.searchMode;
@@ -372,7 +431,21 @@ export async function searchKnowledgeChunks(
     actualMode = 'keyword';
   } else {
     try {
-      queryVector = await embedQuery(input.userId, input.query, input.signal);
+      embeddingGroups = await loadKbEmbeddingGroups(input.userId, kbIds);
+      for (const group of embeddingGroups) {
+        const embeddingModel = await resolveKbEmbeddingModel(input.userId, {
+          embeddingModelId: group.embeddingModelId,
+          settingsJson: group.settingsJson,
+        });
+        const vectors = await embedQueries(
+          input.userId,
+          [input.query],
+          input.signal,
+          embeddingModel,
+        );
+        const vector = vectors[0];
+        if (vector) groupQueryVectors.set(group.key, vector);
+      }
       actualMode = input.searchMode;
     } catch (error) {
       if (input.searchMode === 'hybrid' && isFallbackableEmbeddingError(error)) {
@@ -418,24 +491,26 @@ export async function searchKnowledgeChunks(
             limit: poolSize,
           })
         : Promise.resolve([] as CandidateRow[]);
+    const queryGroupVectorRows = async (): Promise<CandidateRow[]> => {
+      const perGroup = await Promise.all(
+        embeddingGroups.map(async (group) => {
+          const vector = groupQueryVectors.get(group.key);
+          if (!vector) return [] as CandidateRow[];
+          return queryVectorRows({
+            userId: input.userId,
+            kbIds: group.kbIds,
+            vector,
+            limit: poolSize,
+          });
+        }),
+      );
+      return perGroup.flat();
+    };
     if (actualMode === 'vector') {
-      vectorRows = await queryVectorRows({
-        userId: input.userId,
-        kbIds,
-        vector: queryVector as number[],
-        limit: poolSize,
-      });
+      vectorRows = await queryGroupVectorRows();
       keywordRows = await keywordPromise;
     } else if (actualMode === 'hybrid') {
-      [keywordRows, vectorRows] = await Promise.all([
-        keywordPromise,
-        queryVectorRows({
-          userId: input.userId,
-          kbIds,
-          vector: queryVector as number[],
-          limit: poolSize,
-        }),
-      ]);
+      [keywordRows, vectorRows] = await Promise.all([keywordPromise, queryGroupVectorRows()]);
     } else {
       keywordRows = await keywordPromise;
     }

@@ -12,7 +12,9 @@ import { ApiError, apiRequest, buildQuery, getApiErrorMessage } from '@/lib/ui/a
 import {
   buildSearchRequestBody,
   childCollections,
-  chunkLimitFromSettings,
+  buildKnowledgeBaseModelPatch,
+  resolveEmbeddingChunkLimit,
+  resolveKbEmbeddingModelItem,
   documentStatusMeta,
   effectiveSearchConfig,
   fileIconKind,
@@ -323,6 +325,10 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
   const [modal, setModal] = useState<DetailModal>({ type: 'none' });
   const [busy, setBusy] = useState(false);
   const [modalError, setModalError] = useState<string | null>(null);
+  const [modelPicker, setModelPicker] = useState<'embedding' | 'text' | 'image' | null>(null);
+  const [embeddingConfirmId, setEmbeddingConfirmId] = useState<string | null>(null);
+  const [modelSaving, setModelSaving] = useState(false);
+  const [modelError, setModelError] = useState<string | null>(null);
 
   // Edit knowledge base modal fields
   const [editName, setEditName] = useState('');
@@ -529,6 +535,43 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
     () => (kb ? resolveModelNames(kb, models, bindings) : { embedding: '', text: '', image: '' }),
     [kb, models, bindings],
   );
+  const embeddingModelItem = useMemo(
+    () => (kb ? resolveKbEmbeddingModelItem(kb, models, bindings) : null),
+    [kb, models, bindings],
+  );
+  const chunkLimit = resolveEmbeddingChunkLimit(embeddingModelItem);
+
+  const openModelPicker = (kind: 'embedding' | 'text' | 'image') => {
+    setModelPicker(kind);
+    setEmbeddingConfirmId(null);
+    setModelError(null);
+  };
+
+  const applyModelSelection = async (kind: 'embedding' | 'text' | 'image', modelId: string) => {
+    if (!kb) return;
+    setModelSaving(true);
+    setModelError(null);
+    try {
+      const body = buildKnowledgeBaseModelPatch(kind, modelId, kb.settings ?? {});
+      const updated = await apiRequest<KnowledgeBaseDetailItem>(`/api/v1/knowledge-bases/${kbId}`, {
+        method: 'PATCH',
+        body,
+      });
+      setKb(updated);
+      setModelPicker(null);
+      setEmbeddingConfirmId(null);
+      if (kind === 'embedding') {
+        showToast('索引模型已切换，正在后台重建全库向量', 'success');
+        void loadDocuments(filtersRef.current, { silent: true });
+      } else {
+        showToast(kind === 'text' ? '文本理解模型已更新' : '图片理解模型已更新', 'success');
+      }
+    } catch (error) {
+      setModelError(getApiErrorMessage(error));
+    } finally {
+      setModelSaving(false);
+    }
+  };
   const failedDocs = useMemo(() => documents.filter((doc) => doc.status === 'failed'), [documents]);
   const modalDocument = useMemo(() => {
     if (modal.type !== 'state' && modal.type !== 'document') return null;
@@ -1650,19 +1693,15 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
         </div>
         <div className="fg-kb-info-field">
           <div className="fg-kb-info-label">分块上限</div>
-          <div className="fg-kb-info-value">{chunkLimitFromSettings(kb.settings)}</div>
+          <div className="fg-kb-info-value">{chunkLimit}</div>
         </div>
         <div className="fg-kb-info-field">
           <div className="fg-kb-info-label">索引模型</div>
           <button
             type="button"
             className="fg-model-select"
-            title={
-              modelNames.embedding
-                ? `当前库使用 ${modelNames.embedding}`
-                : '前往模型服务配置向量模型'
-            }
-            onClick={() => router.push('/ai-services')}
+            title={modelNames.embedding ? `当前库使用 ${modelNames.embedding}` : '选择索引模型'}
+            onClick={() => openModelPicker('embedding')}
           >
             <span className="fg-brand-glyph" aria-hidden="true">
               <Icon name="sparkle" size={16} />
@@ -1680,8 +1719,8 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
           <button
             type="button"
             className="fg-model-select"
-            title={modelNames.text ? `当前库使用 ${modelNames.text}` : '前往模型服务配置对话模型'}
-            onClick={() => router.push('/ai-services')}
+            title={modelNames.text ? `当前库使用 ${modelNames.text}` : '选择文本理解模型'}
+            onClick={() => openModelPicker('text')}
           >
             <span className="fg-brand-glyph" aria-hidden="true">
               <Icon name="sparkle" size={16} />
@@ -1699,8 +1738,8 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
           <button
             type="button"
             className="fg-model-select"
-            title={modelNames.image ? `当前库使用 ${modelNames.image}` : '前往模型服务添加图片模型'}
-            onClick={() => router.push('/ai-services')}
+            title={modelNames.image ? `当前库使用 ${modelNames.image}` : '选择图片理解模型'}
+            onClick={() => openModelPicker('image')}
           >
             <span className="fg-brand-glyph" aria-hidden="true">
               <Icon name="sparkle" size={16} />
@@ -2442,6 +2481,142 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
             <input type="checkbox" disabled aria-label="问题优化暂不可用" />
           </div>
         ) : null}
+      </Modal>
+
+      <Modal
+        open={modelPicker !== null}
+        title={
+          modelPicker === 'embedding'
+            ? '选择索引模型'
+            : modelPicker === 'text'
+              ? '选择文本理解模型'
+              : '选择图片理解模型'
+        }
+        onClose={() => !modelSaving && setModelPicker(null)}
+        footer={
+          modelPicker === 'embedding' ? (
+            <>
+              <button
+                type="button"
+                className="fg-btn-default"
+                disabled={modelSaving}
+                onClick={() => setModelPicker(null)}
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                className="fg-btn-primary"
+                disabled={modelSaving || !embeddingConfirmId}
+                onClick={() => {
+                  if (embeddingConfirmId) {
+                    void applyModelSelection('embedding', embeddingConfirmId);
+                  }
+                }}
+              >
+                {modelSaving ? '切换中…' : '确认切换并重建向量'}
+              </button>
+            </>
+          ) : null
+        }
+      >
+        <div className="kb-form">
+          {modelPicker === 'text' ? (
+            <p className="fg-model-picker-hint">
+              用于问答对提取、自动补充索引等文本处理；未指定时跟随系统默认对话模型。
+            </p>
+          ) : null}
+          {modelPicker === 'image' ? (
+            <p className="fg-model-picker-hint">
+              用于图片自动索引与图片理解；未配置时图片资料仅存档、不参与检索。
+            </p>
+          ) : null}
+          {modelPicker === 'embedding' && embeddingConfirmId ? (
+            <p className="fg-model-picker-warning" role="alert">
+              切换索引模型后将重建全库向量（后台执行，期间旧向量不参与检索）。
+            </p>
+          ) : null}
+          <div className="fg-model-picker-list" role="listbox">
+            {modelPicker !== 'embedding' ? (
+              <button
+                type="button"
+                role="option"
+                aria-selected={
+                  modelPicker === 'text'
+                    ? !kb?.settings?.dataset_text_model_id
+                    : !kb?.settings?.dataset_image_model_id
+                }
+                className={`fg-model-option${
+                  (
+                    modelPicker === 'text'
+                      ? !kb?.settings?.dataset_text_model_id
+                      : !kb?.settings?.dataset_image_model_id
+                  )
+                    ? ' active'
+                    : ''
+                }`}
+                disabled={modelSaving}
+                onClick={() => void applyModelSelection(modelPicker!, '')}
+              >
+                <span className="m-name">{modelPicker === 'text' ? '跟随系统默认' : '未配置'}</span>
+                <span className="m-sub">
+                  {modelPicker === 'text'
+                    ? modelNames.embedding && bindings.chat
+                      ? (models.find((model) => model.id === bindings.chat)?.name ??
+                        '系统默认对话模型')
+                      : '系统默认对话模型'
+                    : '关闭图片理解与图片自动索引'}
+                </span>
+              </button>
+            ) : null}
+            {models
+              .filter((model) => model.model_type === modelPicker && model.enabled !== false)
+              .map((model) => {
+                const selected =
+                  modelPicker === 'embedding'
+                    ? embeddingConfirmId === model.id ||
+                      (!embeddingConfirmId && kb?.embedding_model_id === model.id)
+                    : modelPicker === 'text'
+                      ? kb?.settings?.dataset_text_model_id === model.id
+                      : kb?.settings?.dataset_image_model_id === model.id;
+                return (
+                  <button
+                    key={model.id}
+                    type="button"
+                    role="option"
+                    aria-selected={selected}
+                    className={`fg-model-option${selected ? ' active' : ''}`}
+                    disabled={modelSaving}
+                    onClick={() => {
+                      if (modelPicker === 'embedding') {
+                        if (model.id === kb?.embedding_model_id) {
+                          setModelPicker(null);
+                        } else {
+                          setEmbeddingConfirmId(model.id);
+                        }
+                      } else {
+                        void applyModelSelection(modelPicker!, model.id);
+                      }
+                    }}
+                  >
+                    <span className="m-name">{model.name}</span>
+                    <span className="m-sub">
+                      {model.model_type === 'embedding'
+                        ? `单块上限 ${resolveEmbeddingChunkLimit(model)} Token`
+                        : model.model_type === 'image'
+                          ? '图片理解'
+                          : '文本理解'}
+                    </span>
+                  </button>
+                );
+              })}
+            {models.filter((model) => model.model_type === modelPicker && model.enabled !== false)
+              .length === 0 ? (
+              <p className="fg-model-picker-hint">暂无可用模型，请先在模型服务中启用。</p>
+            ) : null}
+          </div>
+          {modelError ? <p className="kb-form-error">{modelError}</p> : null}
+        </div>
       </Modal>
     </div>
   );

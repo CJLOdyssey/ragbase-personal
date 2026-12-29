@@ -23,6 +23,11 @@ import {
 import { toImportJobDto } from './documents';
 import { enqueueQueuedImportJobs } from './queue';
 import type { DocumentSkippedDto, DuplicatePolicy, ImportJobDto } from './validation';
+import {
+  importParamsToParseConfig,
+  normalizeImportParams,
+  type ImportParams,
+} from '@/lib/shared/import_params';
 
 type UploadTransaction = Parameters<Parameters<Database['transaction']>[0]>[0];
 type DocumentRow = typeof documents.$inferSelect;
@@ -118,6 +123,7 @@ export function buildUploadRequestHash(input: {
   collectionId?: string | null;
   chunkSize: number;
   chunkOverlap: number;
+  importParams?: ImportParams;
   duplicatePolicy: DuplicatePolicy;
   files: ValidatedUploadFile[];
 }): string {
@@ -126,6 +132,7 @@ export function buildUploadRequestHash(input: {
     collection_id: input.collectionId ?? null,
     chunk_size: input.chunkSize,
     chunk_overlap: input.chunkOverlap,
+    import_params: input.importParams ?? null,
     duplicate_policy: input.duplicatePolicy,
     files: input.files.map((file) => ({
       name: file.name,
@@ -281,6 +288,7 @@ async function persistUploads(input: {
   collectionId?: string | null;
   chunkSize: number;
   chunkOverlap: number;
+  importParams?: ImportParams;
   duplicatePolicy: DuplicatePolicy;
   prepared: PreparedUpload[];
   idempotencyKey: string | null;
@@ -467,10 +475,13 @@ async function persistUploads(input: {
           ossKey: prepared.objectKey,
           contentHash: prepared.file.contentHash,
           rawText: null,
-          parseConfigJson: {
-            chunk_size: input.chunkSize,
-            chunk_overlap: input.chunkOverlap,
-          },
+          parseConfigJson: importParamsToParseConfig(
+            input.importParams ??
+              normalizeImportParams({
+                chunk_size: input.chunkSize,
+                chunk_overlap: input.chunkOverlap,
+              }),
+          ),
           status: 'pending',
           errorCode: null,
           errorMessage: null,
@@ -629,10 +640,13 @@ async function persistUploads(input: {
           ossKey: prepared.objectKey,
           contentHash: file.contentHash,
           rawText: null,
-          parseConfigJson: {
-            chunk_size: input.chunkSize,
-            chunk_overlap: input.chunkOverlap,
-          },
+          parseConfigJson: importParamsToParseConfig(
+            input.importParams ??
+              normalizeImportParams({
+                chunk_size: input.chunkSize,
+                chunk_overlap: input.chunkOverlap,
+              }),
+          ),
           status: 'pending',
           errorCode: null,
           errorMessage: null,
@@ -735,6 +749,7 @@ export async function createDocumentUploads(input: {
   collectionId?: string | null;
   chunkSize: number;
   chunkOverlap: number;
+  importParams?: ImportParams;
   duplicatePolicy: DuplicatePolicy;
   idempotencyKey: string | null;
   requestHash: string;
@@ -776,6 +791,7 @@ export async function createDocumentUploads(input: {
       collectionId: input.collectionId,
       chunkSize: input.chunkSize,
       chunkOverlap: input.chunkOverlap,
+      importParams: input.importParams,
       duplicatePolicy: input.duplicatePolicy,
       prepared,
       idempotencyKey: input.idempotencyKey,
