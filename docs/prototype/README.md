@@ -20,3 +20,17 @@
 ## 新增原型的前提
 
 新模块确需原型时，在 `docs/prototype/<module>/` 下**只放一份**，文件名不带版本号（版本靠 git 历史），并在上表登记；旧版直接删除并在「历史稿」一节记录取代关系（仓库不保留第二份）。
+
+## 导出切片（只读参照物，不是基准）
+
+`docs/prototype/slices/` 放的是从基准原型派生出的**单模块静态导出物**，用于单独打开某一模块查看，不参与任何视觉基线判据，也不算第二份原型。
+
+| 切片 | 文件 | 来源与再生成 |
+|---|---|---|
+| 仅「模型服务」模块（外壳 + 服务商/默认模型/用量统计三页签静态快照，约 1.0MB，双击即开） | `slices/model_service_provider.html` | 由 `ragbase_personal.html` 导出：`python3 scripts/build_model_service_preview.py && node scripts/build_model_service_slice.mjs` |
+
+三条约束：
+
+1. **判据只有 `ragbase_personal.html`**；切片可以比基准旧，也可以比基准新，但不动判据。
+2. 切片里的交互是死的：除三个页签可切换外，其余按钮点击只弹「只读切片」提示，真实交互回原型验证。
+3. 基准原型改动后重跑上面的命令重新导出，避免切片长期漂移。

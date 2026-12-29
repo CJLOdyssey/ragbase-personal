@@ -261,14 +261,21 @@ describe('文档结构单一来源', () => {
     const stated = /上表\s*(\d+)\s*份/.exec(text)?.[1];
     expect(stated, 'docs/prototype/README.md 缺「上表 N 份」的份数声明').toBeTruthy();
 
-    const listed = [...text.matchAll(/^\|[^|\n]*\|\s*`([^`\n]+\.html)`\s*\|/gm)]
+    const listedAll = [...text.matchAll(/^\|[^|\n]*\|\s*`([^`\n]+\.html)`\s*\|/gm)]
       .map((m) => m[1])
       .filter((v): v is string => !!v);
-    const disk = walk(join(ROOT, 'docs/prototype'), /\.html$/)
+    const diskAll = walk(join(ROOT, 'docs/prototype'), /\.html$/)
       .map((p) => p.replace(`${ROOT}/docs/prototype/`, ''))
       .sort();
 
-    const missingOnDisk = listed.filter((p) => !existsSync(join(ROOT, 'docs/prototype', p)));
+    // `slices/` 是单模块只读导出物，不算基准原型：只校验它被登记在「导出切片」一节，不参与份数声明
+    const isSlice = (p: string) => p.startsWith('slices/');
+    const listed = listedAll.filter((p) => !isSlice(p));
+    const disk = diskAll.filter((p) => !isSlice(p));
+    const listedSlices = listedAll.filter(isSlice).sort();
+    const diskSlices = diskAll.filter(isSlice);
+
+    const missingOnDisk = listedAll.filter((p) => !existsSync(join(ROOT, 'docs/prototype', p)));
     expect(missingOnDisk, `原型索引登记了不存在的文件：\n${missingOnDisk.join('\n')}`).toEqual([]);
 
     const unlisted = disk.filter((p) => !listed.includes(p));
@@ -281,6 +288,18 @@ describe('文档结构单一来源', () => {
       { stated: Number(stated), listed: listed.length, disk: disk.length },
       '原型索引的份数声明、表格行数、磁盘文件数必须三者相等',
     ).toEqual({ stated: listed.length, listed: listed.length, disk: listed.length });
+
+    expect(
+      listedSlices,
+      `导出切片未登记（slices/ 下每个文件都要在「导出切片」一节列出）：\n${diskSlices.join('\n')}`,
+    ).toEqual(diskSlices);
+    const sliceSection = text.slice(text.indexOf('## 导出切片'));
+    if (diskSlices.length) {
+      expect(sliceSection, 'docs/prototype/README.md 缺「## 导出切片」小节').toContain('导出切片');
+      for (const slice of diskSlices) {
+        expect(sliceSection, `「导出切片」一节未说明 ${slice} 的定位或再生成命令`).toContain(slice);
+      }
+    }
   });
 
   it('正文单行宽度不超过阈值（代码块与表格行豁免）', () => {
