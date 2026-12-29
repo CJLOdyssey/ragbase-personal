@@ -114,6 +114,7 @@ describe('实现视觉基线页面锚层（L2）守卫', () => {
     expect(ci).not.toContain('symlinkSync');
     expect(ci).toContain("['-al', resolve(ROOT, 'node_modules')");
     expect(ci).toContain("TZ: 'Asia/Shanghai'");
+    expect(ci).toContain('return await fn();');
   });
 
   it('screens.json 的固定实体路由对应实现种子 ID', () => {

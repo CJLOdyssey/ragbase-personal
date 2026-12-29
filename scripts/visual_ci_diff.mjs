@@ -188,7 +188,7 @@ async function withServer(cwd, label, fn) {
   });
   try {
     await waitForServer(`${BASE_URL}/login`);
-    await fn();
+    return await fn();
   } finally {
     try {
       process.kill(-child.pid, 'SIGTERM');
