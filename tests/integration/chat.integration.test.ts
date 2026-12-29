@@ -1331,7 +1331,7 @@ describe('chat sessions and streaming runs', () => {
     expect(replaySse.events.at(-1)?.data).toMatchObject({
       status: 'failed',
       code: 'OUTPUT_COMPLIANCE_BLOCKED',
-      message: '回答包含疑似密钥或凭据信息，为保护账号与数据安全已拦截。',
+      message: '回答未通过内容合规检查，已拦截。',
     });
     expect(chatServer.requests).toHaveLength(1);
   });
