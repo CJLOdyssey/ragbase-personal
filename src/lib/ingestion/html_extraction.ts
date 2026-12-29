@@ -354,6 +354,11 @@ export function extractHtmlBlocks(html: string): ParsedTextBlock[] {
   let inCell = false;
   let cellText = '';
   let rowCells: string[] = [];
+  let tableDepth = 0;
+  let tableRows: Array<{ text: string; cells: string[] }> = [];
+  let preDepth = 0;
+  let mathDepth = 0;
+  let mathText = '';
 
   const emitBlock = (rawText: string, metadata: ChunkMetadata = {}) => {
     const text = rawText.trim();
@@ -369,7 +374,7 @@ export function extractHtmlBlocks(html: string): ParsedTextBlock[] {
   };
 
   const flushBlock = () => {
-    if (inCell || headingTag) {
+    if (inCell || headingTag || preDepth > 0 || mathDepth > 0 || tableDepth > 0) {
       return;
     }
     emitBlock(blockText);
@@ -382,6 +387,8 @@ export function extractHtmlBlocks(html: string): ParsedTextBlock[] {
       cellText += decoded;
     } else if (headingTag) {
       headingText += decoded;
+    } else if (mathDepth > 0) {
+      mathText += decoded;
     } else {
       blockText += decoded;
     }
@@ -462,11 +469,74 @@ export function extractHtmlBlocks(html: string): ParsedTextBlock[] {
       continue;
     }
 
+    if (tagName === 'table') {
+      if (closing) {
+        tableDepth = Math.max(0, tableDepth - 1);
+        if (tableDepth === 0 && tableRows.length > 0) {
+          const headerCells = tableRows[0]?.cells ?? [];
+          emitBlock(tableRows.map((row) => row.text).join('\n'), {
+            region: 'table',
+            ...(headerCells.length > 0 ? { table_header: headerCells } : {}),
+          });
+          tableRows = [];
+        }
+      } else {
+        flushBlock();
+        tableDepth += 1;
+        if (tableDepth === 1) {
+          tableRows = [];
+        }
+      }
+      continue;
+    }
+
+    if (tagName === 'pre') {
+      if (closing) {
+        preDepth = Math.max(0, preDepth - 1);
+        if (preDepth === 0) {
+          const code = blockText.trim();
+          blockText = '';
+          if (code) {
+            emitBlock(code, { region: 'code' });
+          }
+        }
+      } else {
+        flushBlock();
+        preDepth += 1;
+      }
+      continue;
+    }
+
+    if (tagName === 'math') {
+      if (closing) {
+        mathDepth = Math.max(0, mathDepth - 1);
+        if (mathDepth === 0) {
+          const formula = mathText.trim();
+          mathText = '';
+          if (formula) {
+            emitBlock(formula, { region: 'formula' });
+          }
+        }
+      } else {
+        flushBlock();
+        mathDepth += 1;
+        if (mathDepth === 1) {
+          mathText = '';
+        }
+      }
+      continue;
+    }
+
     if (tagName === 'tr') {
       if (closing) {
-        const rowText = rowCells.filter((cell) => cell.length > 0).join(' | ');
+        const cells = rowCells.filter((cell) => cell.length > 0);
+        const rowText = cells.join(' | ');
         if (rowText) {
-          emitBlock(rowText);
+          if (tableDepth > 0) {
+            tableRows.push({ text: rowText, cells });
+          } else {
+            emitBlock(rowText);
+          }
         }
         rowCells = [];
       }
@@ -506,6 +576,14 @@ export function extractHtmlBlocks(html: string): ParsedTextBlock[] {
     }
   }
 
+  if (tableDepth > 0 && tableRows.length > 0) {
+    const headerCells = tableRows[0]?.cells ?? [];
+    emitBlock(tableRows.map((row) => row.text).join('\n'), {
+      region: 'table',
+      ...(headerCells.length > 0 ? { table_header: headerCells } : {}),
+    });
+    tableRows = [];
+  }
   flushBlock();
   return blocks;
 }

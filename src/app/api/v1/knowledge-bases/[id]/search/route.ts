@@ -56,6 +56,7 @@ export async function POST(
           timeoutMs: rag.rerankTimeoutMs,
           candidateLimit: rag.rerankCandidateLimit,
         },
+        queryDecomposition: { enabled: rag.queryDecompositionEnabled },
       });
 
       return createJsonResponse({

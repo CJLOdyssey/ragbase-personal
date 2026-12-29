@@ -9,6 +9,8 @@ import {
   DEFAULT_CHUNK_OVERLAP,
   DEFAULT_CHUNK_SIZE,
 } from '../src/lib/ingestion/chunking';
+import { parseDocument } from '../src/lib/ingestion/document_parser';
+import { classifyRetrievalQuery } from '../src/lib/retrieval/query_plan';
 import { ModelGateway } from '../src/lib/model/gateway';
 import { initializeDefaultModelsForNewUser } from '../src/lib/model/initialization';
 import { closeRedis } from '../src/lib/redis/client';
@@ -53,6 +55,26 @@ interface EvalDataset {
   description: string;
   documents: EvalDocument[];
   cases: EvalQuestion[];
+}
+
+interface QueryPlanLabel {
+  id: string;
+  source: string;
+  expected_type: 'single_hop' | 'compound' | 'out_of_scope';
+  expected_sub_query_count?: number;
+}
+
+interface QueryPlanFixture {
+  version: string;
+  description: string;
+  cases: QueryPlanLabel[];
+}
+
+interface QueryClassificationRecord {
+  pre_retrieval_type: 'single_hop' | 'compound';
+  sub_query_count: number;
+  predicted_classification: 'single_hop' | 'compound' | 'out_of_scope';
+  expected_classification: 'single_hop' | 'compound' | 'out_of_scope' | null;
 }
 
 interface UpstreamCallRecord {
@@ -125,6 +147,7 @@ interface CaseResult {
   id: string;
   category: string;
   question: string;
+  query_plan: QueryClassificationRecord;
   expected_behavior: 'answer' | 'refuse_no_hit';
   expected_docs: string[];
   run_id: string | null;
@@ -204,6 +227,21 @@ function percentile(values: number[], p: number): number | null {
   const sorted = [...values].sort((a, b) => a - b);
   const rank = Math.max(1, Math.ceil((p / 100) * sorted.length));
   return sorted[Math.min(sorted.length - 1, rank - 1)] ?? null;
+}
+
+function loadQueryPlanFixture(datasetPath: string): QueryPlanFixture | null {
+  if (!datasetPath.includes('ai_eval_v2')) {
+    return null;
+  }
+  const path = resolve(process.cwd(), 'tests/fixtures/ai_eval_v2_query_plan.json');
+  if (!existsSync(path)) {
+    return null;
+  }
+  const parsed = JSON.parse(readFileSync(path, 'utf8')) as QueryPlanFixture;
+  if (!Array.isArray(parsed.cases)) {
+    return null;
+  }
+  return parsed;
 }
 
 function parseArgs(argv: string[]): BuildOptions {
@@ -567,7 +605,7 @@ async function embedCorpusWithRetry(
   const retryDelaysMs = [20_000, 65_000, 90_000, 120_000];
   for (let attempt = 0; attempt <= retryDelaysMs.length; attempt += 1) {
     try {
-      const embeddings = await ModelGateway.embedTexts(userId, texts, { batchSize: 8 });
+      const embeddings = await ModelGateway.embedTexts(userId, texts, { batchSize: 16 });
       return { embeddings, retries: attempt };
     } catch (error) {
       const delayMs = retryDelaysMs[attempt];
@@ -621,6 +659,10 @@ async function main(): Promise<void> {
   const datasetPath = resolve(process.cwd(), options.datasetPath);
   const outputPath = resolve(process.cwd(), options.outputPath);
   const { dataset, sha256 } = loadDataset(datasetPath);
+  const queryPlanFixture = loadQueryPlanFixture(options.datasetPath);
+  const queryPlanLabels = new Map<string, QueryPlanLabel>(
+    (queryPlanFixture?.cases ?? []).map((item) => [item.id, item]),
+  );
   const selectedCases = dataset.cases
     .filter((item) => !options.categories || options.categories.includes(item.category))
     .slice(0, options.limit ?? dataset.cases.length);
@@ -703,15 +745,19 @@ async function main(): Promise<void> {
     process.stdout.write(
       `[eval] 开始构建语料：${dataset.documents.length} 份资料，${selectedCases.length} 条问题\n`,
     );
-    const preparedDocs = dataset.documents.map((doc) => {
-      const chunks = chunkDocument({
-        blocks: [{ text: doc.content, metadata: {} }],
-      });
-      if (chunks.length === 0) {
-        throw new Error(`资料 ${doc.name} 分块为空`);
-      }
-      return { doc, chunks };
-    });
+    const preparedDocs = await Promise.all(
+      dataset.documents.map(async (doc) => {
+        const parsed = await parseDocument({
+          format: doc.format as Parameters<typeof parseDocument>[0]['format'],
+          buffer: Buffer.from(doc.content, 'utf8'),
+        });
+        const chunks = chunkDocument({ blocks: parsed.blocks });
+        if (chunks.length === 0) {
+          throw new Error(`资料 ${doc.name} 分块为空`);
+        }
+        return { doc, chunks };
+      }),
+    );
     const documentStats = preparedDocs.map(({ doc, chunks }) => ({
       name: doc.name,
       format: doc.format,
@@ -719,6 +765,9 @@ async function main(): Promise<void> {
       non_whitespace_char_count: doc.content.replace(/\s/g, '').length,
       cjk_char_count: (doc.content.match(/[\u4e00-\u9fff]/g) ?? []).length,
       chunk_count: chunks.length,
+      table_chunk_count: chunks.filter((chunk) => chunk.metadata.region === 'table').length,
+      code_chunk_count: chunks.filter((chunk) => chunk.metadata.region === 'code').length,
+      formula_chunk_count: chunks.filter((chunk) => chunk.metadata.region === 'formula').length,
     }));
     const allChunkTexts = preparedDocs.flatMap((item) => item.chunks.map((chunk) => chunk.text));
     const embeddingResult = await embedCorpusWithRetry(userId, allChunkTexts, '评测语料');
@@ -917,10 +966,19 @@ async function main(): Promise<void> {
               ? 'completed'
               : 'failed';
 
+      const preRetrievalPlan = classifyRetrievalQuery(testCase.question);
+      const expectedLabel = queryPlanLabels.get(testCase.id) ?? null;
+      const queryPlanRecord: QueryClassificationRecord = {
+        pre_retrieval_type: preRetrievalPlan.type,
+        sub_query_count: preRetrievalPlan.subQueries.length,
+        predicted_classification: answerType === 'no_hit' ? 'out_of_scope' : preRetrievalPlan.type,
+        expected_classification: expectedLabel?.expected_type ?? null,
+      };
       const caseResult: CaseResult = {
         id: testCase.id,
         category: testCase.category,
         question: testCase.question,
+        query_plan: queryPlanRecord,
         expected_behavior: testCase.expected_behavior,
         expected_docs: testCase.expected_docs,
         run_id: runId,
@@ -967,6 +1025,83 @@ async function main(): Promise<void> {
         `[eval] ${testCase.id} status=${status} fallback=${caseResult.provider_fallback ? 'yes' : 'no'} top5=${top5Hit ?? '-'} citations=${citationChecks.filter((item) => item.accurate).length}/${citationChecks.length} points=${pointResults.filter((item) => item.covered).length}/${pointResults.length}\n`,
       );
     }
+
+    const labeledResults = caseResults.filter((item) => item.query_plan.expected_classification);
+    const confusionMatrix: Record<string, Record<string, number>> = {};
+    const misclassified: Array<{ id: string; expected: string; predicted: string }> = [];
+    for (const item of labeledResults) {
+      const expected = item.query_plan.expected_classification as string;
+      const predicted = item.query_plan.predicted_classification;
+      confusionMatrix[expected] ??= {};
+      confusionMatrix[expected][predicted] = (confusionMatrix[expected][predicted] ?? 0) + 1;
+      if (expected !== predicted) {
+        misclassified.push({ id: item.id, expected, predicted });
+      }
+    }
+    const preComparable = labeledResults.filter(
+      (item) => item.query_plan.expected_classification !== 'out_of_scope',
+    );
+    const preErrors = preComparable
+      .filter(
+        (item) => item.query_plan.pre_retrieval_type !== item.query_plan.expected_classification,
+      )
+      .map((item) => ({
+        id: item.id,
+        expected: item.query_plan.expected_classification as string,
+        predicted: item.query_plan.pre_retrieval_type,
+      }));
+    const outOfScopeCases = labeledResults.filter(
+      (item) => item.query_plan.expected_classification === 'out_of_scope',
+    );
+    const outOfScopeCorrect = outOfScopeCases.filter(
+      (item) => item.query_plan.predicted_classification === 'out_of_scope',
+    ).length;
+    const compoundCases = preComparable.filter(
+      (item) => item.query_plan.expected_classification === 'compound',
+    );
+    const queryClassification = {
+      fixture: queryPlanFixture
+        ? {
+            path: 'tests/fixtures/ai_eval_v2_query_plan.json',
+            version: queryPlanFixture.version,
+            labeled_case_count: queryPlanFixture.cases.length,
+            regression_case_count: queryPlanFixture.cases.filter(
+              (item) => item.source !== 'ai_eval_v2',
+            ).length,
+          }
+        : null,
+      evaluated_labeled_case_count: labeledResults.length,
+      overall_accuracy:
+        labeledResults.length > 0
+          ? round((labeledResults.length - misclassified.length) / labeledResults.length)
+          : null,
+      confusion_matrix: confusionMatrix,
+      misclassified,
+      pre_retrieval: {
+        comparable_case_count: preComparable.length,
+        correct: preComparable.length - preErrors.length,
+        misclassification_rate:
+          preComparable.length > 0 ? round(preErrors.length / preComparable.length) : null,
+        misclassified: preErrors,
+        compound_case_count: compoundCases.length,
+        compound_split_case_count: compoundCases.filter(
+          (item) => item.query_plan.sub_query_count >= 2,
+        ).length,
+        average_sub_query_count:
+          compoundCases.length > 0
+            ? round(
+                compoundCases.reduce((sum, item) => sum + item.query_plan.sub_query_count, 0) /
+                  compoundCases.length,
+              )
+            : null,
+      },
+      out_of_scope: {
+        case_count: outOfScopeCases.length,
+        correct: outOfScopeCorrect,
+        accuracy:
+          outOfScopeCases.length > 0 ? round(outOfScopeCorrect / outOfScopeCases.length) : null,
+      },
+    };
 
     const answerCases = caseResults.filter((item) => item.expected_behavior === 'answer');
     const noHitCases = caseResults.filter((item) => item.expected_behavior === 'refuse_no_hit');
@@ -1149,13 +1284,15 @@ async function main(): Promise<void> {
           rerank_timeout_ms: ragConfig.rerankEnabled ? ragConfig.rerankTimeoutMs : null,
           rerank_candidate_limit: ragConfig.rerankEnabled ? ragConfig.rerankCandidateLimit : null,
           query_rewrite_enabled: ragConfig.queryRewriteEnabled,
+          query_decomposition_enabled: ragConfig.queryDecompositionEnabled,
           top_k: ragConfig.topK,
           threshold: ragConfig.similarityThreshold,
           keyword_weight: ragConfig.hybridKeywordWeight,
           vector_weight: ragConfig.hybridVectorWeight,
         },
         parameter_notes: [
-          'chunk_size 与 chunk_overlap 为 chunkDocument 实际默认值，评测语料由脚本直接分块写入临时知识库。',
+          'chunk_size 与 chunk_overlap 为 chunkDocument 实际默认值，评测语料经 parseDocument 真实解析链路（Markdown 标题/表格/代码块/公式块）后由 chunkDocument 分块写入临时知识库；表格按数据行切分且每块重复表头并写入 region/table_header/行号元数据。',
+          '复合问题拆解默认开启（RAG_QUERY_DECOMPOSITION_ENABLED=true）：单跳原句检索；复合题拆出子查询并把原句与子查询一次性批量向量化、并行检索后按 chunk 合并去重；检索日志记录 query_type/query_classification/sub_query_count/retrieval_query_count。',
           '评测脚本按唯一文档名直接写入语料，未经过上传去重分支；duplicate_policy 仅记录产品默认口径，不参与本次指标计算。',
           '导入页 F01–F05 等仅前端控件未参与评测；参数结论引用 docs/status/gaps_and_plans.md 第 8 节。',
           '检索为 hybrid；top_k、threshold、keyword_weight、vector_weight 取自以下环境变量或默认值。',
@@ -1176,8 +1313,11 @@ async function main(): Promise<void> {
         hit_at_k:
           '对每条 answer 用例，前 k 条检索引用中至少出现一份期望资料记为命中，再对全部 answer 用例取平均。',
         no_hit_accuracy: '对所有 refuse_no_hit 用例，返回 no_hit、无引用且回答明确拒答的比例。',
+        query_classification:
+          '按 tests/fixtures/ai_eval_v2_query_plan.json 标注：单问句= single_hop，≥2 个问句= compound，无资料可答= out_of_scope；预检索用 classifyRetrievalQuery 判定单跳/复合，检索后零命中或有效范围为空归为 out_of_scope。overall_accuracy 为 44 题标注与最终分类一致率，pre_retrieval.misclassification_rate 为 38 道可答预分类误判率。',
       },
       category_metrics: categoryMetrics,
+      query_classification: queryClassification,
       targets,
       gates,
       automatic_gate_passed: !partialRun && Object.values(gates).every(Boolean),

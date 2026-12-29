@@ -37,10 +37,11 @@ describe('server configuration', () => {
       hybridKeywordWeight: 0.35,
       hybridVectorWeight: 0.65,
       rerankEnabled: false,
-      rerankThreshold: 0.5,
+      rerankThreshold: 0.8,
       rerankTimeoutMs: 5000,
       rerankCandidateLimit: 20,
       queryRewriteEnabled: true,
+      queryDecompositionEnabled: true,
     });
     expect(config.quota).toEqual({
       maxFileMb: 20,
@@ -138,6 +139,7 @@ describe('server configuration', () => {
         RAG_RERANK_TIMEOUT_MS: '2500',
         RAG_RERANK_CANDIDATE_LIMIT: '30',
         RAG_QUERY_REWRITE_ENABLED: 'false',
+        RAG_QUERY_DECOMPOSITION_ENABLED: 'false',
       }),
     ).rag;
     expect(rerankConfig).toMatchObject({
@@ -146,6 +148,7 @@ describe('server configuration', () => {
       rerankTimeoutMs: 2500,
       rerankCandidateLimit: 30,
       queryRewriteEnabled: false,
+      queryDecompositionEnabled: false,
     });
     expect(expectConfigError(makeValidDevEnv({ RAG_RERANK_THRESHOLD: '1.5' })).message).toContain(
       'RAG_RERANK_THRESHOLD',

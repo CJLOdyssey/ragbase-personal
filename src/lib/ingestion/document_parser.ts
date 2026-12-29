@@ -134,6 +134,16 @@ function extractCsvBlocks(format: DocumentFormat, text: string): ParsedTextBlock
   if (rows.length === 0) {
     return [];
   }
+  const tableHeader = rows[0] as string[];
+  const maxColumns = rows.reduce((max, cells) => Math.max(max, cells.length), 0);
+  if (rows.length >= 2 && maxColumns >= 2) {
+    return [
+      {
+        text: rows.map((cells) => cells.join(' | ')).join('\n'),
+        metadata: { region: 'table', table_header: tableHeader },
+      },
+    ];
+  }
   return [
     {
       text: rows.map((cells) => cells.join(' | ')).join('\n\n'),
@@ -383,6 +393,17 @@ function extractXlsxBlocks(ast: { content?: OfficeNode[] }): ParsedTextBlock[] {
         rows.push(cells.join(' | '));
       }
     }
+    if (rows.length >= 2) {
+      const cellRows = rows.map((row) => row.split(' | '));
+      const widest = cellRows.reduce((max, cells) => Math.max(max, cells.length), 0);
+      if (widest >= 2) {
+        blocks.push({
+          text: rows.join('\n'),
+          metadata: { sheet: sheetName, region: 'table', table_header: cellRows[0] as string[] },
+        });
+        return;
+      }
+    }
     blocks.push({
       text: rows.join('\n\n'),
       metadata: { sheet: sheetName },
@@ -409,11 +430,22 @@ async function extractOfficeBlocks(
 }
 
 function sameMetadata(left: ChunkMetadata, right: ChunkMetadata): boolean {
+  if (
+    left.page !== right.page ||
+    left.slide !== right.slide ||
+    left.sheet !== right.sheet ||
+    left.heading !== right.heading ||
+    left.region !== right.region ||
+    left.table_row_start !== right.table_row_start ||
+    left.table_row_end !== right.table_row_end
+  ) {
+    return false;
+  }
+  const leftHeader = left.table_header ?? [];
+  const rightHeader = right.table_header ?? [];
   return (
-    left.page === right.page &&
-    left.slide === right.slide &&
-    left.sheet === right.sheet &&
-    left.heading === right.heading
+    leftHeader.length === rightHeader.length &&
+    leftHeader.every((cell, index) => cell === rightHeader[index])
   );
 }
 
@@ -426,7 +458,8 @@ function finalizeBlocks(format: DocumentFormat, blocks: ParsedTextBlock[]): Pars
     }
     const metadata = normalizeChunkMetadata(block.metadata);
     const previous = cleaned[cleaned.length - 1];
-    if (previous && sameMetadata(previous.metadata, metadata)) {
+    const structural = Boolean(metadata.region) || Boolean(previous?.metadata.region);
+    if (previous && !structural && sameMetadata(previous.metadata, metadata)) {
       previous.text = `${previous.text}\n\n${text}`;
     } else {
       cleaned.push({ text, metadata });

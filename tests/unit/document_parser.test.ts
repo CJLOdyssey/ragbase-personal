@@ -46,6 +46,42 @@ describe('parseDocument text and web formats', () => {
     expect(parsed.cleanedText).toContain('- First item');
     expect(parsed.cleanedText).toContain('Name | Value');
     expect(parsed.blocks.some((block) => block.metadata.heading === 'Section One')).toBe(true);
+    const tableBlock = parsed.blocks.find((block) => block.metadata.region === 'table');
+    expect(tableBlock?.metadata).toMatchObject({
+      heading: 'Section One',
+      region: 'table',
+      table_header: ['Name', 'Value'],
+    });
+    expect(tableBlock?.text).toBe('Name | Value\nA | 1');
+  });
+
+  it('annotates markdown code fences and $$ formula blocks as layout regions', async () => {
+    const markdown = [
+      '# 运维手册',
+      '',
+      '正文段落。',
+      '',
+      '```sql',
+      'SELECT retention_days FROM audit_log LIMIT 1;',
+      '```',
+      '',
+      '$$',
+      '\\text{保留率} = \\frac{N}{T}',
+      '$$',
+    ].join('\n');
+    const parsed = await parseDocument({ format: 'md', buffer: Buffer.from(markdown, 'utf8') });
+    expect(parsed.blocks).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          text: 'SELECT retention_days FROM audit_log LIMIT 1;',
+          metadata: expect.objectContaining({ heading: '运维手册', region: 'code' }),
+        }),
+        expect.objectContaining({
+          text: '\\text{保留率} = \\frac{N}{T}',
+          metadata: expect.objectContaining({ heading: '运维手册', region: 'formula' }),
+        }),
+      ]),
+    );
   });
 
   it('parses CSV quoted commas and quoted newlines into table rows', async () => {
@@ -53,6 +89,14 @@ describe('parseDocument text and web formats', () => {
     expect(parsed.cleanedText).toContain('name | description | value');
     expect(parsed.cleanedText).toContain('Alpha | first, quoted value | 1');
     expect(parsed.cleanedText).toContain('Beta | line one line two | 2');
+    expect(parsed.blocks).toHaveLength(1);
+    expect(parsed.blocks[0]?.metadata).toEqual({
+      region: 'table',
+      table_header: ['name', 'description', 'value'],
+    });
+    expect(parsed.blocks[0]?.text).toBe(
+      'name | description | value\nAlpha | first, quoted value | 1\nBeta | line one line two | 2',
+    );
   });
 
   it('parses JSON into readable key paths and rejects malformed JSON', async () => {
@@ -74,6 +118,13 @@ describe('parseDocument text and web formats', () => {
     expect(parsed.cleanedText).toContain('- First visible item');
     expect(parsed.cleanedText).toContain('Name | Value');
     expect(parsed.cleanedText).toContain('A | 1');
+    const tableBlock = parsed.blocks.find((block) => block.metadata.region === 'table');
+    expect(tableBlock?.text).toBe('Name | Value\nA | 1');
+    expect(tableBlock?.metadata).toMatchObject({
+      heading: 'HTML Sample',
+      region: 'table',
+      table_header: ['Name', 'Value'],
+    });
     expect(parsed.cleanedText).not.toContain('__shouldNotExtract');
     expect(parsed.cleanedText).not.toContain('color: red');
     expect(parsed.cleanedText).not.toContain('noscript should not extract');
@@ -150,7 +201,11 @@ describe('parseDocument binary formats', () => {
   it('parses XLSX with sheet metadata', async () => {
     const parsed = await parseDocument({ format: 'xlsx', buffer: await fixture('sample.xlsx') });
     expect(parsed.blocks).toHaveLength(2);
-    expect(parsed.blocks[0]?.metadata).toEqual({ sheet: 'Section One' });
+    expect(parsed.blocks[0]?.metadata).toEqual({
+      sheet: 'Section One',
+      region: 'table',
+      table_header: ['Name', 'Value'],
+    });
     expect(parsed.blocks[0]?.text).toContain('Name | Value');
     expect(parsed.blocks[0]?.text).toContain('A | 1');
     expect(parsed.blocks[1]?.metadata).toEqual({ sheet: 'Text' });

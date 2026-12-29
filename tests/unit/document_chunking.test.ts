@@ -4,6 +4,7 @@ import {
   chunkDocument,
   DEFAULT_CHUNK_OVERLAP,
   DEFAULT_CHUNK_SIZE,
+  normalizeChunkMetadata,
   resolveChunkOptions,
 } from '@/lib/ingestion/chunking';
 import { cleanExtractedText, stripRepeatedPageMargins } from '@/lib/ingestion/text_cleaning';
@@ -167,5 +168,162 @@ describe('chunkDocument', () => {
       expect(chunk.text).not.toMatch(/(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u);
       expect(chunk.text.length).toBeLessThanOrEqual(202);
     }
+  });
+});
+
+describe('chunkDocument 表格与版面区域', () => {
+  it('splits tables by data rows and repeats the header on every chunk with row metadata', () => {
+    const header = '项目 | 说明 | 上限';
+    const rows = [
+      `审计日志保留期 | ${'企业版按套餐保留日志记录'.repeat(5)} | 365 天`,
+      `回收站保留期 | ${'删除后的文件进入回收站等待清理'.repeat(5)} | 180 天`,
+      `单文件大小 | ${'单个上传文件不得超过大小限制'.repeat(5)} | 500 MB`,
+      `历史版本数 | ${'同一文件保留的历史修订版本数量'.repeat(5)} | 20 个`,
+    ];
+    const chunks = chunkDocument(
+      {
+        blocks: [
+          {
+            text: [header, ...rows].join('\n'),
+            metadata: { page: 1, region: 'table', table_header: ['项目', '说明', '上限'] },
+          },
+        ],
+      },
+      { chunk_size: 200, chunk_overlap: 50 },
+    );
+    expect(chunks.length).toBeGreaterThan(1);
+    expect(chunks.every((chunk) => chunk.text.length <= 200)).toBe(true);
+    expect(chunks.every((chunk) => chunk.text.startsWith(header))).toBe(true);
+    expect(chunks.every((chunk) => chunk.metadata.region === 'table')).toBe(true);
+    expect(chunks.every((chunk) => chunk.metadata.page === 1)).toBe(true);
+    expect(
+      chunks.every((chunk) => chunk.metadata.table_header?.join('|') === '项目|说明|上限'),
+    ).toBe(true);
+    expect(chunks.map((chunk) => chunk.metadata.table_row_start)).toEqual([1, 3]);
+    expect(chunks.map((chunk) => chunk.metadata.table_row_end)).toEqual([2, 4]);
+    for (const row of rows) {
+      expect(chunks.filter((chunk) => chunk.text.includes(row))).toHaveLength(1);
+    }
+    // 分块索引连续递增，内容哈希与文本一致
+    expect(chunks.map((chunk) => chunk.chunk_index)).toEqual([0, 1]);
+    expect(chunks[0]?.content_hash).toBe(sha256(chunks[0]?.text ?? ''));
+  });
+
+  it('never cuts a row across chunks even when the remaining budget is too small', () => {
+    const header = '字段 | 说明';
+    const rows = [
+      `甲 | ${'第一行数据'.repeat(1)}${'填充'.repeat(48)}`,
+      `乙 | ${'第二行数据'}${'填充'.repeat(48)}`,
+    ];
+    const chunks = chunkDocument(
+      {
+        blocks: [
+          {
+            text: [header, ...rows].join('\n'),
+            metadata: { region: 'table', table_header: ['字段', '说明'] },
+          },
+        ],
+      },
+      { chunk_size: 200, chunk_overlap: 64 },
+    );
+    expect(chunks).toHaveLength(2);
+    expect(chunks[0]?.text).toBe(`${header}\n${rows[0]}`);
+    expect(chunks[1]?.text).toBe(`${header}\n${rows[1]}`);
+    expect(chunks[0]?.metadata.table_row_start).toBe(1);
+    expect(chunks[1]?.metadata.table_row_end).toBe(2);
+  });
+
+  it('falls back to cell boundaries when a single table row exceeds the chunk size', () => {
+    const header = '编号 | 详细条款';
+    const longCell = Array.from({ length: 60 }, (_, index) => `条款${index}`).join('，');
+    const row = `1 | ${longCell}`;
+    const chunks = chunkDocument(
+      {
+        blocks: [
+          {
+            text: [header, row].join('\n'),
+            metadata: { region: 'table', table_header: ['编号', '详细条款'] },
+          },
+        ],
+      },
+      { chunk_size: 200, chunk_overlap: 0 },
+    );
+    expect(chunks.length).toBeGreaterThan(1);
+    expect(chunks.every((chunk) => chunk.text.length <= 200)).toBe(true);
+    expect(chunks.every((chunk) => chunk.text.startsWith(header))).toBe(true);
+    expect(chunks.every((chunk) => chunk.metadata.table_row_start === 1)).toBe(true);
+    expect(chunks.every((chunk) => chunk.metadata.table_row_end === 1)).toBe(true);
+    const joined = chunks.map((chunk) => chunk.text.replace(`${header}\n`, '')).join('');
+    expect(joined).toContain('条款0');
+    expect(joined).toContain('条款59');
+    expect(chunks.some((chunk) => chunk.text.split('\n')[1] === '1')).toBe(true);
+  });
+
+  it('keeps code and formula blocks as single chunks with their region metadata', () => {
+    const chunks = chunkDocument({
+      blocks: [
+        { text: 'SELECT 1;\nSELECT 2;', metadata: { heading: '运维', region: 'code' } },
+        { text: 'E = mc^2', metadata: { heading: '公式', region: 'formula' } },
+      ],
+    });
+    expect(chunks.map((chunk) => chunk.metadata)).toEqual([
+      { heading: '运维', region: 'code' },
+      { heading: '公式', region: 'formula' },
+    ]);
+    expect(chunks.map((chunk) => chunk.text)).toEqual(['SELECT 1;\nSELECT 2;', 'E = mc^2']);
+  });
+
+  it('merges a short lead-in paragraph that points at the following table into the first table chunk', () => {
+    const header = '配额项 | 专业版 | 企业版';
+    const chunks = chunkDocument({
+      blocks: [
+        {
+          text: '4.1 套餐配额\n\n各套餐的核心配额如下表。单个文件大小上限在专业版与企业版一致。',
+          metadata: { heading: '4.1 套餐配额' },
+        },
+        {
+          text: `${header}\n单文件大小上限 | 1 GB | 1 GB`,
+          metadata: {
+            heading: '4.1 套餐配额',
+            region: 'table',
+            table_header: ['配额项', '专业版', '企业版'],
+          },
+        },
+        {
+          text: '4.2 其他章节\n\n这里的说明不指向表格，应保持独立。',
+          metadata: { heading: '4.2 其他章节' },
+        },
+      ],
+    });
+    expect(chunks).toHaveLength(2);
+    expect(chunks[0]?.metadata.region).toBe('table');
+    expect(chunks[0]?.text).toContain('各套餐的核心配额如下表');
+    expect(chunks[0]?.text).toContain('单文件大小上限 | 1 GB | 1 GB');
+    expect(chunks[0]?.text.startsWith('4.1 套餐配额')).toBe(true);
+    expect(chunks[1]?.metadata.region).toBeUndefined();
+  });
+
+  it('normalizes unknown regions and invalid row ranges without leaking them', () => {
+    expect(
+      normalizeChunkMetadata({
+        region: 'other' as never,
+        table_header: [' 名称 ', '', '值'],
+        table_row_start: 0,
+        table_row_end: 2,
+      }),
+    ).toEqual({ table_header: ['名称', '值'] });
+    expect(
+      normalizeChunkMetadata({
+        region: 'table',
+        table_header: ['名称', '值'],
+        table_row_start: 3,
+        table_row_end: 1,
+      }),
+    ).toEqual({
+      region: 'table',
+      table_header: ['名称', '值'],
+      table_row_start: 3,
+      table_row_end: 3,
+    });
   });
 });

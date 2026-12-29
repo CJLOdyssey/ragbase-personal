@@ -20,6 +20,11 @@ import {
   type RerankFallbackReason,
   type RerankOutcome,
 } from './rerank';
+import {
+  classifyRetrievalQuery,
+  resolveRetrievalClassification,
+  type RetrievalQueryPlan,
+} from './query_plan';
 import { roundThreshold, type SearchMode } from './validation';
 
 export interface RetrievalCitation {
@@ -85,6 +90,8 @@ export interface SearchKnowledgeInput {
   runId?: string | null;
   /** 候选池精排配置；缺省或 enabled=false 时只走融合分排序。 */
   rerank?: RetrievalRerankConfig;
+  /** 复合问题拆解：开启后拆分问句并行检索并按 chunk 合并去重；缺省关闭。 */
+  queryDecomposition?: { enabled: boolean };
 }
 
 interface CandidateRow {
@@ -417,13 +424,19 @@ export async function searchKnowledgeChunks(
   const kbIds = await resolveActiveOwnedKbIds(input.userId, input.kbIds);
   const topK = Math.max(1, Math.min(20, input.topK));
   const threshold = roundThreshold(input.threshold);
-  const terms = extractKeywordTerms(input.query);
+  const queryPlan: RetrievalQueryPlan = input.queryDecomposition?.enabled
+    ? classifyRetrievalQuery(input.query)
+    : { type: 'single_hop', subQueries: [], reason: 'single_clause' };
+  const retrievalQueries =
+    queryPlan.type === 'compound' ? [input.query, ...queryPlan.subQueries] : [input.query];
+  const queryTermsList = retrievalQueries.map((query) => extractKeywordTerms(query));
   const poolSize = candidatePoolSize(topK);
 
   let actualMode: SearchMode = input.searchMode;
   let degraded = false;
+  let queryVectors: number[][] = [];
   let embeddingGroups: KbEmbeddingGroup[] = [];
-  const groupQueryVectors = new Map<string, number[]>();
+  const groupQueryVectors = new Map<string, number[][]>();
 
   if (kbIds.length === 0) {
     actualMode = input.searchMode;
@@ -439,12 +452,12 @@ export async function searchKnowledgeChunks(
         });
         const vectors = await embedQueries(
           input.userId,
-          [input.query],
+          retrievalQueries,
           input.signal,
           embeddingModel,
         );
-        const vector = vectors[0];
-        if (vector) groupQueryVectors.set(group.key, vector);
+        groupQueryVectors.set(group.key, vectors);
+        if (queryVectors.length === 0) queryVectors = vectors;
       }
       actualMode = input.searchMode;
     } catch (error) {
@@ -478,49 +491,11 @@ export async function searchKnowledgeChunks(
     }
   }
 
-  let keywordRows: CandidateRow[] = [];
-  let vectorRows: CandidateRow[] = [];
-  if (kbIds.length > 0) {
-    const keywordPromise =
-      actualMode !== 'vector' && terms.length > 0
-        ? queryKeywordRows({
-            userId: input.userId,
-            kbIds,
-            query: input.query,
-            terms,
-            limit: poolSize,
-          })
-        : Promise.resolve([] as CandidateRow[]);
-    const queryGroupVectorRows = async (): Promise<CandidateRow[]> => {
-      const perGroup = await Promise.all(
-        embeddingGroups.map(async (group) => {
-          const vector = groupQueryVectors.get(group.key);
-          if (!vector) return [] as CandidateRow[];
-          return queryVectorRows({
-            userId: input.userId,
-            kbIds: group.kbIds,
-            vector,
-            limit: poolSize,
-          });
-        }),
-      );
-      return perGroup.flat();
-    };
-    if (actualMode === 'vector') {
-      vectorRows = await queryGroupVectorRows();
-      keywordRows = await keywordPromise;
-    } else if (actualMode === 'hybrid') {
-      [keywordRows, vectorRows] = await Promise.all([keywordPromise, queryGroupVectorRows()]);
-    } else {
-      keywordRows = await keywordPromise;
-    }
-  }
-
   const merged = new Map<string, CandidateRow & { keywordScore: number; vectorScore: number }>();
-  const mergeRow = (row: CandidateRow) => {
+  const mergeRow = (row: CandidateRow, armTerms: readonly string[]) => {
     const existing = merged.get(row.chunkId);
     const keywordScore =
-      actualMode === 'vector' ? 0 : terms.length > 0 ? keywordCoverage(row.text, terms) : 0;
+      actualMode === 'vector' ? 0 : armTerms.length > 0 ? keywordCoverage(row.text, armTerms) : 0;
     const vectorScore = actualMode === 'keyword' ? 0 : Number(row.vectorScore ?? 0);
     if (!existing) {
       merged.set(row.chunkId, { ...row, keywordScore, vectorScore });
@@ -529,11 +504,59 @@ export async function searchKnowledgeChunks(
     existing.keywordScore = Math.max(existing.keywordScore, keywordScore);
     existing.vectorScore = Math.max(existing.vectorScore, vectorScore);
   };
-  for (const row of keywordRows) {
-    mergeRow(row);
-  }
-  for (const row of vectorRows) {
-    mergeRow(row);
+
+  if (kbIds.length > 0) {
+    const armResults = await Promise.all(
+      retrievalQueries.map(async (armQuery, armIndex) => {
+        const armTerms = queryTermsList[armIndex] ?? [];
+        const keywordPromise =
+          actualMode !== 'vector' && armTerms.length > 0
+            ? queryKeywordRows({
+                userId: input.userId,
+                kbIds,
+                query: armQuery,
+                terms: armTerms,
+                limit: poolSize,
+              })
+            : Promise.resolve([] as CandidateRow[]);
+        const queryGroupVectors = async (): Promise<CandidateRow[]> => {
+          const perGroup = await Promise.all(
+            embeddingGroups.map(async (group) => {
+              const vectors = groupQueryVectors.get(group.key);
+              if (!vectors) return [] as CandidateRow[];
+              return queryVectorRows({
+                userId: input.userId,
+                kbIds: group.kbIds,
+                vector: vectors[armIndex] as number[],
+                limit: poolSize,
+              });
+            }),
+          );
+          return perGroup.flat();
+        };
+        if (actualMode === 'vector') {
+          const vectorRows = await queryGroupVectors();
+          return { armTerms, keywordRows: [] as CandidateRow[], vectorRows };
+        }
+        if (actualMode === 'hybrid') {
+          const [keywordRows, vectorRows] = await Promise.all([
+            keywordPromise,
+            queryGroupVectors(),
+          ]);
+          return { armTerms, keywordRows, vectorRows };
+        }
+        const keywordRows = await keywordPromise;
+        return { armTerms, keywordRows, vectorRows: [] as CandidateRow[] };
+      }),
+    );
+    for (const arm of armResults) {
+      for (const row of arm.keywordRows) {
+        mergeRow(row, arm.armTerms);
+      }
+      for (const row of arm.vectorRows) {
+        mergeRow(row, arm.armTerms);
+      }
+    }
   }
 
   type MergedCandidate = CandidateRow & { keywordScore: number; vectorScore: number };
@@ -705,6 +728,14 @@ export async function searchKnowledgeChunks(
     rerank_fallback_reason: rerankFallbackReason,
     rerank_latency_ms: rerankLatencyMs,
     rerank_candidate_count: rerankCandidateCount,
+    query_type: queryPlan.type,
+    query_classification: resolveRetrievalClassification({
+      complexity: queryPlan.type,
+      hitCount,
+      scopeCount: kbIds.length,
+    }),
+    sub_query_count: queryPlan.subQueries.length,
+    retrieval_query_count: retrievalQueries.length,
   });
 
   return {

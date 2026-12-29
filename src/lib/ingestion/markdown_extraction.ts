@@ -14,13 +14,30 @@ function stripInlineMarkdown(raw: string): string {
   return text;
 }
 
+function splitTableCells(line: string): string[] {
+  return line
+    .trim()
+    .replace(/^\|/, '')
+    .replace(/\|$/, '')
+    .split('|')
+    .map((cell) => collapseInlineWhitespace(stripInlineMarkdown(cell)))
+    .filter((cell) => cell.length > 0);
+}
+
+function isTableRowLine(line: string): boolean {
+  return /^\s*\|.*\|\s*$/u.test(line);
+}
+
+function isTableSeparatorLine(line: string): boolean {
+  return /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$/u.test(line);
+}
+
 /**
  * Converts Markdown into visible text blocks with nearest-heading metadata.
  *
- * The parser intentionally keeps only user-visible prose/list/table text and
- * skips fenced-code fence markers and horizontal rules. It is not an HTML
- * renderer, so embedded HTML is treated as plain source text and later cleaned
- * by the document parser's HTML extractor when appropriate.
+ * Pipe tables stay grouped as one table block whose metadata carries the header
+ * cells, fenced code blocks are tagged `region=code` and `$$...$$` blocks are
+ * tagged `region=formula`; other prose/list blocks keep the legacy shape.
  */
 export function extractMarkdownBlocks(markdown: string): ParsedTextBlock[] {
   const lines = markdown
@@ -50,11 +67,12 @@ export function extractMarkdownBlocks(markdown: string): ParsedTextBlock[] {
     const text = fenceLines.join('\n').trim();
     fenceLines = [];
     if (text) {
-      blocks.push({ text, metadata: metadata() });
+      blocks.push({ text, metadata: { ...metadata(), region: 'code' } });
     }
   };
 
-  for (const rawLine of lines) {
+  for (let index = 0; index < lines.length; index += 1) {
+    const rawLine = lines[index] ?? '';
     const line = rawLine.replace(/\s+$/u, '');
     if (/^\s*(```|~~~)/u.test(line)) {
       if (inFence) {
@@ -90,6 +108,77 @@ export function extractMarkdownBlocks(markdown: string): ParsedTextBlock[] {
       continue;
     }
 
+    // Inline `$$formula$$` or a multi-line `$$ ... $$` block becomes a formula region.
+    const inlineMath = /^\s*\$\$(.+?)\$\$\s*$/u.exec(line);
+    if (inlineMath) {
+      flushParagraph();
+      const formula = (inlineMath[1] ?? '').trim();
+      if (formula) {
+        blocks.push({ text: formula, metadata: { ...metadata(), region: 'formula' } });
+      }
+      continue;
+    }
+    if (/^\s*\$\$/u.test(line)) {
+      flushParagraph();
+      const formulaLines: string[] = [];
+      const openingRest = line
+        .replace(/^\s*\$\$/, '')
+        .replace(/\$\$\s*$/u, '')
+        .trim();
+      if (openingRest) {
+        formulaLines.push(openingRest);
+      }
+      let cursor = index + 1;
+      let closed = false;
+      while (cursor < lines.length) {
+        const candidate = (lines[cursor] ?? '').replace(/\s+$/u, '');
+        if (/\$\$\s*$/u.test(candidate)) {
+          const before = candidate.replace(/\$\$\s*$/u, '').trim();
+          if (before) {
+            formulaLines.push(before);
+          }
+          closed = true;
+          break;
+        }
+        formulaLines.push(lines[cursor] ?? '');
+        cursor += 1;
+      }
+      const formula = formulaLines.join('\n').trim();
+      if (formula) {
+        blocks.push({ text: formula, metadata: { ...metadata(), region: 'formula' } });
+      }
+      index = closed ? cursor : lines.length - 1;
+      continue;
+    }
+
+    // A pipe header row followed by a separator row starts one table block.
+    if (
+      isTableRowLine(line) &&
+      index + 1 < lines.length &&
+      isTableSeparatorLine(lines[index + 1] ?? '')
+    ) {
+      flushParagraph();
+      const headerCells = splitTableCells(line);
+      if (headerCells.length === 0) {
+        continue;
+      }
+      const tableLines: string[] = [headerCells.join(' | ')];
+      let cursor = index + 2;
+      while (cursor < lines.length && isTableRowLine(lines[cursor] ?? '')) {
+        const cells = splitTableCells(lines[cursor] ?? '');
+        if (cells.length > 0) {
+          tableLines.push(cells.join(' | '));
+        }
+        cursor += 1;
+      }
+      blocks.push({
+        text: tableLines.join('\n'),
+        metadata: { ...metadata(), region: 'table', table_header: headerCells },
+      });
+      index = cursor - 1;
+      continue;
+    }
+
     const listMatch = /^\s*(?:[-*+]|\d+[.)])\s+(.*)$/u.exec(line);
     if (listMatch) {
       flushParagraph();
@@ -100,19 +189,13 @@ export function extractMarkdownBlocks(markdown: string): ParsedTextBlock[] {
       continue;
     }
 
-    if (/^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$/u.test(line)) {
+    if (isTableSeparatorLine(line)) {
       flushParagraph();
       continue;
     }
-    if (/^\s*\|.*\|\s*$/u.test(line)) {
+    if (isTableRowLine(line)) {
       flushParagraph();
-      const cells = line
-        .trim()
-        .replace(/^\|/, '')
-        .replace(/\|$/, '')
-        .split('|')
-        .map((cell) => collapseInlineWhitespace(stripInlineMarkdown(cell)))
-        .filter((cell) => cell.length > 0);
+      const cells = splitTableCells(line);
       if (cells.length > 0) {
         blocks.push({ text: cells.join(' | '), metadata: metadata() });
       }

@@ -1020,4 +1020,101 @@ describe('hybrid retrieval and retrieval logs', () => {
     expect(rows.rows.filter((row) => row.user_id === userB.user.id)).toHaveLength(1);
     expect(rows.rows.find((row) => row.user_id === userB.user.id)?.query).toBe('logtoken beta');
   });
+
+  it('decomposes compound questions into parallel keyword arms, merges by chunk, and keeps single-hop whole', async () => {
+    const user = await login('retrieval-decomposition@example.test');
+    const kbId = await createKb(user.cookie, 'Decomposition KB');
+    const audit = await seedDocumentChunk({
+      userId: user.user.id,
+      kbId,
+      docName: 'audit.txt',
+      text: '审计日志保留期是多少天：365天',
+    });
+    const backup = await seedDocumentChunk({
+      userId: user.user.id,
+      kbId,
+      docName: 'backup.txt',
+      text: '云杉平台数据库备份保留多少天：30天',
+    });
+    await seedDocumentChunk({
+      userId: user.user.id,
+      kbId,
+      docName: 'other.txt',
+      text: '无关的差旅住宿标准说明',
+    });
+
+    const compoundQuery = '审计日志保留期是多少天？云杉平台数据库备份保留多少天？';
+    const common = {
+      userId: user.user.id,
+      kbIds: [kbId],
+      query: compoundQuery,
+      topK: 5,
+      threshold: 0.9,
+      searchMode: 'keyword' as const,
+      keywordWeight: 0.35,
+      vectorWeight: 0.65,
+    };
+    const withoutDecomposition = await searchKnowledgeChunks({
+      ...common,
+      requestId: 'req-decomposition-off',
+      queryDecomposition: { enabled: false },
+    });
+    expect(withoutDecomposition.answer_type).toBe('no_hit');
+    expect(withoutDecomposition.hit_count).toBe(0);
+
+    const decomposed = await searchKnowledgeChunks({
+      ...common,
+      requestId: 'req-decomposition-on',
+      queryDecomposition: { enabled: true },
+    });
+    expect(decomposed.answer_type).toBe('rag');
+    expect(decomposed.hit_count).toBe(2);
+    expect(new Set(decomposed.citations.map((item) => item.chunk_id))).toEqual(
+      new Set([audit.chunkId, backup.chunkId]),
+    );
+    const decomposedEvent = retrievalEvents().find(
+      (entry) => entry.request_id === 'req-decomposition-on',
+    );
+    expect(decomposedEvent).toMatchObject({
+      query_type: 'compound',
+      query_classification: 'compound',
+      sub_query_count: 2,
+      retrieval_query_count: 3,
+    });
+
+    // 单跳题（含“和/分别”枚举）不拆：同样阈值下命中同一审计分块，日志标记 single_hop。
+    const singleHop = await searchKnowledgeChunks({
+      ...common,
+      query: '审计日志保留期是多少天',
+      requestId: 'req-decomposition-single',
+      queryDecomposition: { enabled: true },
+    });
+    expect(singleHop.hit_count).toBe(1);
+    expect(singleHop.citations[0]?.chunk_id).toBe(audit.chunkId);
+    const singleEvent = retrievalEvents().find(
+      (entry) => entry.request_id === 'req-decomposition-single',
+    );
+    expect(singleEvent).toMatchObject({
+      query_type: 'single_hop',
+      query_classification: 'single_hop',
+      sub_query_count: 0,
+      retrieval_query_count: 1,
+    });
+
+    // 零命中题在检索后归为 out_of_scope。
+    const outOfScope = await searchKnowledgeChunks({
+      ...common,
+      query: '完全不存在的主题是什么？另一个也不存在的问题是什么？',
+      requestId: 'req-decomposition-out-of-scope',
+      queryDecomposition: { enabled: true },
+    });
+    expect(outOfScope.hit_count).toBe(0);
+    const outOfScopeEvent = retrievalEvents().find(
+      (entry) => entry.request_id === 'req-decomposition-out-of-scope',
+    );
+    expect(outOfScopeEvent).toMatchObject({
+      query_type: 'compound',
+      query_classification: 'out_of_scope',
+    });
+  });
 });

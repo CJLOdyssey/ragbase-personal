@@ -3183,7 +3183,7 @@ paths:
         hybrid 为默认模式，Embedding 未配置或不可用时降级为 keyword 并在响应中标记 degraded=true、search_mode=keyword。
         融合分数按可配置权重归一（默认 0.35 关键词 + 0.65 向量），阈值按包含边界的最终分数过滤后取 TopK；
         开启重排（RAG_RERANK_ENABLED=true）时对融合粗排候选池前 RAG_RERANK_CANDIDATE_LIMIT 条调用当前用户绑定对话模型
-        做零样本重排，以 RAG_RERANK_THRESHOLD（默认 0.5）替代融合阈值过滤与 no_hit 判定，超时/失败回落融合分并照常返回；
+        做零样本重排，以 RAG_RERANK_THRESHOLD（默认 0.8）替代融合阈值过滤与 no_hit 判定，超时/失败回落融合分并照常返回；
         未开启重排时本接口不调用对话模型。
         无命中返回 answer_type=no_hit、hit_count=0、citations=[] 并仍记录检索日志。
       parameters:

@@ -24,12 +24,29 @@ export const MAX_CHUNK_SIZE = 4000;
 export const MIN_CHUNK_OVERLAP = 0;
 export const MAX_CHUNK_OVERLAP = 400;
 
+/** Layout region of a chunk: table, code block or formula are self-describing. */
+export type ChunkRegion = 'text' | 'table' | 'code' | 'formula';
+
+const CHUNK_REGIONS: readonly ChunkRegion[] = ['text', 'table', 'code', 'formula'];
+const MAX_TABLE_HEADER_COLUMNS = 64;
+/** A short paragraph that points at the following table ("如下表"/"见下表") belongs with that table. */
+const TABLE_LEAD_IN_PATTERN = /(?:如下表|见下表|下表)/u;
+const MAX_TABLE_LEAD_IN_CHARS = 300;
+
 /** Source location attached to parsed blocks and chunks for citation links. */
 export interface ChunkMetadata {
   page?: number;
   slide?: number;
   sheet?: string;
   heading?: string;
+  /** Layout region; omitted for regular prose chunks. */
+  region?: ChunkRegion;
+  /** Table header cell names, kept on every chunk cut from that table. */
+  table_header?: string[];
+  /** 1-based index (header excluded) of the first data row in this chunk. */
+  table_row_start?: number;
+  /** 1-based index (header excluded, inclusive) of the last data row in this chunk. */
+  table_row_end?: number;
 }
 
 export interface ParsedTextBlock {
@@ -107,6 +124,32 @@ export function normalizeChunkMetadata(metadata: ChunkMetadata): ChunkMetadata {
   if (typeof metadata.heading === 'string' && metadata.heading.trim()) {
     normalized.heading = metadata.heading.trim();
   }
+  if (
+    typeof metadata.region === 'string' &&
+    CHUNK_REGIONS.includes(metadata.region as ChunkRegion) &&
+    metadata.region !== 'text'
+  ) {
+    normalized.region = metadata.region as ChunkRegion;
+  }
+  if (Array.isArray(metadata.table_header)) {
+    const header = metadata.table_header
+      .filter((cell): cell is string => typeof cell === 'string')
+      .map((cell) => cell.trim())
+      .filter((cell) => cell.length > 0)
+      .slice(0, MAX_TABLE_HEADER_COLUMNS);
+    if (header.length > 0) {
+      normalized.table_header = header;
+    }
+  }
+  const rowStart = metadata.table_row_start;
+  const rowEnd = metadata.table_row_end;
+  if (typeof rowStart === 'number' && Number.isInteger(rowStart) && rowStart > 0) {
+    normalized.table_row_start = rowStart;
+    normalized.table_row_end =
+      typeof rowEnd === 'number' && Number.isInteger(rowEnd) && rowEnd >= rowStart
+        ? rowEnd
+        : rowStart;
+  }
   return normalized;
 }
 
@@ -163,6 +206,20 @@ export function chunkDocument(
   const { chunkSize, chunkOverlap } = resolveChunkOptions(options);
   const chunks: DocumentChunk[] = [];
 
+  const pushChunk = (rawText: string, metadata: ChunkMetadata): string => {
+    const text = rawText.trim();
+    if (!text) {
+      return '';
+    }
+    chunks.push({
+      chunk_index: chunks.length,
+      text,
+      content_hash: hashChunkText(text),
+      metadata: { ...metadata },
+    });
+    return text;
+  };
+
   const emit = (rawText: string, metadata: ChunkMetadata): string => {
     const text = rawText.trim();
     if (!text) {
@@ -170,21 +227,191 @@ export function chunkDocument(
     }
     const stored =
       text.length > chunkSize ? text.slice(0, adjustEndForSurrogate(text, chunkSize)).trim() : text;
-    chunks.push({
-      chunk_index: chunks.length,
-      text: stored,
-      content_hash: hashChunkText(stored),
-      metadata: { ...metadata },
-    });
-    return stored;
+    return pushChunk(stored, metadata);
   };
 
-  for (const block of document.blocks) {
+  /**
+   * Table blocks are split by data rows: every chunk repeats the header row so
+   * a cited chunk stays self-contained, never cuts a row in the middle, and
+   * records header/row metadata for citation back-links. Oversized rows fall
+   * back to cell boundaries and finally to character windows.
+   */
+  const emitTableBlock = (cleanedBlock: string, metadata: ChunkMetadata, introText = '') => {
+    const lines = cleanedBlock
+      .split('\n')
+      .map((line) => line.trim())
+      .filter((line) => line.length > 0);
+    if (lines.length === 0) {
+      return;
+    }
+    const splitCells = (line: string): string[] =>
+      line
+        .replace(/^\|/, '')
+        .replace(/\|$/, '')
+        .split('|')
+        .map((cell) => cell.trim())
+        .filter((cell) => cell.length > 0);
+    let tableHeader =
+      metadata.table_header && metadata.table_header.length > 0 ? metadata.table_header : null;
+    let headerLine: string;
+    let dataRows: string[];
+    if (tableHeader) {
+      headerLine = tableHeader.join(' | ');
+      const firstRowCells = splitCells(lines[0] ?? '');
+      const firstIsHeader =
+        firstRowCells.length === tableHeader.length &&
+        firstRowCells.every((cell, index) => cell === tableHeader?.[index]);
+      dataRows = firstIsHeader ? lines.slice(1) : lines;
+    } else {
+      headerLine = lines[0] ?? '';
+      tableHeader = splitCells(headerLine);
+      dataRows = lines.slice(1);
+    }
+    const baseMetadata: ChunkMetadata = {
+      ...metadata,
+      region: 'table',
+      ...(tableHeader.length > 0 ? { table_header: tableHeader } : {}),
+    };
+    delete baseMetadata.table_row_start;
+    delete baseMetadata.table_row_end;
+
+    const headerBudgetLine =
+      headerLine.length > chunkSize
+        ? headerLine.slice(0, adjustEndForSurrogate(headerLine, chunkSize)).trim()
+        : headerLine;
+    let pendingIntro = introText.trim() ? `${introText.trim()}\n` : '';
+    const takeIntro = () => {
+      const prefix = pendingIntro;
+      pendingIntro = '';
+      return prefix;
+    };
+    if (dataRows.length === 0) {
+      pushChunk(`${takeIntro()}${headerBudgetLine}`, baseMetadata);
+      return;
+    }
+
+    const rowMetadata = (rowStart: number, rowEnd: number): ChunkMetadata => ({
+      ...baseMetadata,
+      table_row_start: rowStart,
+      table_row_end: rowEnd,
+    });
+
+    let group: Array<{ row: string; index: number }> = [];
+    let groupLength = headerBudgetLine.length + pendingIntro.length;
+    const flushGroup = () => {
+      if (group.length === 0) {
+        return;
+      }
+      const first = group[0] as { row: string; index: number };
+      const last = group[group.length - 1] as { row: string; index: number };
+      pushChunk(
+        `${takeIntro()}${headerBudgetLine}\n${group.map((item) => item.row).join('\n')}`,
+        rowMetadata(first.index, last.index),
+      );
+      group = [];
+      groupLength = headerBudgetLine.length;
+    };
+
+    const emitOversizedRow = (row: string, rowIndex: number) => {
+      const cells = splitCells(row);
+      let part: string[] = [];
+      let partLength = headerBudgetLine.length;
+      const flushPart = () => {
+        if (part.length === 0) {
+          return;
+        }
+        pushChunk(
+          `${takeIntro()}${headerBudgetLine}\n${part.join(' | ')}`,
+          rowMetadata(rowIndex, rowIndex),
+        );
+        part = [];
+        partLength = headerBudgetLine.length;
+      };
+      for (const cell of cells) {
+        const singleBudget = chunkSize - headerBudgetLine.length - 1;
+        if (singleBudget <= 0 || cell.length > singleBudget) {
+          flushPart();
+          const usableBudget = Math.max(1, singleBudget);
+          for (let start = 0; start < cell.length; start += usableBudget) {
+            const end = adjustEndForSurrogate(cell, Math.min(cell.length, start + usableBudget));
+            pushChunk(
+              `${takeIntro()}${headerBudgetLine}\n${cell.slice(start, end).trim()}`,
+              rowMetadata(rowIndex, rowIndex),
+            );
+            if (end >= cell.length) {
+              break;
+            }
+          }
+          continue;
+        }
+        const nextLength =
+          part.length === 0 ? partLength + 1 + cell.length : partLength + 3 + cell.length;
+        if (part.length > 0 && nextLength > chunkSize) {
+          flushPart();
+        }
+        part.push(cell);
+        partLength =
+          part.length === 1
+            ? headerBudgetLine.length + 1 + cell.length
+            : partLength + 3 + cell.length;
+      }
+      flushPart();
+    };
+
+    dataRows.forEach((row, position) => {
+      const rowIndex = position + 1;
+      if (headerBudgetLine.length + 1 + row.length > chunkSize) {
+        flushGroup();
+        emitOversizedRow(row, rowIndex);
+        return;
+      }
+      const added = 1 + row.length;
+      if (group.length > 0 && groupLength + added > chunkSize) {
+        flushGroup();
+      }
+      group.push({ row, index: rowIndex });
+      groupLength += added;
+    });
+    flushGroup();
+  };
+
+  const sameSection = (left: ChunkMetadata, right: ChunkMetadata): boolean =>
+    left.page === right.page &&
+    left.slide === right.slide &&
+    left.sheet === right.sheet &&
+    left.heading === right.heading;
+
+  let pendingTableIntro = '';
+  for (let blockIndex = 0; blockIndex < document.blocks.length; blockIndex += 1) {
+    const block = document.blocks[blockIndex] as ParsedTextBlock;
     const cleanedBlock = cleanExtractedText(block.text);
     if (!cleanedBlock) {
       continue;
     }
     const metadata = normalizeChunkMetadata(block.metadata);
+    if (metadata.region === 'table') {
+      emitTableBlock(cleanedBlock, metadata, pendingTableIntro);
+      pendingTableIntro = '';
+      continue;
+    }
+    const nextBlock = document.blocks[blockIndex + 1];
+    if (nextBlock) {
+      const nextCleaned = cleanExtractedText(nextBlock.text);
+      const nextMetadata = normalizeChunkMetadata(nextBlock.metadata);
+      if (
+        nextCleaned &&
+        nextMetadata.region === 'table' &&
+        metadata.region !== 'code' &&
+        metadata.region !== 'formula' &&
+        cleanedBlock.length <= MAX_TABLE_LEAD_IN_CHARS &&
+        TABLE_LEAD_IN_PATTERN.test(cleanedBlock) &&
+        sameSection(metadata, nextMetadata)
+      ) {
+        pendingTableIntro = cleanedBlock;
+        continue;
+      }
+    }
+    pendingTableIntro = '';
     const paragraphs = cleanedBlock
       .split(/\n{2,}/)
       .map((paragraph) => paragraph.trim())

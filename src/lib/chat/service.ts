@@ -1520,6 +1520,7 @@ export async function startPreparedRun(input: {
         timeoutMs: config.rag.rerankTimeoutMs,
         candidateLimit: config.rag.rerankCandidateLimit,
       },
+      queryDecomposition: { enabled: config.rag.queryDecompositionEnabled },
     });
   } catch (error) {
     const cancelled = input.signal.aborted || isCancelledError(error);
