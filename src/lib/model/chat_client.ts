@@ -39,6 +39,10 @@ export interface ChatStreamTarget {
   maxTokens?: number;
   firstChunkTimeoutMs?: number;
   reasoningEffort?: ReasoningEffort;
+  /** Extra headers configured on the provider (reserved auth/content headers are ignored). */
+  extraHeaders?: Record<string, string>;
+  /** When false, asks the provider for a single non-streaming JSON completion. */
+  streamEnabled?: boolean;
 }
 
 export type ChatStreamEvent =
@@ -176,12 +180,119 @@ function buildStreamingRequestBody(input: {
  * owns the overall phase budget and cancellation signal. Credentials and raw
  * provider bodies never enter thrown errors.
  */
+const RESERVED_CHAT_HEADERS = new Set([
+  'authorization',
+  'content-type',
+  'accept',
+  'host',
+  'content-length',
+]);
+
+function sanitizeExtraHeaders(extra: Record<string, string> | undefined): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!extra) return out;
+  for (const [name, value] of Object.entries(extra)) {
+    if (!name || RESERVED_CHAT_HEADERS.has(name.toLowerCase())) continue;
+    if (/[\r\n\u0000]/.test(value)) continue;
+    out[name] = value;
+  }
+  return out;
+}
+
+async function* streamChatCompletionNonStreaming(
+  target: ChatStreamTarget,
+  messages: ChatMessage[],
+): AsyncGenerator<ChatStreamEvent, void, void> {
+  const timeoutMs = target.firstChunkTimeoutMs ?? CHAT_FIRST_CHUNK_TIMEOUT_MS;
+  const controller = new AbortController();
+  const onAbort = () => controller.abort();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  if (target.signal) {
+    if (target.signal.aborted) {
+      clearTimeout(timer);
+      throw cancelledError();
+    }
+    target.signal.addEventListener('abort', onAbort, { once: true });
+  }
+  try {
+    const body = buildStreamingRequestBody({
+      modelName: target.modelName,
+      providerKey: target.providerKey,
+      messages,
+      maxTokens: target.maxTokens ?? CHAT_MAX_OUTPUT_TOKENS,
+      ...(target.reasoningEffort ? { reasoningEffort: target.reasoningEffort } : {}),
+    });
+    delete body.stream_options;
+    body.stream = false;
+    const response = await fetch(`${target.baseUrl}/chat/completions`, {
+      method: 'POST',
+      headers: {
+        ...sanitizeExtraHeaders(target.extraHeaders),
+        Authorization: `Bearer ${target.apiKey}`,
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify(body),
+      redirect: 'manual',
+      signal: controller.signal,
+    });
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => {});
+      throw statusFailure(response.status);
+    }
+    let payload: unknown;
+    try {
+      payload = await response.json();
+    } catch {
+      throw new AppError({
+        code: 'MODEL_UNAVAILABLE',
+        message: '模型服务返回了无法解析的响应',
+        status: 502,
+      });
+    }
+    const choice =
+      isRecord(payload) && Array.isArray(payload.choices) && isRecord(payload.choices[0])
+        ? payload.choices[0]
+        : null;
+    const message = choice && isRecord(choice.message) ? choice.message : null;
+    if (!message || typeof message.content !== 'string') {
+      throw new AppError({
+        code: 'MODEL_UNAVAILABLE',
+        message: '模型服务返回了无效的对话响应',
+        status: 502,
+      });
+    }
+    if (message.content) {
+      yield { type: 'content', delta: message.content };
+    }
+    const usage = isRecord(payload) ? normalizeUsage(payload.usage) : null;
+    if (usage) {
+      yield { type: 'usage', usage };
+    }
+  } catch (error) {
+    if (target.signal?.aborted) throw cancelledError();
+    if (error instanceof AppError) throw error;
+    throw new AppError({
+      code: 'MODEL_UNAVAILABLE',
+      message: '无法连接模型服务',
+      status: 503,
+    });
+  } finally {
+    clearTimeout(timer);
+    if (target.signal) target.signal.removeEventListener('abort', onAbort);
+  }
+}
+
 export async function* streamChatCompletion(
   target: ChatStreamTarget,
   messages: ChatMessage[],
 ): AsyncGenerator<ChatStreamEvent, void, void> {
   if (target.signal?.aborted) {
     throw cancelledError();
+  }
+  if (target.streamEnabled === false) {
+    yield* streamChatCompletionNonStreaming(target, messages);
+    return;
   }
   const controller = new AbortController();
   let callerAborted = false;
@@ -204,6 +315,7 @@ export async function* streamChatCompletion(
       return fetch(`${target.baseUrl}/chat/completions`, {
         method: 'POST',
         headers: {
+          ...sanitizeExtraHeaders(target.extraHeaders),
           Authorization: `Bearer ${target.apiKey}`,
           'Content-Type': 'application/json',
           Accept: 'text/event-stream',

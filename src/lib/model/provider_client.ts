@@ -14,7 +14,15 @@ export interface ProviderConnectionTarget {
   providerKey?: string;
   embeddingDimension?: number;
   timeoutMs?: number;
+  extraHeaders?: Record<string, string>;
   signal?: AbortSignal;
+}
+
+export interface ProviderModelsOutcome {
+  ok: boolean;
+  model_ids: string[];
+  error_code: ErrorCode | null;
+  message: string;
 }
 
 export interface ProviderConnectionOutcome {
@@ -30,6 +38,25 @@ interface JsonRecord {
 
 function isRecord(value: unknown): value is JsonRecord {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+const RESERVED_HEADERS = new Set([
+  'authorization',
+  'content-type',
+  'accept',
+  'host',
+  'content-length',
+]);
+
+function mergeExtraHeaders(extra: Record<string, string> | undefined): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!extra) return out;
+  for (const [name, value] of Object.entries(extra)) {
+    if (!name || RESERVED_HEADERS.has(name.toLowerCase())) continue;
+    if (/[\r\n\u0000]/.test(value)) continue;
+    out[name] = value;
+  }
+  return out;
 }
 
 function latencySince(startedAt: number): number {
@@ -198,6 +225,7 @@ export async function testProviderConnection(
     const response = await fetch(endpoint, {
       method: 'POST',
       headers: {
+        ...mergeExtraHeaders(target.extraHeaders),
         Authorization: `Bearer ${target.apiKey}`,
         'Content-Type': 'application/json',
         Accept: 'application/json',
@@ -253,5 +281,101 @@ export async function testProviderConnection(
     if (target.signal) {
       target.signal.removeEventListener('abort', onCallerAbort);
     }
+  }
+}
+
+/**
+ * Lists model ids exposed by an OpenAI-compatible provider (`GET /models`).
+ * Bounded by timeout and response size; errors are sanitized like connection tests.
+ */
+export async function listProviderModels(target: {
+  baseUrl: string;
+  apiKey: string;
+  providerKey?: string;
+  timeoutMs?: number;
+  extraHeaders?: Record<string, string>;
+  signal?: AbortSignal;
+}): Promise<ProviderModelsOutcome> {
+  const startedAt = performance.now();
+  const timeoutMs = target.timeoutMs ?? DEFAULT_CONNECTION_TEST_TIMEOUT_MS;
+  const controller = new AbortController();
+  let timedOut = false;
+  const onAbort = () => controller.abort();
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+  if (target.signal) {
+    if (target.signal.aborted) controller.abort();
+    else target.signal.addEventListener('abort', onAbort, { once: true });
+  }
+  try {
+    const response = await fetch(`${target.baseUrl}/models`, {
+      method: 'GET',
+      headers: {
+        ...mergeExtraHeaders(target.extraHeaders),
+        Authorization: `Bearer ${target.apiKey}`,
+        Accept: 'application/json',
+      },
+      redirect: 'manual',
+      signal: controller.signal,
+    });
+    if (!response.ok) {
+      const mapped = statusFailure(response.status);
+      return { ok: false, model_ids: [], error_code: mapped.code, message: mapped.message };
+    }
+    const read = await readTextWithLimit(response, MAX_RESPONSE_BYTES * 4);
+    if ('tooLarge' in read) {
+      return {
+        ok: false,
+        model_ids: [],
+        error_code: 'MODEL_UNAVAILABLE',
+        message: '模型列表响应过大，已终止拉取',
+      };
+    }
+    let payload: unknown;
+    try {
+      payload = JSON.parse(read.text);
+    } catch {
+      return {
+        ok: false,
+        model_ids: [],
+        error_code: 'MODEL_UNAVAILABLE',
+        message: '服务商返回了无法解析的模型列表',
+      };
+    }
+    const list =
+      isRecord(payload) && Array.isArray(payload.data)
+        ? payload.data
+        : Array.isArray(payload)
+          ? payload
+          : null;
+    if (!list) {
+      return {
+        ok: false,
+        model_ids: [],
+        error_code: 'MODEL_UNAVAILABLE',
+        message: '服务商返回了无效的模型列表格式',
+      };
+    }
+    const modelIds: string[] = [];
+    for (const item of list) {
+      if (isRecord(item) && typeof item.id === 'string' && item.id.trim()) {
+        modelIds.push(item.id.trim());
+      }
+      if (modelIds.length >= 500) break;
+    }
+    void startedAt;
+    return { ok: true, model_ids: modelIds, error_code: null, message: '' };
+  } catch {
+    return {
+      ok: false,
+      model_ids: [],
+      error_code: 'MODEL_UNAVAILABLE',
+      message: timedOut ? '拉取模型列表超时' : '无法连接服务商拉取模型列表',
+    };
+  } finally {
+    clearTimeout(timer);
+    if (target.signal) target.signal.removeEventListener('abort', onAbort);
   }
 }

@@ -4,8 +4,10 @@ import {
   normalizeBaseUrl,
   parseCreateModel,
   parseCreateModelService,
+  parseCreateModelServiceKey,
   parseModelBindings,
   parseModelResourceId,
+  parseUpdateModelServiceKeyPatch,
   parseTestConnectionInput,
   parseUpdateModelPatch,
   parseUpdateModelServicePatch,
@@ -239,5 +241,93 @@ describe('model validation', () => {
     expectCode(() => parseModelBindings({ chat: UUID_A, vision: UUID_B }), 'VALIDATION_FAILED');
     expect(parseModelResourceId(UUID_A.toUpperCase())).toBe(UUID_A);
     expectCode(() => parseModelResourceId('bad'), 'VALIDATION_FAILED');
+  });
+
+  it('parses cherry model service options, keys and extended model fields', () => {
+    expect(
+      parseCreateModelService({
+        provider_key: 'live',
+        display_name: 'Live',
+        base_url: 'https://api.example.test/v1',
+        interface_type: 'anthropic',
+        request_timeout_seconds: 120,
+        stream_enabled: false,
+        custom_headers: { 'X-Trace': 'ragbase' },
+      }),
+    ).toEqual({
+      provider_key: 'live',
+      display_name: 'Live',
+      base_url: 'https://api.example.test/v1',
+      interface_type: 'anthropic',
+      request_timeout_seconds: 120,
+      stream_enabled: false,
+      custom_headers: { 'X-Trace': 'ragbase' },
+    });
+    expectCode(
+      () =>
+        parseCreateModelService({ provider_key: 'live', custom_headers: { 'bad header': 'x' } }),
+      'MODEL_CONFIG_INVALID',
+    );
+    expectCode(
+      () => parseCreateModelService({ provider_key: 'live', interface_type: 'azure' }),
+      'MODEL_CONFIG_INVALID',
+    );
+    expectCode(
+      () => parseCreateModelService({ provider_key: 'live', request_timeout_seconds: 0 }),
+      'MODEL_CONFIG_INVALID',
+    );
+    expect(
+      parseUpdateModelServicePatch({ request_timeout_seconds: null, custom_headers: {} }),
+    ).toEqual({ request_timeout_seconds: null, custom_headers: {} });
+    expectCode(() => parseCreateModelServiceKey({ api_key: '   ' }), 'MODEL_CONFIG_INVALID');
+    expectCode(() => parseCreateModelServiceKey({ api_key: 'short' }), 'MODEL_CONFIG_INVALID');
+    expect(parseCreateModelServiceKey({ api_key: '  synthetic-key-123456  ' })).toEqual({
+      api_key: 'synthetic-key-123456',
+    });
+    expect(parseUpdateModelServiceKeyPatch({ enabled: false })).toEqual({ enabled: false });
+    expectCode(
+      () => parseUpdateModelServiceKeyPatch({ enabled: true, name: 'x' }),
+      'VALIDATION_FAILED',
+    );
+    expect(
+      parseCreateModel({
+        service_id: UUID_A,
+        name: 'multi-model',
+        model_type: 'image',
+        display_name: '多模态',
+        model_group: 'vision',
+        model_kinds: ['text', 'image'],
+        context_window: 131072,
+        max_output_tokens: 8192,
+      }),
+    ).toMatchObject({
+      model_group: 'vision',
+      model_kinds: ['text', 'image'],
+      context_window: 131072,
+      max_output_tokens: 8192,
+    });
+    expectCode(
+      () =>
+        parseCreateModel({
+          service_id: UUID_A,
+          name: 'bad',
+          model_type: 'chat',
+          model_kinds: ['hologram'],
+        }),
+      'MODEL_CONFIG_INVALID',
+    );
+    expectCode(
+      () =>
+        parseCreateModel({
+          service_id: UUID_A,
+          name: 'bad',
+          model_type: 'chat',
+          max_output_tokens: 0,
+        }),
+      'MODEL_CONFIG_INVALID',
+    );
+    expect(parseUpdateModelPatch({ model_kinds: ['video'] })).toEqual({
+      model_kinds: ['video'],
+    });
   });
 });

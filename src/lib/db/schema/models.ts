@@ -3,6 +3,7 @@ import {
   boolean,
   check,
   index,
+  integer,
   jsonb,
   numeric,
   pgTable,
@@ -28,6 +29,16 @@ export const modelServices = pgTable(
     apiKeyCiphertext: text('api_key_ciphertext').notNull(),
     apiKeyLast4: varchar('api_key_last4', { length: 4 }).notNull(),
     status: varchar('status', { length: 20 }).notNull().default('active'),
+    /** Wire protocol label chosen in the provider drawer (openai | anthropic | custom). */
+    interfaceType: varchar('interface_type', { length: 20 }).notNull().default('openai'),
+    /** Per-request timeout in seconds; null falls back to the client default. */
+    requestTimeoutSeconds: integer('request_timeout_seconds'),
+    /** Whether upstream streaming responses are requested for this provider. */
+    streamEnabled: boolean('stream_enabled').notNull().default(true),
+    /** Extra headers merged into upstream requests (string map, validated). */
+    customHeaders: jsonb('custom_headers')
+      .notNull()
+      .default(sql`'{}'::jsonb`),
     lastTestStatus: varchar('last_test_status', { length: 20 }).notNull().default('untested'),
     lastTestAt: nullableTimestampColumn('last_test_at'),
     lastTestError: text('last_test_error'),
@@ -54,6 +65,36 @@ export const modelServices = pgTable(
       sql`char_length(btrim(${table.displayName})) > 0`,
     ),
     check('model_services_base_url_not_blank_check', sql`char_length(btrim(${table.baseUrl})) > 0`),
+    check(
+      'model_services_interface_type_check',
+      sql`${table.interfaceType} IN ('openai', 'anthropic', 'custom')`,
+    ),
+    check(
+      'model_services_request_timeout_check',
+      sql`${table.requestTimeoutSeconds} IS NULL OR (${table.requestTimeoutSeconds} BETWEEN 1 AND 600)`,
+    ),
+  ],
+);
+
+/** One masked API key belonging to a model service; at most one is the active primary key. */
+export const modelServiceKeys = pgTable(
+  'model_service_keys',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'restrict' }),
+    serviceId: uuid('service_id')
+      .notNull()
+      .references(() => modelServices.id, { onDelete: 'cascade' }),
+    apiKeyCiphertext: text('api_key_ciphertext').notNull(),
+    apiKeyLast4: varchar('api_key_last4', { length: 4 }).notNull(),
+    enabled: boolean('enabled').notNull().default(true),
+    createdAt: createdAtColumn(),
+    updatedAt: updatedAtColumn(),
+  },
+  (table) => [
+    index('model_service_keys_service_idx').on(table.serviceId, table.createdAt, table.id),
   ],
 );
 
@@ -70,6 +111,16 @@ export const models = pgTable(
       .references(() => modelServices.id, { onDelete: 'cascade' }),
     name: varchar('name', { length: 160 }).notNull(),
     modelType: varchar('model_type', { length: 20 }).notNull(),
+    /** Display group shown as a collapsible card in the model workspace. */
+    modelGroup: varchar('model_group', { length: 60 }).notNull().default(''),
+    /** Optional human-friendly name; empty falls back to name. */
+    displayName: varchar('display_name', { length: 160 }).notNull().default(''),
+    /** Multi-select capability kinds (text/image/embedding/audio/video/rerank/speech/transcription). */
+    modelKinds: jsonb('model_kinds')
+      .notNull()
+      .default(sql`'[]'::jsonb`),
+    contextWindow: integer('context_window'),
+    maxOutputTokens: integer('max_output_tokens'),
     capabilitiesJson: jsonb('capabilities_json')
       .notNull()
       .default(sql`'{}'::jsonb`),
@@ -105,6 +156,14 @@ export const models = pgTable(
     check(
       'models_output_price_per_million_check',
       sql`${table.outputPricePerMillion} >= 0 AND ${table.outputPricePerMillion} <= 1000000`,
+    ),
+    check(
+      'models_context_window_check',
+      sql`${table.contextWindow} IS NULL OR (${table.contextWindow} BETWEEN 1 AND 100000000)`,
+    ),
+    check(
+      'models_max_output_tokens_check',
+      sql`${table.maxOutputTokens} IS NULL OR (${table.maxOutputTokens} BETWEEN 1 AND 100000000)`,
     ),
   ],
 );

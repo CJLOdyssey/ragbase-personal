@@ -345,7 +345,7 @@ components:
       type: object
       additionalProperties: false
       required:
-        [id, provider_key, display_name, base_url, api_key_last4, status, last_test_status, last_test_at, last_test_error, created_at, updated_at]
+        [id, provider_key, display_name, base_url, interface_type, request_timeout_seconds, stream_enabled, custom_headers, api_key_last4, status, last_test_status, last_test_at, last_test_error, keys, created_at, updated_at]
       properties:
         id:
           type: string
@@ -364,11 +364,27 @@ components:
           format: uri
           maxLength: 500
           description: 仅允许 http/https，不含用户名密码、查询串或片段，返回时去除末尾斜杠
+        interface_type:
+          type: string
+          enum: [openai, anthropic, custom]
+          description: 接口类型
+        request_timeout_seconds:
+          type: integer
+          nullable: true
+          description: 单次上游请求超时（秒），null 表示使用客户端默认值
+        stream_enabled:
+          type: boolean
+          description: 是否向上游请求流式响应
+        custom_headers:
+          type: object
+          additionalProperties:
+            type: string
+          description: 附加到上游请求的自定义请求头
         api_key_last4:
           type: string
-          minLength: 4
+          minLength: 0
           maxLength: 4
-          description: 仅返回掩码尾号，永不返回完整密钥、密文或主密钥
+          description: 当前主密钥的掩码尾号（未配置密钥时为空串），永不返回完整密钥、密文或主密钥
         status:
           type: string
           enum: [active, disabled]
@@ -383,6 +399,32 @@ components:
           type: string
           nullable: true
           description: 脱敏错误摘要，最多 500 字符，不包含上游响应体或密钥
+        keys:
+          type: array
+          items:
+            $ref: '#/components/schemas/ModelServiceKey'
+          description: 该服务商的 API 密钥列表（按创建时间升序，仅掩码尾号）
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    ModelServiceKey:
+      type: object
+      additionalProperties: false
+      required: [id, api_key_last4, enabled, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        api_key_last4:
+          type: string
+          minLength: 4
+          maxLength: 4
+          description: 密钥尾号，永不返回完整密钥或密文
+        enabled:
+          type: boolean
         created_at:
           type: string
           format: date-time
@@ -392,7 +434,7 @@ components:
     Model:
       type: object
       additionalProperties: false
-      required: [id, service_id, name, model_type, enabled, capabilities, created_at, updated_at]
+      required: [id, service_id, name, model_type, model_group, display_name, model_kinds, context_window, max_output_tokens, enabled, capabilities, input_price_per_million, output_price_per_million, created_at, updated_at]
       properties:
         id:
           type: string
@@ -406,13 +448,44 @@ components:
           maxLength: 160
         model_type:
           type: string
-          enum: [chat, embedding]
+          enum: [chat, embedding, image]
+          description: 旧单值类型，驱动默认绑定与知识库路由；与新多选 model_kinds 同步提交
+        model_group:
+          type: string
+          maxLength: 60
+          description: 模型区的折叠分组名，空串表示未分组
+        display_name:
+          type: string
+          maxLength: 160
+          description: 显示名称（可空，空串时界面回落到模型 ID）
+        model_kinds:
+          type: array
+          minItems: 1
+          maxItems: 8
+          items:
+            type: string
+            enum: [text, image, embedding, audio, video, rerank, speech, transcription]
+          description: 模型类型多选
+        context_window:
+          type: integer
+          minimum: 1
+          maximum: 100000000
+          nullable: true
+        max_output_tokens:
+          type: integer
+          minimum: 1
+          maximum: 100000000
+          nullable: true
         enabled:
           type: boolean
         capabilities:
           type: object
           additionalProperties: true
-          description: 仅允许小写 snake_case 键与 boolean、string（≤100 字符）、有限 number 或 null 值，序列化后 ≤4096 字节
+          description: 仅允许小写 snake_case 键与 boolean、string（≤100 字符）、有限 number、null 或字符串数组（≤20 项，每项 ≤40 字符）值，序列化后 ≤4096 字节；能力彩标存于 capabilities.caps
+        input_price_per_million:
+          type: number
+        output_price_per_million:
+          type: number
         created_at:
           type: string
           format: date-time
@@ -3892,7 +3965,7 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              required: [provider_key, display_name, base_url, api_key]
+              required: [provider_key, display_name, base_url]
               properties:
                 provider_key:
                   type: string
@@ -3913,7 +3986,28 @@ paths:
                   writeOnly: true
                   minLength: 8
                   maxLength: 512
-                  description: 不可包含空白字符；响应、审计与日志均不回显完整值
+                  description: 可省略（服务商先建后补密钥）；提供时不可包含空白字符，响应、审计与日志均不回显完整值
+                interface_type:
+                  type: string
+                  enum: [openai, anthropic, custom]
+                  default: openai
+                  description: 接口类型；anthropic 仅保存配置，协议适配接入前调用会返回 MODEL_CONFIG_INVALID
+                request_timeout_seconds:
+                  type: integer
+                  minimum: 1
+                  maximum: 600
+                  nullable: true
+                  description: 单次上游请求超时（秒），null 使用客户端默认值
+                stream_enabled:
+                  type: boolean
+                  default: true
+                  description: 是否向上游请求流式响应；false 时对话请求回退为非流式 JSON
+                custom_headers:
+                  type: object
+                  additionalProperties:
+                    type: string
+                    maxLength: 1000
+                  description: 附加到上游请求的自定义请求头（最多 20 项、JSON ≤4096 字节，禁止换行，保留头会被忽略）
       responses:
         '201':
           description: 已创建
@@ -3979,6 +4073,21 @@ paths:
                 status:
                   type: string
                   enum: [active, disabled]
+                interface_type:
+                  type: string
+                  enum: [openai, anthropic, custom]
+                request_timeout_seconds:
+                  type: integer
+                  minimum: 1
+                  maximum: 600
+                  nullable: true
+                stream_enabled:
+                  type: boolean
+                custom_headers:
+                  type: object
+                  additionalProperties:
+                    type: string
+                    maxLength: 1000
       responses:
         '200':
           description: 已更新
@@ -4043,6 +4152,241 @@ paths:
                 $ref: '#/components/schemas/Error'
         '409':
           description: 服务商/模型仍被默认/备用绑定或知识库引用，需先切换默认绑定或更换知识库 Embedding 模型（MODEL_IN_USE）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /model-services/{id}/keys:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    get:
+      tags: [model]
+      summary: 服务商 API 密钥列表
+      description: 仅返回掩码尾号；密钥密文、完整值与主密钥永不下发。按创建时间升序排列。
+      responses:
+        '200':
+          description: 密钥列表
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ModelServiceKey'
+        '401':
+          description: 未登录
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: 服务商不存在或不属于当前用户（MODEL_SERVICE_NOT_FOUND）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    post:
+      tags: [model]
+      summary: 新增 API 密钥
+      description: 新密钥默认启用，每个服务商最多 10 个密钥；服务商原本没有任何启用密钥时，新密钥成为主密钥并重置连接测试状态。响应返回更新后的服务商（含 keys 列表）。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [api_key]
+              properties:
+                api_key:
+                  type: string
+                  writeOnly: true
+                  minLength: 8
+                  maxLength: 512
+                  description: 不可包含空白字符；仅回显尾号
+      responses:
+        '201':
+          description: 已新增
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModelService'
+        '400':
+          description: 参数非法或密钥数量已达上限（VALIDATION_FAILED / MODEL_CONFIG_INVALID）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: 未登录
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 写请求缺少同源 Origin / Sec-Fetch-Site
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: 服务商不存在或不属于当前用户（MODEL_SERVICE_NOT_FOUND）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /model-services/{id}/keys/{keyId}:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+      - name: keyId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    patch:
+      tags: [model]
+      summary: 启停 API 密钥
+      description: 停用密钥时若它是最后一个启用密钥，返回 400 MODEL_CONFIG_INVALID；主密钥变更时同步更新 model_services 缓存的主密钥并重置连接测试状态。响应返回更新后的服务商。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [enabled]
+              properties:
+                enabled:
+                  type: boolean
+      responses:
+        '200':
+          description: 已更新
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModelService'
+        '400':
+          description: 参数非法或试图停用最后一个启用密钥（VALIDATION_FAILED / MODEL_CONFIG_INVALID）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: 未登录
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 写请求缺少同源 Origin / Sec-Fetch-Site
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: 服务商或密钥不存在（MODEL_SERVICE_NOT_FOUND / MODEL_NOT_FOUND）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    delete:
+      tags: [model]
+      summary: 删除 API 密钥
+      description: 删除最后一个启用密钥返回 400 MODEL_CONFIG_INVALID；若删除的是主密钥，自动切换到下一个启用密钥并重置连接测试状态。响应返回更新后的服务商。
+      responses:
+        '200':
+          description: 已删除
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModelService'
+        '400':
+          description: 试图删除最后一个启用密钥（MODEL_CONFIG_INVALID）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: 未登录
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 写请求缺少同源 Origin / Sec-Fetch-Site
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: 服务商或密钥不存在（MODEL_SERVICE_NOT_FOUND / MODEL_NOT_FOUND）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /model-services/{id}/fetch-models:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    post:
+      tags: [model]
+      summary: 拉取上游模型列表
+      description: 使用当前主密钥请求上游 GET {base_url}/models（遵循服务商的超时与自定义请求头），把尚未登记的模型以文本/对话类型（按模型 ID 前缀分组）导入；服务商未配置密钥或接口类型为 anthropic 时返回 400 MODEL_CONFIG_INVALID；上游失败返回 503 MODEL_UNAVAILABLE；超过模型上限返回 409 QUOTA_EXCEEDED。
+      responses:
+        '200':
+          description: 拉取结果
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [fetched_count, created_count, total_models, created_model_ids]
+                properties:
+                  fetched_count:
+                    type: integer
+                    minimum: 0
+                  created_count:
+                    type: integer
+                    minimum: 0
+                  total_models:
+                    type: integer
+                    minimum: 0
+                  created_model_ids:
+                    type: array
+                    items:
+                      type: string
+                      format: uuid
+        '400':
+          description: 尚未配置密钥或接口类型不支持（MODEL_CONFIG_INVALID / VALIDATION_FAILED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: 未登录
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 写请求缺少同源 Origin / Sec-Fetch-Site
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: 服务商不存在或不属于当前用户（MODEL_SERVICE_NOT_FOUND）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: 导入后超过模型数量上限（QUOTA_EXCEEDED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: 无法连接服务商或上游返回失败（MODEL_UNAVAILABLE）
           content:
             application/json:
               schema:
@@ -4201,10 +4545,33 @@ paths:
                   maxLength: 160
                 model_type:
                   type: string
-                  enum: [chat, embedding]
+                  enum: [chat, embedding, image]
                 capabilities:
                   type: object
                   additionalProperties: true
+                model_group:
+                  type: string
+                  maxLength: 60
+                display_name:
+                  type: string
+                  maxLength: 160
+                model_kinds:
+                  type: array
+                  minItems: 1
+                  maxItems: 8
+                  items:
+                    type: string
+                    enum: [text, image, embedding, audio, video, rerank, speech, transcription]
+                context_window:
+                  type: integer
+                  minimum: 1
+                  maximum: 100000000
+                  nullable: true
+                max_output_tokens:
+                  type: integer
+                  minimum: 1
+                  maximum: 100000000
+                  nullable: true
       responses:
         '201':
           description: 已创建
@@ -4268,6 +4635,29 @@ paths:
                   type: object
                   additionalProperties: true
                   description: 键与值约束及 4096 字节上限同创建模型
+                model_group:
+                  type: string
+                  maxLength: 60
+                display_name:
+                  type: string
+                  maxLength: 160
+                model_kinds:
+                  type: array
+                  minItems: 1
+                  maxItems: 8
+                  items:
+                    type: string
+                    enum: [text, image, embedding, audio, video, rerank, speech, transcription]
+                context_window:
+                  type: integer
+                  minimum: 1
+                  maximum: 100000000
+                  nullable: true
+                max_output_tokens:
+                  type: integer
+                  minimum: 1
+                  maximum: 100000000
+                  nullable: true
       responses:
         '200':
           description: 已更新

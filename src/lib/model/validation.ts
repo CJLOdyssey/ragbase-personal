@@ -5,7 +5,19 @@ export type ModelType = 'chat' | 'embedding' | 'image';
 export type ModelServiceStatus = 'active' | 'disabled';
 export type ModelLastTestStatus = 'untested' | 'testing' | 'ok' | 'failed';
 export type ModelBindingKey = 'chat' | 'embedding' | 'fallback_chat';
-export type ModelCapabilities = Record<string, boolean | string | number | null>;
+export type ModelServiceInterfaceType = 'openai' | 'anthropic' | 'custom';
+export const MODEL_KINDS = [
+  'text',
+  'image',
+  'embedding',
+  'audio',
+  'video',
+  'rerank',
+  'speech',
+  'transcription',
+] as const;
+export type ModelKind = (typeof MODEL_KINDS)[number];
+export type ModelCapabilities = Record<string, boolean | string | number | null | string[]>;
 
 /**
  * Reasoning effort tiers the UI offers: 低 / 中 / 高 / 极高 / 最高.
@@ -30,16 +42,29 @@ export function toWireReasoningEffort(value: ReasoningEffort): WireReasoningEffo
   return value === 'xhigh' || value === 'max' ? 'high' : value;
 }
 
+export interface ModelServiceKeyDto {
+  id: string;
+  api_key_last4: string;
+  enabled: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface ModelServiceDto {
   id: string;
   provider_key: string;
   display_name: string;
   base_url: string;
+  interface_type: ModelServiceInterfaceType;
+  request_timeout_seconds: number | null;
+  stream_enabled: boolean;
+  custom_headers: Record<string, string>;
   api_key_last4: string;
   status: ModelServiceStatus;
   last_test_status: ModelLastTestStatus;
   last_test_at: string | null;
   last_test_error: string | null;
+  keys: ModelServiceKeyDto[];
   created_at: string;
   updated_at: string;
 }
@@ -49,6 +74,11 @@ export interface ModelDto {
   service_id: string;
   name: string;
   model_type: ModelType;
+  model_group: string;
+  display_name: string;
+  model_kinds: ModelKind[];
+  context_window: number | null;
+  max_output_tokens: number | null;
   enabled: boolean;
   capabilities: ModelCapabilities;
   input_price_per_million: number;
@@ -74,7 +104,11 @@ export interface CreateModelServiceInput {
   provider_key: string;
   display_name: string;
   base_url: string;
-  api_key: string;
+  api_key?: string;
+  interface_type?: ModelServiceInterfaceType;
+  request_timeout_seconds?: number | null;
+  stream_enabled?: boolean;
+  custom_headers?: Record<string, string>;
 }
 
 export interface UpdateModelServicePatch {
@@ -82,6 +116,10 @@ export interface UpdateModelServicePatch {
   base_url?: string;
   api_key?: string;
   status?: ModelServiceStatus;
+  interface_type?: ModelServiceInterfaceType;
+  request_timeout_seconds?: number | null;
+  stream_enabled?: boolean;
+  custom_headers?: Record<string, string>;
 }
 
 export interface CreateModelInput {
@@ -91,6 +129,11 @@ export interface CreateModelInput {
   capabilities: ModelCapabilities;
   input_price_per_million: number;
   output_price_per_million: number;
+  model_group?: string;
+  display_name?: string;
+  model_kinds?: ModelKind[];
+  context_window?: number | null;
+  max_output_tokens?: number | null;
 }
 
 export interface UpdateModelPatch {
@@ -99,6 +142,19 @@ export interface UpdateModelPatch {
   capabilities?: ModelCapabilities;
   input_price_per_million?: number;
   output_price_per_million?: number;
+  model_group?: string;
+  display_name?: string;
+  model_kinds?: ModelKind[];
+  context_window?: number | null;
+  max_output_tokens?: number | null;
+}
+
+export interface CreateModelServiceKeyInput {
+  api_key: string;
+}
+
+export interface UpdateModelServiceKeyPatch {
+  enabled: boolean;
 }
 
 export interface TestConnectionInput {
@@ -115,11 +171,52 @@ export const MAX_MODEL_NAME_LENGTH = 160;
 export const MIN_API_KEY_LENGTH = 8;
 export const MAX_API_KEY_LENGTH = 512;
 export const MAX_CAPABILITIES_BYTES = 4096;
+export const MAX_MODEL_GROUP_LENGTH = 60;
+export const MAX_MODEL_CONTEXT_TOKENS = 100_000_000;
+export const MAX_CUSTOM_HEADERS = 20;
+export const MAX_CUSTOM_HEADER_VALUE_LENGTH = 1000;
+export const MAX_SERVICE_KEYS = 10;
 
 const PROVIDER_KEY_PATTERN = /^[a-z0-9][a-z0-9_-]*$/;
 const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/;
 const API_KEY_FORBIDDEN_PATTERN = /[\u0000-\u0020\u007f]/;
 const CAPABILITY_KEY_PATTERN = /^[a-z][a-z0-9_]{0,39}$/;
+const HEADER_NAME_PATTERN = /^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,64}$/;
+const HEADER_VALUE_FORBIDDEN_PATTERN = /[\r\n\u0000]/;
+const interfaceTypeSchema = z.enum(['openai', 'anthropic', 'custom']);
+const requestTimeoutSchema = z.number().int('超时必须为整数').min(1).max(600).nullable();
+const modelKindsSchema = z
+  .array(z.enum(MODEL_KINDS))
+  .min(1, '至少选择一个模型类型')
+  .max(MODEL_KINDS.length)
+  .refine((value) => new Set(value).size === value.length, '模型类型不能重复');
+const modelGroupSchema = z
+  .string()
+  .trim()
+  .max(MAX_MODEL_GROUP_LENGTH, `模型组不能超过 ${MAX_MODEL_GROUP_LENGTH} 个字符`)
+  .refine((value) => !CONTROL_CHAR_PATTERN.test(value), '模型组不能包含控制字符');
+const tokenBoundSchema = z
+  .number()
+  .int('必须为整数')
+  .min(1, '必须大于 0')
+  .max(MAX_MODEL_CONTEXT_TOKENS, '数值超出允许范围')
+  .nullable();
+const customHeadersSchema = z
+  .record(
+    z.string().regex(HEADER_NAME_PATTERN, '自定义请求头名称格式非法'),
+    z
+      .string()
+      .max(MAX_CUSTOM_HEADER_VALUE_LENGTH, '自定义请求头值过长')
+      .refine((value) => !HEADER_VALUE_FORBIDDEN_PATTERN.test(value), '自定义请求头值不能包含换行'),
+  )
+  .refine((value) => Object.keys(value).length <= MAX_CUSTOM_HEADERS, '自定义请求头数量过多')
+  .refine((value) => {
+    try {
+      return Buffer.byteLength(JSON.stringify(value), 'utf8') <= 4096;
+    } catch {
+      return false;
+    }
+  }, '自定义请求头 JSON 不超过 4096 字节');
 
 const uuidSchema = z.string().uuid('ID 必须为合法的 UUID');
 const providerKeySchema = z
@@ -157,6 +254,7 @@ const capabilitiesSchema = z
       z.boolean(),
       z.string().max(100, '能力文本不能超过 100 个字符'),
       z.number().finite('能力数值必须为有限数'),
+      z.array(z.string().max(40, '能力列表项不能超过 40 个字符')).max(20, '能力列表过长'),
       z.null(),
     ]),
   )
@@ -173,7 +271,11 @@ const createModelServiceSchema = z
     provider_key: providerKeySchema,
     display_name: displayNameSchema,
     base_url: baseUrlSchema,
-    api_key: apiKeySchema,
+    api_key: apiKeySchema.optional(),
+    interface_type: interfaceTypeSchema.optional(),
+    request_timeout_seconds: requestTimeoutSchema.optional(),
+    stream_enabled: z.boolean().optional(),
+    custom_headers: customHeadersSchema.optional(),
   })
   .strict();
 
@@ -183,8 +285,15 @@ const updateModelServiceSchema = z
     base_url: baseUrlSchema.optional(),
     api_key: apiKeySchema.optional(),
     status: z.enum(['active', 'disabled']).optional(),
+    interface_type: interfaceTypeSchema.optional(),
+    request_timeout_seconds: requestTimeoutSchema.optional(),
+    stream_enabled: z.boolean().optional(),
+    custom_headers: customHeadersSchema.optional(),
   })
   .strict();
+
+const createModelServiceKeySchema = z.object({ api_key: apiKeySchema }).strict();
+const updateModelServiceKeySchema = z.object({ enabled: z.boolean() }).strict();
 
 const unitPriceSchema = z
   .number()
@@ -200,6 +309,11 @@ const createModelSchema = z
     capabilities: capabilitiesSchema.optional(),
     input_price_per_million: unitPriceSchema.optional(),
     output_price_per_million: unitPriceSchema.optional(),
+    model_group: modelGroupSchema.optional(),
+    display_name: displayNameSchema.optional(),
+    model_kinds: modelKindsSchema.optional(),
+    context_window: tokenBoundSchema.optional(),
+    max_output_tokens: tokenBoundSchema.optional(),
   })
   .strict();
 
@@ -210,6 +324,11 @@ const updateModelSchema = z
     capabilities: capabilitiesSchema.optional(),
     input_price_per_million: unitPriceSchema.optional(),
     output_price_per_million: unitPriceSchema.optional(),
+    model_group: modelGroupSchema.optional(),
+    display_name: displayNameSchema.optional(),
+    model_kinds: modelKindsSchema.optional(),
+    context_window: tokenBoundSchema.optional(),
+    max_output_tokens: tokenBoundSchema.optional(),
   })
   .strict();
 
@@ -238,6 +357,15 @@ const MODEL_CONFIG_FIELDS = new Set([
   'model_type',
   'capabilities',
   'enabled',
+  'interface_type',
+  'request_timeout_seconds',
+  'stream_enabled',
+  'custom_headers',
+  'model_group',
+  'display_name',
+  'model_kinds',
+  'context_window',
+  'max_output_tokens',
 ]);
 
 function validationError(
@@ -363,12 +491,19 @@ export function normalizeBaseUrl(raw: string): string {
 /** Validates and normalizes a model service creation request body. */
 export function parseCreateModelService(raw: unknown): CreateModelServiceInput {
   const parsed = parseWithSchema(raw, createModelServiceSchema, { configCode: true });
-  return {
+  const input: CreateModelServiceInput = {
     provider_key: assertValidProviderKey(parsed.provider_key),
     display_name: parsed.display_name,
     base_url: normalizeBaseUrl(parsed.base_url),
-    api_key: parsed.api_key,
   };
+  if (parsed.api_key !== undefined) input.api_key = parsed.api_key;
+  if (parsed.interface_type !== undefined) input.interface_type = parsed.interface_type;
+  if (parsed.request_timeout_seconds !== undefined) {
+    input.request_timeout_seconds = parsed.request_timeout_seconds;
+  }
+  if (parsed.stream_enabled !== undefined) input.stream_enabled = parsed.stream_enabled;
+  if (parsed.custom_headers !== undefined) input.custom_headers = parsed.custom_headers;
+  return input;
 }
 
 /** Validates a partial service update; unknown fields and empty patches are rejected. */
@@ -387,16 +522,35 @@ export function parseUpdateModelServicePatch(raw: unknown): UpdateModelServicePa
   if (parsed.status !== undefined) {
     patch.status = parsed.status;
   }
+  if (parsed.interface_type !== undefined) {
+    patch.interface_type = parsed.interface_type;
+  }
+  if (parsed.request_timeout_seconds !== undefined) {
+    patch.request_timeout_seconds = parsed.request_timeout_seconds;
+  }
+  if (parsed.stream_enabled !== undefined) {
+    patch.stream_enabled = parsed.stream_enabled;
+  }
+  if (parsed.custom_headers !== undefined) {
+    patch.custom_headers = parsed.custom_headers;
+  }
   if (Object.keys(patch).length === 0) {
     throw validationError([{ field: '', message: '至少需要修改一个字段' }]);
   }
   return patch;
 }
 
+/** Default multi-select kinds for a legacy single model_type. */
+export function defaultModelKindsForType(modelType: ModelType): ModelKind[] {
+  if (modelType === 'image') return ['text', 'image'];
+  if (modelType === 'embedding') return ['embedding'];
+  return ['text'];
+}
+
 /** Validates and normalizes a model creation request body. */
 export function parseCreateModel(raw: unknown): CreateModelInput {
   const parsed = parseWithSchema(raw, createModelSchema, { configCode: true });
-  return {
+  const input: CreateModelInput = {
     service_id: parsed.service_id.toLowerCase(),
     name: parsed.name,
     model_type: parsed.model_type,
@@ -404,6 +558,12 @@ export function parseCreateModel(raw: unknown): CreateModelInput {
     input_price_per_million: parsed.input_price_per_million ?? 0,
     output_price_per_million: parsed.output_price_per_million ?? 0,
   };
+  if (parsed.model_group !== undefined) input.model_group = parsed.model_group;
+  if (parsed.display_name !== undefined) input.display_name = parsed.display_name;
+  if (parsed.model_kinds !== undefined) input.model_kinds = parsed.model_kinds;
+  if (parsed.context_window !== undefined) input.context_window = parsed.context_window;
+  if (parsed.max_output_tokens !== undefined) input.max_output_tokens = parsed.max_output_tokens;
+  return input;
 }
 
 /** Validates a partial model update; unknown fields and empty patches are rejected. */
@@ -425,10 +585,37 @@ export function parseUpdateModelPatch(raw: unknown): UpdateModelPatch {
   if (parsed.output_price_per_million !== undefined) {
     patch.output_price_per_million = parsed.output_price_per_million;
   }
+  if (parsed.model_group !== undefined) {
+    patch.model_group = parsed.model_group;
+  }
+  if (parsed.display_name !== undefined) {
+    patch.display_name = parsed.display_name;
+  }
+  if (parsed.model_kinds !== undefined) {
+    patch.model_kinds = parsed.model_kinds;
+  }
+  if (parsed.context_window !== undefined) {
+    patch.context_window = parsed.context_window;
+  }
+  if (parsed.max_output_tokens !== undefined) {
+    patch.max_output_tokens = parsed.max_output_tokens;
+  }
   if (Object.keys(patch).length === 0) {
     throw validationError([{ field: '', message: '至少需要修改一个字段' }]);
   }
   return patch;
+}
+
+/** Validates a new API key for the service key list. */
+export function parseCreateModelServiceKey(raw: unknown): CreateModelServiceKeyInput {
+  const parsed = parseWithSchema(raw, createModelServiceKeySchema, { configCode: true });
+  return { api_key: parsed.api_key };
+}
+
+/** Validates a key enable/disable toggle. */
+export function parseUpdateModelServiceKeyPatch(raw: unknown): UpdateModelServiceKeyPatch {
+  const parsed = parseWithSchema(raw, updateModelServiceKeySchema);
+  return { enabled: parsed.enabled };
 }
 
 /** Validates a manual connection-test body; at least one selector is required. */

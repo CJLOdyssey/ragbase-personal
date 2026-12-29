@@ -1,7 +1,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
-import { testProviderConnection } from '@/lib/model/provider_client';
+import { listProviderModels, testProviderConnection } from '@/lib/model/provider_client';
 
 const API_KEY = 'synthetic-provider-key-123456';
 
@@ -326,5 +326,51 @@ describe('model provider connection probe', () => {
     expect(cancelled.ok).toBe(false);
     expect(cancelled.error_code).toBe('MODEL_UNAVAILABLE');
     expect(cancelled.message).toContain('取消');
+  });
+
+  it('lists provider model ids through GET /models with auth headers', async () => {
+    const server = await startServer(async (req, res) => {
+      if (req.headers.authorization !== `Bearer ${API_KEY}`) {
+        res.statusCode = 401;
+        res.end('{}');
+        return;
+      }
+      if (req.headers['x-trace'] !== 'ragbase') {
+        res.statusCode = 403;
+        res.end('{}');
+        return;
+      }
+      res.setHeader('content-type', 'application/json');
+      res.end(
+        JSON.stringify({
+          data: [{ id: 'gpt-4o-mini' }, { id: 'text-embedding-3-small' }],
+        }),
+      );
+    });
+    const outcome = await listProviderModels({
+      baseUrl: server.baseUrl,
+      apiKey: API_KEY,
+      providerKey: 'live',
+      timeoutMs: 5000,
+      extraHeaders: { 'X-Trace': 'ragbase' },
+    });
+    expect(outcome.ok).toBe(true);
+    expect(outcome.model_ids).toEqual(['gpt-4o-mini', 'text-embedding-3-small']);
+  });
+
+  it('rejects malformed or failing provider model lists', async () => {
+    const server = await startServer(async (_req, res) => {
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify({ data: 'nope' }));
+    });
+    const outcome = await listProviderModels({
+      baseUrl: server.baseUrl,
+      apiKey: API_KEY,
+      providerKey: 'live',
+      timeoutMs: 5000,
+    });
+    expect(outcome.ok).toBe(false);
+    expect(outcome.error_code).toBe('MODEL_UNAVAILABLE');
+    expect(outcome.message).toContain('模型列表');
   });
 });

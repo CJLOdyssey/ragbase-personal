@@ -31,6 +31,7 @@ export type IconName =
   | 'menu'
   | 'message-dots'
   | 'more-horizontal'
+  | 'minus'
   | 'panel-left'
   | 'panel-right'
   | 'paperclip'
@@ -154,6 +155,7 @@ const ICON_PATHS: Record<IconName, readonly string[]> = {
     'M12 12h.01',
     'M16 12h.01',
   ],
+  minus: ['M5 12h14'],
   'more-horizontal': ['M12 12h.01', 'M19 12h.01', 'M5 12h.01'],
   menu: ['M4 6h16', 'M4 12h16', 'M4 18h16'],
   // 侧栏折叠态配对图标：同一圆角面板 + 单条分界线，分界线分别为 9 / 15（关于 12 严格镜像）

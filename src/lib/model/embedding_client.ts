@@ -23,6 +23,7 @@ export interface EmbeddingRequestTarget {
   providerKey?: string;
   dimensions?: number;
   timeoutMs?: number;
+  extraHeaders?: Record<string, string>;
   signal?: AbortSignal;
 }
 
@@ -228,6 +229,14 @@ export async function requestEmbeddingBatch(
     const response = await fetch(`${target.baseUrl}/embeddings`, {
       method: 'POST',
       headers: {
+        ...Object.fromEntries(
+          Object.entries(target.extraHeaders ?? {}).filter(
+            ([name, value]) =>
+              !['authorization', 'content-type', 'accept', 'host', 'content-length'].includes(
+                name.toLowerCase(),
+              ) && !/[\r\n\u0000]/.test(value),
+          ),
+        ),
         Authorization: `Bearer ${target.apiKey}`,
         'Content-Type': 'application/json',
         Accept: 'application/json',

@@ -23,6 +23,8 @@ async function requestBatchWithSplit(input: {
   modelName: string;
   providerKey: string;
   signal?: AbortSignal;
+  timeoutMs?: number;
+  extraHeaders?: Record<string, string>;
   batch: string[];
 }): Promise<number[][]> {
   if (input.signal?.aborted) {
@@ -42,6 +44,8 @@ async function requestBatchWithSplit(input: {
         modelName: input.modelName,
         providerKey: input.providerKey,
         dimensions: EMBEDDING_DIMENSION,
+        ...(input.timeoutMs !== undefined ? { timeoutMs: input.timeoutMs } : {}),
+        ...(input.extraHeaders ? { extraHeaders: input.extraHeaders } : {}),
         ...(input.signal ? { signal: input.signal } : {}),
       },
       input.batch,
@@ -137,6 +141,10 @@ export async function embedTextsWithModel(
       apiKey: model.api_key,
       modelName: model.model_name,
       providerKey: model.provider_key,
+      ...(model.request_timeout_seconds ? { timeoutMs: model.request_timeout_seconds * 1000 } : {}),
+      ...(Object.keys(model.custom_headers ?? {}).length > 0
+        ? { extraHeaders: model.custom_headers }
+        : {}),
       ...(options.signal ? { signal: options.signal } : {}),
       batch: [...batch],
     });
@@ -192,11 +200,15 @@ export async function completeTextWithModel(
         apiKey: model.api_key,
         modelName: model.model_name,
         providerKey: model.provider_key,
+        extraHeaders: model.custom_headers,
+        streamEnabled: model.stream_enabled,
         ...(options.signal ? { signal: options.signal } : {}),
         ...(options.maxTokens !== undefined ? { maxTokens: options.maxTokens } : {}),
         ...(options.firstChunkTimeoutMs !== undefined
           ? { firstChunkTimeoutMs: options.firstChunkTimeoutMs }
-          : {}),
+          : model.request_timeout_seconds
+            ? { firstChunkTimeoutMs: model.request_timeout_seconds * 1000 }
+            : {}),
       },
       messages,
     )) {
@@ -293,11 +305,15 @@ export async function* streamChat(
       apiKey: model.api_key,
       modelName: model.model_name,
       providerKey: model.provider_key,
+      extraHeaders: model.custom_headers,
+      streamEnabled: model.stream_enabled,
       ...(options.signal ? { signal: options.signal } : {}),
       ...(options.maxTokens !== undefined ? { maxTokens: options.maxTokens } : {}),
       ...(options.firstChunkTimeoutMs !== undefined
         ? { firstChunkTimeoutMs: options.firstChunkTimeoutMs }
-        : {}),
+        : model.request_timeout_seconds
+          ? { firstChunkTimeoutMs: model.request_timeout_seconds * 1000 }
+          : {}),
       ...(options.reasoningEffort ? { reasoningEffort: options.reasoningEffort } : {}),
     },
     messages,
@@ -328,6 +344,7 @@ export async function describeImageWithModel(
     const response = await fetch(`${model.base_url.replace(/\/+$/u, '')}/chat/completions`, {
       method: 'POST',
       headers: {
+        ...(model.custom_headers ?? {}),
         authorization: `Bearer ${model.api_key}`,
         'content-type': 'application/json',
       },

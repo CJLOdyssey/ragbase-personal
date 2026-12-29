@@ -1,16 +1,29 @@
 export type ModelType = 'chat' | 'embedding' | 'image';
 export type BindingKey = 'chat' | 'embedding' | 'fallback_chat';
 
+export interface ModelServiceKeyDto {
+  id: string;
+  api_key_last4: string;
+  enabled: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface ModelServiceDto {
   id: string;
   provider_key: string;
   display_name: string;
   base_url: string;
+  interface_type?: 'openai' | 'anthropic' | 'custom' | string;
+  request_timeout_seconds?: number | null;
+  stream_enabled?: boolean;
+  custom_headers?: Record<string, string>;
   api_key_last4: string;
   status: 'active' | 'disabled' | 'deleted' | string;
   last_test_status: 'untested' | 'testing' | 'ok' | 'failed' | string;
   last_test_at: string | null;
   last_test_error: string | null;
+  keys?: ModelServiceKeyDto[];
   created_at: string;
   updated_at: string;
 }
@@ -20,6 +33,11 @@ export interface ModelDto {
   service_id: string;
   name: string;
   model_type: ModelType | string;
+  model_group?: string;
+  display_name?: string;
+  model_kinds?: string[];
+  context_window?: number | null;
+  max_output_tokens?: number | null;
   capabilities: Record<string, unknown>;
   enabled: boolean;
   input_price_per_million?: number | string | null;
@@ -804,4 +822,153 @@ export function parsePriceInputs(input: string, output: string): PriceParseResul
     return { ok: false, message: '输出单价需为 0 到 1000000 之间的数字（元 / 百万 token）' };
   }
   return { ok: true, input: inputValue, output: outputValue };
+}
+
+/** 模型类型多选标签（与后端 MODEL_KINDS 对齐）。 */
+export const MODEL_KIND_OPTIONS = [
+  { value: 'text', label: '文本' },
+  { value: 'image', label: '图片' },
+  { value: 'embedding', label: '嵌入' },
+  { value: 'audio', label: '音频' },
+  { value: 'video', label: '视频' },
+  { value: 'rerank', label: '重排' },
+  { value: 'speech', label: '语音' },
+  { value: 'transcription', label: '转写' },
+] as const;
+
+/** 能力与模态多选（模型行上的彩色能力徽标）。 */
+export const MODEL_CAP_OPTIONS = [
+  { value: 'reasoning', label: '推理' },
+  { value: 'tools', label: '工具调用' },
+  { value: 'vision', label: '视觉' },
+  { value: 'video', label: '视频' },
+  { value: 'free', label: '免费' },
+] as const;
+
+export const SERVICE_INTERFACE_OPTIONS = [
+  { value: 'openai', label: 'OpenAI 兼容' },
+  { value: 'anthropic', label: 'Anthropic' },
+  { value: 'custom', label: '自定义' },
+] as const;
+
+export function getModelKindLabel(kind: string): string {
+  return MODEL_KIND_OPTIONS.find((item) => item.value === kind)?.label ?? kind;
+}
+
+export function getModelCapLabel(cap: string): string {
+  return MODEL_CAP_OPTIONS.find((item) => item.value === cap)?.label ?? cap;
+}
+
+/** 从 capabilities.caps 读取能力徽标数组（忽略非法项与重复项）。 */
+export function getModelCaps(model: Pick<ModelDto, 'capabilities'>): string[] {
+  const raw = model.capabilities?.caps;
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'string' || seen.has(item)) continue;
+    seen.add(item);
+    out.push(item);
+  }
+  return out;
+}
+
+/** 从模型 ID 推断展示分组（有 '/' 取前缀，否则取首段）。 */
+export function guessModelGroupFromName(name: string): string {
+  const text = (name ?? '').trim();
+  if (!text) return '';
+  if (text.includes('/')) return (text.split('/')[0] || text).toLowerCase().slice(0, 60);
+  const head = text.split(/[-_\s]/)[0] || text;
+  return head.toLowerCase().slice(0, 60);
+}
+
+/** 模型展示分组：优先后端持久化的 model_group，其次按模型 ID 推断。 */
+export function getModelGroupName(
+  model: Pick<ModelDto, 'name' | 'model_group'> & { model_group?: string },
+): string {
+  const stored = (model.model_group ?? '').trim();
+  return stored || guessModelGroupFromName(model.name);
+}
+
+export function getModelKinds(model: Pick<ModelDto, 'model_type' | 'model_kinds'>): string[] {
+  const stored = model.model_kinds;
+  if (Array.isArray(stored) && stored.length > 0) return stored;
+  if (model.model_type === 'embedding') return ['embedding'];
+  if (model.model_type === 'image') return ['text', 'image'];
+  return ['text'];
+}
+
+/** 多选类型折算为后端旧单值 model_type（image 优先于 chat，保证图片理解模型仍可被知识库选择）。 */
+export function legacyModelTypeFromKinds(kinds: readonly string[]): ModelType {
+  if (kinds.includes('image')) return 'image';
+  if (kinds.includes('embedding')) return 'embedding';
+  return 'chat';
+}
+
+/** 服务商列表头像字：中文取首字，英数取前两位并大写。 */
+export function getServiceAvatarText(name: string): string {
+  const trimmed = (name ?? '').trim();
+  if (!trimmed) return 'AI';
+  const chars = Array.from(trimmed);
+  const first = chars[0] ?? 'A';
+  if (/[\u4e00-\u9fff]/.test(first)) return first;
+  const ascii = trimmed.replace(/[^A-Za-z0-9]/g, '');
+  return (ascii.slice(0, 2) || first).toUpperCase();
+}
+
+/** 服务商配置的接口类型（缺省视为 openai）。 */
+export function getServiceInterfaceType(service: Pick<ModelServiceDto, 'interface_type'>): string {
+  return service.interface_type === 'anthropic' || service.interface_type === 'custom'
+    ? service.interface_type
+    : 'openai';
+}
+
+/** 按 model.group 分组，保持模型原有相对顺序。 */
+export function groupModelsByGroup(
+  models: readonly ModelDto[],
+): { group: string; models: ModelDto[] }[] {
+  const map = new Map<string, ModelDto[]>();
+  for (const model of models) {
+    const group = getModelGroupName(model);
+    const list = map.get(group);
+    if (list) list.push(model);
+    else map.set(group, [model]);
+  }
+  return Array.from(map.entries()).map(([group, items]) => ({ group, models: items }));
+}
+
+/** 服务商主密钥掩码显示（仅尾号来自后端，不伪造完整密钥）。 */
+export function maskStoredKey(last4: string, reveal: boolean): string {
+  if (!last4) return '尚未配置密钥';
+  return `••••••••••••${reveal ? last4 : '••••'}`;
+}
+
+/** 解析自定义请求头 JSON 文本，返回对象或错误信息。 */
+export function parseCustomHeadersInput(
+  raw: string,
+): { ok: true; headers: Record<string, string> } | { ok: false; message: string } {
+  const trimmed = raw.trim();
+  if (!trimmed) return { ok: true, headers: {} };
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch {
+    return { ok: false, message: '自定义请求头需为合法的 JSON 对象' };
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return { ok: false, message: '自定义请求头需为 JSON 对象（键值均为字符串）' };
+  }
+  const headers: Record<string, string> = {};
+  for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+    if (typeof value !== 'string') {
+      return { ok: false, message: `请求头 ${key} 的值需为字符串` };
+    }
+    headers[key] = value;
+  }
+  return { ok: true, headers };
+}
+
+export function formatCustomHeadersInput(headers: Record<string, string> | undefined): string {
+  if (!headers || Object.keys(headers).length === 0) return '';
+  return JSON.stringify(headers, null, 2);
 }

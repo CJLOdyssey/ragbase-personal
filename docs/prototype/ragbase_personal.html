@@ -4,6 +4,85 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>FastGPT · 企业知识库</title>
+<script id="v45PvConfig" type="application/json">
+{
+  "knowledge-base": {
+    "out": "knowledge_base_only.html",
+    "title": "知识库 · 单模块预览",
+    "default": "/knowledge-bases",
+    "allow": "^/knowledge-bases(?:/|$)",
+    "keepNav": "/knowledge-bases"
+  },
+  "model-service": {
+    "out": "model_service_only.html",
+    "title": "模型服务 · 单模块预览",
+    "default": "/ai-services",
+    "allow": "^/(?:ai-services|usage)(?:/|$)",
+    "keepNav": "/ai-services"
+  },
+  "chat": {
+    "out": "chat_only.html",
+    "title": "对话 · 单模块预览",
+    "default": "/",
+    "allow": "^/(?:$|chat(?:/|$))",
+    "keepNav": ""
+  },
+  "settings": {
+    "out": "settings_only.html",
+    "title": "设置 · 单模块预览",
+    "default": "/settings/general",
+    "allow": "^/(?:settings/(?:general|memory|data)|memories|trash)(?:/|$)",
+    "keepNav": ""
+  },
+  "usage": {
+    "out": "usage_only.html",
+    "title": "用量统计 · 单模块预览",
+    "default": "/usage",
+    "allow": "^/usage(?:/|$)",
+    "keepNav": ""
+  },
+  "auth": {
+    "out": "auth_only.html",
+    "title": "登录与注册 · 单模块预览",
+    "default": "/login",
+    "allow": "^/(?:login|register|forgot)(?:/|$)",
+    "keepNav": ""
+  },
+  "site-config": {
+    "out": "site_config_only.html",
+    "title": "站点配置 · 单模块预览",
+    "default": "/admin/site-config",
+    "allow": "^/admin/site-config(?:/|$)",
+    "keepNav": ""
+  },
+  "about-legal": {
+    "out": "about_legal_only.html",
+    "title": "关于与协议 · 单模块预览",
+    "default": "/about",
+    "allow": "^/(?:about|privacy|terms)(?:/|$)",
+    "keepNav": ""
+  }
+}
+</script>
+<script id="v45PvPre">
+/* v45 · 主原型参数化单模块预览：?pv=<key>（模块表见上 #v45PvConfig）。无 ?pv= 或 key 不在表内时整段不生效。 */
+(function(){
+  var m=/[?&]pv=([a-z-]+)/.exec(location.search||''); if(!m) return;
+  var el=document.getElementById('v45PvConfig'); if(!el) return;
+  var all=null; try{ all=JSON.parse(el.textContent||'{}'); }catch(e){ return; }
+  var key=m[1], cfg=all[key]; if(!cfg) return;
+  var ALLOW=new RegExp(cfg.allow), DEF=cfg.default;
+  function cur(){ var h=(location.hash||'#/').slice(1)||'/'; h=h.split('?')[0]; if(h.charAt(0)!=='/') h='/'+h; return h||'/'; }
+  function fix(){ try{ history.replaceState(null,'',location.pathname+location.search+'#'+DEF); }catch(e){ try{ location.hash='#'+DEF; }catch(e2){} } }
+  document.documentElement.setAttribute('data-pv',key);
+  try{ document.title=cfg.title; }catch(e){}
+  if(!ALLOW.test(cur())) fix();  /* 初始 hash 越界/为空 → 解析期就改道默认路由，v12 启动即渲染默认页 */
+  window.__pvGuard=function(){ if(!ALLOW.test(cur())) fix(); };  /* 注册早于 v12：先改道，v12 读 location.hash 时已是默认路由 */
+  window.addEventListener('hashchange',window.__pvGuard,false);
+  window.addEventListener('popstate',window.__pvGuard,false);
+  window.__pvPreview={key:key,allow:ALLOW,default:DEF,title:cfg.title};
+})();
+</script>
 <style>
 /* FastGPT · 基于原项目 design/tokens.json 与组件结构复刻 */
 :root {
@@ -4749,6 +4828,24 @@ body.fg-light-scope .sel-chev { position:absolute; right:10px; top:50%; transfor
 .v35-recall .v35-dot{width:5px;height:5px;border-radius:50%;background:var(--fg-gray-400,var(--color-border,#cbd5e1));display:inline-block}
 .v35-recall-none{opacity:.62}
 body.fg-light-scope .v35-recall{color:var(--color-text-subtle,#8994a6)}
+</style>
+<style id="v45-pv-style">
+/* v45 · 单模块预览（?pv=<key>）：纯 CSS 隐藏其它入口；锁定逻辑见 #v45PvPre / #v45PvPreview。无 data-pv 时不命中任何规则，不影响全量原型 */
+html[data-pv="knowledge-base"] .sidebar-nav .nav-item:not([onclick*="/knowledge-bases"]):not([data-nav-path="/knowledge-bases"]),
+html[data-pv="model-service"] .sidebar-nav .nav-item:not([onclick*="/ai-services"]):not([data-nav-path="/ai-services"]),
+html[data-pv="chat"] .sidebar-nav .nav-item,
+html[data-pv="settings"] .sidebar-nav .nav-item,
+html[data-pv="usage"] .sidebar-nav .nav-item,
+html[data-pv="auth"] .sidebar-nav .nav-item,
+html[data-pv="site-config"] .sidebar-nav .nav-item,
+html[data-pv="about-legal"] .sidebar-nav .nav-item { display:none !important; }
+html[data-pv="knowledge-base"] .new-chat-row, html[data-pv="knowledge-base"] .recent-wrap,
+html[data-pv="model-service"] .new-chat-row, html[data-pv="model-service"] .recent-wrap,
+html[data-pv="settings"] .new-chat-row, html[data-pv="settings"] .recent-wrap,
+html[data-pv="usage"] .new-chat-row, html[data-pv="usage"] .recent-wrap,
+html[data-pv="site-config"] .new-chat-row, html[data-pv="site-config"] .recent-wrap,
+html[data-pv="about-legal"] .new-chat-row, html[data-pv="about-legal"] .recent-wrap,
+html[data-pv="auth"] .new-chat-row, html[data-pv="auth"] .recent-wrap { display:none !important; }
 </style>
 </head>
 <body>
@@ -25423,8 +25520,8 @@ window.PS_LEGAL_HTML = {"privacy": "<div class=\"public-doc-page\"><header class
       '</div>' +
       '<div class="new-chat-row"><button type="button" class="new-chat-btn" title="新建对话" onclick="newChat()">' + icon('message-circle', 16) + '<span>新建对话</span></button></div>' +
       '<nav class="sidebar-nav" aria-label="模块导航">' +
-      '<button type="button" class="nav-item' + (kbActive ? ' active' : '') + '" title="知识库" onclick="goNav(\'/knowledge-bases\')">' + icon('book-open', 16) + '<span>知识库</span></button>' +
-      '<button type="button" class="nav-item' + (aiActive ? ' active' : '') + '" title="模型服务" onclick="goNav(\'/ai-services\')">' + icon('key', 16) + '<span>模型服务</span></button>' +
+      '<button type="button" class="nav-item' + (kbActive ? ' active' : '') + '" data-nav-path="/knowledge-bases" title="知识库" onclick="goNav(\'/knowledge-bases\')">' + icon('book-open', 16) + '<span>知识库</span></button>' +
+      '<button type="button" class="nav-item' + (aiActive ? ' active' : '') + '" data-nav-path="/ai-services" title="模型服务" onclick="goNav(\'/ai-services\')">' + icon('key', 16) + '<span>模型服务</span></button>' +
       '</nav>' +
       '<div class="recent-wrap">' + renderRecentSessions() + '</div>' +
       '<div class="user-menu-wrap"><button type="button" class="sidebar-account" aria-haspopup="menu" aria-expanded="' + (ui.userMenu ? 'true' : 'false') + '" title="账户菜单" onclick="toggleUserMenu(event)">' +
@@ -25594,9 +25691,9 @@ window.PS_LEGAL_HTML = {"privacy": "<div class=\"public-doc-page\"><header class
         key_mask: 'sk-••••••••••••3456',
         base_url: 'https://api.deepseek.com/v1',
         models: [
-          { id: 'm_ds_flash', name: 'DeepSeek-V4.1-Flash', type: 'chat', desc: '对话与问答', is_default: true },
-          { id: 'm_ds_pro', name: 'DeepSeek-V4.1-Pro', type: 'chat', desc: '对话与问答' },
-          { id: 'm_ds_coder', name: 'DeepSeek-Coder-V3', type: 'chat', desc: '对话与问答' },
+          { id: 'm_ds_flash', name: 'DeepSeek-V4.1-Flash', type: 'chat', desc: '对话与问答', group: 'deepseek', caps: ['tools'], is_default: true },
+          { id: 'm_ds_pro', name: 'DeepSeek-V4.1-Pro', type: 'chat', desc: '对话与问答', group: 'deepseek', caps: ['reasoning', 'tools'] },
+          { id: 'm_ds_coder', name: 'DeepSeek-Coder-V3', type: 'chat', desc: '对话与问答', group: 'deepseek', caps: ['tools'] },
         ],
       },
       {
@@ -25609,10 +25706,10 @@ window.PS_LEGAL_HTML = {"privacy": "<div class=\"public-doc-page\"><header class
         key_mask: 'sk-••••••••••••9f2c',
         base_url: 'https://api.siliconflow.cn/v1',
         models: [
-          { id: 'm_sf_chat', name: 'Qwen/Qwen2.5-7B-Instruct', type: 'chat', desc: '对话与问答' },
-          { id: 'm_sf_embed', name: 'BAAI/bge-m3', type: 'embedding', desc: '语义检索与召回', is_default: true },
-          { id: 'm_sf_rank', name: 'BAAI/bge-reranker-v2-m3', type: 'rerank', desc: '检索结果重排' },
-          { id: 'm_sf_vl', name: 'Qwen/Qwen2.5-VL-72B-Instruct', type: 'image', types: ['chat', 'image'], caps: ['vision'], desc: '对话与问答 · 图片理解与 OCR', is_default: true },
+          { id: 'm_sf_chat', name: 'Qwen/Qwen2.5-7B-Instruct', type: 'chat', desc: '对话与问答', group: 'qwen' },
+          { id: 'm_sf_embed', name: 'BAAI/bge-m3', type: 'embedding', desc: '语义检索与召回', group: 'baai', is_default: true },
+          { id: 'm_sf_rank', name: 'BAAI/bge-reranker-v2-m3', type: 'rerank', desc: '检索结果重排', group: 'baai' },
+          { id: 'm_sf_vl', name: 'Qwen/Qwen2.5-VL-72B-Instruct', type: 'image', types: ['chat', 'image'], caps: ['vision'], desc: '对话与问答 · 图片理解与 OCR', group: 'qwen', is_default: true },
         ],
       },
       {
@@ -25625,9 +25722,9 @@ window.PS_LEGAL_HTML = {"privacy": "<div class=\"public-doc-page\"><header class
         key_mask: 'sk-••••••••••••7d10',
         base_url: 'https://llm.internal.example.com/v1',
         models: [
-          { id: 'm_cu_chat', name: 'custom-chat-v1', type: 'chat', desc: '对话与问答' },
-          { id: 'm_cu_embed', name: 'custom-embed-v1', type: 'embedding', desc: '语义检索与召回' },
-          { id: 'm_cu_vl', name: 'custom-vl-v1', type: 'image', types: ['chat', 'image'], caps: ['vision'], desc: '对话与问答 · 图片理解与 OCR' },
+          { id: 'm_cu_chat', name: 'custom-chat-v1', type: 'chat', desc: '对话与问答', group: 'custom' },
+          { id: 'm_cu_embed', name: 'custom-embed-v1', type: 'embedding', desc: '语义检索与召回', group: 'custom' },
+          { id: 'm_cu_vl', name: 'custom-vl-v1', type: 'image', types: ['chat', 'image'], caps: ['vision'], desc: '对话与问答 · 图片理解与 OCR', group: 'custom' },
         ],
       },
     ],
@@ -29439,5 +29536,1217 @@ button.fgd-train-tag{ cursor:pointer; }
 })();
 </script>
 
+
+<style id="v44-ms-cherry-style">
+/* =====================================================================
+   v44-model-service-cherry · 模型服务页结构回流（结构对齐 output/preview/model_service_cherry.html）
+   色值/圆角/阴影全部走项目语义令牌；能力图标色板在本层按语义命名一次定义
+   ===================================================================== */
+:root {
+  --msc-list-w: 250px;
+  --msc-navbar-h: 44px;
+  --msc-brand: var(--color-accent);
+  --msc-brand-hover: var(--color-accent-hover);
+  --msc-brand-tint: var(--color-accent-container);
+  --msc-text: var(--color-text);
+  --msc-text-2: var(--color-text-variant);
+  --msc-text-3: var(--color-text-subtle);
+  --msc-border: var(--color-border);
+  --msc-border-subtle: var(--color-border-subtle);
+  --msc-surface: var(--color-surface);
+  --msc-surface-subtle: color-mix(in srgb, var(--msc-text) 3%, transparent);
+  --msc-surface-hover: color-mix(in srgb, var(--msc-text) 4.5%, transparent);
+  --msc-success: var(--color-success);
+  --msc-success-tint: color-mix(in srgb, var(--color-success) 12%, transparent);
+  --msc-danger: var(--color-text-danger);
+  --msc-cap-reasoning-bg: #e8eefc; --msc-cap-reasoning-fg: #2b57c8;
+  --msc-cap-tools-bg: #fdefe2; --msc-cap-tools-fg: #b1550c;
+  --msc-cap-vision-bg: #e7f6ee; --msc-cap-vision-fg: #0f6b45;
+  --msc-cap-video-bg: #f0e9fb; --msc-cap-video-fg: #6b3bb5;
+  --msc-cap-free-bg: #e7f6ee; --msc-cap-free-fg: #0f6b45;
+}
+.msc {
+  flex: 1; min-height: 0; display: flex; flex-direction: column;
+  color: var(--msc-text); background: var(--msc-surface);
+  font-family: var(--font-sans); font-size: 14px; line-height: 20px; font-weight: 400;
+}
+.msc-app { flex: 1; min-height: 0; display: flex; }
+
+/* ---------- 左栏 250px ---------- */
+.msc-list {
+  width: var(--msc-list-w); min-width: var(--msc-list-w); flex: 0 0 var(--msc-list-w);
+  display: flex; flex-direction: column; min-height: 0;
+  border-right: 0.5px solid var(--msc-border); box-sizing: border-box;
+}
+.msc-list-search { display: flex; align-items: center; gap: 6px; height: var(--msc-navbar-h); min-height: var(--msc-navbar-h); flex: 0 0 var(--msc-navbar-h); padding: 0 8px; box-sizing: border-box; }
+.msc-field-input {
+  display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; box-sizing: border-box;
+  height: 32px; padding: 4px 4px 4px 10px;
+  border: 1px solid var(--msc-border); border-radius: 8px; background: var(--msc-surface);
+}
+.msc-field-input:focus-within { border-color: var(--msc-brand); }
+.msc-field-input > svg { flex: 0 0 auto; width: 14px; height: 14px; color: var(--msc-text-3); }
+.msc-field-input input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; font-size: 13px; line-height: 20px; color: var(--msc-text); }
+.msc-field-input input::placeholder { color: var(--msc-text-3); }
+
+.msc-ib { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 6px; color: var(--msc-text-3); flex: 0 0 auto; }
+.msc-ib svg { width: 12px; height: 12px; }
+.msc-ib--h20 { width: 20px; height: 20px; }
+.msc-ib--h22 { width: 22px; height: 22px; }
+.msc-ib--h24 { width: 24px; height: 24px; border-radius: 6px; }
+.msc-ib--h24 svg { width: 12px; height: 12px; }
+.msc-ib--h30 { width: 30px; height: 30px; border-radius: 8px; }
+.msc-ib--h30 svg { width: 16px; height: 16px; }
+.msc-ib[hidden] { display: none; }
+.msc-ib:hover { background: var(--msc-surface-hover); color: var(--msc-text); }
+.msc-ib.is-active { background: var(--msc-brand-tint); color: var(--msc-brand); }
+
+.msc-list-scroll { flex: 1; min-height: 0; overflow: auto; padding: 3px 6px 8px; }
+.msc-plist-sect { display: flex; flex-direction: column; gap: 8px; }
+.msc-empty {
+  display: flex; align-items: center; justify-content: center; min-height: 160px; padding: 0 16px;
+  text-align: center; font-size: 14px; line-height: 20px; color: var(--msc-text-3);
+  border: 1px dashed var(--msc-border); border-radius: 16px; background: var(--msc-surface-subtle); box-sizing: border-box;
+}
+
+.msc-pitem {
+  position: relative; display: flex; align-items: center; justify-content: space-between;
+  width: 100%; height: 32px; padding: 0 10px 0 2px; border-radius: 8px; text-align: left; box-sizing: border-box;
+}
+.msc-pitem-main { display: flex; align-items: center; min-width: 0; flex: 1; }
+.msc-pitem-id { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1; }
+.msc-pitem-avatar {
+  flex: 0 0 26px; width: 26px; height: 26px; border-radius: 6px;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: var(--msc-brand); color: var(--color-text-on-accent); font-size: 12px; font-weight: 600;
+}
+.msc-pitem-avatar.is-off { background: var(--msc-surface-subtle); color: var(--msc-text-3); box-shadow: inset 0 0 0 1px var(--msc-border-subtle); }
+.msc-pitem-label { flex: 1; min-width: 0; font-size: 13px; line-height: 20px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.msc-pitem:hover { background: var(--msc-surface-hover); }
+.msc-pitem.is-sel { background: var(--msc-brand-tint); }
+.msc-pitem.is-sel .msc-pitem-label { font-weight: 500; }
+.msc-pitem-slot { position: relative; display: flex; align-items: center; justify-content: center; margin-left: 4px; }
+.msc-pitem-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--msc-success); }
+.msc-pitem-more { display: flex; width: 20px; height: 20px; align-items: center; justify-content: center; border-radius: 6px; color: var(--msc-text-3); opacity: 0; }
+.msc-pitem:hover .msc-pitem-more, .msc-pitem:focus-within .msc-pitem-more { opacity: 1; }
+.msc-pitem:hover .msc-pitem-dot { opacity: 0; }
+.msc-pitem-more svg { width: 14px; height: 14px; }
+
+.msc-list-add { flex: 0 0 auto; padding: 0 8px 8px; }
+.msc-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  height: 32px; padding: 0 10px; border-radius: 8px; box-sizing: border-box;
+  border: 1px solid var(--msc-border); background: var(--msc-surface);
+  font-size: 13px; line-height: 20px; white-space: nowrap; color: var(--msc-text);
+}
+.msc-btn svg { width: 14px; height: 14px; }
+.msc-btn:hover { background: var(--msc-surface-hover); }
+.msc-btn--block { width: 100%; font-size: 12px; }
+.msc-btn--primary { background: var(--msc-brand); border-color: var(--msc-brand); color: var(--color-text-on-accent); }
+.msc-btn--primary:hover { background: var(--msc-brand-hover); border-color: var(--msc-brand-hover); }
+.msc-btn--sq { width: 32px; padding: 0; flex: 0 0 32px; }
+.msc-btn-group { display: inline-flex; flex: 0 0 auto; }
+.msc-btn-group .msc-btn { border-radius: 0; }
+.msc-btn-group .msc-btn + .msc-btn { margin-left: -1px; }
+.msc-btn-group .msc-btn:first-child { border-radius: 8px 0 0 8px; }
+.msc-btn-group .msc-btn:last-child { border-radius: 0 8px 8px 0; }
+
+/* ---------- 右栏 ---------- */
+.msc-detail { flex: 1; min-width: 0; display: flex; flex-direction: column; min-height: 0; }
+.msc-detail-head { display: flex; align-items: center; min-height: var(--msc-navbar-h); flex: 0 0 var(--msc-navbar-h); padding: 6px 24px; box-sizing: border-box; }
+.msc-detail-head-in { display: flex; align-items: center; gap: 12px; width: 100%; max-width: 1024px; margin: 0 auto; }
+.msc-detail-title { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1; }
+.msc-detail-title h1 { margin: 0; font-size: 14px; line-height: 20px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--msc-text); }
+
+.msc-switch {
+  position: relative; flex: 0 0 44px; width: 44px; height: 22px; border-radius: 999px;
+  background: color-mix(in srgb, var(--msc-text-3) 34%, transparent); transition: background-color .15s ease-out; box-sizing: border-box;
+}
+.msc-switch[aria-checked="true"] { background: var(--msc-brand); }
+.msc-switch::after {
+  content: ''; position: absolute; top: 2px; left: 2px; width: 19px; height: 19px; border-radius: 50%;
+  background: var(--color-surface); box-shadow: 0 1px 2px color-mix(in srgb, var(--msc-text) 20%, transparent);
+  transition: transform .15s ease-out;
+}
+.msc-switch[aria-checked="true"]::after { transform: translateX(21px); }
+
+.msc-detail-scroll { flex: 1; min-height: 0; overflow: auto; padding: 6px 24px 24px; box-sizing: border-box; }
+.msc-stack { display: flex; flex-direction: column; gap: 20px; width: 100%; max-width: 1024px; margin: 0 auto; min-height: 100%; box-sizing: border-box; }
+.msc-section { display: flex; flex-direction: column; gap: 10px; }
+.msc-field { display: flex; flex-direction: column; gap: 8px; }
+.msc-field-title { display: flex; align-items: center; gap: 6px; font-size: 14px; line-height: 20px; font-weight: 500; color: var(--msc-text-2); }
+.msc-field-title.is-strong { color: var(--msc-text); }
+.msc-field-link { font-size: 12px; line-height: 1.3; color: var(--msc-brand); text-decoration: none; font-weight: 400; }
+.msc-field-link:hover { text-decoration: underline; }
+.msc-field-help { font-size: 12px; line-height: 1.35; color: var(--msc-text-3); }
+.msc-group-input {
+  display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px; box-sizing: border-box;
+  border: 1px solid var(--msc-border-subtle); border-radius: 8px; background: var(--msc-surface-subtle);
+}
+.msc-group-input:focus-within { border-color: var(--msc-brand); background: var(--msc-surface); }
+.msc-group-input > svg { width: 14px; height: 14px; color: var(--msc-text-3); flex: 0 0 auto; }
+.msc-group-input input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; font-size: 13px; line-height: 20px; color: var(--msc-text); }
+.msc-group-input input::placeholder { color: var(--msc-text-3); }
+.msc-inline-block { display: flex; align-items: center; gap: 6px; }
+.msc-inline-block .msc-group-input { flex: 1; }
+.msc-keycell { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; height: 30px; text-align: left; }
+.msc-keycell span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 400 13px/20px ui-monospace, Menlo, monospace; }
+.msc-keycell b { flex: 0 0 auto; font-size: 12px; font-weight: 400; color: var(--msc-text-3); }
+.msc-conn-result { font-size: 12px; line-height: 1.3; white-space: nowrap; }
+.msc-conn-result.is-idle, .msc-conn-result.is-busy { color: var(--msc-text-3); }
+.msc-conn-result.is-ok { color: var(--msc-success); }
+.msc-conn-result.is-fail { color: var(--msc-danger); }
+.msc-act-btn {
+  display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; box-sizing: border-box;
+  width: 32px; height: 32px; border: 1px solid var(--msc-border-subtle); border-radius: 8px;
+  background: var(--msc-surface); color: var(--msc-text-3);
+}
+.msc-act-btn svg { width: 14px; height: 14px; }
+.msc-act-btn:hover { background: var(--msc-surface-hover); color: var(--msc-text); }
+
+.msc-models { display: flex; flex-direction: column; gap: 10px; }
+.msc-models-title-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; width: 100%; }
+.msc-models-title-line { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; min-width: 0; }
+.msc-models-title { margin: 0; font-size: 14px; line-height: 1.3; font-weight: 600; white-space: nowrap; color: var(--msc-text); }
+.msc-models-actions { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
+.msc-search-compact {
+  display: flex; align-items: center; gap: 4px; height: 32px; box-sizing: border-box;
+  width: min(38vw, 220px); padding: 4px 10px;
+  border: 1px solid var(--msc-border-subtle); border-radius: 8px; background: var(--msc-surface);
+}
+.msc-search-compact:focus-within { border-color: var(--msc-brand); }
+.msc-search-compact > svg { width: 12px; height: 12px; color: var(--msc-text-3); flex: 0 0 auto; }
+.msc-search-compact input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; font-size: 13px; line-height: 20px; color: var(--msc-text); }
+.msc-search-compact input::placeholder { color: var(--msc-text-3); }
+
+.msc-tabs { display: flex; align-items: center; gap: 2px; flex-wrap: wrap; }
+.msc-tab {
+  display: inline-flex; align-items: center; gap: 4px; height: 26px; padding: 0 8px;
+  border-radius: 999px; font-size: 12px; line-height: 1.2; color: var(--msc-text-2);
+}
+.msc-tab:hover { background: var(--msc-surface-hover); color: var(--msc-text); }
+.msc-tab[aria-selected="true"] { background: var(--msc-brand-tint); color: var(--msc-brand); font-weight: 500; }
+.msc-tab-n { font-size: 12px; color: var(--msc-text-3); font-variant-numeric: tabular-nums; }
+.msc-tab[aria-selected="true"] .msc-tab-n { color: var(--msc-brand); }
+
+.msc-card { border: 1px solid var(--msc-border-subtle); border-radius: 8px; overflow: hidden; background: var(--msc-surface); }
+.msc-card + .msc-card { margin-top: 10px; }
+.msc-card-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; box-sizing: border-box;
+  min-height: 36px; padding: 0 16px; background: var(--msc-surface-subtle); width: 100%; text-align: left;
+}
+.msc-card.is-open .msc-card-head { border-bottom: 0.5px solid var(--msc-border-subtle); }
+.msc-card-head-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.msc-card-chev { display: inline-flex; width: 16px; height: 16px; color: var(--msc-text-3); transform: rotate(-90deg); transition: transform .15s; }
+.msc-card.is-open .msc-card-chev { transform: rotate(0deg); }
+.msc-card-chev svg { width: 16px; height: 16px; }
+.msc-card-name { font-size: 14px; line-height: 20px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.msc-card-tools { display: flex; align-items: center; gap: 4px; height: 24px; }
+.msc-card-body { display: none; }
+.msc-card.is-open .msc-card-body { display: block; }
+
+.msc-mrow { display: flex; align-items: center; gap: 10px; min-height: 42px; padding: 4px 16px; box-sizing: border-box; }
+.msc-mrow:hover { background: var(--msc-surface-hover); }
+.msc-mrow-avatar {
+  flex: 0 0 26px; width: 26px; height: 26px; border-radius: 50%; box-sizing: border-box;
+  border: 1px solid var(--msc-border); display: inline-flex; align-items: center; justify-content: center;
+  font-size: 11px; font-weight: 600; color: var(--msc-text-3); background: var(--msc-surface);
+}
+.msc-mrow-name { min-width: 0; flex: 1; font-size: 13px; line-height: 20px; font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.msc-mrow-right { display: flex; align-items: center; gap: 8px; margin-left: auto; flex: 0 0 auto; min-height: 32px; }
+.msc-caps { display: flex; align-items: center; gap: 2px; }
+.msc-cap { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 50%; }
+.msc-cap svg { width: 12px; height: 12px; }
+.msc-cap--reasoning { background: var(--msc-cap-reasoning-bg); color: var(--msc-cap-reasoning-fg); }
+.msc-cap--tools { background: var(--msc-cap-tools-bg); color: var(--msc-cap-tools-fg); }
+.msc-cap--vision { background: var(--msc-cap-vision-bg); color: var(--msc-cap-vision-fg); }
+.msc-cap--video { background: var(--msc-cap-video-bg); color: var(--msc-cap-video-fg); }
+.msc-cap--free { background: var(--msc-cap-free-bg); color: var(--msc-cap-free-fg); }
+.msc-mrow-acts { display: flex; align-items: center; gap: 4px; }
+
+/* ---------- 浮层菜单 / 抽屉 / 遮罩（经 #overlay-root 输出） ---------- */
+.msc-menu {
+  position: fixed; z-index: 40; min-width: 132px; padding: 6px; border-radius: 12px; box-sizing: border-box;
+  border: 1px solid var(--msc-border, var(--color-border)); background: var(--color-surface);
+  box-shadow: 0 8px 24px rgba(24, 33, 50, .12); display: block;
+  font-family: var(--font-sans); font-size: 14px; line-height: 20px; font-weight: 400; color: var(--color-text);
+}
+.msc-menu-item { display: flex; align-items: center; gap: 8px; width: 100%; height: 32px; padding: 0 10px; border: 0; border-radius: 8px; background: transparent; font: inherit; font-size: 13px; color: var(--color-text); text-align: left; cursor: pointer; }
+.msc-menu-item:hover { background: var(--color-surface-high); }
+.msc-menu-item.is-danger { color: var(--color-text-danger); }
+.msc-menu-item svg { width: 14px; height: 14px; }
+
+.msc-scrim { position: fixed; inset: 0; background: rgba(15, 20, 30, .38); display: block; z-index: 50; }
+.msc-drawer {
+  position: fixed; z-index: 60; top: 0; right: 0; bottom: 0; width: 440px; max-width: 94vw;
+  background: var(--color-surface); border-left: 1px solid var(--color-border);
+  box-shadow: -12px 0 32px rgba(24, 33, 50, .10);
+  display: flex; flex-direction: column; box-sizing: border-box;
+  color: var(--color-text); font-family: var(--font-sans); font-size: 14px; line-height: 20px; font-weight: 400;
+}
+.msc-drawer_head { display: flex; align-items: center; gap: 8px; height: 52px; flex: 0 0 52px; padding: 0 12px 0 20px; border-bottom: 1px solid var(--color-border-subtle); box-sizing: border-box; }
+.msc-drawer_head h3 { margin: 0; font-size: 14px; line-height: 20px; font-weight: 600; flex: 1; }
+.msc-drawer_body { flex: 1; min-height: 0; overflow: auto; padding: 20px; display: flex; flex-direction: column; gap: 16px; box-sizing: border-box; }
+.msc-drawer_foot { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 12px 20px; border-top: 1px solid var(--color-border-subtle); box-sizing: border-box; }
+.msc-drawer .msc-field-title { font-size: 12px; line-height: 1.3; color: var(--color-text-variant); font-weight: 500; }
+.msc-drawer .msc-group-input { background: var(--color-surface); border-color: var(--color-border); }
+.msc-drawer .msc-group-input:focus-within { border-color: var(--color-accent); }
+.msc-grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.msc-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.msc-chip { height: 26px; padding: 0 10px; border-radius: 999px; border: 1px solid var(--color-border); font-size: 12px; color: var(--color-text-variant); background: transparent; cursor: pointer; }
+.msc-chip:hover { background: var(--color-surface-high); }
+.msc-chip[aria-pressed="true"] { background: var(--color-accent-container); border-color: transparent; color: var(--color-accent); font-weight: 500; }
+.msc-keyrow { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--color-border-subtle); border-radius: 8px; }
+.msc-keyrow_txt { flex: 1; min-width: 0; font-family: ui-monospace, Menlo, monospace; font-size: 12px; color: var(--color-text-variant); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.msc-state-tag { display: inline-flex; align-items: center; height: 20px; padding: 0 6px; border-radius: 6px; font-size: 12px; line-height: 1.2; white-space: nowrap; background: color-mix(in srgb, var(--color-text) 5%, transparent); color: var(--color-text-variant); }
+.msc-state-tag.is-on { background: var(--msc-success-tint, color-mix(in srgb, var(--color-success) 12%, transparent)); color: var(--color-success); }
+.msc-drawer .msc-empty { min-height: 120px; }
+.msc-drawer textarea { width: 100%; box-sizing: border-box; }
+.msc-drawer_actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+
+/* ---------- 多端：1080 以下左栏收窄为 210（对齐本稿窄屏分支）；≤980 上下堆叠（沿用旧页签断点） ---------- */
+@media (min-width: 981px) and (max-width: 1080px) { .msc { --msc-list-w: 210px; } }
+@media (max-width: 980px) {
+  .msc-inline-block { flex-wrap: wrap; }
+  .msc-inline-block .msc-group-input { flex: 1 1 120px; min-width: 0; }
+  .msc-conn-result { flex: 0 0 auto; }
+  .msc-app { flex-direction: column; overflow-y: auto; }
+  .msc-list { width: 100%; min-width: 0; flex: 0 0 auto; border-right: 0; border-bottom: 1px solid var(--msc-border-subtle); }
+  .msc-list-scroll { max-height: 180px; }
+  .msc-detail { flex: 0 0 auto; }
+  .msc-detail-head { padding: 6px 12px; }
+  .msc-detail-scroll { overflow: visible; flex: none; padding: 6px 12px 18px; }
+  .msc-stack { min-height: 0; }
+}
+</style>
+<script id="v44-ms-cherry-script">
+/* =====================================================================
+   v44-model-service-cherry · 模型服务页结构回流
+   结构对照：output/preview/model_service_cherry.html（左侧服务商列表 + 右侧详情 + 四个抽屉）
+   数据仍读写 state.psAi（保留旧字段，补充 kinds / group / on / keys / host / timeout / stream / headers）
+   ===================================================================== */
+(function () {
+  'use strict';
+  if (window.__MSC_CHERRY) return;
+  window.__MSC_CHERRY = true;
+
+  if (window.psEnsureAi) { try { window.psEnsureAi(); } catch (e) {} }
+
+  /* ---------- 图标补充（其余沿用原型 ICONS） ---------- */
+  if (typeof ICONS !== 'undefined') {
+    Object.assign(ICONS, {
+      'ms-video': '<rect x="3" y="6" width="12" height="12" rx="2"/><path d="m15 11 6-3v8l-6-3Z"/>',
+      'ms-gift': '<rect x="3" y="9" width="18" height="11" rx="1"/><path d="M3 13h18M12 9v11"/><path d="M12 9C10 5 6.5 5.5 7.5 8c.6 1.5 4.5 1 4.5 1ZM12 9c2-4 5.5-3.5 4.5-1-.6 1.5-4.5 1-4.5 1Z"/>',
+      'ms-collapse': '<rect x="3" y="4" width="18" height="6" rx="1"/><path d="M8 14h8M8 18h5"/>',
+      'ms-fetch': '<path d="M12 4v11"/><path d="m7.5 10.5 4.5 4.5 4.5-4.5"/><path d="M5 20h14"/>'
+    });
+  }
+
+  var TYPES = [['text', '文本'], ['image', '图片'], ['embedding', '嵌入'], ['audio', '音频'], ['video', '视频'], ['rerank', '重排'], ['speech', '语音'], ['transcription', '转写']];
+  var TYPE_LABEL = {};
+  TYPES.forEach(function (t) { TYPE_LABEL[t[0]] = t[1]; });
+  var CAPS = {
+    reasoning: { label: '推理', cls: 'reasoning', icon: 'bulb' },
+    tools: { label: '工具调用', cls: 'tools', icon: 'wrench' },
+    vision: { label: '视觉', cls: 'vision', icon: 'eye' },
+    video: { label: '视频', cls: 'video', icon: 'ms-video' },
+    free: { label: '免费', cls: 'free', icon: 'ms-gift' }
+  };
+  var CAP_KEYS = ['reasoning', 'tools', 'vision', 'video', 'free'];
+  var UNGROUPED = '未分组';
+  var PROVIDER_HOST = { deepseek: 'https://api.deepseek.com', siliconflow: 'https://api.siliconflow.cn/v1' };
+  var IFACES = [['openai', 'OpenAI 兼容'], ['anthropic', 'Anthropic'], ['custom', '自定义']];
+
+  /* ---------- 交互态（并入 ui，随原型 render 持久） ---------- */
+  function st() {
+    if (!ui.msc) {
+      ui.msc = {
+        q: '', mq: '', filter: 'all', filterOpen: false, searchOpen: false,
+        collapsed: {}, reveal: false, drawer: null, drawerSvcId: null, editModelId: null,
+        mOn: true, pvTypes: 'openai', menu: null, check: null, mtypes: null, mcaps: null, streamOn: true
+      };
+    }
+    return ui.msc;
+  }
+
+  /* ---------- 数据适配（旧 state.psAi 兼容） ---------- */
+  function legacyToKinds(m) {
+    var types = (Array.isArray(m.types) && m.types.length) ? m.types : (m.type ? [m.type] : ['chat']);
+    var out = [];
+    types.forEach(function (t) {
+      if (t === 'chat') { if (out.indexOf('text') < 0) out.push('text'); }
+      else if (t === 'image') {
+        if (out.indexOf('text') < 0) out.push('text');
+        if (out.indexOf('image') < 0) out.push('image');
+      } else if (t === 'embedding' || t === 'rerank') { if (out.indexOf(t) < 0) out.push(t); }
+    });
+    return out.length ? out : ['text'];
+  }
+  function kindsToLegacy(kinds) {
+    var legacy = [];
+    var textual = kinds.some(function (k) { return k === 'text' || k === 'audio' || k === 'video' || k === 'speech' || k === 'transcription'; });
+    if (textual) legacy.push('chat');
+    if (kinds.indexOf('image') >= 0) legacy.push('image');
+    if (kinds.indexOf('embedding') >= 0) legacy.push('embedding');
+    if (kinds.indexOf('rerank') >= 0) legacy.push('rerank');
+    if (!legacy.length) legacy = ['chat'];
+    return { type: legacy[0], types: legacy };
+  }
+  function guessGroup(name) {
+    var s = String(name || '');
+    if (s.indexOf('/') >= 0) return s.split('/')[0].toLowerCase();
+    var seg = s.split(/[-_\s]/)[0].toLowerCase();
+    return seg || UNGROUPED;
+  }
+  function descFor(type) {
+    return type === 'chat' ? '对话与问答' : type === 'image' ? '图片理解与 OCR' : type === 'rerank' ? '检索结果重排' : '语义检索与召回';
+  }
+  function ensure() {
+    if (window.psEnsureAi) { try { window.psEnsureAi(); } catch (e) {} }
+    var ai = state.psAi || (state.psAi = { services: [], bindings: { chat: null, embedding: null, image: null, temperature: 0.2 }, usage: [] });
+    var svcs = ai.services || (ai.services = []);
+    svcs.forEach(function (sv) {
+      if (!sv.display_name) sv.display_name = sv.provider_name || '未命名服务商';
+      if (sv.enabled === undefined) sv.enabled = true;
+      if (sv.host === undefined) sv.host = sv.base_url || '';
+      if (sv.hostDefault === undefined) sv.hostDefault = PROVIDER_HOST[sv.provider_key] || sv.base_url || sv.host || '';
+      if (!Array.isArray(sv.keys)) {
+        sv.keys = [];
+        if (sv.key_mask) sv.keys.push({ id: 'mk_' + sv.id, value: sv.key_mask, on: true, masked: true });
+      }
+      if (!sv.iface) sv.iface = sv.provider_key === 'custom' ? 'custom' : 'openai';
+      if (sv.timeout === undefined) sv.timeout = 120;
+      if (sv.stream === undefined) sv.stream = true;
+      if (sv.headers === undefined) sv.headers = '';
+      if (!Array.isArray(sv.models)) sv.models = [];
+      sv.models.forEach(function (m) {
+        if (!Array.isArray(m.kinds) || !m.kinds.length) m.kinds = legacyToKinds(m);
+        if (m.group === undefined) m.group = guessGroup(m.name || m.id || '');
+        if (!Array.isArray(m.caps)) m.caps = [];
+        if (m.on === undefined) m.on = true;
+      });
+    });
+    if (!ui.psAiSelected || !svcs.some(function (s) { return s.id === ui.psAiSelected; })) {
+      ui.psAiSelected = svcs[0] ? svcs[0].id : null;
+    }
+    return svcs;
+  }
+  function current() {
+    var svcs = ensure();
+    return svcs.filter(function (s) { return s.id === ui.psAiSelected; })[0] || svcs[0] || null;
+  }
+  function groupOf(m) { return String(m.group || '').trim() || UNGROUPED; }
+  function groupKeysOf(sv) {
+    var keys = [];
+    (sv.models || []).forEach(function (m) { var g = groupOf(m); if (keys.indexOf(g) < 0) keys.push(g); });
+    return keys;
+  }
+  function initialOf(name) {
+    var s = String(name || '').trim();
+    if (/[\u4e00-\u9fa5]/.test(s)) return s.slice(0, 1);
+    return s.replace(/[^A-Za-z0-9]/g, '').slice(0, 2).toUpperCase() || '?';
+  }
+  function primaryKey(sv) { return (sv.keys || []).filter(function (k) { return k.on; })[0] || (sv.keys || [])[0] || null; }
+  function keyText(sv) {
+    var k = primaryKey(sv);
+    if (!k) return '尚未配置密钥';
+    if (k.masked) return k.value;
+    if (st().reveal) return k.value;
+    return k.value.length > 10 ? k.value.slice(0, 4) + '••••••••••••' + k.value.slice(-4) : '••••••••';
+  }
+  function keyMaskOf(v) { return v ? (v.length > 10 ? v.slice(0, 4) + '••••••••••••' + v.slice(-4) : v.slice(0, 2) + '••••••') : ''; }
+  function checkInfo(sv) {
+    var c = st().check;
+    if (c && c.svcId === sv.id) return c;
+    return { svcId: sv.id, state: 'idle', text: '未检测' };
+  }
+
+  /* ---------- 视图：左栏 ---------- */
+  function listBodyHtml() {
+    var s = st();
+    var svcs = ensure();
+    var q = String(s.q || '').trim().toLowerCase();
+    var all = svcs.filter(function (x) { return !q || (x.display_name + ' ' + (x.provider_name || '')).toLowerCase().indexOf(q) >= 0; });
+    if (!all.length) {
+      return '<div class="msc-empty" style="min-height:120px;margin:6px">' + (svcs.length ? '没有匹配的服务商' : '还没有接入任何服务商') + '</div>';
+    }
+    var on = all.filter(function (x) { return x.enabled; });
+    var off = all.filter(function (x) { return !x.enabled; });
+    var row = function (p) {
+      return '<div class="msc-pitem' + (p.id === ui.psAiSelected ? ' is-sel' : '') + '" data-msc-svc="' + esc(p.id) + '" role="button" tabindex="0">' +
+        '<div class="msc-pitem-main"><div class="msc-pitem-id">' +
+          '<span class="msc-pitem-avatar' + (p.enabled ? '' : ' is-off') + '">' + esc(initialOf(p.display_name)) + '</span>' +
+          '<span class="msc-pitem-label">' + esc(p.display_name) + '</span>' +
+        '</div></div>' +
+        '<span class="msc-pitem-slot">' +
+          (p.enabled ? '<span class="msc-pitem-dot"></span>' : '') +
+          '<button type="button" class="msc-pitem-more" data-msc-menu="' + esc(p.id) + '" aria-label="更多操作">' + icon('more-horizontal', 14) + '</button>' +
+        '</span></div>';
+    };
+    // 启用在前、停用在后；无分区标题（对齐 Cherry ProviderListContent）
+    return '<div class="msc-plist-sect">' + on.map(row).join('') + off.map(row).join('') + '</div>';
+  }
+  function listHtml() {
+    var s = st();
+    return '<aside class="msc-list" aria-label="服务商列表">' +
+      '<div class="msc-list-search"><label class="msc-field-input">' + icon('search', 14) +
+        '<input id="mscPQuery" value="' + esc(s.q || '') + '" placeholder="搜索服务商" autocomplete="off" aria-label="搜索服务商" />' +
+        '<button type="button" class="msc-ib msc-ib--h22" data-msc-clear-p aria-label="清除搜索"' + ((s.q || '') ? '' : ' hidden') + '>' + icon('x', 12) + '</button>' +
+      '</label></div>' +
+      '<div class="msc-list-scroll" id="mscList">' + listBodyHtml() + '</div>' +
+      '<div class="msc-list-add"><button type="button" class="msc-btn msc-btn--block" data-msc-add-svc>' + icon('plus', 14) + '添加服务商</button></div>' +
+    '</aside>';
+  }
+
+  /* ---------- 视图：右栏模型区 ---------- */
+  function counts(sv) {
+    var c = { all: (sv.models || []).length };
+    TYPES.forEach(function (t) {
+      c[t[0]] = (sv.models || []).filter(function (m) { return (m.kinds || []).indexOf(t[0]) >= 0; }).length;
+    });
+    return c;
+  }
+  function groupDel(sv, gkey) {
+    var before = sv.models.length;
+    var removedIds = sv.models.filter(function (m) { return groupOf(m) === gkey; }).map(function (m) { return m.id; });
+    sv.models = sv.models.filter(function (m) { return groupOf(m) !== gkey; });
+    clearBindings(removedIds);
+    return before - sv.models.length;
+  }
+  function clearBindings(removedIds) {
+    var b = state.psAi && state.psAi.bindings;
+    if (!b) return;
+    ['chat', 'embedding', 'image'].forEach(function (k) { if (removedIds.indexOf(b[k]) >= 0) b[k] = null; });
+  }
+  function rowHtml(m) {
+    var caps = (m.caps || []).filter(function (k) { return CAPS[k]; }).map(function (k) {
+      return '<span class="msc-cap msc-cap--' + CAPS[k].cls + '" title="' + CAPS[k].label + '">' + icon(CAPS[k].icon, 12) + '</span>';
+    }).join('');
+    return '<div class="msc-mrow" data-msc-model="' + esc(m.id) + '" title="' + esc(m.id) + '">' +
+      '<span class="msc-mrow-avatar">' + esc(String(m.name || '?').charAt(0).toUpperCase()) + '</span>' +
+      '<span class="msc-mrow-name">' + esc(m.name) + '</span>' +
+      '<div class="msc-mrow-right">' +
+        '<div class="msc-caps">' + caps + '</div>' +
+        '<div class="msc-mrow-acts">' +
+          '<button type="button" class="msc-ib msc-ib--h30" data-msc-edit-model="' + esc(m.id) + '" aria-label="编辑模型">' + icon('settings', 16) + '</button>' +
+          '<button type="button" class="msc-ib msc-ib--h30" data-msc-del-model="' + esc(m.id) + '" aria-label="移除模型">' + icon('minus', 16) + '</button>' +
+        '</div>' +
+      '</div></div>';
+  }
+  function modelsWrapHtml(sv) {
+    var s = st();
+    var c = counts(sv);
+    var tabsHtml = '';
+    if (s.filterOpen) {
+      var defs = [{ id: 'all', label: '全部', n: c.all }].concat(TYPES.filter(function (t) { return c[t[0]] > 0; }).map(function (t) { return { id: t[0], label: t[1], n: c[t[0]] }; }));
+      tabsHtml = '<div class="msc-tabs" role="tablist">' + defs.map(function (t) {
+        return '<button type="button" class="msc-tab" role="tab" data-msc-filter-tab="' + t.id + '" aria-selected="' + (s.filter === t.id) + '">' +
+          esc(t.label) + '<span class="msc-tab-n">' + t.n + '</span></button>';
+      }).join('') + '</div>';
+    }
+    var mq = String(s.mq || '').trim().toLowerCase();
+    var gkeys = groupKeysOf(sv);
+    var hasVisible = false;
+    var cards = gkeys.map(function (g) {
+      var rows = (sv.models || []).filter(function (m) {
+        if (groupOf(m) !== g) return false;
+        if (s.filter !== 'all' && (m.kinds || []).indexOf(s.filter) < 0) return false;
+        if (mq && String(m.name || '').toLowerCase().indexOf(mq) < 0 && String(m.id || '').toLowerCase().indexOf(mq) < 0) return false;
+        return true;
+      });
+      if (!rows.length) return '';
+      hasVisible = true;
+      var open = !s.collapsed[g];
+      return '<section class="msc-card' + (open ? ' is-open' : '') + '">' +
+        '<div class="msc-card-head">' +
+          '<div class="msc-card-head-left">' +
+            '<button type="button" class="msc-card-chev" data-msc-toggle-group="' + esc(g) + '" aria-label="折叠 ' + esc(g) + '">' + icon('chevron-down', 16) + '</button>' +
+            '<span class="msc-card-name">' + esc(g) + '</span>' +
+          '</div>' +
+          '<div class="msc-card-tools">' +
+            '<button type="button" class="msc-ib msc-ib--h20" data-msc-del-group="' + esc(g) + '" aria-label="移除该组模型">' + icon('minus', 14) + '</button>' +
+          '</div>' +
+        '</div>' +
+        '<div class="msc-card-body">' + rows.map(rowHtml).join('') + '</div>' +
+      '</section>';
+    }).join('');
+    var emptyHtml = hasVisible ? '' : '<div class="msc-empty">' +
+      ((sv.models || []).length ? '没有符合当前筛选的模型' : '这个服务商还没有模型，先点右上角「添加模型」或「拉取模型」') + '</div>';
+    return tabsHtml + cards + emptyHtml;
+  }
+  function detailHtml() {
+    var s = st();
+    var sv = current();
+    if (!sv) return '<main class="msc-detail"><div class="msc-detail-scroll"><div class="msc-empty">左侧选择一个服务商，或先添加一个。</div></div></main>';
+    var key = primaryKey(sv);
+    var ck = checkInfo(sv);
+    var searchHtml = s.searchOpen
+      ? '<span class="msc-search-compact">' + icon('search', 12) +
+          '<input id="mscMQuery" value="' + esc(s.mq || '') + '" placeholder="搜索模型" aria-label="搜索模型" />' +
+          '<button type="button" class="msc-ib msc-ib--h20" data-msc-clear-m aria-label="清除"' + ((s.mq || '') ? '' : ' hidden') + '>' + icon('x', 10) + '</button>' +
+        '</span>'
+      : '<button type="button" class="msc-ib msc-ib--h24" data-msc-search-open aria-label="搜索模型">' + icon('search', 12) + '</button>';
+    return '<main class="msc-detail">' +
+      '<div class="msc-detail-head"><div class="msc-detail-head-in">' +
+        '<div class="msc-detail-title"><h1>' + esc(sv.display_name) + '</h1>' +
+          '<button type="button" class="msc-ib" data-msc-open-apiopt aria-label="API 选项">' + icon('settings', 14) + '</button>' +
+        '</div>' +
+        '<button type="button" class="msc-switch" id="mscToggleEnable" role="switch" aria-checked="' + (sv.enabled ? 'true' : 'false') + '" aria-label="启用该服务商" data-msc-toggle-enable></button>' +
+      '</div></div>' +
+      '<div class="msc-detail-scroll"><div class="msc-stack">' +
+        '<section class="msc-section">' +
+          '<div class="msc-field">' +
+            '<div class="msc-field-title is-strong">API 密钥' +
+              '<a class="msc-field-link" href="#" data-msc-stub="获取 API 密钥：请前往服务商控制台创建后粘贴到密钥列表">获取 API 密钥</a></div>' +
+            '<div class="msc-inline-block">' +
+              '<div class="msc-group-input" style="padding:0 6px 0 10px;">' +
+                '<button type="button" class="msc-keycell" data-msc-keys aria-label="管理 API 密钥">' +
+                  '<span>' + esc(keyText(sv)) + '</span>' +
+                  ((sv.keys || []).length > 1 ? '<b>+' + (sv.keys.length - 1) + '</b>' : '') +
+                '</button>' +
+                '<button type="button" class="msc-ib msc-ib--h20" data-msc-reveal aria-label="显示或隐藏">' + icon(s.reveal ? 'eye-off' : 'eye', 14) + '</button>' +
+              '</div>' +
+              '<button type="button" class="msc-act-btn" data-msc-keys aria-label="API 密钥列表">' + icon('key', 14) + '</button>' +
+              '<button type="button" class="msc-btn" data-msc-check' + (ck.state === 'busy' ? ' disabled' : '') + '>模型检测</button>' +
+              '<span class="msc-conn-result is-' + ck.state + '">' + esc(ck.text) + '</span>' +
+            '</div>' +
+          '</div>' +
+          '<div class="msc-field">' +
+            '<div class="msc-field-title is-strong">API 地址' +
+              '<a class="msc-field-link" href="#" data-msc-stub="添加端点：请在 API 选项中维护自定义地址">添加端点</a></div>' +
+            '<div class="msc-inline-block">' +
+              '<div class="msc-group-input">' +
+                '<input id="mscHostInput" value="' + esc(sv.host || '') + '" placeholder="https://api.example.com/v1" aria-label="API 地址" />' +
+              '</div>' +
+              '<button type="button" class="msc-act-btn" data-msc-open-apiopt aria-label="端点与 API 选项">' + icon('settings', 14) + '</button>' +
+            '</div>' +
+          '</div>' +
+        '</section>' +
+        '<section class="msc-models">' +
+          '<div class="msc-models-title-row">' +
+            '<div class="msc-models-title-line">' +
+              '<h3 class="msc-models-title">模型</h3>' +
+              '<button type="button" class="msc-ib msc-ib--h24" data-msc-stub="打开模型文档" aria-label="模型文档">' + icon('file-text', 12) + '</button>' +
+              '<button type="button" class="msc-ib msc-ib--h24" data-msc-collapse-all aria-label="折叠全部">' + icon('ms-collapse', 12) + '</button>' +
+              searchHtml +
+              '<button type="button" class="msc-ib msc-ib--h24' + (s.filterOpen || s.filter !== 'all' ? ' is-active' : '') + '" data-msc-filter aria-label="筛选模型类型">' + icon('filter', 12) + '</button>' +
+            '</div>' +
+            '<div class="msc-models-actions">' +
+              '<span class="msc-btn-group">' +
+                '<button type="button" class="msc-btn" data-msc-fetch>' + icon('ms-fetch', 14) + '拉取模型</button>' +
+                '<button type="button" class="msc-btn msc-btn--sq" data-msc-add-model aria-label="添加模型">' + icon('plus', 14) + '</button>' +
+              '</span>' +
+            '</div>' +
+          '</div>' +
+          '<div id="mscModelsWrap" style="display:flex;flex-direction:column;gap:10px;">' + modelsWrapHtml(sv) + '</div>' +
+        '</section>' +
+      '</div></div>' +
+    '</main>';
+  }
+
+  /* ---------- 视图外壳（保留项目顶部三页签） ---------- */
+  function shellHtml(tab) {
+    var t = function (id, label, ic) {
+      return '<button type="button" class="psai-tab' + (tab === id ? ' active' : '') + '" onclick="psAiSetTab(\'' + id + '\')">' + icon(ic, 15) + '<span>' + label + '</span></button>';
+    };
+    return '<div class="psai-page"><div class="psai-card">' +
+      '<div class="psai-tabs" role="tablist" aria-label="模型服务导航">' + t('service', '服务商', 'settings') + t('default', '默认模型', 'sliders') + t('usage', '用量统计', 'bar-chart') + '</div>' +
+      '<div class="msc"><div class="msc-app">' + listHtml() + detailHtml() + '</div></div>' +
+    '</div></div>';
+  }
+
+  /* ---------- 浮层：菜单 / 四个抽屉 ---------- */
+  function drawerShell(name, title, bodyHtml, footHtml) {
+    return '<div class="msc-scrim" data-msc-close="' + name + '"></div>' +
+      '<section class="msc-drawer" role="dialog" aria-modal="true" aria-label="' + esc(title) + '">' +
+        '<div class="msc-drawer_head"><h3>' + esc(title) + '</h3>' +
+          '<button type="button" class="msc-ib" data-msc-close="' + name + '" aria-label="关闭">' + icon('x', 14) + '</button>' +
+        '</div>' +
+        '<div class="msc-drawer_body">' + bodyHtml + '</div>' +
+        '<div class="msc-drawer_foot">' + footHtml + '</div>' +
+      '</section>';
+  }
+  function fieldHtml(label, inner, help, forId) {
+    return '<div class="msc-field">' +
+      (forId ? '<label class="msc-field-title" for="' + forId + '">' + label + '</label>' : '<span class="msc-field-title">' + label + '</span>') +
+      inner + (help ? '<span class="msc-field-help">' + help + '</span>' : '') +
+    '</div>';
+  }
+  function inputHtml(id, value, ph, opts) {
+    var o = opts || {};
+    return '<div class="msc-group-input"><input id="' + id + '"' + (o.type ? ' type="' + o.type + '"' : '') +
+      (o.disabled ? ' disabled' : '') + ' value="' + esc(value == null ? '' : value) + '" placeholder="' + esc(ph || '') + '" />' +
+      (o.after || '') + '</div>';
+  }
+  function providerDrawer() {
+    var s = st();
+    var sv = s.drawerSvcId ? ensure().filter(function (x) { return x.id === s.drawerSvcId; })[0] : null;
+    var typesHtml = '<div class="msc-chips">' + IFACES.map(function (t) {
+      return '<button type="button" class="msc-chip" data-msc-pvt="' + t[0] + '" aria-pressed="' + (s.pvTypes === t[0]) + '">' + t[1] + '</button>';
+    }).join('') + '</div>';
+    var body =
+      fieldHtml('服务商名称', inputHtml('mscPvName', sv ? sv.display_name : '', '例如：我的中转站'), '', 'mscPvName') +
+      fieldHtml('接口类型', typesHtml) +
+      fieldHtml('API 地址', inputHtml('mscPvHost', sv ? sv.host : '', 'https://api.example.com/v1'), '留空则使用该接口类型的默认地址。', 'mscPvHost') +
+      fieldHtml('API 密钥', inputHtml('mscPvKey', '', sv ? '留空保持不变；当前尾号 ' + String((primaryKey(sv) || {}).value || '').slice(-4) : 'sk-...'), '', 'mscPvKey');
+    var foot = '<button type="button" class="msc-btn" data-msc-close="provider">取消</button>' +
+      '<button type="button" class="msc-btn msc-btn--primary" data-msc-save-provider>保存</button>';
+    return drawerShell('provider', sv ? '编辑服务商' : '添加服务商', body, foot);
+  }
+  function modelDrawer() {
+    var s = st();
+    var sv = current() || {};
+    var m = s.editModelId ? (sv.models || []).filter(function (x) { return x.id === s.editModelId; })[0] : null;
+    var mtypes = s.mtypes || {};
+    var mcaps = s.mcaps || {};
+    var typesHtml = '<div class="msc-chips" id="mscMTypes">' + TYPES.map(function (t) {
+      return '<button type="button" class="msc-chip" data-msc-mtype="' + t[0] + '" aria-pressed="' + (!!mtypes[t[0]]) + '">' + t[1] + '</button>';
+    }).join('') + '</div>';
+    var capsHtml = '<div class="msc-chips" id="mscMCaps">' + CAP_KEYS.map(function (k) {
+      return '<button type="button" class="msc-chip" data-msc-mcap="' + k + '" aria-pressed="' + (!!mcaps[k]) + '">' + CAPS[k].label + '</button>';
+    }).join('') + '</div>';
+    var statusHtml = '<div class="msc-chips">' + [['on', '启用'], ['off', '停用']].map(function (v) {
+      return '<button type="button" class="msc-chip" data-msc-mstatus="' + v[0] + '" aria-pressed="' + ((s.mOn ? 'on' : 'off') === v[0]) + '">' + v[1] + '</button>';
+    }).join('') + '</div>';
+    var body =
+      fieldHtml('模型 ID', inputHtml('mscMId', m ? m.id : '', '例如：deepseek-chat', { disabled: !!m }), '', 'mscMId') +
+      fieldHtml('显示名称', inputHtml('mscMName', m ? m.name : '', '留空则同模型 ID'), '', 'mscMName') +
+      fieldHtml('模型组', inputHtml('mscMGroup', m ? (m.group || '') : '', '例如：deepseek / qwen / baai'), '列表按此分组显示；留空归入「未分组」。', 'mscMGroup') +
+      fieldHtml('模型类型（可多选）', typesHtml) +
+      fieldHtml('能力与模态（可多选）', capsHtml) +
+      '<div class="msc-grid2">' +
+        fieldHtml('上下文窗口', inputHtml('mscMCtx', m && m.ctx ? m.ctx : '', '131072', { type: 'number' }), '', 'mscMCtx') +
+        fieldHtml('最大输出', inputHtml('mscMOut', m && m.out ? m.out : '', '8192', { type: 'number' }), '', 'mscMOut') +
+      '</div>' +
+      '<div class="msc-grid2">' +
+        fieldHtml('输入单价（元/百万）', inputHtml('mscMIn', m && m.inPrice ? m.inPrice : '', '2.00', { type: 'number' }), '', 'mscMIn') +
+        fieldHtml('输出单价（元/百万）', inputHtml('mscMOutPrice', m && m.outPrice ? m.outPrice : '', '8.00', { type: 'number' }), '', 'mscMOutPrice') +
+      '</div>' +
+      fieldHtml('启用状态', statusHtml);
+    var foot = '<button type="button" class="msc-btn" data-msc-close="model">取消</button>' +
+      '<button type="button" class="msc-btn msc-btn--primary" data-msc-save-model>保存</button>';
+    return drawerShell('model', m ? '编辑模型' : '添加模型', body, foot);
+  }
+  function apiOptDrawer() {
+    var s = st();
+    var sv = current() || {};
+    var streamOn = s.streamOn !== false;
+    var streamHtml = '<div class="msc-chips">' + [['on', '开启流式'], ['off', '关闭流式']].map(function (v) {
+      return '<button type="button" class="msc-chip" data-msc-stream="' + v[0] + '" aria-pressed="' + ((streamOn ? 'on' : 'off') === v[0]) + '">' + v[1] + '</button>';
+    }).join('') + '</div>';
+    var headerInput = '<div class="msc-group-input" style="height:auto;padding:8px 10px;">' +
+      '<textarea id="mscOptHeader" placeholder="{\'X-Trace-Id\':\'ragbase\'}" style="flex:1;min-height:96px;border:0;outline:0;background:none;font:12px/1.6 ui-monospace,Menlo,monospace;resize:vertical;color:var(--color-text);">' + esc(sv.headers || '') + '</textarea></div>';
+    var body =
+      fieldHtml('请求超时（秒）', inputHtml('mscOptTimeout', sv.timeout ? sv.timeout : '', '120', { type: 'number' }), '留空则用全局默认值。') +
+      fieldHtml('自定义请求头（JSON）', headerInput, '', 'mscOptHeader') +
+      fieldHtml('流式响应', streamHtml) +
+      fieldHtml('API 地址',
+        '<div class="msc-inline-block" style="flex-wrap:wrap;">' +
+          '<button type="button" class="msc-btn" data-msc-host-reset>恢复默认地址</button>' +
+          '<span class="msc-field-help">默认：' + esc(sv.hostDefault || '—') + '</span>' +
+        '</div>',
+        '服务商停用后，其下模型在对话与检索里不可选；留空地址则用默认地址。');
+    var foot = '<button type="button" class="msc-btn" data-msc-close="apiopt">取消</button>' +
+      '<button type="button" class="msc-btn msc-btn--primary" data-msc-save-apiopt>保存</button>';
+    return drawerShell('apiopt', 'API 选项', body, foot);
+  }
+  function keysDrawer() {
+    var sv = current() || {};
+    var keys = sv.keys || [];
+    var body = keys.length
+      ? keys.map(function (k) {
+          var v = k.masked ? k.value : (k.on ? k.value : String(k.value || '').slice(0, 4) + '••••••••');
+          return '<div class="msc-keyrow">' +
+            '<span class="msc-keyrow_txt">' + esc(v) + '</span>' +
+            '<span class="msc-state-tag' + (k.on ? ' is-on' : '') + '">' + (k.on ? '启用' : '停用') + '</span>' +
+            '<button type="button" class="msc-ib msc-ib--h22" data-msc-key-toggle="' + esc(k.id) + '" aria-label="切换启用">' + icon('zap', 14) + '</button>' +
+            '<button type="button" class="msc-ib msc-ib--h22" data-msc-key-del="' + esc(k.id) + '" aria-label="删除密钥">' + icon('trash', 14) + '</button>' +
+          '</div>';
+        }).join('')
+      : '<div class="msc-empty">还没有密钥，点右下「新增密钥」</div>';
+    var foot = '<button type="button" class="msc-btn msc-btn--primary" data-msc-add-key>新增密钥</button>';
+    return drawerShell('keys', 'API 密钥', body, foot);
+  }
+  function overlayHtml() {
+    var s = ui.msc;
+    if (!s) return '';
+    var html = '';
+    if (s.menu) {
+      var left = Math.max(8, Math.min(s.menu.x, window.innerWidth - 152));
+      var top = Math.max(8, Math.min(s.menu.y, window.innerHeight - 124));
+      html += '<div class="msc-menu" role="menu" style="left:' + left + 'px;top:' + top + 'px">' +
+        '<button type="button" class="msc-menu-item" role="menuitem" data-msc-menu-act="edit">' + icon('pencil', 14) + '编辑服务商</button>' +
+        '<button type="button" class="msc-menu-item" role="menuitem" data-msc-menu-act="dup">' + icon('copy', 14) + '复制服务商</button>' +
+        '<button type="button" class="msc-menu-item is-danger" role="menuitem" data-msc-menu-act="del">' + icon('trash', 14) + '删除服务商</button>' +
+      '</div>';
+    }
+    if (s.drawer === 'provider') html += providerDrawer();
+    else if (s.drawer === 'model') html += modelDrawer();
+    else if (s.drawer === 'apiopt') html += apiOptDrawer();
+    else if (s.drawer === 'keys') html += keysDrawer();
+    return html;
+  }
+
+  /* ---------- 抽屉开合 ---------- */
+  function openDrawer(name) {
+    var s = st();
+    s.menu = null;
+    s.drawer = name;
+    render();
+  }
+  function closeDrawer() {
+    var s = st();
+    if (!s.drawer) return;
+    s.drawer = null;
+    render();
+  }
+  function openProviderDrawer(id) {
+    var s = st();
+    s.drawerSvcId = id || null;
+    var sv = id ? ensure().filter(function (x) { return x.id === id; })[0] : null;
+    s.pvTypes = sv ? (sv.iface || 'openai') : 'openai';
+    openDrawer('provider');
+  }
+  function openModelDrawer(svcId, modelId) {
+    var s = st();
+    var sv = ensure().filter(function (x) { return x.id === svcId; })[0];
+    if (!sv) return;
+    ui.psAiSelected = sv.id;
+    var m = modelId ? (sv.models || []).filter(function (x) { return x.id === modelId; })[0] : null;
+    s.drawerSvcId = sv.id;
+    s.editModelId = m ? m.id : null;
+    s.mtypes = {};
+    (m ? (m.kinds || []) : ['text']).forEach(function (k) { s.mtypes[k] = true; });
+    s.mcaps = {};
+    ((m && m.caps) || []).forEach(function (k) { s.mcaps[k] = true; });
+    s.mOn = m ? m.on !== false : true;
+    openDrawer('model');
+  }
+  function openApiOptDrawer() {
+    var sv = current(); if (!sv) return;
+    st().streamOn = sv.stream !== false;
+    openDrawer('apiopt');
+  }
+  function openKeysDrawer() { if (!current()) return; openDrawer('keys'); }
+
+  /* ---------- 输入读取 ---------- */
+  function val(id) { var el = document.getElementById(id); return el ? el.value : ''; }
+  function num(id) { var n = Number(val(id)); return isNaN(n) ? 0 : n; }
+
+  /* ---------- 菜单动作 ---------- */
+  function menuAction(act) {
+    var s = st();
+    var id = s.menu ? s.menu.id : null;
+    s.menu = null;
+    var sv = ensure().filter(function (x) { return x.id === id; })[0];
+    if (!sv) { render(); return; }
+    if (act === 'edit') { openProviderDrawer(id); return; }
+    if (act === 'dup') {
+      var copy = JSON.parse(JSON.stringify(sv));
+      copy.id = 'svc_' + Date.now();
+      copy.display_name = sv.display_name + ' 副本';
+      copy.keys = (copy.keys || []).map(function (k, i) { return Object.assign({}, k, { id: 'mk_' + Date.now() + '_' + i }); });
+      state.psAi.services.push(copy);
+      ui.psAiSelected = copy.id;
+      render();
+      toast('已复制为「' + copy.display_name + '」');
+      return;
+    }
+    if (act === 'del') {
+      var removed = (sv.models || []).map(function (m) { return m.id; });
+      state.psAi.services = state.psAi.services.filter(function (x) { return x.id !== id; });
+      clearBindings(removed);
+      ui.psAiSelected = (state.psAi.services[0] || {}).id || null;
+      render();
+      toast('已删除「' + sv.display_name + '」');
+      return;
+    }
+    render();
+  }
+
+  /* ---------- 保存动作 ---------- */
+  function saveProvider() {
+    var s = st();
+    var name = val('mscPvName').trim();
+    var host = val('mscPvHost').trim();
+    var key = val('mscPvKey').trim();
+    if (!name) { toast('请填写服务商名称', 'error'); return; }
+    if (s.drawerSvcId) {
+      var sv = ensure().filter(function (x) { return x.id === s.drawerSvcId; })[0];
+      if (!sv) return;
+      sv.display_name = name;
+      sv.host = host;
+      sv.base_url = host;
+      sv.iface = s.pvTypes;
+      if (key) {
+        sv.keys = [{ id: 'mk_' + Date.now(), value: key, on: true }];
+        sv.key_mask = keyMaskOf(key);
+      }
+      s.drawer = null;
+      render();
+      toast('已保存「' + name + '」');
+      return;
+    }
+    var np = {
+      id: 'svc_' + Date.now(), provider_key: s.pvTypes === 'openai' ? 'openai' : s.pvTypes,
+      provider_name: name, display_name: name, verified: false, enabled: false,
+      key_mask: key ? keyMaskOf(key) : '', base_url: host, host: host, hostDefault: host,
+      keys: key ? [{ id: 'mk_' + Date.now(), value: key, on: true }] : [],
+      iface: s.pvTypes, timeout: 120, stream: true, headers: '', models: []
+    };
+    state.psAi.services.push(np);
+    ui.psAiSelected = np.id;
+    s.filter = 'all'; s.filterOpen = false; s.mq = '';
+    s.drawer = null;
+    render();
+    toast('已添加「' + name + '」，接着加模型');
+  }
+  function saveModel() {
+    var s = st();
+    var sv = current();
+    if (!sv) return;
+    var id = val('mscMId').trim();
+    if (!id) { toast('请填写模型 ID', 'error'); return; }
+    var kinds = Object.keys(s.mtypes || {}).filter(function (k) { return s.mtypes[k]; });
+    if (!kinds.length) { toast('至少选一个模型类型', 'error'); return; }
+    var caps = Object.keys(s.mcaps || {}).filter(function (k) { return s.mcaps[k]; });
+    var name = val('mscMName').trim() || id;
+    var group = val('mscMGroup').trim();
+    var legacy = kindsToLegacy(kinds);
+    var payload = {
+      id: id, name: name, kinds: kinds, group: group, caps: caps,
+      ctx: num('mscMCtx'), out: num('mscMOut'), inPrice: num('mscMIn'), outPrice: num('mscMOutPrice'),
+      on: !!s.mOn, type: legacy.type, types: legacy.types
+    };
+    if (s.editModelId) {
+      var idx = -1;
+      (sv.models || []).forEach(function (m, i) { if (m.id === s.editModelId) idx = i; });
+      if (idx < 0) { s.drawer = null; render(); return; }
+      var prev = sv.models[idx];
+      sv.models[idx] = Object.assign({}, prev, payload, { desc: descFor(legacy.type) });
+      s.drawer = null;
+      render();
+      toast('已保存模型 ' + id);
+      return;
+    }
+    if ((sv.models || []).some(function (m) { return m.id === id; })) { toast('模型 ID 已存在', 'error'); return; }
+    payload.desc = descFor(legacy.type);
+    payload.is_default = false;
+    if (!Array.isArray(sv.models)) sv.models = [];
+    sv.models.push(payload);
+    s.drawer = null;
+    s.filter = 'all'; s.mq = '';
+    render();
+    toast('已添加模型 ' + id);
+  }
+  function saveApiOpt() {
+    var s = st();
+    var sv = current();
+    if (sv) {
+      sv.timeout = num('mscOptTimeout');
+      sv.headers = val('mscOptHeader').trim();
+      sv.stream = s.streamOn !== false;
+    }
+    s.drawer = null;
+    render();
+    toast('已保存 API 选项');
+  }
+
+  /* ---------- 全局覆盖：viewAiService / renderOverlays / 旧入口 ---------- */
+  var prevViewAiService = window.viewAiService;
+  window.viewAiService = function () {
+    if (ui.psAiTab === 'usage') ui.psAiTab = 'service';
+    var tab = ui.psAiTab || 'service';
+    if (tab === 'default' && typeof prevViewAiService === 'function') return prevViewAiService();
+    ensure();
+    return shellHtml(tab);
+  };
+  var prevRenderOverlays = renderOverlays;
+  renderOverlays = function () {
+    var r = prevRenderOverlays.apply(this, arguments);
+    try {
+      var root = document.getElementById('overlay-root');
+      if (root && routeInfo().view === 'ai-service' && (ui.psAiTab || 'service') !== 'default' && ui.psAiTab !== 'usage') {
+        var extra = overlayHtml();
+        if (extra) root.insertAdjacentHTML('beforeend', extra);
+      }
+    } catch (e) {}
+    return r;
+  };
+  // 旧弹窗入口统一改开新抽屉（默认模型页「添加模型」/ 采集模型等入口）
+  window.psAiOpenSvcModal = function (id) { openProviderDrawer(id || null); };
+  window.psAiOpenModelModal = function (svcId, modelId) { openModelDrawer(svcId, modelId); };
+  window.psAiCloseModal = function () { closeDrawer(); };
+
+  /* ---------- 事件委托（document 级，重渲染不丢） ---------- */
+  document.addEventListener('click', function (e) {
+    var t = e.target;
+    if (!t || !t.closest) return;
+    var s = ui.msc;
+    var ma = t.closest('[data-msc-menu-act]');
+    if (ma) { e.preventDefault(); e.stopPropagation(); menuAction(ma.getAttribute('data-msc-menu-act')); return; }
+    var cl = t.closest('[data-msc-close]');
+    if (cl) {
+      if (t === cl && cl.classList.contains('msc-scrim')) { e.preventDefault(); closeDrawer(); return; }
+      if (cl.classList.contains('msc-btn') || cl.classList.contains('msc-ib')) { e.preventDefault(); closeDrawer(); return; }
+      e.preventDefault(); closeDrawer(); return;
+    }
+    // 页签 / 页面外的点击：关菜单
+    if (s && s.menu && !t.closest('.msc-menu')) {
+      s.menu = null;
+      if (t.closest('.msc')) render(); else renderOverlays();
+    }
+    if (!t.closest('.msc')) return;
+
+    var mbtn = t.closest('[data-msc-menu]');
+    if (mbtn) {
+      e.stopPropagation();
+      var rect = mbtn.getBoundingClientRect();
+      st().menu = { id: mbtn.getAttribute('data-msc-menu'), x: rect.right + 6, y: rect.top };
+      render();
+      return;
+    }
+    var item = t.closest('[data-msc-svc]');
+    if (item) {
+      ui.psAiSelected = item.getAttribute('data-msc-svc');
+      var s1 = st();
+      s1.filter = 'all'; s1.filterOpen = false; s1.mq = ''; s1.searchOpen = false; s1.reveal = false;
+      render();
+      return;
+    }
+    if (t.closest('[data-msc-add-svc]')) { openProviderDrawer(null); return; }
+    if (t.closest('[data-msc-clear-p]')) {
+      st().q = '';
+      var q = document.getElementById('mscPQuery');
+      if (q) { q.value = ''; q.focus(); }
+      var listEl = document.getElementById('mscList'); if (listEl) listEl.innerHTML = listBodyHtml();
+      var cb = t.closest('[data-msc-clear-p]'); if (cb) cb.hidden = true;
+      return;
+    }
+    if (t.closest('[data-msc-toggle-enable]')) {
+      var sv = current(); if (!sv) return;
+      sv.enabled = !sv.enabled;
+      render();
+      toast(sv.enabled ? '已启用 ' + sv.display_name : '已停用 ' + sv.display_name);
+      return;
+    }
+    if (t.closest('[data-msc-open-apiopt]')) { openApiOptDrawer(); return; }
+    if (t.closest('[data-msc-keys]')) { openKeysDrawer(); return; }
+    if (t.closest('[data-msc-reveal]')) { st().reveal = !st().reveal; render(); return; }
+    if (t.closest('[data-msc-check]')) {
+      var svc = current(); if (!svc) return;
+      st().check = { svcId: svc.id, state: 'busy', text: '检测中…' };
+      render();
+      setTimeout(function () {
+        if (!ui || !ui.msc || !ui.msc.check) return;
+        var cur = current();
+        if (!cur || ui.msc.check.svcId !== cur.id) return;
+        ui.msc.check = { svcId: cur.id, state: 'ok', text: '连接正常 132ms' };
+        if (routeInfo().view === 'ai-service' && (ui.psAiTab || 'service') !== 'default' && ui.psAiTab !== 'usage') render();
+      }, 750);
+      return;
+    }
+    if (t.closest('[data-msc-fetch]')) {
+      var sf = current(); if (sf) toast('已拉取 ' + (sf.models || []).length + ' 个模型');
+      return;
+    }
+    if (t.closest('[data-msc-search-open]')) {
+      st().searchOpen = true; render();
+      var mi = document.getElementById('mscMQuery'); if (mi) mi.focus();
+      return;
+    }
+    if (t.closest('[data-msc-clear-m]')) {
+      st().mq = ''; render();
+      var mi2 = document.getElementById('mscMQuery'); if (mi2) mi2.focus();
+      return;
+    }
+    if (t.closest('[data-msc-filter]')) { st().filterOpen = !st().filterOpen; render(); return; }
+    if (t.closest('[data-msc-collapse-all]')) {
+      var sv3 = current(); if (!sv3) return;
+      var keys = groupKeysOf(sv3);
+      var anyOpen = keys.some(function (k) { return !st().collapsed[k]; });
+      keys.forEach(function (k) { st().collapsed[k] = anyOpen; });
+      render();
+      return;
+    }
+    var ftab = t.closest('[data-msc-filter-tab]');
+    if (ftab) { st().filter = ftab.getAttribute('data-msc-filter-tab'); render(); return; }
+    var tg = t.closest('[data-msc-toggle-group]');
+    if (tg) {
+      var gid = tg.getAttribute('data-msc-toggle-group');
+      st().collapsed[gid] = !st().collapsed[gid];
+      render();
+      return;
+    }
+    var gd = t.closest('[data-msc-del-group]');
+    if (gd) {
+      var sv4 = current(); if (!sv4) return;
+      var gkey = gd.getAttribute('data-msc-del-group');
+      var n = groupDel(sv4, gkey);
+      render();
+      toast('已移除 ' + n + ' 个「' + gkey + '」模型');
+      return;
+    }
+    var em = t.closest('[data-msc-edit-model]');
+    if (em) { var sv5 = current(); if (sv5) openModelDrawer(sv5.id, em.getAttribute('data-msc-edit-model')); return; }
+    var dm = t.closest('[data-msc-del-model]');
+    if (dm) {
+      var sv6 = current(); if (!sv6) return;
+      var mid = dm.getAttribute('data-msc-del-model');
+      sv6.models = (sv6.models || []).filter(function (m) { return m.id !== mid; });
+      clearBindings([mid]);
+      render();
+      toast('已移除模型 ' + mid);
+      return;
+    }
+    if (t.closest('[data-msc-add-model]')) { var sv7 = current(); if (sv7) openModelDrawer(sv7.id, null); return; }
+    if (t.closest('[data-msc-save-provider]')) { saveProvider(); return; }
+    if (t.closest('[data-msc-save-model]')) { saveModel(); return; }
+    if (t.closest('[data-msc-save-apiopt]')) { saveApiOpt(); return; }
+    if (t.closest('[data-msc-host-reset]')) {
+      var sv8 = current(); if (!sv8) return;
+      sv8.host = sv8.hostDefault || ''; sv8.base_url = sv8.host;
+      render();
+      toast('已恢复默认地址');
+      return;
+    }
+    var keyT = t.closest('[data-msc-key-toggle]');
+    if (keyT) {
+      var sv9 = current(); if (!sv9) return;
+      var kid = keyT.getAttribute('data-msc-key-toggle');
+      (sv9.keys || []).forEach(function (k) { if (k.id === kid) k.on = !k.on; });
+      render();
+      return;
+    }
+    var keyD = t.closest('[data-msc-key-del]');
+    if (keyD) {
+      var sv10 = current(); if (!sv10) return;
+      var kid2 = keyD.getAttribute('data-msc-key-del');
+      sv10.keys = (sv10.keys || []).filter(function (k) { return k.id !== kid2; });
+      render();
+      return;
+    }
+    if (t.closest('[data-msc-add-key]')) {
+      var sv11 = current(); if (!sv11) return;
+      var v = window.prompt('输入新的 API 密钥');
+      if (!v || !v.trim()) return;
+      if (!Array.isArray(sv11.keys)) sv11.keys = [];
+      sv11.keys.push({ id: 'mk_' + Date.now(), value: v.trim(), on: true });
+      sv11.key_mask = keyMaskOf(v.trim());
+      render();
+      toast('已新增密钥');
+      return;
+    }
+    if (t.closest('[data-msc-pvt]')) {
+      var pb = t.closest('[data-msc-pvt]');
+      st().pvTypes = pb.getAttribute('data-msc-pvt');
+      var box = pb.parentNode;
+      Array.prototype.forEach.call(box.querySelectorAll('[data-msc-pvt]'), function (b) {
+        var on = b.getAttribute('data-msc-pvt') === st().pvTypes;
+        b.classList.toggle('is-on', on);
+        b.setAttribute('aria-pressed', on);
+      });
+      return;
+    }
+    var mt = t.closest('[data-msc-mtype]');
+    if (mt) {
+      var s2 = st(); if (!s2.mtypes) s2.mtypes = {};
+      var k1 = mt.getAttribute('data-msc-mtype');
+      s2.mtypes[k1] = !s2.mtypes[k1];
+      mt.setAttribute('aria-pressed', !!s2.mtypes[k1]);
+      return;
+    }
+    var mc = t.closest('[data-msc-mcap]');
+    if (mc) {
+      var s3 = st(); if (!s3.mcaps) s3.mcaps = {};
+      var k2 = mc.getAttribute('data-msc-mcap');
+      s3.mcaps[k2] = !s3.mcaps[k2];
+      mc.setAttribute('aria-pressed', !!s3.mcaps[k2]);
+      return;
+    }
+    var ms = t.closest('[data-msc-mstatus]');
+    if (ms) {
+      var s4 = st();
+      s4.mOn = ms.getAttribute('data-msc-mstatus') === 'on';
+      var box2 = ms.parentNode;
+      Array.prototype.forEach.call(box2.querySelectorAll('[data-msc-mstatus]'), function (b) {
+        var on = (b.getAttribute('data-msc-mstatus') === 'on') === !!s4.mOn;
+        b.setAttribute('aria-pressed', on);
+      });
+      return;
+    }
+    var sm = t.closest('[data-msc-stream]');
+    if (sm) {
+      var s5 = st();
+      s5.streamOn = sm.getAttribute('data-msc-stream') === 'on';
+      var box3 = sm.parentNode;
+      Array.prototype.forEach.call(box3.querySelectorAll('[data-msc-stream]'), function (b) {
+        b.setAttribute('aria-pressed', b.getAttribute('data-msc-stream') === (s5.streamOn ? 'on' : 'off'));
+      });
+      return;
+    }
+    var stb = t.closest('[data-msc-stub]');
+    if (stb) { e.preventDefault(); toast(stb.getAttribute('data-msc-stub')); return; }
+  }, true);
+
+  document.addEventListener('input', function (e) {
+    var t = e.target;
+    if (!t || !t.id) return;
+    var s = ui.msc || st();
+    if (t.id === 'mscPQuery') {
+      s.q = t.value;
+      var listEl = document.getElementById('mscList');
+      if (listEl) listEl.innerHTML = listBodyHtml();
+      var clr = document.querySelector('[data-msc-clear-p]');
+      if (clr) clr.hidden = !t.value;
+      return;
+    }
+    if (t.id === 'mscMQuery') {
+      s.mq = t.value;
+      var sv = current();
+      var wrap = document.getElementById('mscModelsWrap');
+      if (wrap && sv) wrap.innerHTML = modelsWrapHtml(sv);
+      var cbtn = document.querySelector('[data-msc-clear-m]');
+      if (cbtn) cbtn.hidden = !t.value;
+      var el = document.getElementById('mscMQuery');
+      if (el) { el.focus(); try { el.setSelectionRange(el.value.length, el.value.length); } catch (err) {} }
+      return;
+    }
+    if (t.id === 'mscHostInput') {
+      var cur = current();
+      if (cur) { cur.host = t.value; cur.base_url = t.value; }
+      return;
+    }
+  });
+
+  document.addEventListener('keydown', function (e) {
+    if (e.key !== 'Escape' || !ui.msc) return;
+    if (ui.msc.drawer) { closeDrawer(); return; }
+    if (ui.msc.menu) { ui.msc.menu = null; renderOverlays(); }
+  });
+})();
+</script>
+
+<script id="v45PvPreview">
+/* ============================================================
+   v45 · 单模块预览的路由守门（必须保持为全文件最后一个脚本块，勿在其后再追加脚本）
+   - 只包 navigate：越界的内部跳转一律改道 cfg.default，不写错 hash、不产生中间渲染
+   - 外部 hash 变化由 <head> 的 #v45PvPre 在 v12 之前先改道
+   ============================================================ */
+(function(){
+  'use strict';
+  var PV=window.__pvPreview;
+  if(!PV) return;
+  try{ document.title=PV.title; }catch(e){}  /* 页面内 25573 行脚本会把 title 改回站点名，此处收口 */
+  if(typeof navigate!=='function') return;
+  var _nav=navigate;
+  navigate=function(path){
+    var p=String(path==null?'/':path).replace(/^#/,'');
+    if(p.charAt(0)!=='/') p='/'+p;
+    if(!PV.allow.test(p.split('?')[0])) p=PV.default;
+    return _nav.call(this,p);
+  };
+})();
+</script>
 </body>
 </html>

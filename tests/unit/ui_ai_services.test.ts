@@ -322,3 +322,73 @@ describe('Cherry 对齐后的列表分组与默认模型角色', () => {
     }
   });
 });
+
+import {
+  formatCustomHeadersInput,
+  getModelCaps,
+  getModelKindLabel,
+  getModelKinds,
+  getServiceAvatarText,
+  groupModelsByGroup,
+  guessModelGroupFromName,
+  legacyModelTypeFromKinds,
+  maskStoredKey,
+  parseCustomHeadersInput,
+} from '@/lib/ui/ai_services';
+
+describe('cherry model service ui helpers', () => {
+  it('maps kinds, caps and legacy model types', () => {
+    expect(getModelKindLabel('image')).toBe('图片');
+    expect(getModelKinds({ model_type: 'chat', model_kinds: ['text', 'image'] })).toEqual([
+      'text',
+      'image',
+    ]);
+    expect(getModelKinds({ model_type: 'image' })).toEqual(['text', 'image']);
+    expect(getModelKinds({ model_type: 'chat', model_kinds: [] })).toEqual(['text']);
+    expect(getModelCaps({ capabilities: { caps: ['vision', 'tools', 'unknown'] } })).toEqual([
+      'vision',
+      'tools',
+      'unknown',
+    ]);
+    expect(legacyModelTypeFromKinds(['text', 'image'])).toBe('image');
+    expect(legacyModelTypeFromKinds(['text', 'embedding'])).toBe('embedding');
+    expect(legacyModelTypeFromKinds(['text'])).toBe('chat');
+    expect(getServiceAvatarText('DeepSeek')).toBe('DE');
+    expect(getServiceAvatarText('')).toBe('AI');
+    expect(getServiceAvatarText('深度求索')).toBe('深');
+  });
+
+  it('groups models, guesses group names and formats keys/headers', () => {
+    expect(guessModelGroupFromName('Qwen/Qwen3-235B')).toBe('qwen');
+    expect(guessModelGroupFromName('gpt-4o-mini')).toBe('gpt');
+    expect(guessModelGroupFromName('claude-3.7-sonnet')).toBe('claude');
+    expect(guessModelGroupFromName('glm-4v')).toBe('glm');
+    expect(guessModelGroupFromName('doubao-vision')).toBe('doubao');
+    expect(guessModelGroupFromName('misc')).toBe('misc');
+    expect(guessModelGroupFromName('meta-llama/Llama-3')).toBe('meta-llama');
+    const grouped = groupModelsByGroup([
+      { id: '1', name: 'a', model_group: 'gpt' },
+      { id: '2', name: 'b-model', model_group: '' },
+      { id: '3', name: 'c', model_group: 'gpt' },
+    ] as never);
+    expect(grouped.map((group) => [group.group, group.models.length])).toEqual([
+      ['gpt', 2],
+      ['b', 1],
+    ]);
+    expect(maskStoredKey('3456', false)).toBe('••••••••••••••••');
+    expect(maskStoredKey('3456', true)).toBe('••••••••••••3456');
+    expect(maskStoredKey('', false)).toBe('尚未配置密钥');
+    expect(parseCustomHeadersInput('{"X-Trace":"ragbase"}')).toEqual({
+      ok: true,
+      headers: { 'X-Trace': 'ragbase' },
+    });
+    expect(parseCustomHeadersInput('{"X-Trace":1}').ok).toBe(false);
+    expect(parseCustomHeadersInput('not-json').ok).toBe(false);
+    expect(parseCustomHeadersInput('[]').ok).toBe(false);
+    expect(parseCustomHeadersInput('')).toEqual({ ok: true, headers: {} });
+    expect(formatCustomHeadersInput({ 'X-Trace': 'ragbase' })).toBe(
+      JSON.stringify({ 'X-Trace': 'ragbase' }, null, 2),
+    );
+    expect(formatCustomHeadersInput({})).toBe('');
+  });
+});

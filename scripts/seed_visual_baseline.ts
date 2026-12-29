@@ -155,6 +155,11 @@ async function main(): Promise<void> {
         anchorIso,
       ],
     );
+    await client.query(
+      `INSERT INTO model_service_keys (id, user_id, service_id, api_key_ciphertext, api_key_last4, enabled, created_at, updated_at)
+       VALUES (gen_random_uuid(), $1, $2, $3, 'a9f2', true, $4, $5)`,
+      [userId, VISUAL_IDS.service, apiKeyCiphertext, iso(hoursBefore(anchor, 72)), anchorIso],
+    );
     const models: Array<[string, string, number, number]> = [
       [VISUAL_IDS.modelChat, 'DeepSeek-V4.1-Flash', 2, 8],
       [VISUAL_IDS.modelEmbedding, 'Qwen3-Embedding-8B', 0.5, 0],

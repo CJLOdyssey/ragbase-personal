@@ -36,6 +36,7 @@ const EXPECTED_TABLES = [
   'memories',
   'memory_settings',
   'model_bindings',
+  'model_service_keys',
   'model_services',
   'models',
   'retrieval_logs',
@@ -92,6 +93,7 @@ const EXPECTED_EXPLICIT_INDEXES = [
   'knowledge_bases_user_updated_at_idx',
   'memories_user_updated_idx',
   'model_bindings_user_binding_unique',
+  'model_service_keys_service_idx',
   'model_services_user_created_idx',
   'model_services_user_provider_url_unique',
   'models_service_name_type_unique',
@@ -173,7 +175,7 @@ describe('database migrations on fresh PostgreSQL 19 + pgvector 1.0.0', () => {
   });
 
   it('creates the full P0 table, index, and trigger catalog', async () => {
-    expect(firstRun).toEqual({ appliedMigrations: 24, totalMigrations: 24 });
+    expect(firstRun).toEqual({ appliedMigrations: 25, totalMigrations: 25 });
 
     const tables = await client.query<{ tablename: string }>(
       "SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename",
@@ -184,7 +186,7 @@ describe('database migrations on fresh PostgreSQL 19 + pgvector 1.0.0', () => {
       "SELECT indexname FROM pg_indexes WHERE schemaname = 'public' ORDER BY indexname",
     );
     const indexNames = indexes.rows.map((row) => row.indexname);
-    expect(indexNames).toHaveLength(88);
+    expect(indexNames).toHaveLength(90);
     expect(indexNames).toEqual(expect.arrayContaining(EXPECTED_EXPLICIT_INDEXES));
 
     const triggers = await client.query<{ count: number }>(
@@ -196,7 +198,7 @@ describe('database migrations on fresh PostgreSQL 19 + pgvector 1.0.0', () => {
          AND NOT t.tgisinternal
          AND t.tgname LIKE 'trg_%_updated_at'`,
     );
-    expect(triggers.rows[0]?.count).toBe(20);
+    expect(triggers.rows[0]?.count).toBe(21);
 
     const embeddingColumn = await client.query<{ column_type: string }>(
       `SELECT format_type(a.atttypid, a.atttypmod) AS column_type
@@ -467,7 +469,7 @@ describe('database migrations on fresh PostgreSQL 19 + pgvector 1.0.0', () => {
       'SELECT count(*)::int AS count FROM users',
     );
     const secondRun = await runMigrations(testDatabaseUrl);
-    expect(secondRun).toEqual({ appliedMigrations: 24, totalMigrations: 24 });
+    expect(secondRun).toEqual({ appliedMigrations: 25, totalMigrations: 25 });
     const countAfter = await client.query<{ count: number }>(
       'SELECT count(*)::int AS count FROM users',
     );
@@ -482,6 +484,6 @@ describe('database migrations on fresh PostgreSQL 19 + pgvector 1.0.0', () => {
          AND NOT t.tgisinternal
          AND t.tgname LIKE 'trg_%_updated_at'`,
     );
-    expect(triggers.rows[0]?.count).toBe(20);
+    expect(triggers.rows[0]?.count).toBe(21);
   });
 });

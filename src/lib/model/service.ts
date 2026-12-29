@@ -7,32 +7,45 @@ import {
   knowledgeBases,
   modelBindings,
   models,
+  modelServiceKeys,
   modelServices,
   users,
 } from '@/lib/db/schema';
 import { AppError } from '@/lib/errors/app_error';
 import { recordUsageEvent } from '@/lib/usage/record';
 import { decryptApiKey, encryptApiKey, getApiKeyLast4 } from './encryption';
-import { EMBEDDING_DIMENSION, testProviderConnection } from './provider_client';
+import { EMBEDDING_DIMENSION, listProviderModels, testProviderConnection } from './provider_client';
 import type {
   ConnectionTestResultDto,
   CreateModelInput,
   CreateModelServiceInput,
+  CreateModelServiceKeyInput,
   ModelBindingsDto,
   ModelCapabilities,
   ModelDto,
+  ModelKind,
   ModelServiceDto,
+  ModelServiceInterfaceType,
+  ModelServiceKeyDto,
   ModelServiceStatus,
   ModelType,
   TestConnectionInput,
   UpdateModelPatch,
+  UpdateModelServiceKeyPatch,
   UpdateModelServicePatch,
 } from './validation';
-import { MAX_MODELS, MAX_MODEL_SERVICES } from './validation';
+import {
+  MAX_MODELS,
+  MAX_MODEL_SERVICES,
+  MAX_SERVICE_KEYS,
+  defaultModelKindsForType,
+  MODEL_KINDS,
+} from './validation';
 
 type ModelTx = Parameters<Parameters<Database['transaction']>[0]>[0];
 type ModelServiceRow = typeof modelServices.$inferSelect;
 type ModelRow = typeof models.$inferSelect;
+type ModelServiceKeyRow = typeof modelServiceKeys.$inferSelect;
 
 const BINDING_KEYS = ['chat', 'embedding', 'fallback_chat'] as const;
 
@@ -42,6 +55,11 @@ const modelSelection = {
   serviceId: models.serviceId,
   name: models.name,
   modelType: models.modelType,
+  modelGroup: models.modelGroup,
+  displayName: models.displayName,
+  modelKinds: models.modelKinds,
+  contextWindow: models.contextWindow,
+  maxOutputTokens: models.maxOutputTokens,
   capabilitiesJson: models.capabilitiesJson,
   enabled: models.enabled,
   inputPricePerMillion: models.inputPricePerMillion,
@@ -120,18 +138,59 @@ function normalizeCapabilities(value: unknown): ModelCapabilities {
   return value as ModelCapabilities;
 }
 
+/** Maps a service key row to its masked public DTO (never exposes ciphertext). */
+export function toModelServiceKeyDto(row: ModelServiceKeyRow): ModelServiceKeyDto {
+  return {
+    id: row.id,
+    api_key_last4: row.apiKeyLast4,
+    enabled: row.enabled,
+    created_at: row.createdAt.toISOString(),
+    updated_at: row.updatedAt.toISOString(),
+  };
+}
+
+function normalizeCustomHeaders(value: unknown): Record<string, string> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return {};
+  }
+  const out: Record<string, string> = {};
+  for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+    if (typeof item === 'string') out[key] = item;
+  }
+  return out;
+}
+
+function normalizeModelKinds(value: unknown, modelType: ModelType): ModelKind[] {
+  if (Array.isArray(value)) {
+    const filtered = value.filter(
+      (item): item is ModelKind =>
+        typeof item === 'string' && (MODEL_KINDS as readonly string[]).includes(item),
+    );
+    if (filtered.length > 0) return Array.from(new Set(filtered));
+  }
+  return defaultModelKindsForType(modelType);
+}
+
 /** Maps a model service row to the public DTO; ciphertext is never exposed. */
-export function toModelServiceDto(row: ModelServiceRow): ModelServiceDto {
+export function toModelServiceDto(
+  row: ModelServiceRow,
+  keys: ModelServiceKeyRow[] = [],
+): ModelServiceDto {
   return {
     id: row.id,
     provider_key: row.providerKey,
     display_name: row.displayName,
     base_url: row.baseUrl,
+    interface_type: (row.interfaceType ?? 'openai') as ModelServiceInterfaceType,
+    request_timeout_seconds: row.requestTimeoutSeconds ?? null,
+    stream_enabled: row.streamEnabled ?? true,
+    custom_headers: normalizeCustomHeaders(row.customHeaders),
     api_key_last4: row.apiKeyLast4,
     status: row.status as ModelServiceStatus,
     last_test_status: row.lastTestStatus as ModelServiceDto['last_test_status'],
     last_test_at: row.lastTestAt ? row.lastTestAt.toISOString() : null,
     last_test_error: row.lastTestError ?? null,
+    keys: keys.map(toModelServiceKeyDto),
     created_at: row.createdAt.toISOString(),
     updated_at: row.updatedAt.toISOString(),
   };
@@ -139,11 +198,17 @@ export function toModelServiceDto(row: ModelServiceRow): ModelServiceDto {
 
 /** Maps a model row to the public DTO. */
 export function toModelDto(row: ModelRow): ModelDto {
+  const modelType = row.modelType as ModelType;
   return {
     id: row.id,
     service_id: row.serviceId,
     name: row.name,
-    model_type: row.modelType as ModelType,
+    model_type: modelType,
+    model_group: row.modelGroup ?? '',
+    display_name: row.displayName ?? '',
+    model_kinds: normalizeModelKinds(row.modelKinds, modelType),
+    context_window: row.contextWindow ?? null,
+    max_output_tokens: row.maxOutputTokens ?? null,
     enabled: row.enabled,
     capabilities: normalizeCapabilities(row.capabilitiesJson),
     input_price_per_million: Number(row.inputPricePerMillion ?? 0),
@@ -260,12 +325,33 @@ async function selectBindings(tx: ModelTx, userId: string): Promise<ModelBinding
 
 /** Lists the current user's non-deleted model services in stable creation order. */
 export async function listModelServices(userId: string): Promise<ModelServiceDto[]> {
-  const rows = await getDb()
+  const db = getDb();
+  const rows = await db
     .select()
     .from(modelServices)
     .where(and(eq(modelServices.userId, userId), isNull(modelServices.deletedAt)))
     .orderBy(asc(modelServices.createdAt), asc(modelServices.id));
-  return rows.map(toModelServiceDto);
+  if (rows.length === 0) return [];
+  const keyRows = await db
+    .select()
+    .from(modelServiceKeys)
+    .where(
+      and(
+        eq(modelServiceKeys.userId, userId),
+        inArray(
+          modelServiceKeys.serviceId,
+          rows.map((row) => row.id),
+        ),
+      ),
+    )
+    .orderBy(asc(modelServiceKeys.createdAt), asc(modelServiceKeys.id));
+  const byService = new Map<string, ModelServiceKeyRow[]>();
+  for (const key of keyRows) {
+    const list = byService.get(key.serviceId);
+    if (list) list.push(key);
+    else byService.set(key.serviceId, [key]);
+  }
+  return rows.map((row) => toModelServiceDto(row, byService.get(row.id) ?? []));
 }
 
 /** Creates an encrypted model service while enforcing ownership quota and uniqueness. */
@@ -285,7 +371,9 @@ export async function createModelService(
       if (used >= MAX_MODEL_SERVICES) {
         throw modelQuotaExceeded('model_services', MAX_MODEL_SERVICES, used);
       }
-      const ciphertext = encryptApiKey(input.api_key);
+      const hasKey = Boolean(input.api_key);
+      const ciphertext = hasKey ? encryptApiKey(input.api_key as string) : '';
+      const last4 = hasKey ? getApiKeyLast4(input.api_key as string) : '';
       const [created] = await tx
         .insert(modelServices)
         .values({
@@ -293,8 +381,12 @@ export async function createModelService(
           providerKey: input.provider_key,
           displayName: input.display_name,
           baseUrl: input.base_url,
+          interfaceType: input.interface_type ?? 'openai',
+          requestTimeoutSeconds: input.request_timeout_seconds ?? null,
+          streamEnabled: input.stream_enabled ?? true,
+          customHeaders: input.custom_headers ?? {},
           apiKeyCiphertext: ciphertext,
-          apiKeyLast4: getApiKeyLast4(input.api_key),
+          apiKeyLast4: last4,
           status: 'active',
           lastTestStatus: 'untested',
         })
@@ -302,16 +394,30 @@ export async function createModelService(
       if (!created) {
         throw new Error('Failed to create model service');
       }
-      await tx.insert(auditLogs).values({
-        actorUserId: userId,
-        targetUserId: userId,
-        action: 'model.api_key_update',
-        resourceType: 'model_service',
-        resourceId: created.id,
-        metadataJson: { operation: 'create', provider_key: created.providerKey },
-        ipHash: options.ipHash,
-      });
-      return toModelServiceDto(created);
+      let createdKey: ModelServiceKeyRow | null = null;
+      if (hasKey) {
+        const [keyRow] = await tx
+          .insert(modelServiceKeys)
+          .values({
+            userId,
+            serviceId: created.id,
+            apiKeyCiphertext: ciphertext,
+            apiKeyLast4: last4,
+            enabled: true,
+          })
+          .returning();
+        createdKey = keyRow ?? null;
+        await tx.insert(auditLogs).values({
+          actorUserId: userId,
+          targetUserId: userId,
+          action: 'model.api_key_update',
+          resourceType: 'model_service',
+          resourceId: created.id,
+          metadataJson: { operation: 'create', provider_key: created.providerKey },
+          ipHash: options.ipHash,
+        });
+      }
+      return toModelServiceDto(created, createdKey ? [createdKey] : []);
     });
   } catch (error) {
     if (isUniqueConstraintViolation(error, ['model_services_user_provider_url_unique'])) {
@@ -372,6 +478,28 @@ export async function updateModelService(
         updates.lastTestAt = null;
         updates.lastTestError = null;
       }
+      if (patch.interface_type !== undefined && patch.interface_type !== existing.interfaceType) {
+        updates.interfaceType = patch.interface_type;
+        changedFields.push('interface_type');
+      }
+      if (
+        patch.request_timeout_seconds !== undefined &&
+        patch.request_timeout_seconds !== existing.requestTimeoutSeconds
+      ) {
+        updates.requestTimeoutSeconds = patch.request_timeout_seconds;
+        changedFields.push('request_timeout_seconds');
+      }
+      if (patch.stream_enabled !== undefined && patch.stream_enabled !== existing.streamEnabled) {
+        updates.streamEnabled = patch.stream_enabled;
+        changedFields.push('stream_enabled');
+      }
+      if (patch.custom_headers !== undefined) {
+        const currentHeaders = normalizeCustomHeaders(existing.customHeaders);
+        if (JSON.stringify(currentHeaders) !== JSON.stringify(patch.custom_headers)) {
+          updates.customHeaders = patch.custom_headers;
+          changedFields.push('custom_headers');
+        }
+      }
       if (patch.api_key !== undefined) {
         updates.apiKeyCiphertext = encryptApiKey(patch.api_key);
         updates.apiKeyLast4 = getApiKeyLast4(patch.api_key);
@@ -386,7 +514,12 @@ export async function updateModelService(
         changedFields.push('status');
       }
       if (Object.keys(updates).length === 0) {
-        return toModelServiceDto(existing);
+        const existingKeys = await tx
+          .select()
+          .from(modelServiceKeys)
+          .where(eq(modelServiceKeys.serviceId, serviceId))
+          .orderBy(asc(modelServiceKeys.createdAt), asc(modelServiceKeys.id));
+        return toModelServiceDto(existing, existingKeys);
       }
       const [updated] = await tx
         .update(modelServices)
@@ -403,6 +536,14 @@ export async function updateModelService(
         throw modelServiceNotFound();
       }
       if (keyRotated) {
+        await tx.delete(modelServiceKeys).where(eq(modelServiceKeys.serviceId, serviceId));
+        await tx.insert(modelServiceKeys).values({
+          userId,
+          serviceId,
+          apiKeyCiphertext: updated.apiKeyCiphertext,
+          apiKeyLast4: updated.apiKeyLast4,
+          enabled: true,
+        });
         await tx.insert(auditLogs).values({
           actorUserId: userId,
           targetUserId: userId,
@@ -413,7 +554,12 @@ export async function updateModelService(
           ipHash: options.ipHash,
         });
       }
-      return toModelServiceDto(updated);
+      const nextKeys = await tx
+        .select()
+        .from(modelServiceKeys)
+        .where(eq(modelServiceKeys.serviceId, serviceId))
+        .orderBy(asc(modelServiceKeys.createdAt), asc(modelServiceKeys.id));
+      return toModelServiceDto(updated, nextKeys);
     });
   } catch (error) {
     if (isUniqueConstraintViolation(error, ['model_services_user_provider_url_unique'])) {
@@ -515,6 +661,11 @@ export async function createModel(userId: string, input: CreateModelInput): Prom
           serviceId: input.service_id,
           name: input.name,
           modelType: input.model_type,
+          modelGroup: input.model_group ?? '',
+          displayName: input.display_name ?? '',
+          modelKinds: input.model_kinds ?? defaultModelKindsForType(input.model_type),
+          contextWindow: input.context_window ?? null,
+          maxOutputTokens: input.max_output_tokens ?? null,
           capabilitiesJson: input.capabilities,
           enabled: true,
           inputPricePerMillion: input.input_price_per_million.toFixed(6),
@@ -583,6 +734,21 @@ export async function updateModel(
       if (patch.output_price_per_million !== undefined) {
         updates.outputPricePerMillion = patch.output_price_per_million.toFixed(6);
       }
+      if (patch.model_group !== undefined) {
+        updates.modelGroup = patch.model_group;
+      }
+      if (patch.display_name !== undefined) {
+        updates.displayName = patch.display_name;
+      }
+      if (patch.model_kinds !== undefined) {
+        updates.modelKinds = patch.model_kinds;
+      }
+      if (patch.context_window !== undefined) {
+        updates.contextWindow = patch.context_window;
+      }
+      if (patch.max_output_tokens !== undefined) {
+        updates.maxOutputTokens = patch.max_output_tokens;
+      }
       // 只要操作者显式提交过单价（哪怕是 0，代表免费额度），就视为「已定价」。
       if (
         patch.input_price_per_million !== undefined ||
@@ -640,6 +806,347 @@ export async function deleteModel(userId: string, modelId: string): Promise<void
       .update(models)
       .set({ deletedAt: new Date() })
       .where(and(eq(models.id, modelId), eq(models.userId, userId)));
+  });
+}
+
+function modelKeyNotFound(): AppError {
+  return new AppError({
+    code: 'MODEL_NOT_FOUND',
+    message: 'API 密钥不存在或不属于当前服务商',
+    status: 404,
+  });
+}
+
+async function loadServiceKeys(tx: ModelTx, serviceId: string): Promise<ModelServiceKeyRow[]> {
+  return tx
+    .select()
+    .from(modelServiceKeys)
+    .where(eq(modelServiceKeys.serviceId, serviceId))
+    .orderBy(asc(modelServiceKeys.createdAt), asc(modelServiceKeys.id));
+}
+
+async function lockOwnedService(
+  tx: ModelTx,
+  userId: string,
+  serviceId: string,
+): Promise<ModelServiceRow> {
+  const [service] = await tx
+    .select()
+    .from(modelServices)
+    .where(
+      and(
+        eq(modelServices.id, serviceId),
+        eq(modelServices.userId, userId),
+        isNull(modelServices.deletedAt),
+      ),
+    )
+    .limit(1)
+    .for('update');
+  if (!service) {
+    throw modelServiceNotFound();
+  }
+  return service;
+}
+
+/**
+ * Re-syncs the active primary key cached on model_services with the first enabled
+ * row in model_service_keys. Runtime callers (gateway / connection test) keep reading
+ * the cached ciphertext, so adding/removing/toggling keys takes effect immediately.
+ */
+async function syncPrimaryKey(tx: ModelTx, serviceId: string): Promise<ModelServiceRow> {
+  const keys = await loadServiceKeys(tx, serviceId);
+  const active = keys.find((key) => key.enabled);
+  const [current] = await tx
+    .select()
+    .from(modelServices)
+    .where(eq(modelServices.id, serviceId))
+    .limit(1);
+  if (!current) {
+    throw modelServiceNotFound();
+  }
+  if (!active) {
+    throw modelConfigInvalid('至少保留一个启用的 API 密钥');
+  }
+  if (
+    current.apiKeyCiphertext === active.apiKeyCiphertext &&
+    current.apiKeyLast4 === active.apiKeyLast4
+  ) {
+    return current;
+  }
+  const [updated] = await tx
+    .update(modelServices)
+    .set({
+      apiKeyCiphertext: active.apiKeyCiphertext,
+      apiKeyLast4: active.apiKeyLast4,
+      lastTestStatus: 'untested',
+      lastTestAt: null,
+      lastTestError: null,
+    })
+    .where(eq(modelServices.id, serviceId))
+    .returning();
+  if (!updated) {
+    throw modelServiceNotFound();
+  }
+  return updated;
+}
+
+/** Lists the masked API keys of one owned model service in creation order. */
+export async function listModelServiceKeys(
+  userId: string,
+  serviceId: string,
+): Promise<ModelServiceKeyDto[]> {
+  const db = getDb();
+  const [service] = await db
+    .select({ id: modelServices.id })
+    .from(modelServices)
+    .where(
+      and(
+        eq(modelServices.id, serviceId),
+        eq(modelServices.userId, userId),
+        isNull(modelServices.deletedAt),
+      ),
+    )
+    .limit(1);
+  if (!service) {
+    throw modelServiceNotFound();
+  }
+  const rows = await db
+    .select()
+    .from(modelServiceKeys)
+    .where(eq(modelServiceKeys.serviceId, serviceId))
+    .orderBy(asc(modelServiceKeys.createdAt), asc(modelServiceKeys.id));
+  return rows.map(toModelServiceKeyDto);
+}
+
+/** Adds an enabled API key; becomes the primary key when the service had none. */
+export async function createModelServiceKey(
+  userId: string,
+  serviceId: string,
+  input: CreateModelServiceKeyInput,
+  options: { ipHash: string | null },
+): Promise<ModelServiceDto> {
+  return getDb().transaction(async (tx) => {
+    await lockUser(tx, userId);
+    await lockOwnedService(tx, userId, serviceId);
+    const existing = await loadServiceKeys(tx, serviceId);
+    if (existing.length >= MAX_SERVICE_KEYS) {
+      throw modelConfigInvalid(`每个服务商最多保存 ${MAX_SERVICE_KEYS} 个 API 密钥`);
+    }
+    const ciphertext = encryptApiKey(input.api_key);
+    const last4 = getApiKeyLast4(input.api_key);
+    await tx.insert(modelServiceKeys).values({
+      userId,
+      serviceId,
+      apiKeyCiphertext: ciphertext,
+      apiKeyLast4: last4,
+      enabled: true,
+    });
+    const updated = existing.some((key) => key.enabled)
+      ? await lockOwnedService(tx, userId, serviceId)
+      : await syncPrimaryKey(tx, serviceId);
+    await tx.insert(auditLogs).values({
+      actorUserId: userId,
+      targetUserId: userId,
+      action: 'model.api_key_update',
+      resourceType: 'model_service',
+      resourceId: serviceId,
+      metadataJson: { operation: 'add', provider_key: updated.providerKey },
+      ipHash: options.ipHash,
+    });
+    return toModelServiceDto(updated, await loadServiceKeys(tx, serviceId));
+  });
+}
+
+/** Enables or disables one API key; refuses to leave the service without an enabled key. */
+export async function updateModelServiceKey(
+  userId: string,
+  serviceId: string,
+  keyId: string,
+  patch: UpdateModelServiceKeyPatch,
+  options: { ipHash: string | null },
+): Promise<ModelServiceDto> {
+  return getDb().transaction(async (tx) => {
+    await lockUser(tx, userId);
+    const service = await lockOwnedService(tx, userId, serviceId);
+    const [key] = await tx
+      .select()
+      .from(modelServiceKeys)
+      .where(and(eq(modelServiceKeys.id, keyId), eq(modelServiceKeys.serviceId, serviceId)))
+      .limit(1)
+      .for('update');
+    if (!key) {
+      throw modelKeyNotFound();
+    }
+    if (key.enabled !== patch.enabled) {
+      if (!patch.enabled) {
+        const enabledKeys = await loadServiceKeys(tx, serviceId);
+        if (enabledKeys.filter((item) => item.enabled).length <= 1) {
+          throw modelConfigInvalid('至少保留一个启用的 API 密钥');
+        }
+      }
+      await tx
+        .update(modelServiceKeys)
+        .set({ enabled: patch.enabled })
+        .where(eq(modelServiceKeys.id, keyId));
+      await tx.insert(auditLogs).values({
+        actorUserId: userId,
+        targetUserId: userId,
+        action: 'model.api_key_update',
+        resourceType: 'model_service',
+        resourceId: serviceId,
+        metadataJson: {
+          operation: patch.enabled ? 'enable' : 'disable',
+          provider_key: service.providerKey,
+        },
+        ipHash: options.ipHash,
+      });
+    }
+    const updated = await syncPrimaryKey(tx, serviceId);
+    return toModelServiceDto(updated, await loadServiceKeys(tx, serviceId));
+  });
+}
+
+/** Deletes one API key; refuses to delete the last enabled key. */
+export async function deleteModelServiceKey(
+  userId: string,
+  serviceId: string,
+  keyId: string,
+): Promise<ModelServiceDto> {
+  return getDb().transaction(async (tx) => {
+    await lockUser(tx, userId);
+    await lockOwnedService(tx, userId, serviceId);
+    const [key] = await tx
+      .select()
+      .from(modelServiceKeys)
+      .where(and(eq(modelServiceKeys.id, keyId), eq(modelServiceKeys.serviceId, serviceId)))
+      .limit(1)
+      .for('update');
+    if (!key) {
+      throw modelKeyNotFound();
+    }
+    if (key.enabled) {
+      const keys = await loadServiceKeys(tx, serviceId);
+      if (keys.filter((item) => item.enabled).length <= 1) {
+        throw modelConfigInvalid('至少保留一个启用的 API 密钥，可先新增再删除');
+      }
+    }
+    await tx.delete(modelServiceKeys).where(eq(modelServiceKeys.id, keyId));
+    const updated = await syncPrimaryKey(tx, serviceId);
+    return toModelServiceDto(updated, await loadServiceKeys(tx, serviceId));
+  });
+}
+
+/** Derives the display group from an upstream model id (e.g. deepseek-chat -> deepseek). */
+export function guessModelGroup(name: string): string {
+  const text = String(name || '').trim();
+  if (!text) return '';
+  if (text.includes('/')) return (text.split('/')[0] || text).toLowerCase().slice(0, 60);
+  const head = text.split(/[-_\s]/)[0] || text;
+  return head.toLowerCase().slice(0, 60);
+}
+
+export interface FetchProviderModelsOutcome {
+  fetched_count: number;
+  created_count: number;
+  total_models: number;
+  created_model_ids: string[];
+}
+
+/**
+ * Pulls the upstream model list from an OpenAI-compatible provider and imports
+ * models that are not yet registered under the service (as text/chat, grouped by
+ * id prefix). Upstream errors bubble up as AppError; nothing is fabricated.
+ */
+export async function fetchProviderModels(
+  userId: string,
+  serviceId: string,
+): Promise<FetchProviderModelsOutcome> {
+  const db = getDb();
+  const [service] = await db
+    .select()
+    .from(modelServices)
+    .where(
+      and(
+        eq(modelServices.id, serviceId),
+        eq(modelServices.userId, userId),
+        isNull(modelServices.deletedAt),
+      ),
+    )
+    .limit(1);
+  if (!service) {
+    throw modelServiceNotFound();
+  }
+  if (!service.apiKeyCiphertext) {
+    throw modelConfigInvalid('该服务商尚未配置 API 密钥，请先新增密钥再拉取模型');
+  }
+  if (service.interfaceType === 'anthropic') {
+    throw modelConfigInvalid('Anthropic 接口类型暂未接入协议适配，请改用 OpenAI 兼容或自定义');
+  }
+  const outcome = await listProviderModels({
+    baseUrl: service.baseUrl,
+    apiKey: decryptApiKey(service.apiKeyCiphertext),
+    providerKey: service.providerKey,
+    timeoutMs:
+      (service.requestTimeoutSeconds ?? undefined)
+        ? service.requestTimeoutSeconds! * 1000
+        : undefined,
+    extraHeaders: normalizeCustomHeaders(service.customHeaders),
+  });
+  if (!outcome.ok) {
+    throw new AppError({
+      code: outcome.error_code ?? 'MODEL_UNAVAILABLE',
+      message: outcome.message,
+      status: 503,
+    });
+  }
+  const fetchedIds = Array.from(new Set(outcome.model_ids.map((id) => id.trim()).filter(Boolean)));
+  return db.transaction(async (tx) => {
+    await lockUser(tx, userId);
+    const existing = await tx
+      .select({ id: models.id, name: models.name })
+      .from(models)
+      .where(
+        and(eq(models.userId, userId), eq(models.serviceId, serviceId), isNull(models.deletedAt)),
+      );
+    const existingNames = new Set(existing.map((row) => row.name.toLowerCase()));
+    const missing = fetchedIds.filter((id) => !existingNames.has(id.toLowerCase()));
+    if (existing.length + missing.length > MAX_MODELS) {
+      throw modelQuotaExceeded('models', MAX_MODELS, existing.length);
+    }
+    const createdIds: string[] = [];
+    for (const name of missing) {
+      try {
+        const [created] = await tx
+          .insert(models)
+          .values({
+            userId,
+            serviceId,
+            name: name.slice(0, 160),
+            modelType: 'chat',
+            modelGroup: guessModelGroup(name),
+            modelKinds: defaultModelKindsForType('chat'),
+            contextWindow: null,
+            maxOutputTokens: null,
+            capabilitiesJson: {},
+            enabled: true,
+            inputPricePerMillion: '0',
+            outputPricePerMillion: '0',
+            priceConfigured: false,
+          })
+          .returning({ id: models.id });
+        if (created) createdIds.push(created.id);
+      } catch (error) {
+        if (!isUniqueConstraintViolation(error, ['models_service_name_type_unique'])) {
+          throw error;
+        }
+      }
+    }
+    return {
+      fetched_count: fetchedIds.length,
+      created_count: createdIds.length,
+      total_models: existing.length + createdIds.length,
+      created_model_ids: createdIds,
+    };
   });
 }
 
@@ -857,6 +1364,10 @@ export interface ResolvedModelConfig {
   display_name: string;
   base_url: string;
   api_key: string;
+  interface_type: ModelServiceInterfaceType;
+  request_timeout_seconds: number | null;
+  stream_enabled: boolean;
+  custom_headers: Record<string, string>;
 }
 
 /**
@@ -881,6 +1392,10 @@ export async function resolveBoundModel(
       providerKey: modelServices.providerKey,
       displayName: modelServices.displayName,
       baseUrl: modelServices.baseUrl,
+      interfaceType: modelServices.interfaceType,
+      requestTimeoutSeconds: modelServices.requestTimeoutSeconds,
+      streamEnabled: modelServices.streamEnabled,
+      customHeaders: modelServices.customHeaders,
       apiKeyCiphertext: modelServices.apiKeyCiphertext,
     })
     .from(modelBindings)
@@ -920,7 +1435,11 @@ export async function resolveBoundModel(
     provider_key: row.providerKey,
     display_name: row.displayName,
     base_url: row.baseUrl,
-    api_key: decryptApiKey(row.apiKeyCiphertext),
+    api_key: resolveServiceKey(row.apiKeyCiphertext, row.interfaceType),
+    interface_type: (row.interfaceType ?? 'openai') as ModelServiceInterfaceType,
+    request_timeout_seconds: row.requestTimeoutSeconds ?? null,
+    stream_enabled: row.streamEnabled ?? true,
+    custom_headers: normalizeCustomHeaders(row.customHeaders),
   };
 }
 
@@ -943,6 +1462,10 @@ export async function resolveModelById(
       providerKey: modelServices.providerKey,
       displayName: modelServices.displayName,
       baseUrl: modelServices.baseUrl,
+      interfaceType: modelServices.interfaceType,
+      requestTimeoutSeconds: modelServices.requestTimeoutSeconds,
+      streamEnabled: modelServices.streamEnabled,
+      customHeaders: modelServices.customHeaders,
       apiKeyCiphertext: modelServices.apiKeyCiphertext,
     })
     .from(models)
@@ -979,7 +1502,11 @@ export async function resolveModelById(
     provider_key: row.providerKey,
     display_name: row.displayName,
     base_url: row.baseUrl,
-    api_key: decryptApiKey(row.apiKeyCiphertext),
+    api_key: resolveServiceKey(row.apiKeyCiphertext, row.interfaceType),
+    interface_type: (row.interfaceType ?? 'openai') as ModelServiceInterfaceType,
+    request_timeout_seconds: row.requestTimeoutSeconds ?? null,
+    stream_enabled: row.streamEnabled ?? true,
+    custom_headers: normalizeCustomHeaders(row.customHeaders),
   };
 }
 
@@ -991,6 +1518,21 @@ export interface ModelConnectionTestOutcome {
     model_type: ModelType;
     provider_key: string;
   };
+}
+
+/**
+ * Decrypts the active service key and enforces the provider interface boundary:
+ * empty key or the not-yet-implemented Anthropic protocol raise a clear config error
+ * instead of silently calling the wrong wire format.
+ */
+function resolveServiceKey(ciphertext: string, interfaceType: string): string {
+  if (interfaceType === 'anthropic') {
+    throw modelConfigInvalid('Anthropic 接口类型暂未接入协议适配，请改用 OpenAI 兼容或自定义');
+  }
+  if (!ciphertext) {
+    throw modelConfigInvalid('该服务商尚未配置 API 密钥，请先在密钥列表新增密钥');
+  }
+  return decryptApiKey(ciphertext);
 }
 
 /**
@@ -1083,7 +1625,7 @@ export async function testModelConnection(
 
   let result: ConnectionTestResultDto;
   try {
-    const apiKey = decryptApiKey(service.apiKeyCiphertext);
+    const apiKey = resolveServiceKey(service.apiKeyCiphertext, service.interfaceType);
     const outcome = await testProviderConnection({
       baseUrl: service.baseUrl,
       apiKey,
@@ -1091,15 +1633,17 @@ export async function testModelConnection(
       modelType: model.modelType as ModelType,
       providerKey: service.providerKey,
       embeddingDimension: EMBEDDING_DIMENSION,
+      timeoutMs: service.requestTimeoutSeconds ? service.requestTimeoutSeconds * 1000 : undefined,
+      extraHeaders: normalizeCustomHeaders(service.customHeaders),
       signal: options.signal,
     });
     result = outcome;
-  } catch {
+  } catch (error) {
     result = {
       ok: false,
       latency_ms: 0,
       error_code: 'ENCRYPTION_FAILED',
-      message: '密钥解密失败，请重新保存 API Key',
+      message: error instanceof AppError ? error.message : '密钥解密失败，请重新保存 API Key',
     };
   }
 

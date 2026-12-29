@@ -169,6 +169,13 @@
       "when": 1798520000000,
       "tag": "0023_index_enrichment_versions_confidence",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1798560000000,
+      "tag": "0024_model_service_cherry_fields",
+      "breakpoints": true
     }
   ]
 }

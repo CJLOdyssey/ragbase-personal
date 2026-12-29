@@ -26,6 +26,15 @@ import {
   PATCH as patchServiceRoute,
 } from '@/app/api/v1/model-services/[id]/route';
 import { POST as testServiceRoute } from '@/app/api/v1/model-services/[id]/test/route';
+import {
+  GET as listServiceKeysRoute,
+  POST as createServiceKeyRoute,
+} from '@/app/api/v1/model-services/[id]/keys/route';
+import {
+  DELETE as deleteServiceKeyRoute,
+  PATCH as patchServiceKeyRoute,
+} from '@/app/api/v1/model-services/[id]/keys/[keyId]/route';
+import { POST as fetchModelsRoute } from '@/app/api/v1/model-services/[id]/fetch-models/route';
 import { GET as listModelsRoute, POST as createModelRoute } from '@/app/api/v1/models/route';
 import {
   DELETE as deleteModelRoute,
@@ -76,6 +85,11 @@ interface ServiceBody {
   display_name: string;
   base_url: string;
   api_key_last4: string;
+  interface_type: string;
+  request_timeout_seconds: number | null;
+  stream_enabled: boolean;
+  custom_headers: Record<string, string>;
+  keys?: Array<{ id: string; api_key_last4: string; enabled: boolean }>;
   status: string;
   last_test_status: string;
   last_test_at: string | null;
@@ -88,7 +102,12 @@ interface ModelBody {
   id: string;
   service_id: string;
   name: string;
-  model_type: 'chat' | 'embedding';
+  model_type: 'chat' | 'embedding' | 'image';
+  model_group?: string;
+  display_name?: string;
+  model_kinds?: string[];
+  context_window?: number | null;
+  max_output_tokens?: number | null;
   enabled: boolean;
   capabilities: Record<string, unknown>;
   created_at: string;
@@ -261,6 +280,53 @@ function testService(cookie: string | undefined, id: string, body: unknown): Pro
   );
 }
 
+function listServiceKeys(cookie: string, id: string): Promise<Response> {
+  return listServiceKeysRoute(makeRequest(`/api/v1/model-services/${id}/keys`, { cookie }), {
+    params: Promise.resolve({ id }),
+  });
+}
+
+function createServiceKey(cookie: string, id: string, body: unknown): Promise<Response> {
+  return createServiceKeyRoute(
+    makeRequest(`/api/v1/model-services/${id}/keys`, {
+      method: 'POST',
+      cookie,
+      body,
+    }),
+    { params: Promise.resolve({ id }) },
+  );
+}
+
+function patchServiceKey(
+  cookie: string,
+  id: string,
+  keyId: string,
+  body: unknown,
+): Promise<Response> {
+  return patchServiceKeyRoute(
+    makeRequest(`/api/v1/model-services/${id}/keys/${keyId}`, {
+      method: 'PATCH',
+      cookie,
+      body,
+    }),
+    { params: Promise.resolve({ id, keyId }) },
+  );
+}
+
+function deleteServiceKey(cookie: string, id: string, keyId: string): Promise<Response> {
+  return deleteServiceKeyRoute(
+    makeRequest(`/api/v1/model-services/${id}/keys/${keyId}`, { method: 'DELETE', cookie }),
+    { params: Promise.resolve({ id, keyId }) },
+  );
+}
+
+function fetchServiceModels(cookie: string, id: string): Promise<Response> {
+  return fetchModelsRoute(
+    makeRequest(`/api/v1/model-services/${id}/fetch-models`, { method: 'POST', cookie }),
+    { params: Promise.resolve({ id }) },
+  );
+}
+
 function listModels(cookie?: string): Promise<Response> {
   return listModelsRoute(makeRequest('/api/v1/models', { cookie }));
 }
@@ -354,15 +420,25 @@ async function startProvider(): Promise<LocalProvider> {
   const expectedKey = 'synthetic-provider-live-key-123456';
   const server = createServer(async (req: IncomingMessage, res: ServerResponse) => {
     hitCount += 1;
-    const chunks: Buffer[] = [];
-    for await (const chunk of req) {
-      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-    }
     if (req.headers.authorization !== `Bearer ${expectedKey}`) {
       res.statusCode = 401;
       res.setHeader('content-type', 'application/json');
       res.end(JSON.stringify({ error: `unauthorized ${req.headers.authorization ?? ''}` }));
       return;
+    }
+    if (req.method === 'GET' && req.url === '/v1/models') {
+      res.statusCode = 200;
+      res.setHeader('content-type', 'application/json');
+      res.end(
+        JSON.stringify({
+          data: [{ id: 'provider-live-chat' }, { id: 'provider-live-embed' }],
+        }),
+      );
+      return;
+    }
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) {
+      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
     }
     const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as {
       dimensions?: number;
@@ -542,10 +618,15 @@ describe('model services, models and bindings APIs', () => {
           'created_at',
           'display_name',
           'id',
+          'custom_headers',
+          'interface_type',
+          'keys',
           'last_test_at',
           'last_test_error',
           'last_test_status',
           'provider_key',
+          'request_timeout_seconds',
+          'stream_enabled',
           'status',
           'updated_at',
         ].sort(),
@@ -1255,5 +1336,152 @@ describe('model services, models and bindings APIs', () => {
       clearAiPresetEnv();
       resetServerConfigCacheForTests();
     }
+  });
+
+  it('manages service keys, api options and fetched model lists through real endpoints', async () => {
+    const provider = await startProvider();
+    const user = await login('model-cherry-options@example.test', { firstLogin: true });
+    const created = await createServiceOk(user.cookie, {
+      provider_key: 'live',
+      display_name: 'Live Provider',
+      base_url: provider.baseUrl,
+      interface_type: 'custom',
+      request_timeout_seconds: 45,
+      stream_enabled: false,
+      custom_headers: { 'X-Trace': 'ragbase' },
+    });
+    expect(created).toMatchObject({
+      interface_type: 'custom',
+      request_timeout_seconds: 45,
+      stream_enabled: false,
+      custom_headers: { 'X-Trace': 'ragbase' },
+      api_key_last4: '',
+      keys: [],
+    });
+    // 未配置密钥时无法拉取模型，返回明确配置错误
+    await expectError(
+      await fetchServiceModels(user.cookie, created.id),
+      400,
+      'MODEL_CONFIG_INVALID',
+    );
+
+    const patched = await patchService(user.cookie, created.id, {
+      request_timeout_seconds: 30,
+      stream_enabled: true,
+      custom_headers: { 'X-Trace': 'next' },
+    });
+    expect(patched.status).toBe(200);
+    const patchedBody = (await patched.json()) as ServiceBody;
+    expect(patchedBody).toMatchObject({
+      request_timeout_seconds: 30,
+      stream_enabled: true,
+      custom_headers: { 'X-Trace': 'next' },
+    });
+
+    const firstKey = await createServiceKey(user.cookie, created.id, { api_key: PROVIDER_API_KEY });
+    expect(firstKey.status).toBe(201);
+    const withFirst = (await firstKey.json()) as ServiceBody;
+    expect(withFirst.api_key_last4).toBe('3456');
+    expect(withFirst.keys).toHaveLength(1);
+    expect(withFirst.keys?.[0]?.enabled).toBe(true);
+    const firstKeyId = withFirst.keys?.[0]?.id ?? '';
+    const maskedKeys = await listServiceKeys(user.cookie, created.id);
+    const maskedKeysText = await maskedKeys.text();
+    expect(maskedKeysText).toContain('3456');
+    expect(maskedKeysText).not.toContain(PROVIDER_API_KEY);
+
+    const secondKey = await createServiceKey(user.cookie, created.id, {
+      api_key: 'synthetic-second-key-9999',
+    });
+    expect(secondKey.status).toBe(201);
+    const withSecond = (await secondKey.json()) as ServiceBody;
+    expect(withSecond.keys).toHaveLength(2);
+    expect(withSecond.api_key_last4).toBe('3456');
+    const secondKeyId = withSecond.keys?.find((key) => key.id !== firstKeyId)?.id ?? '';
+
+    // 停用主密钥后主密钥切换到下一个启用密钥
+    const disabledFirst = await patchServiceKey(user.cookie, created.id, firstKeyId, {
+      enabled: false,
+    });
+    expect(disabledFirst.status).toBe(200);
+    const afterDisable = (await disabledFirst.json()) as ServiceBody;
+    expect(afterDisable.api_key_last4).toBe('9999');
+    // 最后一个启用密钥不允许停用/删除
+    await expectError(
+      await patchServiceKey(user.cookie, created.id, secondKeyId, { enabled: false }),
+      400,
+      'MODEL_CONFIG_INVALID',
+    );
+    await expectError(
+      await deleteServiceKey(user.cookie, created.id, secondKeyId),
+      400,
+      'MODEL_CONFIG_INVALID',
+    );
+    // 重新启用第一把，删除第二把后主密钥回到第一把
+    expect(
+      (await patchServiceKey(user.cookie, created.id, firstKeyId, { enabled: true })).status,
+    ).toBe(200);
+    const deletedSecond = await deleteServiceKey(user.cookie, created.id, secondKeyId);
+    expect(deletedSecond.status).toBe(200);
+    const afterDelete = (await deletedSecond.json()) as ServiceBody;
+    expect(afterDelete.keys).toHaveLength(1);
+    expect(afterDelete.api_key_last4).toBe('3456');
+
+    const fetched = await fetchServiceModels(user.cookie, created.id);
+    expect(fetched.status).toBe(200);
+    const outcome = (await fetched.json()) as {
+      fetched_count: number;
+      created_count: number;
+      total_models: number;
+    };
+    expect(outcome).toMatchObject({ fetched_count: 2, created_count: 2, total_models: 2 });
+    const again = await fetchServiceModels(user.cookie, created.id);
+    expect(((await again.json()) as { created_count: number }).created_count).toBe(0);
+
+    const models = (await (await listModels(user.cookie)).json()) as ModelBody[];
+    expect(models.map((item) => item.name).sort()).toEqual([
+      'provider-live-chat',
+      'provider-live-embed',
+    ]);
+    expect(models[0]).toMatchObject({ model_group: 'provider', model_kinds: ['text'] });
+
+    const modelCreated = await createModelOk(user.cookie, {
+      service_id: created.id,
+      name: 'custom-multi',
+      model_type: 'image',
+      display_name: '多模态模型',
+      model_group: 'vision',
+      model_kinds: ['text', 'image'],
+      context_window: 131072,
+      max_output_tokens: 8192,
+      capabilities: { caps: ['vision', 'reasoning'] },
+      input_price_per_million: 2,
+      output_price_per_million: 8,
+    });
+    expect(modelCreated).toMatchObject({
+      display_name: '多模态模型',
+      model_group: 'vision',
+      model_kinds: ['text', 'image'],
+      context_window: 131072,
+      max_output_tokens: 8192,
+      capabilities: { caps: ['vision', 'reasoning'] },
+    });
+    const editedModel = await patchModel(user.cookie, modelCreated.id, {
+      display_name: '多模态模型 2',
+      model_group: 'vision-pro',
+      model_kinds: ['text', 'image', 'video'],
+      context_window: 65536,
+      max_output_tokens: 4096,
+      capabilities: { caps: ['tools'] },
+    });
+    expect(editedModel.status).toBe(200);
+    expect(await editedModel.json()).toMatchObject({
+      display_name: '多模态模型 2',
+      model_group: 'vision-pro',
+      model_kinds: ['text', 'image', 'video'],
+      context_window: 65536,
+      max_output_tokens: 4096,
+      capabilities: { caps: ['tools'] },
+    });
   });
 });
