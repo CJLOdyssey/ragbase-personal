@@ -211,6 +211,7 @@
 - 变更范围控制：开发过程中本地只跑受影响页面的定向视觉测试；全量逐页对比放到发布前或 CI，避免本机资源不足。
 - 测试失败必须保留失败截图与 diff 结果，不得自动删除或覆盖。
 - 视觉验收结果属于交付证据，保存到 `output/`，不提交包含用户隐私数据的截图到公开仓库。
+- 单模块派生查看版：`scripts/build_model_service_preview.py`、`scripts/build_knowledge_base_preview.py` 从唯一真源 `docs/prototype/ragbase_personal.html` 派生出「仅模型服务」「仅知识库」的只读查看版到 `output/preview/*.html`（已 gitignore）。派生只做路由弹回、侧栏导航过滤与标题替换，不改任何视图代码，故不构成第二份原型，也不参与迭代；原型改动后重跑脚本即可刷新。
 
 #### 6.6 知识库详情 UI-04 验收记录（2026-12-23）
 - 页面/路由：`/knowledge-bases/[id]`（`src/app/(app)/knowledge-bases/[id]/page.tsx` + `knowledge_base_detail_client.tsx`，纯函数 `src/lib/ui/kb_detail.ts`），真实读取 KB 详情/资料分页/文件夹/标签/模型绑定，资料筛选（q/tag/collection_id/status/format）、启停 PATCH、批量移动/标签/删除、新建文件夹、信息编辑与搜索配置 PATCH 均接入真实 API；检索测试调用 `POST /api/v1/knowledge-bases/{id}/search`，hybrid 缺 Embedding 时真实降级 keyword 并展示降级提示；导入中 `pending/processing` 轮询真实状态，失败记录来自后端 `status=failed`，不伪造任务或成功状态。
