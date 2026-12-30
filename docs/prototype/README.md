@@ -79,3 +79,16 @@
 - **L2 只读导出切片**：`docs/prototype/slices/model_service_provider.html` 一份（外发用，入库但非判据，带源原型 sha 校验）。不再按模块新增第二份导出切片。
 - 新增模块只改 L0 两处：`#v45PvConfig` 加一项 + `#v45-pv-style` 加该 key 的隐藏规则，随后按需重跑壳脚本，不新建 HTML。
 - 命名统一目标：查询参数 `?preview=<key>`、key 用 kebab-case（`knowledge-base`、`model-service` 等）；现行 `?pv=` 在下次改主原型时顺手重命名（涉及主原型 v45 脚本、`scripts/build_module_preview.py`、`scripts/build_model_service_slice.mjs`、本 README 与单测），不单独开批。
+
+## 图标体系（官方来源，2026-12-30 核验）
+
+口径：全原型图标一律引用官方/权威来源，禁止 AI 自绘、手抄路径或字母色块占位；主原型内统一走 `RB_ICON_BASE` 与 `rbFileIconMarkup` / `rbProviderIconMarkup` / `rbBrandLogoMarkup`。
+
+| 类别 | 来源（版本/许可） | 落盘位置 | 备注 |
+|---|---|---|---|
+| 线条图标（约 123 个） | `lucide-static@1.96.0`（ISC，npm 2026-12-23） | 主原型 `ICONS` 内联官方 24×24 inner SVG | 10 个旧键为别名（如 help→circle-help、logout→log-out、ms-fetch→download） |
+| 文件类型图标（18 个） | 微软 `@fluentui/react-file-type-icons@8.18.4`（MIT）官方 CDN 96px SVG | `assets/icons/file_types/` | 按扩展名映射（archive/audio/code/csv/docx/html/md/pdf/photo/pptx/rtf/txt/vector/video/xlsx/xml/zip/genericfile）；webp 官方未单列，归 photo；不提取 `imageres.dll.mun`（EULA 不可再分发、Office 类型图标不在 DLL） |
+| 模型厂商标（10 个预设） | DeepSeek/Qwen/Gemini/Ollama/Moonshot/OpenRouter 取 Simple Icons 16.42.0（CC0）；OpenAI 取 Simple Icons 12.4.0；智谱取官方 `https://z-cdn.chatglm.cn/z-ai/static/logo.svg`；硅基流动取官方 `https://www.siliconflow.cn/logo-new.svg` mark；火山引擎取官方 favicon PNG | `assets/icons/brands/` | 文件名按 key：deepseek/qwen/gemini/ollama/moonshot/openrouter/openai/siliconflow/zhipu/volcengine；自定义服务商沿用既定正六边形 Y |
+| 品牌 Logo | 冻结资产 `assets/logo/default_logo.svg`（唯一真源，`tests/unit/brand_assets.test.ts` 守卫） | `assets/logo/` | 原型只换文件不另起图形 |
+
+已核验来源页：`https://www.npmjs.com/package/lucide-static`、`https://www.npmjs.com/package/@fluentui/react-file-type-icons`、`https://res.cdn.office.net/files/fabric-cdn-prod_20260917.001/assets/item-types/96/docx.svg`、`https://simpleicons.org`、`https://www.zhipuai.cn`、`https://www.siliconflow.cn`、`https://openai.com/brand/`。

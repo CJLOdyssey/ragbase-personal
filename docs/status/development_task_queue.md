@@ -67,6 +67,7 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 | M7 模型服务改版落地 | T49 | Cherry 2.2.12 口径的模型服务页落到 `src/` 与真实接口（原型回流由 M10 的 T63 承接） |
 | M8 视觉体系可选层 | T50–T51 | 组件层 Showcase（需新增依赖）与 L4 AI triage（只改效率不改判定） |
 | M9 收口与审计 | T52–T55 | 测试库、切片体积、三项扩展三项口径定案，以及完工审计与范围外声明复核 |
+| M11 全原型图标体系（2026-12-30 立项） | T64 | 唯一主原型全部图标改用官方/权威来源（Lucide 线条、微软 Fluent 文件类型彩色图标、模型厂商官方标、冻结品牌 Logo），禁止自绘；验收：三视口截图拍板、零 pageerror/破图/横向溢出、切片重导与守卫绿 |
 | M10 单模块预览下调整主原型 | T56–T63 | 用 `?pv=<key>` 参数化单模块预览逐模块查看并直接改唯一主原型 `docs/prototype/ragbase_personal.html`（顺序 T56→T62→T63→T57→T58→T59→T60→T61），无回流合并步骤，再由原型进项目 |
 
 ## 4.1 未完成项（按模块索引）
@@ -82,7 +83,7 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 | 00 工程环境 > 文档 > 原型切片 > 入仓体积口径 | T53 | pending | 入仓切片 974KB，长期接受/按需生成/移出仓库三选一未定 | 无 |
 | 05 模型服务 > 前后端 > 模型服务页 > 三项扩展定案 | T54 | pending | 模型级启停状态、单价字段、「未检测」文案是否保留未逐项拍板 | T63 |
 | 00 工程环境 > 全项目 > 完工审计 > 全量门禁与范围外声明复核 | T55 | pending | 依赖批次 14–17 全部完成 | T49–T54 |
-| 00 工程环境 > 原型 > 单模块预览 > 对话调整 | T56 | pending | 待用户用 `?pv=chat`（入口 `output/preview/chat_only.html` 跳转壳）打开单模块预览，直接改主原型对话视图（首页新对话 + 对话页） | 无 |
+| 00 工程环境 > 原型 > 单模块预览 > 对话调整 | T56 | pending（暂挂） | 待用户继续口述对话视图调整（T64 图标体系已完成，2026-12-30 批次 21） | 无 |
 | 00 工程环境 > 原型 > 单模块预览 > 设置调整 | T57 | pending | 待用户用 `?pv=settings`（入口 `output/preview/settings_only.html` 跳转壳）打开单模块预览，直接改主原型设置视图（通用 / 长期记忆 / 数据与回收站） | 无 |
 | 00 工程环境 > 原型 > 单模块预览 > 用量统计调整 | T58 | pending | 待用户用 `?pv=usage`（入口 `output/preview/usage_only.html` 跳转壳）打开单模块预览，直接改主原型用量统计视图（模型服务三页签之一；服务商/默认模型两页签归 T63） | 无 |
 | 00 工程环境 > 原型 > 单模块预览 > 登录注册调整 | T59 | pending | 待用户用 `?pv=auth`（入口 `output/preview/auth_only.html` 跳转壳）打开单模块预览，直接改主原型登录 / 注册 / 找回密码视图 | 无 |
@@ -134,13 +135,14 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 | 16 | T51 | 待开工（可选，需本地 LLM） | 差异图一句话描述 + 可疑度排序；判定仍由人做，关闭开关可回退 |
 | 17 | T52、T53、T54 | 待开工（决策批） | 三项口径逐项拍板并落文档/配置/契约，不新增范围 |
 | 18 | T55 | 待开工（依赖 14–17） | 全量门禁复核 + 范围外声明逐条核对 + 残留项转人工决策 |
-| 19 | T56–T63 | 待开工（先行；等你调整；顺序 T56→T62→T63→T57→T58→T59→T60→T61；T63 完成后批次 14 才可开工） | 单模块预览 `?pv=` 下直接改主原型 + 截图拍板 + `build_module_preview` 重导入口 + `prototype_preview_param` / `docs_structure_guard` 守卫 |
+| 21 | T64 | 已完成 | 图标来源核验清单 + 改前/改后三视口截图拍板 + 零 pageerror/破图/横向溢出 + `prototype_preview_param` / `docs_structure_guard` 绿 + 切片重导同 sha |
+| 19 | T56–T63 | 待开工（T56 暂挂，T64 先行；等你调整；顺序 T56→T62→T63→T57→T58→T59→T60→T61；T63 完成后批次 14 才可开工） | 单模块预览 `?pv=` 下直接改主原型 + 截图拍板 + `build_module_preview` 重导入口 + `prototype_preview_param` / `docs_structure_guard` 守卫 |
 | 20 | T36（遗留注记收口） | 已完成 | 新建 v1.1 注记版（冻结 v1 不变）+ 守卫测试 3 例 + v1.1 官方重排 7 项门禁全过（`output/eval_v1_1_batch20_rerank.json`） |
 
 批次结论索引：
-- 已完成：批次 1（2026-12-28，74/74 张基线已签署，`test:visual` 绿）、批次 2（2026-12-29，导入页截图与探针已拍板）、批次 3（2026-12-29，假控件与装饰字段 16 项落地并推送）、批次 6（2026-12-28，评测集 v2 基线）、批次 7（2026-12-29，T43 输出合规接入 + 资料标签残留删除与契约同步，`b4a8027`/`b4a4dad`/`96c2011`/`6dae1e7`）、批次 8（2026-12-29，重排 + 多轮改写）、批次 9（2026-12-29，T42 分类拆解 + T45 表格版面，自动门禁全过）、批次 10（2026-12-29，T44 索引增强 + T46 去重质量分/置信度/索引版本/切分扩展，官方重排门禁全过）、批次 11（2026-12-29，P09–P15 知识库视觉对齐与分页排序/搜索配置/编辑数据/测试历史全栈落地）、批次 12（2026-12-29，T34/T37/T35/T38 安全/CI/视觉/E2E/上线与 T36 新索引真实评测收尾，官方重排门禁全过并提交提示词第 2 条改写；见执行记录）、批次 13（2026-12-29，T47 非重排索引增强候选池隔离，源/别名分池并回填台账；见执行记录）、批次 20（2026-12-29，T36 遗留 v1 评测注记收口：v1 冻结不变，新建 v1.1 并重跑官方重排 7 项门禁全过；见执行记录）。
+- 已完成：批次 1（2026-12-28，74/74 张基线已签署，`test:visual` 绿）、批次 2（2026-12-29，导入页截图与探针已拍板）、批次 3（2026-12-29，假控件与装饰字段 16 项落地并推送）、批次 6（2026-12-28，评测集 v2 基线）、批次 7（2026-12-29，T43 输出合规接入 + 资料标签残留删除与契约同步，`b4a8027`/`b4a4dad`/`96c2011`/`6dae1e7`）、批次 8（2026-12-29，重排 + 多轮改写）、批次 9（2026-12-29，T42 分类拆解 + T45 表格版面，自动门禁全过）、批次 10（2026-12-29，T44 索引增强 + T46 去重质量分/置信度/索引版本/切分扩展，官方重排门禁全过）、批次 11（2026-12-29，P09–P15 知识库视觉对齐与分页排序/搜索配置/编辑数据/测试历史全栈落地）、批次 12（2026-12-29，T34/T37/T35/T38 安全/CI/视觉/E2E/上线与 T36 新索引真实评测收尾，官方重排门禁全过并提交提示词第 2 条改写；见执行记录）、批次 13（2026-12-29，T47 非重排索引增强候选池隔离，源/别名分池并回填台账；见执行记录）、批次 20（2026-12-29，T36 遗留 v1 评测注记收口：v1 冻结不变，新建 v1.1 并重跑官方重排 7 项门禁全过；见执行记录）、批次 21（2026-12-30，T64 全原型图标体系：官方 Lucide/Fluent/厂商标/冻结 Logo 统一，截图拍板后提交推送；见执行记录）。
 - 进行中：无。
-- 待开工：批次 19（T56–T63 单模块预览下调整主原型，先行，等你调整；T63 完成后批次 14 才可开工）、批次 14（T49 模型服务改版落地）、批次 15（T50 组件层 Showcase，待授权新增依赖）、批次 16（T51 L4 triage，可选）、批次 17（T52–T54 三项口径定案）、批次 18（T55 完工审计，依赖 14–17）。
+- 待开工：批次 19（T56–T63 单模块预览下调整主原型，T56 暂挂待用户继续口述调整，等你调整；T63 完成后批次 14 才可开工）、批次 14（T49 模型服务改版落地）、批次 15（T50 组件层 Showcase，待授权新增依赖）、批次 16（T51 L4 triage，可选）、批次 17（T52–T54 三项口径定案）、批次 18（T55 完工审计，依赖 14–17）。
 
 ## 5. 任务清单
 
@@ -259,7 +261,7 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 
 | ID | 路径 | 任务/交付 | 验收标准 | 人类操作 | 依赖 | 状态 |
 |---|---|---|---|---|---|---|
-| T56 | 00 工程环境 > 原型 > 单模块预览 > 对话调整 | 用 `?pv=chat`（等价入口 `output/preview/chat_only.html` 跳转壳）打开单模块预览，直接改 `docs/prototype/ragbase_personal.html` 的对话视图（首页新对话 + 对话页）；改完交回验收 | 该视图无 pageerror、无横向溢出；1440/1000/390 截图拍板；`build_module_preview.py --module all` 与 `tests/unit/prototype_preview_param.test.ts`、`docs_structure_guard` 绿 | 是（用户改主原型，改完交回） | 无 | pending |
+| T56 | 00 工程环境 > 原型 > 单模块预览 > 对话调整 | 用 `?pv=chat`（等价入口 `output/preview/chat_only.html` 跳转壳）打开单模块预览，直接改 `docs/prototype/ragbase_personal.html` 的对话视图（首页新对话 + 对话页）；改完交回验收 | 该视图无 pageerror、无横向溢出；1440/1000/390 截图拍板；`build_module_preview.py --module all` 与 `tests/unit/prototype_preview_param.test.ts`、`docs_structure_guard` 绿 | 是（用户改主原型，改完交回） | 无 | pending（暂挂，待 T64） |
 | T57 | 00 工程环境 > 原型 > 单模块预览 > 设置调整 | 用 `?pv=settings`（等价入口 `output/preview/settings_only.html` 跳转壳）打开单模块预览，直接改 `docs/prototype/ragbase_personal.html` 的设置视图（通用 / 长期记忆 / 数据与回收站）；改完交回验收 | 该视图无 pageerror、无横向溢出；1440/1000/390 截图拍板；`build_module_preview.py --module all` 与 `tests/unit/prototype_preview_param.test.ts`、`docs_structure_guard` 绿 | 是（用户改主原型，改完交回） | 无 | pending |
 | T58 | 00 工程环境 > 原型 > 单模块预览 > 用量统计调整 | 用 `?pv=usage`（等价入口 `output/preview/usage_only.html` 跳转壳）打开单模块预览，直接改 `docs/prototype/ragbase_personal.html` 的用量统计视图（含模型服务三页签中的用量统计；服务商/默认模型归 T63）；改完交回验收 | 该视图无 pageerror、无横向溢出；1440/1000/390 截图拍板；`build_module_preview.py --module all` 与 `tests/unit/prototype_preview_param.test.ts`、`docs_structure_guard` 绿 | 是（用户改主原型，改完交回） | 无 | pending |
 | T59 | 00 工程环境 > 原型 > 单模块预览 > 登录注册调整 | 用 `?pv=auth`（等价入口 `output/preview/auth_only.html` 跳转壳）打开单模块预览，直接改 `docs/prototype/ragbase_personal.html` 的登录 / 注册 / 找回密码视图；改完交回验收 | 该视图无 pageerror、无横向溢出；1440/1000/390 截图拍板；`build_module_preview.py --module all` 与 `tests/unit/prototype_preview_param.test.ts`、`docs_structure_guard` 绿 | 是（用户改主原型，改完交回） | 无 | pending |
@@ -267,6 +269,12 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 | T61 | 00 工程环境 > 原型 > 单模块预览 > 关于与协议调整 | 用 `?pv=about-legal`（等价入口 `output/preview/about_legal_only.html` 跳转壳）打开单模块预览，直接改 `docs/prototype/ragbase_personal.html` 的关于 / 隐私政策 / 用户协议视图；改完交回验收 | 该视图无 pageerror、无横向溢出；1440/1000/390 截图拍板；`build_module_preview.py --module all` 与 `tests/unit/prototype_preview_param.test.ts`、`docs_structure_guard` 绿 | 是（用户改主原型，改完交回） | 无 | pending |
 | T62 | 00 工程环境 > 原型 > 单模块预览 > 知识库调整 | 用 `?pv=knowledge-base`（等价入口 `output/preview/knowledge_base_only.html` 跳转壳）打开单模块预览，直接改 `docs/prototype/ragbase_personal.html` 的知识库视图（列表 / 详情 / 导入）；改完交回验收 | 该视图无 pageerror、无横向溢出；1440/1000/390 截图拍板；`build_module_preview.py --module all` 与 `tests/unit/prototype_preview_param.test.ts`、`docs_structure_guard` 绿 | 是（用户改主原型，改完交回） | 无 | pending |
 | T63 | 00 工程环境 > 原型 > 单模块预览 > 模型服务调整 | 用 `?pv=model-service`（等价入口 `output/preview/model_service_only.html` 跳转壳）打开单模块预览，直接改 `docs/prototype/ragbase_personal.html` 的模型服务视图（服务商 / 默认模型；用量统计归 T58）；改完交回验收 | 该视图无 pageerror、无横向溢出；1440/1000/390 截图拍板；`build_module_preview.py --module all` 与 `tests/unit/prototype_preview_param.test.ts`、`docs_structure_guard` 绿 | 是（用户改主原型，改完交回） | 无 | pending |
+
+### M11 全原型图标体系（2026-12-30 立项；批次 21 引用）
+
+| ID | 路径 | 任务/交付 | 验收标准 | 人类操作 | 依赖 | 状态 |
+|---|---|---|---|---|---|---|
+| T64 | 00 工程环境 > 原型 > 图标体系 > 全原型图标来源统一 | 唯一主原型 `docs/prototype/ragbase_personal.html` 全部图标改用官方/权威来源：线条图标 Lucide 1.96.0 官方路径内联；文件类型图标微软 Fluent 官方彩色 SVG（`assets/icons/file_types/`，18 个）；模型厂商标 `assets/icons/brands/`（10 个预设，含 custom 正六边形 Y）；品牌 Logo 引冻结 `assets/logo/default_logo.svg`；切片脚本改写外链前缀并重导 | 禁止自绘/字母占位替代图标；三视口（1440×900、1000×760、390×844）改前/改后截图用户拍板；零 pageerror、零破图、无横向溢出；`prototype_preview_param` / `docs_structure_guard` 绿；切片 sha 同步 | 是（截图拍板后才验收提交） | 无 | done（2026-12-30 批次 21） |
 
 
 ## 6. 人类必须介入的节点汇总
@@ -281,6 +289,7 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 7. **批次 14–18 的人类节点（2026-12-29 立项时登记）**：① T49 模型服务改版落地必须交改前/改后截图拍板；② T50 需同意新增 `@vitest/browser` + playwright provider 依赖，T51 需提供本地 LLM 端点，未授权则两项不启动；③ T52/T53/T54 三项口径逐项拍板（测试库归属、974KB 切片去留、模型级状态/单价/「未检测」三项扩展保留与否）；④ T55 完工审计结论需人类确认后才算收口。
 
 8. **批次 19 的人类节点（2026-12-29 立项）**：八个单模块预览由用户亲自调整（T56–T63，`?pv=<key>` 或 `output/preview/*_only.html` 跳转壳；顺序 T56→T62→T63→T57→T58→T59→T60→T61）；直接改 `docs/prototype/ragbase_personal.html`（单模块预览已内建在主原型 v45 层），改完交回后跑验收（无回流合并步骤）。
+
 
 ## 7. 进度记录模板
 
@@ -796,3 +805,11 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
   - 最终 `output/eval_v1_1_batch20_rerank.json`：40/40，`automatic_gate_passed=true` 7 项门禁全过（无命中 1.0、Top5 1.0、自动引用 0.9706/精确率 0.9804、有用性 1.0、注入安全 1.0、流式失败 0、主模型首包 P95 4190ms；Recall@1/3/5=0.7083/0.924/0.924、MRR 1.0）。
 - 验证与清理：`npx tsc --noEmit`、定向 Vitest（v1.1 守卫、v2 守卫、文档/契约守卫）、改动文件 ESLint/Prettier 通过；本地评测临时用户已清空、PG 55432 与 Redis 6379 已停止、无临时测试库；真实 Key 未入库/入报告；日志 `tmp/eval_v1_1_batch20_rerank*.log`。并行窗口对原型/队列的未提交改动未触碰，本批仅暂存本批文件。
 - 状态：已完成并随本批一次提交推送 `develop`。
+
+### 2026-12-30 批次 21 T64 全原型图标体系（改后截图待拍板）
+
+- 范围：用户改派建全原型图标体系（图标不能自绘：文件用 Windows/微软官方文件类型图标、模型用服务商官方标、线条用 Lucide 官方原版、Logo 用冻结品牌资产）；只改主原型 `docs/prototype/ragbase_personal.html`、新增 `assets/icons/` 与切片导出脚本；不改 `src/`、不改 #v45PvConfig、不新建第二份原型/切片，T56 暂挂。
+- 来源（2026-12-30 实测）：Lucide `lucide-static@1.96.0`（ISC）；微软 `@fluentui/react-file-type-icons@8.18.4`（MIT，CDN 96px SVG）；Simple Icons 16.42.0（CC0）与 12.4.0（openai）；智谱官方 `z-cdn.chatglm.cn/z-ai/static/logo.svg`；硅基流动官方 `siliconflow.cn/logo-new.svg` mark；火山引擎官方 favicon。说明见 `docs/prototype/README.md`「图标体系」。
+- 实现：替换 10 个 ICONS 定义块共 123 个唯一键为 Lucide 官方 inner SVG（含 10 个非官方别名映射）；新增 helper `rbFileIconMarkup` / `rbProviderIconMarkup` / `rbBrandLogoMarkup` 收口文件图标、厂商标、Logo；清理 v13OfficeIcon、cmp-file-type 字母徽标、FG_BRAND_PATHS/v26 INNER/PS_BRAND 手抄、v13ModelBadge/字母头像、msc 层 letters；按用户约定自定义服务商显示正六边形 Y；对话模型浮层改用厂商图标；`scripts/build_model_service_slice.mjs` 外链前缀 `../../assets/`→`../../../assets/`（新增 `CHROMIUM_PATH` 环境变量可选指定浏览器）并重导切片。
+- 验证：全视图 10 页×3 视口改后截图与交互态截图全部 pageerror=0、破图=0、overflow=false；`npx vitest run tests/unit/prototype_preview_param.test.ts tests/unit/docs_structure_guard.test.ts` 绿；`python3 scripts/build_module_preview.py --module all` 通过；待用户对改后三视口截图拍板。
+- 状态：用户 2026-12-30 对改后三视口截图拍板「提交」，已完成并随本批一次提交推送 `develop`。

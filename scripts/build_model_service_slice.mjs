@@ -36,7 +36,7 @@ const stripInlineHandlers = (el) => {
   });
 };
 
-const browser = await chromium.launch();
+const browser = await chromium.launch(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {});
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
 const errors = [];
 page.on('pageerror', (e) => errors.push(String(e)));
@@ -168,10 +168,11 @@ ${runtime}
 </html>
 `;
 
+const htmlOut = html.replaceAll('../../assets/', '../../../assets/');
 mkdirSync(dirname(OUT), { recursive: true });
-writeFileSync(OUT, html);
+writeFileSync(OUT, htmlOut);
 console.log(`written ${OUT}`);
-console.log(`  bytes: ${html.length}`);
+console.log(`  bytes: ${htmlOut.length}`);
 console.log(`  panels: ${panels.map((p) => `${p.label}(${p.html.length})`).join(', ')}`);
 console.log(`  page errors: ${errors.length}`);
 
