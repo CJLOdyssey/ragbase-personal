@@ -68,7 +68,7 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 | M8 视觉体系可选层 | T50–T51 | 组件层 Showcase（需新增依赖）与 L4 AI triage（只改效率不改判定） |
 | M9 收口与审计 | T52–T55 | 测试库、切片体积、三项扩展三项口径定案，以及完工审计与范围外声明复核 |
 | M11 全原型图标体系（2026-12-30 立项） | T64 | 唯一主原型全部图标改用官方/权威来源（Lucide 线条、微软 Fluent 文件类型彩色图标、模型厂商官方标、冻结品牌 Logo），禁止自绘；验收：三视口截图拍板、零 pageerror/破图/横向溢出、切片重导与守卫绿 |
-| M12 知识库检索配置 FastGPT 对齐（2026-12-30 立项；批次 22、23 引用） | T65–T71 | 检索参数从知识库 `settings.search` 迁到应用级（单一助手 → 设置页新增「检索」分区，默认回落 `config.rag`）；模型类型补 `rerank` 与默认重排模型；问答与搜索测试都读应用级参数；搜索测试 11 项参数随请求发送不落库、测试历史只取 `session_id IS NULL`；资料处理模式/原文长度/分块数取真实字段；重复判定服务端化；训练中禁切索引后端校验；不做权限配置与协作者 |
+| M12 知识库检索配置 FastGPT 对齐（2026-12-30 立项；批次 22、23 引用） | T65–T71 | 检索参数从知识库 `settings.search` 迁到应用级（单一助手 → 设置页新增「检索」分区，默认回落 `config.rag`）；模型类型补 `rerank` 与默认重排模型；问答与搜索测试都读应用级参数；搜索测试区「搜索配置」弹窗（3 页签）11 项参数只回填本次测试表单、随请求发送不落库、测试历史只取 `session_id IS NULL`；资料处理模式/原文长度/分块数取真实字段；重复判定服务端化；训练中禁切索引后端校验；不做权限配置与协作者 |
 | M10 单模块预览下调整主原型 | T56–T63 | 用 `?pv=<key>` 参数化单模块预览逐模块查看并直接改唯一主原型 `docs/prototype/ragbase_personal.html`（顺序 T56→T62→T63→T57→T58→T59→T60→T61），无回流合并步骤，再由原型进项目 |
 
 ## 4.1 未完成项（按模块索引）
@@ -84,7 +84,6 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 | 00 工程环境 > 文档 > 原型切片 > 入仓体积口径 | T53 | pending | 入仓切片 974KB，长期接受/按需生成/移出仓库三选一未定 | 无 |
 | 05 模型服务 > 前后端 > 模型服务页 > 三项扩展定案 | T54 | pending | 模型级启停状态、单价字段、「未检测」文案是否保留未逐项拍板 | T63 |
 | 00 工程环境 > 全项目 > 完工审计 > 全量门禁与范围外声明复核 | T55 | pending | 依赖批次 14–17 全部完成 | T49–T54 |
-| 00 工程环境 > 原型 > 单模块预览 > 对话调整 | T56 | pending（暂挂） | 待自动调整主原型对话视图（`?pv=chat` 单模块预览下；T64 图标体系已完成，2026-12-30 批次 21）→ 三视口改前/改后截图用户确认 | 无 |
 | 00 工程环境 > 原型 > 单模块预览 > 设置调整 | T57 | pending | 待自动调整主原型设置视图（通用 / 长期记忆 / 数据与回收站）（`?pv=settings` 单模块预览下，入口 `output/preview/settings_only.html` 跳转壳）→ 三视口改前/改后截图用户确认 | 无 |
 | 00 工程环境 > 原型 > 单模块预览 > 用量统计调整 | T58 | pending | 待自动调整主原型用量统计视图（模型服务三页签之一；服务商/默认模型两页签归 T63）（`?pv=usage` 单模块预览下，入口 `output/preview/usage_only.html` 跳转壳）→ 三视口改前/改后截图用户确认 | 无 |
 | 00 工程环境 > 原型 > 单模块预览 > 登录注册调整 | T59 | pending | 待自动调整主原型登录 / 注册 / 找回密码视图（`?pv=auth` 单模块预览下，入口 `output/preview/auth_only.html` 跳转壳）→ 三视口改前/改后截图用户确认 | 无 |
@@ -95,7 +94,7 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 | 05 模型服务 > 前后端 > 模型类型 > rerank 与默认重排模型 | T67 | pending | 模型类型仅 chat/embedding/image；补 rerank 类型、模型服务 UI、默认重排模型绑定、引用保护 | 无 |
 | 01 知识库 > 前后端 > 检索配置 > 应用级检索参数与设置页「检索」分区 | T65 | pending | `settings.search` 为知识库级；改用户级存储与 GET/PATCH 接口，11 项照搬 FastGPT，默认回落 `config.rag`，设置页新增「检索」分区 | T67 |
 | 01 知识库 > 前后端 > 检索链路 > 问答与搜索读取应用级检索参数 | T66 | pending | 问答写死 hybrid + `config.rag`；改读应用级参数，rerank 用 `rerankModelId`（缺省默认重排模型），问题优化用 `extensionModelId`（缺省 chat 绑定），`limit` token 预算裁剪 | T65,T67 |
-| 01 知识库 > 前后端 > 搜索测试 > 请求参数化、删库级搜索配置、测试历史来源 | T68 | pending | 删知识库「搜索配置」弹窗与 `settings.search`（含原型同步）；搜索测试内联 11 项随请求带参不落库；测试历史只取 `session_id IS NULL` | T65,T67 |
+| 01 知识库 > 前后端 > 搜索测试 > 请求参数化、删库级搜索配置、测试历史来源 | T68 | pending | 删知识库持久化「搜索配置」弹窗与 `settings.search`（含原型同步）；搜索测试区「搜索配置」弹窗（3 页签，11 项）只回填本次测试表单、随请求带参不落库；测试历史只取 `session_id IS NULL` | T65,T67 |
 | 01 知识库 > 前端 > 资料展示 > 处理模式与原文/分块计数 | T69 | pending | 处理模式写死「分块存储」→ 按 `parse_config.training_type`；原文长度/分块数取 `raw_text_length`/`chunk_count` | 无 |
 | 01 知识库 > 前后端 > 资料导入 > 服务端重复判定 | T70 | pending | 前端只比前 100 条且仅本地文件；改服务端判定并回传结果，前端出跳过/覆盖/保留 | 无 |
 | 01 知识库 > 前后端 > 资料列表 > 训练中禁切索引与表单纯净化 | T71 | pending | 前端只看当前页 20 条；后端补「有 pending/processing 资料禁切索引模型」；去模型必填星号；删权限文案；删 `chunkLimitFromSettings` 死导出 | 无 |
@@ -146,15 +145,15 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 | 17 | T52、T53、T54 | 待开工（决策批） | 三项口径逐项拍板并落文档/配置/契约，不新增范围 |
 | 18 | T55 | 待开工（依赖 14–17） | 全量门禁复核 + 范围外声明逐条核对 + 残留项转人工决策 |
 | 21 | T64 | 已完成 | 图标来源核验清单 + 改前/改后三视口截图拍板 + 零 pageerror/破图/横向溢出 + `prototype_preview_param` / `docs_structure_guard` 绿 + 切片重导同 sha |
-| 19 | T56–T63 | 待开工（T56 暂挂，T64 先行；自动调整 + 用户确认；一次只做一个视图、确认拍板后才进下一个，不批量全调；顺序 T56→T62→T63→T57→T58→T59→T60→T61；T63 完成后批次 14 才可开工） | 单模块预览 `?pv=` 下自动调整主原型 + 改前/改后三视口截图用户确认拍板 + `build_module_preview` 重导入口 + `prototype_preview_param` / `docs_structure_guard` 守卫 |
+| 19 | T56–T63 | 进行中（2026-12-30：T56 对话视图已自动调整并通过用户截图拍板；下一个 T62 知识库；一次只做一个视图、拍板后才进下一个，不批量全调；顺序 T56→T62→T63→T57→T58→T59→T60→T61；全批结束一次提交推送；T63 完成后批次 14 才可开工） | 单模块预览 `?pv=` 下自动调整主原型 + 改前/改后三视口截图用户确认拍板 + `build_module_preview` 重导入口 + `prototype_preview_param` / `docs_structure_guard` 守卫 |
 | 20 | T36（遗留注记收口） | 已完成 | 新建 v1.1 注记版（冻结 v1 不变）+ 守卫测试 3 例 + v1.1 官方重排 7 项门禁全过（`output/eval_v1_1_batch20_rerank.json`） |
 | 22 | T65–T68 | 待开工（先行；逻辑序 T67→T65→T66→T68；改主原型/模型服务页与批次 19、14 串行） | 三视口改前/改后截图拍板 + 契约双向守卫 + 检索/设置/模型定向单测 + build + 守卫绿 + 一条推一次 |
 | 23 | T69–T71 | 待开工（无依赖，建议在批次 22 后；逻辑序 T69→T70→T71） | 三视口改前/改后截图拍板 + 定向单测 + build + 守卫绿 + 一条推一次 |
 
 批次结论索引：
 - 已完成：批次 1（2026-12-28，74/74 张基线已签署，`test:visual` 绿）、批次 2（2026-12-29，导入页截图与探针已拍板）、批次 3（2026-12-29，假控件与装饰字段 16 项落地并推送）、批次 6（2026-12-28，评测集 v2 基线）、批次 7（2026-12-29，T43 输出合规接入 + 资料标签残留删除与契约同步，`b4a8027`/`b4a4dad`/`96c2011`/`6dae1e7`）、批次 8（2026-12-29，重排 + 多轮改写）、批次 9（2026-12-29，T42 分类拆解 + T45 表格版面，自动门禁全过）、批次 10（2026-12-29，T44 索引增强 + T46 去重质量分/置信度/索引版本/切分扩展，官方重排门禁全过）、批次 11（2026-12-29，P09–P15 知识库视觉对齐与分页排序/搜索配置/编辑数据/测试历史全栈落地）、批次 12（2026-12-29，T34/T37/T35/T38 安全/CI/视觉/E2E/上线与 T36 新索引真实评测收尾，官方重排门禁全过并提交提示词第 2 条改写；见执行记录）、批次 13（2026-12-29，T47 非重排索引增强候选池隔离，源/别名分池并回填台账；见执行记录）、批次 20（2026-12-29，T36 遗留 v1 评测注记收口：v1 冻结不变，新建 v1.1 并重跑官方重排 7 项门禁全过；见执行记录）、批次 21（2026-12-30，T64 全原型图标体系：官方 Lucide/Fluent/厂商标/冻结 Logo 统一，截图拍板后提交推送；见执行记录）。
-- 进行中：无。
-- 待开工：批次 22（T65–T68 知识库检索配置 FastGPT 对齐·检索链路，先行）、批次 23（T69–T71 知识库检索配置 FastGPT 对齐·资料口径与清理）、批次 19（T56–T63 单模块预览下自动调整主原型 + 用户确认，T56 暂挂待 T64 验收后继续；T63 完成后批次 14 才可开工）、批次 14（T49 模型服务改版落地）、批次 15（T50 组件层 Showcase，待授权新增依赖）、批次 16（T51 L4 triage，可选）、批次 17（T52–T54 三项口径定案）、批次 18（T55 完工审计，依赖 14–17）。
+- 进行中：批次 19（T56–T63 单模块预览下自动调整主原型 + 用户确认；2026-12-30 T56 已拍板通过，下一个 T62 知识库；未提交，全批结束一次提交推送）。
+- 待开工：批次 22（T65–T68 知识库检索配置 FastGPT 对齐·检索链路，先行）、批次 23（T69–T71 知识库检索配置 FastGPT 对齐·资料口径与清理）、批次 14（T49 模型服务改版落地）、批次 15（T50 组件层 Showcase，待授权新增依赖）、批次 16（T51 L4 triage，可选）、批次 17（T52–T54 三项口径定案）、批次 18（T55 完工审计，依赖 14–17）。
 
 ## 5. 任务清单
 
@@ -273,7 +272,7 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 
 | ID | 路径 | 任务/交付 | 验收标准 | 人类操作 | 依赖 | 状态 |
 |---|---|---|---|---|---|---|
-| T56 | 00 工程环境 > 原型 > 单模块预览 > 对话调整 | 用 `?pv=chat`（等价入口 `output/preview/chat_only.html` 跳转壳）打开单模块预览，自动调整 `docs/prototype/ragbase_personal.html` 的对话视图（首页新对话 + 对话页）；交改前/改后三视口截图由用户确认拍板 | 该视图无 pageerror、无横向溢出；1440/1000/390 截图拍板；`build_module_preview.py --module all` 与 `tests/unit/prototype_preview_param.test.ts`、`docs_structure_guard` 绿 | 是（用户确认截图拍板） | 无 | pending（暂挂，待 T64） |
+| T56 | 00 工程环境 > 原型 > 单模块预览 > 对话调整 | 用 `?pv=chat`（等价入口 `output/preview/chat_only.html` 跳转壳）打开单模块预览，自动调整 `docs/prototype/ragbase_personal.html` 的对话视图（首页新对话 + 对话页）；交改前/改后三视口截图由用户确认拍板 | 该视图无 pageerror、无横向溢出；1440/1000/390 截图拍板；`build_module_preview.py --module all` 与 `tests/unit/prototype_preview_param.test.ts`、`docs_structure_guard` 绿 | 是（用户确认截图拍板） | 无 | done（2026-12-30 用户拍板通过） |
 | T57 | 00 工程环境 > 原型 > 单模块预览 > 设置调整 | 用 `?pv=settings`（等价入口 `output/preview/settings_only.html` 跳转壳）打开单模块预览，自动调整 `docs/prototype/ragbase_personal.html` 的设置视图（通用 / 长期记忆 / 数据与回收站）；交改前/改后三视口截图由用户确认拍板 | 该视图无 pageerror、无横向溢出；1440/1000/390 截图拍板；`build_module_preview.py --module all` 与 `tests/unit/prototype_preview_param.test.ts`、`docs_structure_guard` 绿 | 是（用户确认截图拍板） | 无 | pending |
 | T58 | 00 工程环境 > 原型 > 单模块预览 > 用量统计调整 | 用 `?pv=usage`（等价入口 `output/preview/usage_only.html` 跳转壳）打开单模块预览，自动调整 `docs/prototype/ragbase_personal.html` 的用量统计视图（含模型服务三页签中的用量统计；服务商/默认模型归 T63）；交改前/改后三视口截图由用户确认拍板 | 该视图无 pageerror、无横向溢出；1440/1000/390 截图拍板；`build_module_preview.py --module all` 与 `tests/unit/prototype_preview_param.test.ts`、`docs_structure_guard` 绿 | 是（用户确认截图拍板） | 无 | pending |
 | T59 | 00 工程环境 > 原型 > 单模块预览 > 登录注册调整 | 用 `?pv=auth`（等价入口 `output/preview/auth_only.html` 跳转壳）打开单模块预览，自动调整 `docs/prototype/ragbase_personal.html` 的登录 / 注册 / 找回密码视图；交改前/改后三视口截图由用户确认拍板 | 该视图无 pageerror、无横向溢出；1440/1000/390 截图拍板；`build_module_preview.py --module all` 与 `tests/unit/prototype_preview_param.test.ts`、`docs_structure_guard` 绿 | 是（用户确认截图拍板） | 无 | pending |
@@ -291,14 +290,14 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 
 ### M12 知识库检索配置 FastGPT 对齐（2026-12-30 立项；批次 22、23 引用；不做权限配置与协作者）
 
-> 依据：FastGPT 主分支源码（2026-12-30 浅克隆核对）——检索参数 `AppDatasetSearchParamsType` 在应用级（`packages/global/core/app/type.ts:570-596`），模型类型含 `rerank`（`packages/global/core/ai/constants.ts:46`），重排/问题优化以模型 ID 入参且缺省回退系统默认（`packages/service/core/dataset/search/type.ts`、`search/autoRerank.ts:107`），搜索测试 11 项参数随请求发送不落库（`projects/app/src/pageComponents/dataset/detail/Test/type.ts`），知识库 `DatasetSchema` 无搜索配置块。不引入权限、协作者、成员、文档级权限同步。
+> 依据：FastGPT 主分支源码（2026-12-30 浅克隆核对）——检索参数 `AppDatasetSearchParamsType` 在应用级（`packages/global/core/app/type.ts:570-596`），模型类型含 `rerank`（`packages/global/core/ai/constants.ts:46`），重排/问题优化以模型 ID 入参且缺省回退系统默认（`packages/service/core/dataset/search/type.ts`、`search/autoRerank.ts:107`）；搜索测试区保留「搜索配置」弹窗（`projects/app/src/components/core/app/DatasetParamsModal.tsx`，入口 `pageComponents/dataset/detail/Test/components/TestInputPanel.tsx:59`，三页签 搜索方式/引用上限/问题优化），确认后只回填本次测试表单（`Test/index.tsx:103-113` 的 `onSuccess` 仅 `setValue('searchParams')`），11 项参数随请求发送不落库（`Test/type.ts`、`Test/hooks/useDatasetSearchTest.ts`），知识库 `DatasetSchema` 无搜索配置字段。不引入权限、协作者、成员、文档级权限同步。
 
 | ID | 路径 | 任务/交付 | 验收标准 | 人类操作 | 依赖 | 状态 |
 |---|---|---|---|---|---|---|
 | T67 | 05 模型服务 > 前后端 > 模型类型 > rerank 与默认重排模型 | `model_type` 枚举增加 `rerank`（校验/契约/模型服务页 UI/引用保护）；新增默认重排模型绑定，缺省重排使用默认重排模型 | 契约双向守卫绿；模型服务与检索相关定向单测绿；改前/改后截图拍板 | 是（截图拍板后才验收） | 无 | pending |
 | T65 | 01 知识库 > 前后端 > 检索配置 > 应用级检索参数与设置页「检索」分区 | 新增用户级检索配置存储与 GET/PATCH 接口；11 项字段照搬 FastGPT（`searchMode`、`embeddingWeight`、`usingReRank`、`rerankModelId`、`rerankWeight`、`rerankCandidateNum`、`similarity`、`limit`=最大 token 引用上限、`usingExtensionQuery`、`extensionModelId`、`extensionBg`）；设置页新增「检索」分区（桌面/平板/手机）；默认值回落 `config.rag` | 契约双向守卫与单测绿；设置页三视口改前/改后截图拍板；默认值回落有集成用例 | 是（截图拍板后才验收） | T67 | pending |
 | T66 | 01 知识库 > 前后端 > 检索链路 > 问答与搜索读取应用级检索参数 | `chat/service.ts` 检索改读应用级参数（不再写死 `hybrid` + `config.rag`）；rerank 用 `rerankModelId`（缺省默认重排模型）；问题优化用 `extensionModelId`（缺省 chat 绑定）；`limit` 做 token 预算裁剪 | 检索相关单测与集成绿；本地 build 通过；不改变评测阈值 | 否 | T65,T67 | pending |
-| T68 | 01 知识库 > 前后端 > 搜索测试 > 请求参数化、删库级搜索配置、测试历史来源 | 删知识库详情「搜索配置」入口与 `settings.search` 读写（含主原型同步）；搜索测试面板内联 11 项参数随请求带参不落库；`/search` 改用请求参数；测试历史只取 `session_id IS NULL` | 三视口改前/改后截图拍板；测试历史不混问答日志；定向单测与守卫绿 | 是（截图拍板后才验收） | T65,T67 | pending |
+| T68 | 01 知识库 > 前后端 > 搜索测试 > 请求参数化、删库级搜索配置、测试历史来源 | 删知识库详情里持久化到 `settings.search` 的旧「搜索配置」弹窗/入口与读写（含主原型同步）；搜索测试区改为 FastGPT 同款「搜索配置」弹窗（`DatasetParamsModal`，三页签：搜索方式 / 引用上限 / 问题优化，11 项参数），确认后只回填本次测试表单、随请求带参不落库；`/search` 改用请求参数；测试历史只取 `session_id IS NULL` | 三视口改前/改后截图拍板；测试历史不混问答日志；定向单测与守卫绿 | 是（截图拍板后才验收） | T65,T67 | pending |
 | T69 | 01 知识库 > 前端 > 资料展示 > 处理模式与原文/分块计数 | 资料列表「处理模式」按 `parse_config.training_type` 显示（分块存储/问答对提取）；资料详情原文长度用 `raw_text_length`、分块数用 `chunk_count` | 定向单测绿；截图拍板；不再用已加载分块求和 | 是（截图拍板后才验收） | 无 | pending |
 | T70 | 01 知识库 > 前后端 > 资料导入 > 服务端重复判定 | 重复判定改服务端（导入时判定并回传结果），前端按结果出「跳过/覆盖/保留」；覆盖本地与 URL/自定义文本 | 重复判定单测与集成绿；截图拍板；不再依赖前端拉前 100 条 | 是（截图拍板后才验收） | 无 | pending |
 | T71 | 01 知识库 > 前后端 > 资料列表 > 训练中禁切索引与表单纯净化 | 后端补「有 pending/processing 资料禁切索引模型」校验，前端只做提示；取消索引/文本理解模型必填星号（留空＝未配置，回落默认）；删移动弹窗「继承权限设置」文案；删 `chunkLimitFromSettings` 死导出 | 后端校验单测绿；截图拍板；文档/守卫绿 | 是（截图拍板后才验收） | 无 | pending |
@@ -840,3 +839,12 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 - 实现：替换 10 个 ICONS 定义块共 123 个唯一键为 Lucide 官方 inner SVG（含 10 个非官方别名映射）；新增 helper `rbFileIconMarkup` / `rbProviderIconMarkup` / `rbBrandLogoMarkup` 收口文件图标、厂商标、Logo；清理 v13OfficeIcon、cmp-file-type 字母徽标、FG_BRAND_PATHS/v26 INNER/PS_BRAND 手抄、v13ModelBadge/字母头像、msc 层 letters；按用户约定自定义服务商显示正六边形 Y；对话模型浮层改用厂商图标；`scripts/build_model_service_slice.mjs` 外链前缀 `../../assets/`→`../../../assets/`（新增 `CHROMIUM_PATH` 环境变量可选指定浏览器）并重导切片。
 - 验证：全视图 10 页×3 视口改后截图与交互态截图全部 pageerror=0、破图=0、overflow=false；`npx vitest run tests/unit/prototype_preview_param.test.ts tests/unit/docs_structure_guard.test.ts` 绿；`python3 scripts/build_module_preview.py --module all` 通过；待用户对改后三视口截图拍板。
 - 状态：用户 2026-12-30 对改后三视口截图拍板「提交」，已完成并随本批一次提交推送 `develop`。
+
+### 2026-12-30 批次 19 T56 对话视图（已拍板通过）
+
+- 范围：唯一主原型 `docs/prototype/ragbase_personal.html` 的对话视图（首页新对话区 + 对话页）；不改 `src/`、不改其他视图、图标沿用 T64。
+- 口径：按 FastGPT / 本仓已落地实现的主流做法（内联 `[n]` 引用、参考资料卡、可折叠回答依据、完成态才出操作行），不采用自定义三段式回答模板（用户明确要求按行业主流）。
+- 改动：用户气泡越界修复（去掉 `-115px` 负边距与 `min-width:348px`，按内容宽右对齐）、对话线程改为外宽 852 / 内容 812 与输入卡对齐、≤760 恢复 `14px 10px 20px` 留白；回答依据仅在有来源/记忆时显示并加检索范围徽标、无答案或生成中隐藏操作行；参考资料仅 >2 条显示「查看全部」且展示前 2 条，来源标题箭头改为单行 flex；发送按钮 ready 态同时覆盖首页 `.chat-input-card` 与对话页 `.composer-float`；新增 `<style id="t56-chat-style">` 全部走语义令牌。
+- 验证：改前/改后各 2 页×3 视口（1440×900、1000×760、390×844）截图，`pageerror=0`、破图=0、无横向溢出、线程内元素无越界；交互态（发送 ready、加号/知识库二级面板、模型面板、3 来源查看全部、无命中/生成中隐藏依据与操作）通过；`build_module_preview.py --module all` 重导入口；切片 `docs/prototype/slices/model_service_provider.html` 重导同 sha；`prototype_preview_param.test.ts` + `docs_structure_guard.test.ts` 2 文件 17 例全绿。
+- 已知边界：390 视口左边缘灰色渐变条为移动端侧栏抽屉投影（应用外壳级样式），本视图未越界改动；已向用户说明。
+- 状态：用户 2026-12-30 确认拍板通过；未提交，待批次 19 八个视图全部完成后一次提交推送。
