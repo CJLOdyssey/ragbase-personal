@@ -496,7 +496,7 @@ export function ChatClient({
       closePopover();
       return;
     }
-    // 选模型只影响本次提问，不改账户默认绑定：绑定一旦被整体覆盖会连带清空
+    // 选模型只影响本次提问，不改账户级模型配置：整体覆盖会连带清空
     // embedding，进而让整个知识库检索降级。主流产品同样是按会话/按次选择。
     const picked = chatModels.find((model) => model.id === modelId);
     setPendingModelId(modelId);

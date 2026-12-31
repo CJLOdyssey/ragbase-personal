@@ -3,7 +3,7 @@
  * shell navigation, server auth guard and tests.
  */
 
-export type SidebarNavKey = 'chat' | 'knowledge-bases' | 'ai-services';
+export type SidebarNavKey = 'chat' | 'knowledge-bases';
 
 export type AppRouteId =
   | 'home'
@@ -13,8 +13,8 @@ export type AppRouteId =
   | 'knowledge_base_import'
   | 'ai_services'
   | 'usage'
-  | 'settings_general'
-  | 'settings_memory'
+  | 'settings_account'
+  | 'settings_preferences'
   | 'settings_data'
   | 'about'
   | 'admin_site_config'
@@ -49,18 +49,22 @@ export const APP_ROUTES: readonly AppRouteDefinition[] = [
   { id: 'knowledge_base_import', path: '/knowledge-bases/:id/import', title: '导入资料' },
   { id: 'ai_services', path: '/ai-services', title: '模型服务' },
   { id: 'usage', path: '/usage', title: '用量统计' },
-  { id: 'settings_general', path: '/settings/general', title: '通用设置' },
-  { id: 'settings_memory', path: '/settings/memory', title: '长期记忆' },
-  { id: 'settings_data', path: '/settings/data', title: '数据与备份' },
+  { id: 'settings_account', path: '/settings/account', title: '设置' },
+  { id: 'settings_preferences', path: '/settings/preferences', title: '设置' },
+  { id: 'settings_data', path: '/settings/data', title: '设置' },
   { id: 'about', path: '/about', title: '关于' },
   { id: 'admin_site_config', path: '/admin/site-config', title: '站点配置' },
 ] as const;
 
 export const ROUTE_ALIASES: Readonly<Record<string, string>> = {
   '/models': '/ai-services',
+  '/settings': '/settings/account',
+  '/settings/general': '/settings/preferences',
+  '/settings/memory': '/settings/account',
+  '/settings/trash': '/settings/data',
   '/settings/ai': '/ai-services',
+  '/memories': '/settings/account',
   '/trash': '/settings/data',
-  '/memories': '/settings/memory',
 };
 
 const PUBLIC_PATHS = new Set(['/login', '/register', '/forgot', '/privacy', '/terms']);
@@ -136,10 +140,20 @@ export function activeSidebarNav(pathname: string): SidebarNavKey | null {
   if (path === '/knowledge-bases' || path.startsWith('/knowledge-bases/')) {
     return 'knowledge-bases';
   }
-  if (path === '/ai-services' || path === '/usage') {
-    return 'ai-services';
-  }
   return null;
+}
+
+/** Personal-edition pages rendered with the back/title topbar instead of the sidebar toggle. */
+export function isPersonalViewPath(pathname: string): boolean {
+  const path = normalizeAppPath(pathname);
+  return (
+    path === '/ai-services' ||
+    path === '/usage' ||
+    path === '/about' ||
+    path === '/admin/site-config' ||
+    path === '/settings' ||
+    path.startsWith('/settings/')
+  );
 }
 
 /** Returns the route title for the current page header/document title. */

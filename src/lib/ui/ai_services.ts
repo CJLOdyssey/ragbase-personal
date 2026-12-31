@@ -1,5 +1,4 @@
 export type ModelType = 'chat' | 'embedding' | 'image';
-export type BindingKey = 'chat' | 'embedding' | 'fallback_chat';
 
 export interface ModelServiceKeyDto {
   id: string;
@@ -46,12 +45,6 @@ export interface ModelDto {
   updated_at: string;
 }
 
-export interface ModelBindingsDto {
-  chat: string | null;
-  embedding: string | null;
-  fallback_chat: string | null;
-}
-
 export interface ConnectionTestResultDto {
   ok: boolean;
   latency_ms: number;
@@ -74,17 +67,6 @@ export interface ProviderPreset {
   readonly baseUrl: string;
   readonly keywords: string;
   readonly models: readonly PresetModel[];
-}
-
-export interface BindingRoleMeta {
-  readonly key: BindingKey;
-  readonly modelType: ModelType;
-  readonly title: string;
-  readonly typeLabel: string;
-  readonly desc: string;
-  readonly emptyText: string;
-  readonly addLabel: string;
-  readonly icon: 'message-square' | 'database' | 'layers';
 }
 
 export const QUICK_PROVIDER_LIMIT = 5;
@@ -215,99 +197,6 @@ export const AI_PROVIDER_PRESETS: readonly ProviderPreset[] = [
   },
 ];
 
-export const BINDING_ROLE_ORDER: readonly BindingKey[] = ['chat', 'embedding', 'fallback_chat'];
-
-export const BINDING_ROLE_META: Record<BindingKey, BindingRoleMeta> = {
-  chat: {
-    key: 'chat',
-    modelType: 'chat',
-    title: '默认助手模型',
-    typeLabel: '对话模型',
-    desc: '新对话和知识库问答默认使用；未单独指定模型时自动回退到这里。',
-    emptyText: '暂未配置对话模型；没有默认对话模型时仅使用本地资料摘录回答。',
-    addLabel: '添加对话模型',
-    icon: 'message-square',
-  },
-  embedding: {
-    key: 'embedding',
-    modelType: 'embedding',
-    title: '知识库向量模型',
-    typeLabel: '向量模型',
-    desc: '把资料与问题转换为向量，用于知识库语义检索。',
-    emptyText: '暂未配置向量模型；不配置时使用全文关键词检索。',
-    addLabel: '添加向量模型',
-    icon: 'database',
-  },
-  fallback_chat: {
-    key: 'fallback_chat',
-    modelType: 'chat',
-    title: '备用对话模型',
-    typeLabel: '对话模型',
-    desc: '主对话模型失败时自动降级；未配置时直接报错。',
-    emptyText: '暂未配置备用对话模型；未配置时主模型失败不会自动切换。',
-    addLabel: '添加备用模型',
-    icon: 'layers',
-  },
-};
-
-export const DEFAULT_BINDINGS: ModelBindingsDto = {
-  chat: null,
-  embedding: null,
-  fallback_chat: null,
-};
-
-/** One card in the default-model page. Roles follow the product decision: 对话 / 嵌入 / 图片. */
-export interface DefaultModelCard {
-  readonly id: 'chat' | 'embedding' | 'image';
-  readonly title: string;
-  readonly typeLabel: string;
-  readonly desc: string;
-  /** Binding key backing this card; null when the capability has no binding slot yet. */
-  readonly bindingKey: BindingKey | null;
-  readonly modelType: ModelType | null;
-  /** Optional second binding row rendered inside the same card (degradation chain). */
-  readonly fallbackBindingKey: BindingKey | null;
-  readonly fallbackTitle: string | null;
-  /** Non-null when the role cannot be configured yet; the card renders disabled with this reason. */
-  readonly unavailableReason: string | null;
-}
-
-export const DEFAULT_MODEL_CARDS: readonly DefaultModelCard[] = [
-  {
-    id: 'chat',
-    title: '对话模型',
-    typeLabel: '对话',
-    desc: '新对话与知识库问答默认使用；主模型失败时按下方降级模型重试。',
-    bindingKey: 'chat',
-    modelType: 'chat',
-    fallbackBindingKey: 'fallback_chat',
-    fallbackTitle: '降级模型',
-    unavailableReason: null,
-  },
-  {
-    id: 'embedding',
-    title: '嵌入模型',
-    typeLabel: '向量',
-    desc: '把资料与问题转换为向量，用于知识库语义检索。',
-    bindingKey: 'embedding',
-    modelType: 'embedding',
-    fallbackBindingKey: null,
-    fallbackTitle: null,
-    unavailableReason: null,
-  },
-  {
-    id: 'image',
-    title: '图片模型',
-    typeLabel: '图像',
-    desc: '在知识库详情里按库选择，用于图片理解与描述；不参与全局默认绑定。',
-    bindingKey: null,
-    modelType: 'image',
-    fallbackBindingKey: null,
-    fallbackTitle: null,
-    unavailableReason: null,
-  },
-];
-
 export interface GroupedServices {
   readonly enabled: readonly ModelServiceDto[];
   readonly disabled: readonly ModelServiceDto[];
@@ -435,17 +324,6 @@ export function getVisibleProviderPresets(expanded: boolean, query: string): Pro
   return expanded ? [...AI_PROVIDER_PRESETS] : AI_PROVIDER_PRESETS.slice(0, QUICK_PROVIDER_LIMIT);
 }
 
-export function normalizeBindings(
-  raw: Partial<ModelBindingsDto> | null | undefined,
-): ModelBindingsDto {
-  return {
-    chat: typeof raw?.chat === 'string' && raw.chat ? raw.chat : null,
-    embedding: typeof raw?.embedding === 'string' && raw.embedding ? raw.embedding : null,
-    fallback_chat:
-      typeof raw?.fallback_chat === 'string' && raw.fallback_chat ? raw.fallback_chat : null,
-  };
-}
-
 export function getServiceModels(models: readonly ModelDto[], serviceId: string): ModelDto[] {
   return models.filter((model) => model.service_id === serviceId);
 }
@@ -454,56 +332,17 @@ export function getModelsForType(models: readonly ModelDto[], type: ModelType): 
   return models.filter((model) => model.model_type === type);
 }
 
-export function getBindingUsageForModel(modelId: string, bindings: ModelBindingsDto): BindingKey[] {
-  return BINDING_ROLE_ORDER.filter((key) => bindings[key] === modelId);
-}
-
-export function getBindingUsageForService(
-  serviceId: string,
-  models: readonly ModelDto[],
-  bindings: ModelBindingsDto,
-): BindingKey[] {
-  const serviceModelIds = new Set(
-    models.filter((model) => model.service_id === serviceId).map((model) => model.id),
-  );
-  return BINDING_ROLE_ORDER.filter((key) => {
-    const boundId = bindings[key];
-    return Boolean(boundId && serviceModelIds.has(boundId));
-  });
-}
-
-export function isModelDefaultForAnyBinding(modelId: string, bindings: ModelBindingsDto): boolean {
-  return getBindingUsageForModel(modelId, bindings).length > 0;
-}
-
 export function pickServiceTestTarget(
   serviceId: string,
   models: readonly ModelDto[],
-  bindings: ModelBindingsDto,
 ): ModelDto | null {
   const serviceModels = getServiceModels(models, serviceId);
   if (serviceModels.length === 0) return null;
-  for (const key of BINDING_ROLE_ORDER) {
-    const boundId = bindings[key];
-    const bound = boundId
-      ? serviceModels.find((model) => model.id === boundId && model.enabled)
-      : null;
-    if (bound) return bound;
-  }
   return (
     serviceModels.find((model) => model.enabled && model.model_type === 'chat') ??
     serviceModels.find((model) => model.enabled) ??
     null
   );
-}
-
-export function getDefaultModelNameForService(
-  serviceId: string,
-  models: readonly ModelDto[],
-  bindings: ModelBindingsDto,
-): string {
-  const target = pickServiceTestTarget(serviceId, models, bindings);
-  return target?.name ?? '当前服务下暂无可用模型';
 }
 
 export interface ServiceFormValues {
@@ -709,18 +548,6 @@ export function getMissingPresetModels(
   );
 }
 
-export function getBindingRoleAddType(role: BindingRoleMeta): ModelType {
-  return role.modelType;
-}
-
-export function getClosestBindingKeyForType(
-  type: ModelType,
-  fallback: BindingKey | null,
-): BindingKey {
-  if (fallback) return fallback;
-  return type === 'embedding' ? 'embedding' : 'chat';
-}
-
 export function isServiceActive(service: Pick<ModelServiceDto, 'status'>): boolean {
   return service.status === 'active';
 }
@@ -735,19 +562,6 @@ export function isTestStatusFailed(service: Pick<ModelServiceDto, 'last_test_sta
 
 export function isTestStatusTesting(service: Pick<ModelServiceDto, 'last_test_status'>): boolean {
   return service.last_test_status === 'testing';
-}
-
-export function getServiceStatusSummary(
-  service: ModelServiceDto,
-  models: readonly ModelDto[],
-  bindings: ModelBindingsDto,
-): string {
-  if (service.status === 'disabled') return '已停用';
-  const serviceModels = getServiceModels(models, service.id);
-  if (serviceModels.length === 0) return '待添加模型';
-  if (!isTestStatusOk(service)) return '待验证';
-  const used = getBindingUsageForService(service.id, models, bindings);
-  return used.length > 0 ? '已验证' : '已连接';
 }
 
 export function getServiceVerificationLabel(service: ModelServiceDto): string {

@@ -144,7 +144,7 @@ describe('提示与反馈实现契约', () => {
     }
   });
 
-  it('登录字段错误下沉到字段、限流有倒计时与恢复入口，退出支持全部设备', async () => {
+  it('登录字段错误下沉到字段、限流有倒计时与恢复入口，账户菜单仅保留单一退出登录', async () => {
     const login = await read('src/app/(auth)/login/login_form.tsx');
     expect(login).toContain('loginEmailError');
     expect(login).toContain('loginPasswordError');
@@ -159,9 +159,10 @@ describe('提示与反馈实现契约', () => {
     const page = await read('src/app/(auth)/login/page.tsx');
     expect(page).toContain('已安全退出登录');
     const shell = await read('src/components/shell/app_shell.tsx');
-    expect(shell).toContain('/api/v1/auth/logout-all');
-    expect(shell).toContain('退出全部设备');
-    expect(shell).toContain('rail-logout');
+    expect(shell).not.toContain('/api/v1/auth/logout-all');
+    expect(shell).not.toContain('退出全部设备');
+    expect(shell).not.toContain('rail-logout');
+    expect(shell).toContain('退出登录');
     expect(shell).toContain('page-topbar');
     expect(shell).toContain('is-hidden');
     expect(shell).toContain('aria-modal');
@@ -236,12 +237,17 @@ describe('第二轮反馈整改：单一载体与字段关联', () => {
     expect(data).not.toContain("showToast(next ? '导出备份时将包含回收站'");
   });
 
-  it('模型服务的启停、删除、绑定失败走单一常驻消息', async () => {
+  it('模型服务仅保留服务商单页，不再调用旧默认绑定接口或残留默认模型文案', async () => {
     const ai = await read('src/app/(app)/ai-services/ai_services_client.tsx');
-    expect(ai).toContain('fgAiBindingError');
-    expect(ai).not.toContain("showToast(`停用被阻止：${message}`, 'error')");
-    expect(ai).not.toContain("showToast(`删除被阻止：${message}`, 'error')");
-    expect(ai).not.toContain("showToast(message, 'error');");
+    const workspace = await read('src/app/(app)/ai-services/model_service_workspace.tsx');
+    const lib = await read('src/lib/ui/ai_services.ts');
+    for (const file of [ai, workspace, lib]) {
+      expect(file).not.toContain('/api/v1/model-bindings');
+      expect(file).not.toContain('默认模型');
+      expect(file).not.toContain('回答温度');
+      expect(file).not.toContain('默认绑定');
+    }
+    expect(ai).not.toContain('fgAiBindingError');
     expect(ai).not.toContain("showToast('请先保存服务并添加模型后再检查连接', 'info')");
   });
 
@@ -278,15 +284,6 @@ describe('第二轮反馈整改：单一载体与字段关联', () => {
     const bannerBlock = bannerRule.slice(0, bannerRule.indexOf('}'));
     expect(bannerBlock).toContain('width: fit-content');
     expect(bannerBlock).toContain('max-width: 100%');
-  });
-
-  it('模型绑定保存失败落在对应角色行内，不再用区块级共用错误条', async () => {
-    const ai = await read('src/app/(app)/ai-services/ai_services_client.tsx');
-    expect(ai).toContain('setBindingError({ key, message:');
-    expect(ai).toContain('const roleError = bindingError?.key === bindingKey');
-    expect(ai).toContain("aria-describedby={roleError ? 'fgAiBindingError' : undefined}");
-    expect(ai).toContain('className="kb-action-error fg-ai-binderror"');
-    expect(ai).not.toContain('aria-describedby={bindingError ?');
   });
 
   it('未定价模型在用量页给出去配置的入口，而不是只提示失败', async () => {

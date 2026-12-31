@@ -39,11 +39,7 @@ export interface SettingsGeneralClientProps {
 }
 
 /** General preference form backed by `/api/v1/settings/general` with live theme preview. */
-export function SettingsGeneralClient({
-  initialSettings,
-  memoryCount,
-  trashCount,
-}: SettingsGeneralClientProps) {
+export function SettingsGeneralClient({ initialSettings }: SettingsGeneralClientProps) {
   const router = useRouter();
   const { showToast } = useToast();
   const [saved, setSaved] = useState<GeneralSettings>(initialSettings);
@@ -128,7 +124,7 @@ export function SettingsGeneralClient({
               </div>
               <div className="rag-settings-titletxt">
                 <h1>设置</h1>
-                <p>管理界面偏好、长期记忆与本地数据</p>
+                <p>管理发送方式与界面偏好。</p>
               </div>
               <button
                 type="button"
@@ -146,51 +142,10 @@ export function SettingsGeneralClient({
 
           <div className="rag-settings-scroll">
             <div className="rag-settings-wrap">
-              <div className="rag-settings-layout">
-                <aside className="rag-settings-nav" aria-label="设置分区">
-                  <div className="rag-settings-navgroup">
-                    <div className="rag-settings-navlabel">偏好</div>
-                    <Link
-                      className="rag-settings-navitem on"
-                      href="/settings/general"
-                      aria-current="page"
-                    >
-                      <Icon name="sliders" size={16} />
-                      <span className="rag-settings-navtext">
-                        <span className="rag-settings-navlong">通用</span>
-                        <span className="rag-settings-navshort">通用</span>
-                      </span>
-                    </Link>
-                    <Link className="rag-settings-navitem" href="/settings/memory">
-                      <Icon name="brain" size={16} />
-                      <span className="rag-settings-navtext">
-                        <span className="rag-settings-navlong">长期记忆</span>
-                        <span className="rag-settings-navshort">长期记忆</span>
-                      </span>
-                      {memoryCount > 0 ? (
-                        <span className="rag-settings-navbadge">{memoryCount}</span>
-                      ) : null}
-                    </Link>
-                  </div>
-                  <div className="rag-settings-navgroup">
-                    <div className="rag-settings-navlabel">数据</div>
-                    <Link className="rag-settings-navitem" href="/settings/data">
-                      <Icon name="database" size={16} />
-                      <span className="rag-settings-navtext">
-                        <span className="rag-settings-navlong">数据与回收站</span>
-                        <span className="rag-settings-navshort">回收站</span>
-                      </span>
-                      {trashCount > 0 ? (
-                        <span className="rag-settings-navbadge">{trashCount}</span>
-                      ) : null}
-                    </Link>
-                  </div>
-                </aside>
-
+              <div className="rag-settings-layout rag-settings-layout-single">
                 <main className="rag-settings-main">
                   <div className="rag-settings-head">
                     <div>
-                      <div className="rag-settings-eyebrow">个人偏好</div>
                       <h2>通用</h2>
                       <p>调整消息发送方式与动态效果。</p>
                     </div>

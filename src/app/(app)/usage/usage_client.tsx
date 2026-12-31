@@ -45,26 +45,6 @@ const GROUP_COLORS = [
   'var(--usage-c6)',
 ];
 
-function renderNav(router: ReturnType<typeof useRouter>) {
-  return (
-    <nav className="fg-cs-nav" aria-label="模型服务导航">
-      <div className="fg-cs-navtitle">模型服务</div>
-      <button type="button" className="fg-cs-navitem" onClick={() => router.push('/ai-services')}>
-        <Icon name="settings" size={16} />
-        <span>服务商</span>
-      </button>
-      <button type="button" className="fg-cs-navitem" onClick={() => router.push('/ai-services')}>
-        <Icon name="sliders" size={16} />
-        <span>默认模型</span>
-      </button>
-      <button type="button" className="fg-cs-navitem active" id="fgAiNavUsage" aria-current="page">
-        <Icon name="bar-chart-2" size={16} />
-        <span>用量统计</span>
-      </button>
-    </nav>
-  );
-}
-
 function Sparkline({ values }: { values: number[] }) {
   const points = values.slice(-30);
   if (points.length < 2) return <span className="fg-usage-spark-empty" aria-hidden="true" />;
@@ -500,443 +480,424 @@ export function UsageClient() {
         <div className="page fg-st-page fg-cs-page fg-cs-usagepage">
           <div className="fg-st-scroll">
             <div className="fg-v9-single fg-ai-page">
-              <div className="fg-cs-workspace has-single is-mobile-detail">
-                {renderNav(router)}
-                <div className="fg-cs-body">
-                  <section
-                    className="fg-cs-detail fg-cs-content fg-usage-shell"
-                    aria-label="用量统计"
-                  >
-                    <header className="fg-usage-head">
-                      <div>
-                        <h1>概览</h1>
-                        <p>
-                          {rangeLabel} / {formatTokens(totals?.total_tokens ?? 0)} Token /{' '}
-                          {formatCount(totals?.requests ?? 0)} 个请求
-                        </p>
-                      </div>
-                      <div className="fg-usage-ranges" role="group" aria-label="统计区间">
-                        {USAGE_RANGE_OPTIONS.map((option) => (
-                          <button
-                            key={option.value}
-                            type="button"
-                            className={`fg-usage-range${range === option.value ? ' is-active' : ''}`}
-                            aria-pressed={range === option.value}
-                            onClick={() => {
-                              if (range === option.value) return;
-                              setRange(option.value);
-                              setSelectedDate(null);
-                              setSelectedGroup(null);
-                            }}
-                          >
-                            {option.label}
-                          </button>
-                        ))}
-                      </div>
-                    </header>
-
-                    {loading ? (
-                      <div
-                        className="fg-usage-loading"
-                        role="status"
-                        aria-live="polite"
-                        aria-busy="true"
+              <section className="fg-usage-shell" aria-label="用量统计">
+                <header className="fg-usage-head">
+                  <div>
+                    <h1>概览</h1>
+                    <p>
+                      {rangeLabel} / {formatTokens(totals?.total_tokens ?? 0)} Token /{' '}
+                      {formatCount(totals?.requests ?? 0)} 个请求
+                    </p>
+                  </div>
+                  <div className="fg-usage-ranges" role="group" aria-label="统计区间">
+                    {USAGE_RANGE_OPTIONS.map((option) => (
+                      <button
+                        key={option.value}
+                        type="button"
+                        className={`fg-usage-range${range === option.value ? ' is-active' : ''}`}
+                        aria-pressed={range === option.value}
+                        onClick={() => {
+                          if (range === option.value) return;
+                          setRange(option.value);
+                          setSelectedDate(null);
+                          setSelectedGroup(null);
+                        }}
                       >
-                        <span className="fg-cs-sr">正在加载用量统计…</span>
-                        <div className="fg-usage-skeleton" aria-hidden="true">
-                          {Array.from({ length: 8 }).map((_, index) => (
-                            <span key={index} />
+                        {option.label}
+                      </button>
+                    ))}
+                  </div>
+                </header>
+
+                {loading ? (
+                  <div
+                    className="fg-usage-loading"
+                    role="status"
+                    aria-live="polite"
+                    aria-busy="true"
+                  >
+                    <span className="fg-cs-sr">正在加载用量统计…</span>
+                    <div className="fg-usage-skeleton" aria-hidden="true">
+                      {Array.from({ length: 8 }).map((_, index) => (
+                        <span key={index} />
+                      ))}
+                    </div>
+                  </div>
+                ) : error ? (
+                  <PageErrorState
+                    className="fg-cs-usageerror"
+                    title="用量数据加载失败"
+                    message={error}
+                    onRetry={() => {
+                      setLoading(true);
+                      setError(null);
+                      setRetryNonce((value) => value + 1);
+                    }}
+                  />
+                ) : report && totals ? (
+                  totals.requests === 0 ? (
+                    <div className="fg-usage-empty">
+                      <span className="fg-usage-emptyico">
+                        <Icon name="bar-chart-2" size={22} />
+                      </span>
+                      <b>{rangeLabel}还没有调用记录</b>
+                      <span>完成一次通过模型服务的对话、检索或连接测试后，这里会自动汇总。</span>
+                      <button
+                        type="button"
+                        className="btn btn-primary fg-cs-primarybtn"
+                        onClick={() => router.push('/')}
+                      >
+                        发起对话
+                      </button>
+                    </div>
+                  ) : (
+                    <>
+                      <section className="fg-usage-section is-overview" aria-label="概览">
+                        <div className="fg-usage-metrics">
+                          <MetricCard
+                            label="总成本"
+                            value={formatCost(totals.estimated_cost)}
+                            caption={costCaption}
+                            trend={trendCost}
+                            placeholder={costMissing ? '¥—' : undefined}
+                          />
+                          <MetricCard
+                            label="请求数"
+                            value={formatCount(totals.requests)}
+                            caption={`其中失败 ${formatCount(totals.failed_requests)} 次`}
+                            trend={trendRequests}
+                          />
+                          <MetricCard
+                            label="总 Token 数"
+                            value={formatTokens(totals.total_tokens)}
+                            caption={`输入 ${formatTokens(totals.prompt_tokens)} / 输出 ${formatTokens(
+                              totals.completion_tokens,
+                            )}`}
+                            trend={trendTokens}
+                          />
+                          <MetricCard
+                            label="缓存命中率"
+                            value={
+                              totals.cache_reported && totals.prompt_tokens > 0
+                                ? formatPercent(totals.cache_hit_rate)
+                                : '—'
+                            }
+                            caption={
+                              totals.cache_reported
+                                ? `命中 ${formatTokens(totals.cached_tokens)} / 输入 ${formatTokens(
+                                    totals.prompt_tokens,
+                                  )}`
+                                : '上游未返回缓存计量'
+                            }
+                            placeholder={totals.cache_reported ? undefined : '—'}
+                          />
+                          <MetricCard
+                            label="活跃天数"
+                            value={formatCount(totals.active_days)}
+                            unit="天"
+                            caption={`最长连续 ${formatCount(totals.max_streak)} 天`}
+                          />
+                          <MetricCard
+                            label="高峰日"
+                            value={formatTokens(totals.peak_day?.tokens ?? 0)}
+                            caption={
+                              totals.peak_day ? formatDayLabel(totals.peak_day.date) : '暂无用量'
+                            }
+                          />
+                          <MetricCard
+                            label="用量最高模型"
+                            value={totals.top_model?.model ?? '—'}
+                            caption={
+                              totals.top_model
+                                ? `${formatTokens(totals.top_model.tokens)} Token`
+                                : '暂无用量'
+                            }
+                          />
+                          <MetricCard
+                            label="日均"
+                            value={formatTokens(totals.daily_avg_tokens)}
+                            caption={`${formatCount(totals.daily_avg_requests)} 个请求 / 天`}
+                          />
+                        </div>
+                      </section>
+                      {report.unpriced_models.length > 0 ? (
+                        <div className="fg-usage-unpriced" id="fgUsageUnpriced">
+                          <Icon name="circle-alert" size={14} />
+                          <span>
+                            {formatCount(report.unpriced_models.length)} 个模型未配置单价，成本按 0
+                            记：
+                          </span>
+                          {report.unpriced_models.map((model) => (
+                            <button
+                              key={model.id || model.name}
+                              type="button"
+                              className="fg-usage-unpricedlink"
+                              onClick={() =>
+                                router.push(
+                                  model.id
+                                    ? `/ai-services?model=${encodeURIComponent(model.id)}`
+                                    : '/ai-services',
+                                )
+                              }
+                            >
+                              {model.name}
+                            </button>
                           ))}
                         </div>
-                      </div>
-                    ) : error ? (
-                      <PageErrorState
-                        className="fg-cs-usageerror"
-                        title="用量数据加载失败"
-                        message={error}
-                        onRetry={() => {
-                          setLoading(true);
-                          setError(null);
-                          setRetryNonce((value) => value + 1);
-                        }}
-                      />
-                    ) : report && totals ? (
-                      totals.requests === 0 ? (
-                        <div className="fg-usage-empty">
-                          <span className="fg-usage-emptyico">
-                            <Icon name="bar-chart-2" size={22} />
-                          </span>
-                          <b>{rangeLabel}还没有调用记录</b>
-                          <span>
-                            完成一次通过模型服务的对话、检索或连接测试后，这里会自动汇总。
-                          </span>
-                          <button
-                            type="button"
-                            className="btn btn-primary fg-cs-primarybtn"
-                            onClick={() => router.push('/')}
-                          >
-                            发起对话
-                          </button>
+                      ) : null}
+
+                      <section className="fg-usage-section" aria-label="每日活动">
+                        <div className="fg-usage-sectionhead is-stacked">
+                          <div>
+                            <h2>每日活动</h2>
+                            <p>按天展示用量强度，颜色越深表示当天用得越多</p>
+                          </div>
+                          <div className="fg-usage-toggle" role="group" aria-label="热力图指标">
+                            {(
+                              [
+                                { value: 'tokens', label: 'Token' },
+                                { value: 'cost', label: '成本' },
+                              ] as const
+                            ).map((option) => (
+                              <button
+                                key={option.value}
+                                type="button"
+                                className={`fg-usage-togglebtn${
+                                  heatMetric === option.value ? ' is-active' : ''
+                                }`}
+                                aria-pressed={heatMetric === option.value}
+                                onClick={() => setHeatMetric(option.value)}
+                              >
+                                {option.label}
+                              </button>
+                            ))}
+                          </div>
                         </div>
-                      ) : (
-                        <>
-                          <section className="fg-usage-section is-overview" aria-label="概览">
-                            <div className="fg-usage-metrics">
-                              <MetricCard
-                                label="总成本"
-                                value={formatCost(totals.estimated_cost)}
-                                caption={costCaption}
-                                trend={trendCost}
-                                placeholder={costMissing ? '¥—' : undefined}
-                              />
-                              <MetricCard
-                                label="请求数"
-                                value={formatCount(totals.requests)}
-                                caption={`其中失败 ${formatCount(totals.failed_requests)} 次`}
-                                trend={trendRequests}
-                              />
-                              <MetricCard
-                                label="总 Token 数"
-                                value={formatTokens(totals.total_tokens)}
-                                caption={`输入 ${formatTokens(totals.prompt_tokens)} / 输出 ${formatTokens(
-                                  totals.completion_tokens,
-                                )}`}
-                                trend={trendTokens}
-                              />
-                              <MetricCard
-                                label="缓存命中率"
-                                value={
-                                  totals.cache_reported && totals.prompt_tokens > 0
-                                    ? formatPercent(totals.cache_hit_rate)
-                                    : '—'
-                                }
-                                caption={
-                                  totals.cache_reported
-                                    ? `命中 ${formatTokens(totals.cached_tokens)} / 输入 ${formatTokens(
-                                        totals.prompt_tokens,
-                                      )}`
-                                    : '上游未返回缓存计量'
-                                }
-                                placeholder={totals.cache_reported ? undefined : '—'}
-                              />
-                              <MetricCard
-                                label="活跃天数"
-                                value={formatCount(totals.active_days)}
-                                unit="天"
-                                caption={`最长连续 ${formatCount(totals.max_streak)} 天`}
-                              />
-                              <MetricCard
-                                label="高峰日"
-                                value={formatTokens(totals.peak_day?.tokens ?? 0)}
-                                caption={
-                                  totals.peak_day
-                                    ? formatDayLabel(totals.peak_day.date)
-                                    : '暂无用量'
-                                }
-                              />
-                              <MetricCard
-                                label="用量最高模型"
-                                value={totals.top_model?.model ?? '—'}
-                                caption={
-                                  totals.top_model
-                                    ? `${formatTokens(totals.top_model.tokens)} Token`
-                                    : '暂无用量'
-                                }
-                              />
-                              <MetricCard
-                                label="日均"
-                                value={formatTokens(totals.daily_avg_tokens)}
-                                caption={`${formatCount(totals.daily_avg_requests)} 个请求 / 天`}
-                              />
-                            </div>
-                          </section>
-                          {report.unpriced_models.length > 0 ? (
-                            <div className="fg-usage-unpriced" id="fgUsageUnpriced">
-                              <Icon name="circle-alert" size={14} />
-                              <span>
-                                {formatCount(report.unpriced_models.length)}{' '}
-                                个模型未配置单价，成本按 0 记：
-                              </span>
-                              {report.unpriced_models.map((model) => (
+                        <Heatmap
+                          columns={heatmap.columns}
+                          max={heatmap.max}
+                          metric={heatMetric}
+                          selectedDate={selectedDate}
+                          onSelect={(date) => {
+                            if (selectedDate === date) {
+                              setSelectedDate(null);
+                              setSelectedGroup(null);
+                              return;
+                            }
+                            if (report) {
+                              const wider = rangeCoveringDate(date, range, report.until);
+                              if (wider) setRange(wider);
+                            }
+                            setSelectedDate(date);
+                            setSelectedGroup(null);
+                          }}
+                        />
+                        {selectedDate ? (
+                          <div className="fg-usage-drill">
+                            <span>已下钻到 {formatDayLabel(selectedDate)}</span>
+                            <button type="button" onClick={() => setSelectedDate(null)}>
+                              清除日期筛选
+                            </button>
+                          </div>
+                        ) : null}
+                      </section>
+
+                      <section className="fg-usage-section" aria-label="分析">
+                        <div className="fg-usage-sectionhead">
+                          <div>
+                            <h2>分析</h2>
+                            <p>按分组与时间粒度拆分用量，点击图例可筛选请求明细</p>
+                          </div>
+                          <div className="fg-usage-charttabs" role="group" aria-label="图表类型">
+                            {(
+                              [
+                                { value: 'bar', label: '柱状图' },
+                                { value: 'line', label: '折线图' },
+                                { value: 'pie', label: '饼图' },
+                              ] as const
+                            ).map((option) => (
+                              <button
+                                key={option.value}
+                                type="button"
+                                className={`fg-usage-charttab${
+                                  chartType === option.value ? ' is-active' : ''
+                                }`}
+                                aria-pressed={chartType === option.value}
+                                onClick={() => setChartType(option.value)}
+                              >
+                                {option.label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                        <div className="fg-usage-filters">
+                          <label className="fg-usage-select">
+                            <span>分组</span>
+                            <select
+                              aria-label="分组维度"
+                              value={dimension}
+                              onChange={(event) => {
+                                setDimension(event.target.value as UsageDimension);
+                                setSelectedGroup(null);
+                              }}
+                            >
+                              {USAGE_DIMENSION_OPTIONS.map((option) => (
+                                <option key={option.value} value={option.value}>
+                                  {option.label}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                          <label className="fg-usage-select">
+                            <span>指标</span>
+                            <select
+                              aria-label="分析指标"
+                              value={metric}
+                              onChange={(event) => setMetric(event.target.value as UsageMetric)}
+                            >
+                              {USAGE_METRIC_OPTIONS.map((option) => (
+                                <option key={option.value} value={option.value}>
+                                  {option.label}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                          <label className="fg-usage-select">
+                            <span>粒度</span>
+                            <select
+                              aria-label="时间粒度"
+                              value={granularity}
+                              onChange={(event) =>
+                                setGranularity(event.target.value as UsageGranularity)
+                              }
+                            >
+                              {USAGE_GRANULARITY_OPTIONS.map((option) => (
+                                <option key={option.value} value={option.value}>
+                                  {option.label}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                        </div>
+                        <div className="fg-usage-chartwrap">
+                          <AnalysisChart result={analysis} chart={chartType} metric={metric} />
+                        </div>
+                        {chartType !== 'pie' && analysis.groups.length > 0 ? (
+                          <ul className="fg-usage-legend is-inline">
+                            {analysis.groups.map((group, index) => (
+                              <li key={group.key}>
                                 <button
-                                  key={model.id || model.name}
                                   type="button"
-                                  className="fg-usage-unpricedlink"
+                                  className={`fg-usage-legendsel${
+                                    selectedGroup === group.key ? ' is-active' : ''
+                                  }`}
                                   onClick={() =>
-                                    router.push(
-                                      model.id
-                                        ? `/ai-services?model=${encodeURIComponent(model.id)}`
-                                        : '/ai-services',
+                                    setSelectedGroup((current) =>
+                                      current === group.key ? null : group.key,
                                     )
                                   }
                                 >
-                                  {model.name}
+                                  <i
+                                    style={{
+                                      background: GROUP_COLORS[index % GROUP_COLORS.length],
+                                    }}
+                                    aria-hidden="true"
+                                  />
+                                  <span className="fg-usage-legendlabel">{group.label}</span>
+                                  <span className="fg-usage-legendvalue">
+                                    {formatMetricValue(analysis.totalsByGroup[index] ?? 0, metric)}
+                                  </span>
                                 </button>
-                              ))}
-                            </div>
-                          ) : null}
+                              </li>
+                            ))}
+                          </ul>
+                        ) : null}
+                      </section>
 
-                          <section className="fg-usage-section" aria-label="每日活动">
-                            <div className="fg-usage-sectionhead is-stacked">
-                              <div>
-                                <h2>每日活动</h2>
-                                <p>按天展示用量强度，颜色越深表示当天用得越多</p>
-                              </div>
-                              <div className="fg-usage-toggle" role="group" aria-label="热力图指标">
-                                {(
-                                  [
-                                    { value: 'tokens', label: 'Token' },
-                                    { value: 'cost', label: '成本' },
-                                  ] as const
-                                ).map((option) => (
+                      <section className="fg-usage-section" aria-label="请求明细">
+                        <div className="fg-usage-sectionhead">
+                          <div>
+                            <h2>
+                              请求
+                              {selectedDate || selectedGroup ? (
+                                <span className="fg-usage-filterchip">
+                                  {selectedDate ? formatDayLabel(selectedDate) : null}
+                                  {selectedDate && selectedGroup ? ' · ' : null}
+                                  {selectedGroup ?? null}
                                   <button
-                                    key={option.value}
                                     type="button"
-                                    className={`fg-usage-togglebtn${
-                                      heatMetric === option.value ? ' is-active' : ''
-                                    }`}
-                                    aria-pressed={heatMetric === option.value}
-                                    onClick={() => setHeatMetric(option.value)}
+                                    aria-label="清除筛选"
+                                    onClick={() => {
+                                      setSelectedDate(null);
+                                      setSelectedGroup(null);
+                                    }}
                                   >
-                                    {option.label}
+                                    ×
                                   </button>
-                                ))}
-                              </div>
-                            </div>
-                            <Heatmap
-                              columns={heatmap.columns}
-                              max={heatmap.max}
-                              metric={heatMetric}
-                              selectedDate={selectedDate}
-                              onSelect={(date) => {
-                                if (selectedDate === date) {
-                                  setSelectedDate(null);
-                                  setSelectedGroup(null);
-                                  return;
-                                }
-                                if (report) {
-                                  const wider = rangeCoveringDate(date, range, report.until);
-                                  if (wider) setRange(wider);
-                                }
-                                setSelectedDate(date);
-                                setSelectedGroup(null);
-                              }}
-                            />
-                            {selectedDate ? (
-                              <div className="fg-usage-drill">
-                                <span>已下钻到 {formatDayLabel(selectedDate)}</span>
-                                <button type="button" onClick={() => setSelectedDate(null)}>
-                                  清除日期筛选
-                                </button>
-                              </div>
-                            ) : null}
-                          </section>
-
-                          <section className="fg-usage-section" aria-label="分析">
-                            <div className="fg-usage-sectionhead">
-                              <div>
-                                <h2>分析</h2>
-                                <p>按分组与时间粒度拆分用量，点击图例可筛选请求明细</p>
-                              </div>
-                              <div
-                                className="fg-usage-charttabs"
-                                role="group"
-                                aria-label="图表类型"
-                              >
-                                {(
-                                  [
-                                    { value: 'bar', label: '柱状图' },
-                                    { value: 'line', label: '折线图' },
-                                    { value: 'pie', label: '饼图' },
-                                  ] as const
-                                ).map((option) => (
-                                  <button
-                                    key={option.value}
-                                    type="button"
-                                    className={`fg-usage-charttab${
-                                      chartType === option.value ? ' is-active' : ''
-                                    }`}
-                                    aria-pressed={chartType === option.value}
-                                    onClick={() => setChartType(option.value)}
-                                  >
-                                    {option.label}
-                                  </button>
-                                ))}
-                              </div>
-                            </div>
-                            <div className="fg-usage-filters">
-                              <label className="fg-usage-select">
-                                <span>分组</span>
-                                <select
-                                  aria-label="分组维度"
-                                  value={dimension}
-                                  onChange={(event) => {
-                                    setDimension(event.target.value as UsageDimension);
-                                    setSelectedGroup(null);
-                                  }}
-                                >
-                                  {USAGE_DIMENSION_OPTIONS.map((option) => (
-                                    <option key={option.value} value={option.value}>
-                                      {option.label}
-                                    </option>
-                                  ))}
-                                </select>
-                              </label>
-                              <label className="fg-usage-select">
-                                <span>指标</span>
-                                <select
-                                  aria-label="分析指标"
-                                  value={metric}
-                                  onChange={(event) => setMetric(event.target.value as UsageMetric)}
-                                >
-                                  {USAGE_METRIC_OPTIONS.map((option) => (
-                                    <option key={option.value} value={option.value}>
-                                      {option.label}
-                                    </option>
-                                  ))}
-                                </select>
-                              </label>
-                              <label className="fg-usage-select">
-                                <span>粒度</span>
-                                <select
-                                  aria-label="时间粒度"
-                                  value={granularity}
-                                  onChange={(event) =>
-                                    setGranularity(event.target.value as UsageGranularity)
-                                  }
-                                >
-                                  {USAGE_GRANULARITY_OPTIONS.map((option) => (
-                                    <option key={option.value} value={option.value}>
-                                      {option.label}
-                                    </option>
-                                  ))}
-                                </select>
-                              </label>
-                            </div>
-                            <div className="fg-usage-chartwrap">
-                              <AnalysisChart result={analysis} chart={chartType} metric={metric} />
-                            </div>
-                            {chartType !== 'pie' && analysis.groups.length > 0 ? (
-                              <ul className="fg-usage-legend is-inline">
-                                {analysis.groups.map((group, index) => (
-                                  <li key={group.key}>
-                                    <button
-                                      type="button"
-                                      className={`fg-usage-legendsel${
-                                        selectedGroup === group.key ? ' is-active' : ''
-                                      }`}
-                                      onClick={() =>
-                                        setSelectedGroup((current) =>
-                                          current === group.key ? null : group.key,
-                                        )
-                                      }
-                                    >
-                                      <i
-                                        style={{
-                                          background: GROUP_COLORS[index % GROUP_COLORS.length],
-                                        }}
-                                        aria-hidden="true"
-                                      />
-                                      <span className="fg-usage-legendlabel">{group.label}</span>
-                                      <span className="fg-usage-legendvalue">
-                                        {formatMetricValue(
-                                          analysis.totalsByGroup[index] ?? 0,
-                                          metric,
-                                        )}
-                                      </span>
-                                    </button>
-                                  </li>
-                                ))}
-                              </ul>
-                            ) : null}
-                          </section>
-
-                          <section className="fg-usage-section" aria-label="请求明细">
-                            <div className="fg-usage-sectionhead">
-                              <div>
-                                <h2>
-                                  请求
-                                  {selectedDate || selectedGroup ? (
-                                    <span className="fg-usage-filterchip">
-                                      {selectedDate ? formatDayLabel(selectedDate) : null}
-                                      {selectedDate && selectedGroup ? ' · ' : null}
-                                      {selectedGroup ?? null}
-                                      <button
-                                        type="button"
-                                        aria-label="清除筛选"
-                                        onClick={() => {
-                                          setSelectedDate(null);
-                                          setSelectedGroup(null);
-                                        }}
-                                      >
-                                        ×
-                                      </button>
-                                    </span>
-                                  ) : null}
-                                </h2>
-                                <p>
-                                  共 {formatCount(visibleRequests.length)} 条
-                                  {report.requests.length >= 200 ? '（仅展示最近 200 条）' : ''}
-                                </p>
-                              </div>
-                            </div>
-                            {visibleRequests.length === 0 ? (
-                              <p className="fg-usage-reqempty">当前筛选条件下没有请求记录。</p>
-                            ) : (
-                              <div className="fg-usage-tablewrap">
-                                <table className="fg-usage-table">
-                                  <thead>
-                                    <tr>
-                                      <th>时间</th>
-                                      <th>模型</th>
-                                      <th>类型</th>
-                                      <th>状态</th>
-                                      <th className="num">Token</th>
-                                      <th className="num">成本</th>
-                                      <th className="num">延迟</th>
-                                    </tr>
-                                  </thead>
-                                  <tbody>
-                                    {visibleRequests.slice(0, 100).map((row) => (
-                                      <tr key={row.id}>
-                                        <td>{formatDateTime(row.created_at)}</td>
-                                        <td>
-                                          <span className="fg-usage-model">{row.model}</span>
-                                        </td>
-                                        <td>{formatOperation(row.operation)}</td>
-                                        <td>
-                                          <span
-                                            className={`fg-usage-status${
-                                              row.status === 'failed' ? ' is-failed' : ''
-                                            }`}
-                                          >
-                                            {row.status === 'failed' ? '失败' : '成功'}
-                                          </span>
-                                        </td>
-                                        <td className="num">{formatCount(row.total_tokens)}</td>
-                                        <td className="num">{formatCost(row.cost)}</td>
-                                        <td className="num">
-                                          {row.latency_ms === null ? '—' : `${row.latency_ms} ms`}
-                                        </td>
-                                      </tr>
-                                    ))}
-                                  </tbody>
-                                </table>
-                              </div>
-                            )}
-                            <p className="fg-usage-note">
-                              <Icon name="info" size={13} />
-                              <span>
-                                数据来自本工作区真实调用记录；成本按模型单价折算，与服务商账单可能存在差异。
-                              </span>
+                                </span>
+                              ) : null}
+                            </h2>
+                            <p>
+                              共 {formatCount(visibleRequests.length)} 条
+                              {report.requests.length >= 200 ? '（仅展示最近 200 条）' : ''}
                             </p>
-                          </section>
-                        </>
-                      )
-                    ) : null}
-                  </section>
-                </div>
-              </div>
+                          </div>
+                        </div>
+                        {visibleRequests.length === 0 ? (
+                          <p className="fg-usage-reqempty">当前筛选条件下没有请求记录。</p>
+                        ) : (
+                          <div className="fg-usage-tablewrap">
+                            <table className="fg-usage-table">
+                              <thead>
+                                <tr>
+                                  <th>时间</th>
+                                  <th>模型</th>
+                                  <th>类型</th>
+                                  <th>状态</th>
+                                  <th className="num">Token</th>
+                                  <th className="num">成本</th>
+                                  <th className="num">延迟</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {visibleRequests.slice(0, 100).map((row) => (
+                                  <tr key={row.id}>
+                                    <td>{formatDateTime(row.created_at)}</td>
+                                    <td>
+                                      <span className="fg-usage-model">{row.model}</span>
+                                    </td>
+                                    <td>{formatOperation(row.operation)}</td>
+                                    <td>
+                                      <span
+                                        className={`fg-usage-status${
+                                          row.status === 'failed' ? ' is-failed' : ''
+                                        }`}
+                                      >
+                                        {row.status === 'failed' ? '失败' : '成功'}
+                                      </span>
+                                    </td>
+                                    <td className="num">{formatCount(row.total_tokens)}</td>
+                                    <td className="num">{formatCost(row.cost)}</td>
+                                    <td className="num">
+                                      {row.latency_ms === null ? '—' : `${row.latency_ms} ms`}
+                                    </td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        )}
+                        <p className="fg-usage-note">
+                          <Icon name="info" size={13} />
+                          <span>
+                            数据来自本工作区真实调用记录；成本按模型单价折算，与服务商账单可能存在差异。
+                          </span>
+                        </p>
+                      </section>
+                    </>
+                  )
+                ) : null}
+              </section>
             </div>
           </div>
         </div>

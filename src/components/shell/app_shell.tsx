@@ -6,13 +6,17 @@ import { usePathname, useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
 import { BrandLogo, Icon } from '@/components/icons';
-import { ConfirmDialog } from '@/components/ui/confirm_dialog';
 import { DropdownMenu } from '@/components/ui/dropdown_menu';
 import type { MenuEntry } from '@/components/ui/dropdown_menu';
 import { ErrorBoundary } from '@/components/ui/error_boundary';
 import { useToast } from '@/components/ui/toast';
 import { apiRequest, getApiErrorMessage } from '@/lib/ui/api_client';
-import { activeSidebarNav, resolveAppLocation, safeNextPath } from '@/lib/ui/routes';
+import {
+  activeSidebarNav,
+  isPersonalViewPath,
+  resolveAppLocation,
+  safeNextPath,
+} from '@/lib/ui/routes';
 import type { SidebarNavKey } from '@/lib/ui/routes';
 
 export interface ShellUser {
@@ -140,9 +144,6 @@ export function AppShell({
   const [recentCollapsed, setRecentCollapsed] = useState(false);
   const [userMenuOpenPath, setUserMenuOpenPath] = useState<string | null>(null);
   const [loggingOut, setLoggingOut] = useState(false);
-  const [loggingOutAll, setLoggingOutAll] = useState(false);
-  const [logoutAllOpen, setLogoutAllOpen] = useState(false);
-  const [mobileLogoutOpen, setMobileLogoutOpen] = useState(false);
   const accountRef = useRef<HTMLButtonElement>(null);
   const sidebarRef = useRef<HTMLElement>(null);
   const sbToggleRef = useRef<HTMLButtonElement>(null);
@@ -156,6 +157,40 @@ export function AppShell({
     canonicalPath === '/' || canonicalPath === '/chat' || canonicalPath.startsWith('/chat/');
   const navKey: SidebarNavKey | null = activeSidebarNav(canonicalPath);
   const isAdmin = user.role === 'admin';
+  const isPersonalView = isPersonalViewPath(canonicalPath);
+  const accountActive = canonicalPath === '/usage';
+  const personalTitle =
+    canonicalPath === '/ai-services'
+      ? '模型服务'
+      : canonicalPath === '/usage'
+        ? '用量统计'
+        : canonicalPath === '/about'
+          ? '关于与协议'
+          : canonicalPath === '/admin/site-config'
+            ? '站点配置'
+            : canonicalPath === '/settings' || canonicalPath.startsWith('/settings/')
+              ? '设置'
+              : '';
+  const personalFromRef = useRef<string | null>(null);
+  const previousPathRef = useRef<string | null>(null);
+  useEffect(() => {
+    const previous = previousPathRef.current;
+    if (previous !== null && previous !== canonicalPath) {
+      if (isPersonalView && !isPersonalViewPath(previous)) {
+        personalFromRef.current = previous;
+      } else if (!isPersonalView) {
+        personalFromRef.current = null;
+      }
+    }
+    previousPathRef.current = canonicalPath;
+  }, [canonicalPath, isPersonalView]);
+  const personalBack = useCallback(() => {
+    let from = personalFromRef.current || '/';
+    personalFromRef.current = null;
+    if (from === canonicalPath) from = '/';
+    setMobileOpenPath(null);
+    router.push(from);
+  }, [canonicalPath, router]);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -238,7 +273,6 @@ export function AppShell({
       return;
     }
     setLoggingOut(true);
-    setMobileLogoutOpen(false);
     try {
       await apiRequest<void>('/api/v1/auth/logout', { method: 'POST' });
       leaveToLogin();
@@ -249,57 +283,29 @@ export function AppShell({
     }
   }, [leaveToLogin, loggingOut, showToast]);
 
-  const logoutAll = useCallback(async () => {
-    if (loggingOutAll) {
-      return;
-    }
-    setLoggingOutAll(true);
-    try {
-      await apiRequest<void>('/api/v1/auth/logout-all', { method: 'POST' });
-      setLogoutAllOpen(false);
-      leaveToLogin();
-    } catch (error) {
-      showToast(
-        getApiErrorMessage(error, '退出全部设备失败，其他设备仍未失效，请稍后重试'),
-        'error',
-      );
-    } finally {
-      setLoggingOutAll(false);
-    }
-  }, [leaveToLogin, loggingOutAll, showToast]);
-
   const menuItems = useMemo<MenuEntry[]>(() => {
     const items: MenuEntry[] = [
-      { id: 'settings', label: '通用设置', icon: 'settings', href: '/settings/general' },
+      { id: 'settings', label: '设置', icon: 'settings', href: '/settings/account' },
       { id: 'usage', label: '用量统计', icon: 'bar-chart', href: '/usage' },
-      { id: 'memory', label: '长期记忆', icon: 'brain', href: '/settings/memory' },
-      { id: 'data', label: '数据与备份', icon: 'database', href: '/settings/data' },
+      { id: 'ai-services', label: '模型服务', icon: 'key', href: '/ai-services' },
       { id: 'about', label: '关于', icon: 'info', href: '/about', dividerBefore: true },
     ];
     if (isAdmin) {
       items.push({ id: 'site-config', label: '站点配置', icon: 'key', href: '/admin/site-config' });
     }
     items.push({
-      id: 'logout-all',
-      label: loggingOutAll ? '正在退出…' : '退出全部设备',
-      icon: 'log-out',
-      danger: true,
-      dividerBefore: true,
-      disabled: loggingOutAll || loggingOut,
-      onSelect: () => setLogoutAllOpen(true),
-    });
-    items.push({
       id: 'logout',
       label: loggingOut ? '正在退出…' : '退出登录',
       icon: 'log-out',
       danger: true,
-      disabled: loggingOut || loggingOutAll,
+      dividerBefore: true,
+      disabled: loggingOut,
       onSelect: () => {
         void logout();
       },
     });
     return items;
-  }, [isAdmin, loggingOut, loggingOutAll, logout]);
+  }, [isAdmin, loggingOut, logout]);
 
   const sessionGroups = useMemo(
     () => (recentCollapsed ? [] : groupSessionsByDay(sessions, new Date(todayIso))),
@@ -308,7 +314,7 @@ export function AppShell({
   const avatarText = (user.display_name || user.email || '?').trim().charAt(0).toUpperCase();
 
   return (
-    <div className="app" id="app">
+    <div className={`app${isPersonalView ? ' rb-personal-view' : ''}`} id="app">
       <aside
         ref={sidebarRef}
         tabIndex={-1}
@@ -361,16 +367,6 @@ export function AppShell({
             <Icon name="book-open" size={16} />
             <span>知识库</span>
           </Link>
-          <Link
-            href="/ai-services"
-            className={`nav-item${navKey === 'ai-services' ? ' active' : ''}`}
-            aria-current={navKey === 'ai-services' ? 'page' : undefined}
-            title="模型服务"
-            onClick={() => setMobileOpenPath(null)}
-          >
-            <Icon name="key" size={16} />
-            <span>模型服务</span>
-          </Link>
         </nav>
 
         <div className="recent-wrap">
@@ -422,7 +418,7 @@ export function AppShell({
           <button
             ref={accountRef}
             type="button"
-            className="sidebar-account"
+            className={`sidebar-account${accountActive ? ' is-active' : ''}`}
             aria-haspopup="menu"
             aria-expanded={userMenuOpen}
             title="账户菜单"
@@ -440,15 +436,6 @@ export function AppShell({
                 v{versionLabel}
               </span>
             ) : null}
-          </button>
-          <button
-            type="button"
-            className="rail-logout"
-            aria-label="退出登录"
-            title="退出登录"
-            onClick={() => setMobileLogoutOpen(true)}
-          >
-            <Icon name="log-out" size={18} />
           </button>
           <DropdownMenu
             open={userMenuOpen}
@@ -473,57 +460,54 @@ export function AppShell({
         className={`main${isChatSurface ? ' chat-main' : ''}`}
         aria-hidden={mobileOpen ? true : undefined}
       >
-        <div className="page-topbar">
-          <button
-            ref={sbToggleRef}
-            type="button"
-            className="sb-toggle"
-            aria-label={
-              isNarrow
-                ? mobileOpen
-                  ? '关闭导航'
-                  : '打开导航'
-                : collapsed
-                  ? '显示侧边栏'
-                  : '隐藏侧边栏'
-            }
-            title={
-              isNarrow
-                ? mobileOpen
-                  ? '关闭导航'
-                  : '打开导航'
-                : collapsed
-                  ? '显示侧边栏'
-                  : '隐藏侧边栏'
-            }
-            aria-expanded={mobileOpen || !collapsed}
-            onClick={toggleSidebar}
-          >
-            <Icon name={sidebarVisible ? 'panel-left' : 'panel-right'} size={18} />
-          </button>
-        </div>
+        {isPersonalView ? (
+          <div className="page-topbar rb-personal-topbar">
+            <button
+              type="button"
+              className="rb-personal-back"
+              aria-label="返回"
+              title="返回"
+              onClick={personalBack}
+            >
+              <Icon name="chevron-left" size={20} />
+            </button>
+            <span className="page-topbar-title" title={personalTitle}>
+              {personalTitle}
+            </span>
+          </div>
+        ) : (
+          <div className="page-topbar">
+            <button
+              ref={sbToggleRef}
+              type="button"
+              className="sb-toggle"
+              aria-label={
+                isNarrow
+                  ? mobileOpen
+                    ? '关闭导航'
+                    : '打开导航'
+                  : collapsed
+                    ? '显示侧边栏'
+                    : '隐藏侧边栏'
+              }
+              title={
+                isNarrow
+                  ? mobileOpen
+                    ? '关闭导航'
+                    : '打开导航'
+                  : collapsed
+                    ? '显示侧边栏'
+                    : '隐藏侧边栏'
+              }
+              aria-expanded={mobileOpen || !collapsed}
+              onClick={toggleSidebar}
+            >
+              <Icon name={sidebarVisible ? 'panel-left' : 'panel-right'} size={18} />
+            </button>
+          </div>
+        )}
         <ErrorBoundary>{children}</ErrorBoundary>
       </main>
-      <ConfirmDialog
-        open={logoutAllOpen}
-        title="退出全部设备"
-        description="将结束该账号在所有浏览器和设备上的登录会话，包括当前设备。之后需要使用邮箱和密码重新登录。"
-        confirmLabel="退出全部设备"
-        danger
-        busy={loggingOutAll}
-        onConfirm={() => void logoutAll()}
-        onCancel={() => setLogoutAllOpen(false)}
-      />
-      <ConfirmDialog
-        open={mobileLogoutOpen}
-        title="退出登录"
-        description="确定要退出当前账号吗？"
-        confirmLabel="退出登录"
-        danger
-        busy={loggingOut}
-        onConfirm={() => void logout()}
-        onCancel={() => setMobileLogoutOpen(false)}
-      />
     </div>
   );
 }

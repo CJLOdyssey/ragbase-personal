@@ -14,7 +14,10 @@ describe('app route registry', () => {
     expect(normalizeAppPath('/models')).toBe('/ai-services');
     expect(normalizeAppPath('/settings/ai/')).toBe('/ai-services');
     expect(normalizeAppPath('/trash')).toBe('/settings/data');
-    expect(normalizeAppPath('/memories')).toBe('/settings/memory');
+    expect(normalizeAppPath('/memories')).toBe('/settings/account');
+    expect(normalizeAppPath('/settings/general')).toBe('/settings/preferences');
+    expect(normalizeAppPath('/settings/memory')).toBe('/settings/account');
+    expect(normalizeAppPath('/settings')).toBe('/settings/account');
     expect(normalizeAppPath('/knowledge-bases/abc/')).toBe('/knowledge-bases/abc');
     expect(normalizeAppPath('/')).toBe('/');
   });
@@ -30,7 +33,7 @@ describe('app route registry', () => {
       redirectFrom: '/trash/',
     });
     expect(resolveAppLocation('/', '#/memories')).toEqual({
-      path: '/settings/memory',
+      path: '/settings/account',
       redirectFrom: '#/memories',
     });
     expect(resolveAppLocation('/', '#/about')).toEqual({
@@ -58,8 +61,8 @@ describe('app route registry', () => {
     expect(activeSidebarNav('/knowledge-base-detail')).toBeNull();
     expect(activeSidebarNav('/knowledge-bases/kb-1/import')).toBe('knowledge-bases');
     expect(activeSidebarNav('/knowledge-items')).toBeNull();
-    expect(activeSidebarNav('/models')).toBe('ai-services');
-    expect(activeSidebarNav('/usage')).toBe('ai-services');
+    expect(activeSidebarNav('/models')).toBeNull();
+    expect(activeSidebarNav('/usage')).toBeNull();
     expect(activeSidebarNav('/settings/data')).toBeNull();
   });
 

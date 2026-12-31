@@ -309,8 +309,8 @@ export function HomeClient({
       setPopover(null);
       return;
     }
-    // 选模型只记在本地，不改账户默认绑定：绑定接口是整体覆盖，
-    // 一旦写错键就会把 embedding 一起清空，导致检索整体降级。
+    // 选模型只记在本地，不改账户级模型配置：整体覆盖一旦写错键，
+    // 就会把 embedding 一起清空，导致检索整体降级。
     const picked = chatModels.find((model) => model.id === modelId);
     setPendingModelId(modelId);
     try {

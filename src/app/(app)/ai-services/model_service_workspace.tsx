@@ -29,7 +29,7 @@ import {
   parseCustomHeadersInput,
   pickServiceTestTarget,
 } from '@/lib/ui/ai_services';
-import type { ModelBindingsDto, ModelDto, ModelServiceDto } from '@/lib/ui/ai_services';
+import type { ModelDto, ModelServiceDto } from '@/lib/ui/ai_services';
 
 type DrawerKind = 'provider' | 'model' | 'apiopt' | 'keys';
 
@@ -86,7 +86,6 @@ interface ConfirmState {
 export interface ModelServiceWorkspaceProps {
   services: ModelServiceDto[];
   models: ModelDto[];
-  bindings: ModelBindingsDto;
   selectedServiceId: string;
   onSelectService: (id: string) => void;
   refreshAll: () => Promise<unknown>;
@@ -115,7 +114,6 @@ function toOptionalNumber(raw: string): number | null | 'invalid' {
 export function ModelServiceWorkspace({
   services,
   models,
-  bindings,
   selectedServiceId,
   onSelectService,
   refreshAll,
@@ -603,7 +601,7 @@ export function ModelServiceWorkspace({
 
   async function runModelCheck() {
     if (!selectedService) return;
-    const target = pickServiceTestTarget(selectedService.id, models, bindings);
+    const target = pickServiceTestTarget(selectedService.id, models);
     if (!target) {
       setCheck((prev) => ({
         ...prev,
@@ -1747,10 +1745,10 @@ export function ModelServiceWorkspace({
         }
         description={
           confirm?.type === 'service'
-            ? '将同时删除该服务商下的模型；若存在默认绑定或知识库引用，服务端会阻止删除并保留配置。'
+            ? '将同时删除该服务商下的模型；若存在知识库引用，服务端会阻止删除并保留配置。'
             : confirm?.type === 'model'
-              ? '若模型仍被默认绑定或知识库引用，服务端会阻止删除并保留记录。'
-              : '将逐个删除该分组下的模型；仍被默认绑定或知识库引用的模型会被保留。'
+              ? '若模型仍被知识库引用，服务端会阻止删除并保留记录。'
+              : '将逐个删除该分组下的模型；仍被知识库引用的模型会被保留。'
         }
         confirmLabel={
           confirm?.type === 'service'

@@ -1,6 +1,5 @@
 'use client';
 
-import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Icon, type IconName } from '@/components/icons';
@@ -996,54 +995,14 @@ export function SettingsDataClient({
               </div>
               <div className="rag-settings-titletxt">
                 <h1>设置</h1>
-                <p>管理界面偏好、长期记忆与本地数据</p>
+                <p>管理数据与回收站。</p>
               </div>
             </div>
           </div>
 
           <div className="rag-settings-scroll">
             <div className="rag-settings-wrap">
-              <div className="rag-settings-layout">
-                <aside className="rag-settings-nav" aria-label="设置分区">
-                  <div className="rag-settings-navgroup">
-                    <div className="rag-settings-navlabel">偏好</div>
-                    <Link className="rag-settings-navitem" href="/settings/general">
-                      <Icon name="sliders" size={16} />
-                      <span className="rag-settings-navtext">
-                        <span className="rag-settings-navlong">通用</span>
-                        <span className="rag-settings-navshort">通用</span>
-                      </span>
-                    </Link>
-                    <Link className="rag-settings-navitem" href="/settings/memory">
-                      <Icon name="brain" size={16} />
-                      <span className="rag-settings-navtext">
-                        <span className="rag-settings-navlong">长期记忆</span>
-                        <span className="rag-settings-navshort">长期记忆</span>
-                      </span>
-                      {stats.memories > 0 ? (
-                        <span className="rag-settings-navbadge">{stats.memories}</span>
-                      ) : null}
-                    </Link>
-                  </div>
-                  <div className="rag-settings-navgroup">
-                    <div className="rag-settings-navlabel">数据</div>
-                    <Link
-                      className="rag-settings-navitem on"
-                      href="/settings/data"
-                      aria-current="page"
-                    >
-                      <Icon name="database" size={16} />
-                      <span className="rag-settings-navtext">
-                        <span className="rag-settings-navlong">数据与回收站</span>
-                        <span className="rag-settings-navshort">回收站</span>
-                      </span>
-                      {trashCount > 0 ? (
-                        <span className="rag-settings-navbadge">{trashCount}</span>
-                      ) : null}
-                    </Link>
-                  </div>
-                </aside>
-
+              <div className="rag-settings-layout rag-settings-layout-single">
                 <main className="rag-settings-main rag-data-main">
                   {trashError ? (
                     <span className="rag-sr" role="alert">

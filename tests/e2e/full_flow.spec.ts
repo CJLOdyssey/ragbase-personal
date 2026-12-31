@@ -549,54 +549,55 @@ test('runs the full product flow through the real UI and backing services', asyn
     expect(createResponse.status()).toBe(201);
     await providerDrawer.waitFor({ state: 'hidden', timeout: 8_000 });
 
-    await page.click('#fgAiNavDefault');
-    await page.waitForSelector('#fgAiPanelDefault');
-    // 新工作区创建服务商不再自动预置模型：先通过默认页签创建会话模型并自动绑定 chat
-    await page.locator('.fg-ai-bindadd').filter({ hasText: '添加对话模型' }).click();
-    await page.waitForSelector('#fgAiModelEditor');
-    await page.fill('#paModelName', CHAT_MODEL_NAME);
+    // 模型服务仅保留「服务商」单页：直接在服务商工作区添加模型，不再存在默认模型页签/绑定。
+    await page.getByRole('button', { name: '添加模型' }).click();
+    const chatModelDrawer = page.getByRole('dialog', { name: '添加模型' });
+    await chatModelDrawer.waitFor({ state: 'visible', timeout: 8_000 });
+    await chatModelDrawer.getByLabel('模型 ID').fill(CHAT_MODEL_NAME);
     const chatPromise = page.waitForResponse(
       (response) =>
         response.url().endsWith('/api/v1/models') && response.request().method() === 'POST',
     );
-    await page.locator('.fg-ai-modeleditfoot button.btn-primary').click();
+    await chatModelDrawer.getByRole('button', { name: '保存', exact: true }).click();
     expect((await chatPromise).status()).toBe(201);
-    await page.waitForFunction(() => !document.querySelector('#fgAiModelEditor'));
+    await chatModelDrawer.waitFor({ state: 'hidden', timeout: 8_000 });
 
-    await page.locator('.fg-ai-bindadd').filter({ hasText: '添加向量模型' }).click();
-    // 绑定角色改为统一「新建模型」弹窗（fgAiModelEditor），模型 ID 字段为 #paModelName
-    await page.waitForSelector('#fgAiModelEditor');
-    await page.waitForSelector('#paModelName');
-    await page.fill('#paModelName', EMBED_MODEL_NAME);
+    await page.getByRole('button', { name: '添加模型' }).click();
+    const embedModelDrawer = page.getByRole('dialog', { name: '添加模型' });
+    await embedModelDrawer.waitFor({ state: 'visible', timeout: 8_000 });
+    await embedModelDrawer.getByLabel('模型 ID').fill(EMBED_MODEL_NAME);
+    await embedModelDrawer.getByRole('button', { name: '文本', exact: true }).click();
+    await embedModelDrawer.getByRole('button', { name: '嵌入', exact: true }).click();
     const embedPromise = page.waitForResponse(
       (response) =>
         response.url().endsWith('/api/v1/models') && response.request().method() === 'POST',
     );
-    await page.locator('.fg-ai-modeleditfoot button.btn-primary').click();
+    await embedModelDrawer.getByRole('button', { name: '保存', exact: true }).click();
     expect((await embedPromise).status()).toBe(201);
-    await page.waitForFunction(() => !document.querySelector('#fgAiModelEditor'));
+    await embedModelDrawer.waitFor({ state: 'hidden', timeout: 8_000 });
 
-    // 回到服务商页签，对刚创建的服务商执行真实模型检测（非流式请求打到本地上游）
-    await page.click('#fgAiNavService');
-    await page.getByRole('button', { name: '模型检测' }).first().click();
+    // 仍停留在服务商单页，对刚创建的服务商执行真实模型检测（非流式请求打到本地上游）
+    await page
+      .getByRole('button', { name: /模型检测/ })
+      .first()
+      .click();
     await page.waitForFunction(() => document.body.innerText.includes('连接正常'), null, {
       timeout: 15_000,
     });
     expect(upstreamRequests.some((item) => !item.stream)).toBe(true);
 
-    const bindings = await waitForDb(
+    const createdModels = await waitForDb(
       () =>
-        pool.query<{ binding_key: string }>(
-          'SELECT binding_key FROM model_bindings WHERE user_id = $1 ORDER BY binding_key',
-          [userId],
-        ),
+        pool.query<{ name: string }>('SELECT name FROM models WHERE user_id = $1 ORDER BY name', [
+          userId,
+        ]),
       (rows) =>
-        rows.some((row) => row.binding_key === 'chat') &&
-        rows.some((row) => row.binding_key === 'embedding'),
+        rows.some((row) => row.name === CHAT_MODEL_NAME) &&
+        rows.some((row) => row.name === EMBED_MODEL_NAME),
       15_000,
-      'chat and embedding bindings',
+      'chat and embedding models',
     );
-    expect(bindings.map((row) => row.binding_key)).toEqual(['chat', 'embedding']);
+    expect(createdModels.map((row) => row.name)).toEqual([CHAT_MODEL_NAME, EMBED_MODEL_NAME]);
   });
 
   await runStage('create_knowledge_base', page, async () => {
@@ -789,9 +790,10 @@ test('runs the full product flow through the real UI and backing services', asyn
     const payload = (await uploadResponse.json()) as { logo_url: string };
     uploadedLogoUrl = payload.logo_url;
     expect(uploadedLogoUrl.startsWith('/assets/site/')).toBe(true);
-    await page.waitForSelector('.rag-admin-upload-notice.success');
+    await page.waitForSelector('.rb-sitecfg-uploadNotice.success');
     await page.reload({ waitUntil: 'networkidle' });
-    expect(await page.locator('#logoUrl').inputValue()).toBe(uploadedLogoUrl);
+    const logoPreviewSrc = await page.locator('#psSiteCfgLogoPreview img').getAttribute('src');
+    expect(logoPreviewSrc ?? '').toContain(uploadedLogoUrl ?? '');
     const saved = await pool.query<{ logo_url: string }>(
       'SELECT logo_url FROM site_config WHERE id = 1',
     );

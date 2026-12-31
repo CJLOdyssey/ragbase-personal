@@ -130,8 +130,6 @@ describe('主题令牌守卫', () => {
     const selectedSelectors = [
       '.nav-item.active',
       '.chat-tool.is-active',
-      '.fg-cs-navitem.active',
-      '.fg-cs-provider.is-active,',
       '.rag-settings-navitem.on',
       // .fg-ai-navlist / .fg-ai-navitem 为历史版本类名，已随死样式清理删除
       '.recent-item.active',
@@ -210,6 +208,10 @@ describe('主题令牌守卫', () => {
       '--color-link-strong',
       '--color-rerank',
       '--color-accent-muted',
+      '--color-rerank-container',
+      '--color-green-action',
+      '--color-text-info-strong',
+      '--color-text-success-strong',
     ]);
     const defined = new Set([...css.matchAll(/(--[a-z0-9-]+)\s*:/g)].map((m) => m[1] as string));
     // 引用范围必须覆盖全仓：--auth-* 等令牌由 auth.module.css 使用，只扫 globals.css 会误判。

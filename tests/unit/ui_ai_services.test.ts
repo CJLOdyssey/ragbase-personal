@@ -1,33 +1,22 @@
 import { describe, expect, it } from 'vitest';
 import {
   AI_PROVIDER_PRESETS,
-  BINDING_ROLE_META,
-  BINDING_ROLE_ORDER,
-  DEFAULT_BINDINGS,
-  DEFAULT_MODEL_CARDS,
   QUICK_PROVIDER_LIMIT,
   buildCreateServicePayload,
   buildUpdateServicePayload,
   filterModels,
   findPresetByService,
   formatServiceOptionLabel,
-  getBindingUsageForModel,
-  getBindingUsageForService,
   getBrandKeyForProvider,
   getMissingPresetModels,
   getPresetKeyByBaseUrl,
   getProviderTone,
-  getServiceStatusSummary,
   getServiceVerificationLabel,
   getVisibleProviderPresets,
-  groupServicesByEnabled,
-  isModelDefaultForAnyBinding,
   maskApiKeyTail,
-  normalizeBindings,
   pickServiceTestTarget,
   validateModelForm,
   validateServiceForm,
-  type ModelBindingsDto,
   type ModelDto,
   type ModelServiceDto,
 } from '@/lib/ui/ai_services';
@@ -79,12 +68,6 @@ const fallbackModel: ModelDto = {
   updated_at: '2026-12-20T04:03:00.000Z',
 };
 
-const bindings: ModelBindingsDto = {
-  chat: chatModel.id,
-  embedding: embeddingModel.id,
-  fallback_chat: fallbackModel.id,
-};
-
 describe('model service UI helpers', () => {
   it('keeps quick provider presets at five plus search and expand access to all', () => {
     expect(QUICK_PROVIDER_LIMIT).toBe(5);
@@ -99,8 +82,6 @@ describe('model service UI helpers', () => {
         true,
       );
     }
-    expect(BINDING_ROLE_ORDER).toEqual(['chat', 'embedding', 'fallback_chat']);
-    expect(BINDING_ROLE_META.fallback_chat.title).toBe('备用对话模型');
   });
 
   it('masks keys to tail only and resolves presets by base URL or service metadata', () => {
@@ -217,34 +198,15 @@ describe('model service UI helpers', () => {
     ).toContain('160');
   });
 
-  it('maps bindings for defaults, usage, test targeting and model filters', () => {
-    expect(normalizeBindings({ chat: chatModel.id, fallback_chat: '' })).toEqual({
-      chat: chatModel.id,
-      embedding: null,
-      fallback_chat: null,
-    });
-    expect(normalizeBindings(null)).toEqual(DEFAULT_BINDINGS);
-    expect(getBindingUsageForModel(fallbackModel.id, bindings)).toEqual(['fallback_chat']);
-    expect(isModelDefaultForAnyBinding(embeddingModel.id, bindings)).toBe(true);
-    expect(isModelDefaultForAnyBinding('unknown', bindings)).toBe(false);
+  it('picks the first enabled chat test target and filters models', () => {
+    expect(pickServiceTestTarget(service.id, [embeddingModel, fallbackModel])?.id).toBe(
+      fallbackModel.id,
+    );
     expect(
-      getBindingUsageForService(service.id, [chatModel, embeddingModel, fallbackModel], bindings),
-    ).toEqual(['chat', 'embedding', 'fallback_chat']);
-
-    expect(
-      pickServiceTestTarget(service.id, [embeddingModel, fallbackModel], {
-        ...bindings,
-        chat: null,
-      })?.id,
+      pickServiceTestTarget(service.id, [{ ...fallbackModel, enabled: false }, embeddingModel])?.id,
     ).toBe(embeddingModel.id);
-    expect(
-      pickServiceTestTarget(service.id, [{ ...fallbackModel, enabled: false }, chatModel], {
-        chat: null,
-        embedding: null,
-        fallback_chat: null,
-      })?.id,
-    ).toBe(chatModel.id);
-    expect(pickServiceTestTarget(service.id, [], bindings)).toBeNull();
+    expect(pickServiceTestTarget(service.id, [{ ...fallbackModel, enabled: false }])).toBeNull();
+    expect(pickServiceTestTarget(service.id, [])).toBeNull();
 
     expect(
       filterModels([chatModel, embeddingModel, fallbackModel], [service], {
@@ -268,58 +230,10 @@ describe('model service UI helpers', () => {
       '验证失败',
     );
     expect(getServiceVerificationLabel({ ...service, last_test_status: 'testing' })).toBe('测试中');
-    expect(getServiceStatusSummary(service, [chatModel], bindings)).toBe('已验证');
-    expect(
-      getServiceStatusSummary({ ...service, last_test_status: 'untested' }, [chatModel], bindings),
-    ).toBe('待验证');
-    expect(getServiceStatusSummary({ ...service, status: 'disabled' }, [chatModel], bindings)).toBe(
-      '已停用',
-    );
     expect(
       getMissingPresetModels(service, [chatModel]).map((model) => `${model.type}:${model.name}`),
     ).toEqual(['embedding:BAAI/bge-m3']);
     expect(getMissingPresetModels(service, [chatModel, embeddingModel])).toEqual([]);
-  });
-});
-
-describe('Cherry 对齐后的列表分组与默认模型角色', () => {
-  it('按启用状态把服务商拆成两组并保持原顺序', () => {
-    const disabledService: ModelServiceDto = {
-      ...service,
-      id: '55555555-5555-4555-8555-555555555555',
-      display_name: '备用服务',
-      status: 'disabled',
-    };
-    const grouped = groupServicesByEnabled([service, disabledService]);
-    expect(grouped.enabled.map((item) => item.id)).toEqual([service.id]);
-    expect(grouped.disabled.map((item) => item.id)).toEqual([disabledService.id]);
-    expect(groupServicesByEnabled([])).toEqual({ enabled: [], disabled: [] });
-  });
-
-  it('默认模型固定为对话/嵌入/图片三角色，图片角色按库选择不进全局绑定', () => {
-    expect(DEFAULT_MODEL_CARDS.map((card) => card.id)).toEqual(['chat', 'embedding', 'image']);
-    const chat = DEFAULT_MODEL_CARDS[0]!;
-    const embedding = DEFAULT_MODEL_CARDS[1]!;
-    const image = DEFAULT_MODEL_CARDS[2]!;
-    expect(chat.bindingKey).toBe('chat');
-    expect(chat.fallbackBindingKey).toBe('fallback_chat');
-    expect(chat.unavailableReason).toBeNull();
-    expect(embedding.bindingKey).toBe('embedding');
-    expect(embedding.fallbackBindingKey).toBeNull();
-    expect(image.bindingKey).toBeNull();
-    expect(image.modelType).toBe('image');
-    expect(image.fallbackBindingKey).toBeNull();
-    expect(image.unavailableReason).toBeNull();
-  });
-
-  it('每个可配置角色的绑定键都在角色元数据里存在', () => {
-    for (const card of DEFAULT_MODEL_CARDS) {
-      for (const key of [card.bindingKey, card.fallbackBindingKey]) {
-        if (key === null) continue;
-        expect(BINDING_ROLE_META[key]).toBeDefined();
-        expect(BINDING_ROLE_ORDER).toContain(key);
-      }
-    }
   });
 });
 
