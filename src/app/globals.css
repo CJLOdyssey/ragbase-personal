@@ -4607,6 +4607,7 @@
   }
   .fg-coll-table td.col-more,
   .fg-coll-table th.col-more {
+    width: 52px;
     text-align: center;
     padding-left: 0;
     padding-right: 0;
@@ -6236,6 +6237,32 @@
     }
     .fg-kb-detail .fg-coll-table td.col-check > * {
       justify-self: start !important;
+    }
+    .fg-kb-detail .fg-coll-table td.col-more {
+      display: flex !important;
+      align-items: center !important;
+      justify-content: center !important;
+      position: absolute !important;
+      right: 8px !important;
+      top: 10px !important;
+      width: 28px !important;
+      height: 28px !important;
+      min-height: 0 !important;
+      padding: 0 !important;
+      margin: 0 !important;
+      gap: 0 !important;
+      grid-template-columns: none !important;
+      box-sizing: border-box !important;
+    }
+    .fg-kb-detail .fg-coll-table td.col-more::before {
+      display: none !important;
+    }
+    .fg-kb-detail .fg-coll-table td.col-more > * {
+      justify-self: center !important;
+    }
+    .fg-kb-detail .fg-coll-table td.col-more .fg-row-more {
+      width: 28px !important;
+      height: 28px !important;
     }
     .fg-kb-detail .fg-coll-table td:nth-child(2) {
       display: block !important;
@@ -14175,7 +14202,7 @@ button.fgd-train-tag {
 }
 
 .fg-coll-table tbody tr .fg-row-more {
-  color: var(--color-text-muted);
+  color: var(--color-text-variant);
 }
 .fg-coll-table tbody tr .fg-row-more:hover {
   color: var(--color-text);

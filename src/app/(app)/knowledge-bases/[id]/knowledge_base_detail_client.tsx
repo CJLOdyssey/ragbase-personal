@@ -1612,7 +1612,7 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
                       <col style={{ width: 122 }} />
                       <col style={{ width: 104 }} />
                       <col style={{ width: 60 }} />
-                      <col style={{ width: 44 }} />
+                      <col style={{ width: 52 }} />
                     </colgroup>
                     <thead>
                       <tr>
@@ -1639,7 +1639,7 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
                         </th>
                         <th>状态</th>
                         <th>启用</th>
-                        <th aria-label="更多操作" />
+                        <th className="col-more" aria-label="更多操作" />
                       </tr>
                     </thead>
                     <tbody>
@@ -1712,7 +1712,7 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
                                     );
                                   }}
                                 >
-                                  <Icon name="more-horizontal" size={16} />
+                                  <Icon name="more-horizontal" size={16} strokeWidth={3.2} />
                                 </button>
                               </td>
                             </tr>
@@ -1757,8 +1757,12 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
                                     </div>
                                   </div>
                                 </td>
-                                <td>{documentProcessingModeLabel(doc)}</td>
-                                <td>{doc.chunk_count}</td>
+                                <td>
+                                  <span>{documentProcessingModeLabel(doc)}</span>
+                                </td>
+                                <td>
+                                  <span>{doc.chunk_count}</span>
+                                </td>
                                 <td>
                                   <div className="fg-coll-time">
                                     {formatDetailDate(doc.created_at)}
@@ -1824,7 +1828,7 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
                                       );
                                     }}
                                   >
-                                    <Icon name="more-horizontal" size={16} />
+                                    <Icon name="more-horizontal" size={16} strokeWidth={3.2} />
                                   </button>
                                 </td>
                               </tr>
