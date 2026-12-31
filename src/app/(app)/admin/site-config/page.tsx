@@ -12,7 +12,7 @@ import { SiteConfigAdminClient } from './site_config_client';
 
 export const metadata: Metadata = {
   title: '站点配置',
-  description: '管理站点品牌、公开合规信息与全站公告。',
+  description: '管理站点品牌标识与备案信息。',
 };
 
 export const dynamic = 'force-dynamic';
@@ -50,5 +50,5 @@ export default async function AdminSiteConfigPage() {
   }
 
   const config = parseSiteConfigView(await getPublicSiteConfig());
-  return <SiteConfigAdminClient initialConfig={config} adminEmail={lookup.user.email} />;
+  return <SiteConfigAdminClient initialConfig={config} />;
 }

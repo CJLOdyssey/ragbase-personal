@@ -1,0 +1,307 @@
+/* ============================================================
+   T61 · 关于与协议（关于页 + 隐私政策 / 用户协议独立公开页）
+   1) 关于页按产品/协议/支持分区，版本与站点配置同步
+   2) 法律页补齐目录、吸顶返回、动态品牌/备案/协议地址与深色主题
+   ============================================================ */
+
+/* ---------- 关于页 ---------- */
+.rb-about-page {
+  --rb-about-max: 840px;
+  --rb-about-pad-x: 24px;
+  --rb-about-gap: 14px;
+  --rb-about-card-radius: var(--radius-lg, 12px);
+  --rb-about-card-pad-x: 20px;
+  --rb-about-row-gap: 16px;
+  --rb-about-ink-accent: var(--color-text-info);
+  --rb-about-ink-soft: color-mix(in srgb, var(--rb-about-ink-accent) 16%, transparent);
+  width: 100%;
+  max-width: var(--rb-about-max);
+  margin: 0 auto;
+  padding: 4px 0 36px;
+  color: var(--color-text);
+  box-sizing: border-box;
+  font-size: 13.5px;
+  line-height: 1.65;
+}
+.page-shell__panel:has(> .rb-about-page) {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.rb-about-hero {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 2px 0 18px;
+}
+.rb-about-logotile {
+  width: 54px;
+  height: 54px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  background: transparent;
+}
+.rb-about-logotile svg,
+.rb-about-logotile img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: contain;
+}
+.rb-about-headtext {
+  min-width: 0;
+}
+.rb-about-headtext h1 {
+  margin: 0;
+  font-size: 24px;
+  line-height: 1.35;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--color-text);
+}
+.rb-about-sub {
+  margin: 5px 0 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--color-text-muted);
+}
+.rb-about-card {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--rb-about-card-radius);
+  overflow: hidden;
+}
+.rb-about-card + .rb-about-card {
+  margin-top: var(--rb-about-gap);
+}
+.rb-about-cardhead {
+  padding: 15px var(--rb-about-card-pad-x) 4px;
+}
+.rb-about-cardhead h2 {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.45;
+  font-weight: 650;
+  color: var(--color-text);
+}
+.rb-about-cardhead p {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--color-text-muted);
+}
+.rb-about-rows {
+  margin: 0;
+  padding: 0;
+}
+.rb-about-row {
+  display: grid;
+  grid-template-columns: 112px minmax(0, 1fr);
+  gap: var(--rb-about-row-gap);
+  padding: 11px var(--rb-about-card-pad-x);
+  border-top: 1px solid var(--color-border-subtle);
+  align-items: start;
+}
+.rb-about-row:first-child {
+  margin-top: 8px;
+}
+.rb-about-row dt {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: 13px;
+  line-height: 1.65;
+}
+.rb-about-row dd {
+  margin: 0;
+  min-width: 0;
+  color: var(--color-text);
+  font-size: 13.5px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.rb-about-ver {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+.rb-about-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  margin-left: 8px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--rb-about-ink-soft);
+  color: var(--rb-about-ink-accent);
+  font-size: 11px;
+  font-weight: 600;
+  vertical-align: 1px;
+}
+.rb-about-links {
+  margin-top: 8px;
+}
+.rb-about-linkrow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 13px var(--rb-about-card-pad-x);
+  border-top: 1px solid var(--color-border-subtle);
+  color: var(--color-text);
+  text-decoration: none;
+  transition:
+    background 0.15s ease,
+    color 0.15s ease;
+}
+.rb-about-linkrow:hover {
+  background: var(--color-surface-high);
+}
+.rb-about-linkrow:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -2px;
+}
+.rb-about-linkicon {
+  width: 34px;
+  height: 34px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 9px;
+  background: var(--rb-about-ink-soft);
+  color: var(--rb-about-ink-accent);
+}
+.rb-about-linktext {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.rb-about-linktext b {
+  font-size: 13.5px;
+  line-height: 1.45;
+  font-weight: 600;
+  color: var(--color-text);
+}
+.rb-about-linktext small {
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--color-text-muted);
+}
+.rb-about-linkarrow {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--color-text-muted);
+  font-size: 12px;
+}
+.rb-about-linkext {
+  white-space: nowrap;
+}
+.rb-about-support {
+  padding-bottom: 6px;
+}
+.rb-about-srow {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--rb-about-row-gap);
+  padding: 11px var(--rb-about-card-pad-x);
+  border-top: 1px solid var(--color-border-subtle);
+  font-size: 13px;
+}
+.rb-about-srow > span {
+  flex: none;
+  color: var(--color-text-muted);
+}
+.rb-about-srow > b {
+  min-width: 0;
+  font-weight: 500;
+  text-align: right;
+  color: var(--color-text);
+  overflow-wrap: anywhere;
+}
+.rb-about-inlinelink {
+  color: var(--rb-about-ink-accent);
+  text-decoration: none;
+  border-radius: 4px;
+}
+.rb-about-inlinelink:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.rb-about-inlinelink:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+/* 关于页在窄屏沿用主内容内边距，不再贴屏幕边缘 */
+@media (max-width: 980px) {
+  .rb-about-page {
+    padding: 14px 18px 28px;
+  }
+}
+@media (max-width: 760px) {
+  .rb-about-page {
+    padding: 12px 16px 24px;
+  }
+  .rb-about-hero {
+    padding-bottom: 14px;
+    gap: 12px;
+  }
+  .rb-about-logotile {
+    width: 46px;
+    height: 46px;
+  }
+  .rb-about-headtext h1 {
+    font-size: 21px;
+  }
+  .rb-about-card {
+    border-radius: 14px;
+  }
+  .rb-about-cardhead {
+    padding: 14px 14px 2px;
+  }
+  .rb-about-row {
+    grid-template-columns: 1fr;
+    gap: 3px;
+    padding: 11px 14px;
+  }
+  .rb-about-linkrow {
+    padding: 12px 14px;
+    gap: 10px;
+  }
+  .rb-about-linkicon {
+    width: 32px;
+    height: 32px;
+    border-radius: 8px;
+  }
+  .rb-about-srow {
+    padding: 11px 14px;
+  }
+}
+@media (max-width: 360px) {
+  .rb-about-page {
+    padding-left: 12px;
+    padding-right: 12px;
+  }
+  .rb-about-headtext h1 {
+    font-size: 20px;
+  }
+  .rb-about-linktext small {
+    font-size: 12px;
+  }
+}
+
+html[data-theme='dark'] .rb-about-card {
+  border-color: var(--color-border);
+}
+
+/* Prototype page-shell frame spacing for this route (desktop 6px, mobile bottom gap). */
+.page-shell.fg-ai-page-shell:has(> .page-shell__panel > .rb-about-page) {
+  padding: 6px;
+}
+@media (max-width: 760px) {
+  .page-shell.fg-ai-page-shell:has(> .page-shell__panel > .rb-about-page) {
+    padding: 0 0 6px;
+  }
+}

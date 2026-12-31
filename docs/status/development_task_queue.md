@@ -144,8 +144,8 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 | 05 模型服务 > 前后端 > 用量统计 > v8 Cherry UsageSettings 全栈实现 | T125 | pending | B19 v8 用量页未全量回流；按原型与 Cherry UsageSettings 实现全部控件/状态/导出并接 T115 费用折算与真实接口 | T98,T115,T124 |
 | 00 工程环境 > 对话 > 对话首页与对话页 > T56 原型全量回流 | T126 | pending | B19 T56 对话原型未回流；实现首页/对话全部视觉状态、思考流、引用、附件、SSE/反馈并真实联调 | T56,T120 |
 | 00 工程环境 > 认证 > 登录/注册/找回密码 > T59 auth-v2 全量回流 | T127 | pending | B19 auth-v2 三套（桌面/手机/深色）未回流；实现全部表单/状态/交互并接真实认证 API | T59 |
-| 00 工程环境 > 站点配置 > 站点配置页 > T60 v2 全量回流 | T128 | pending | B19 站点配置 v2 未回流；实现全部控件/状态/Logo/URL/权限并接真实接口 | T60 |
-| 00 工程环境 > 关于与协议 > 关于/隐私政策/用户协议 > T61 v2 全量回流 | T129 | pending | B19 关于与协议 v2 未回流；实现三页视觉排版与真实站点配置数据 | T61 |
+| 00 工程环境 > 站点配置 > 站点配置页 > T60 v2 全量回流 | T128 | awaiting_human | 已实现并验证，待人类拍板三视口/深色截图；证据 `output/b32b/`（`before/`、`prototype/`、`after/`、`diff/`、`diff_report.json`） | T60 |
+| 00 工程环境 > 关于与协议 > 关于/隐私政策/用户协议 > T61 v2 全量回流 | T129 | awaiting_human | 已实现并验证，待人类拍板三视口/深色截图；证据 `output/b32b/`（`before/`、`prototype/`、`after/`、`diff/`、`diff_report.json`） | T61 |
 | 00 工程环境 > 全项目 > 全原型视觉与功能一致性验收 | T130 | pending | 全部实现批次 + 设计/功能体系落地后逐路由三视口/深色截图与原型比对，输出控件/体系对照验收表；残留未清零不进 T55 | T49–T54,T56–T63,T65–T87,T119–T121,T122–T129,T131–T136 |
 | 00 工程环境 > 前端 > 设计令牌 > 草案合并为运行时令牌并扩展生成与守卫 | T131 | pending | 现有运行时仅有 75 个颜色令牌；文字/间距/圆角/描边/阴影/动效/层级/断点/尺寸/焦点/图表令牌仍在草案，未接入生成脚本与守卫 | T132,T133,T134；不依赖功能批次 |
 | 00 工程环境 > 前端 > 组件库 > 共享组件补齐与组件 API 契约 | T132 | pending | 现有共享组件仅 Modal/ConfirmDialog/DropdownMenu/Toast/Tabs/Pagination/NoticeStrip/InlineError/ErrorBoundary/PageErrorState/PublicFooter/PublicPolicyPage；缺 Button/Input/Select/FormField/Checkbox/Switch/Card/Table/Drawer/Popover/Tooltip/EmptyState 等 | T131 |
@@ -1195,3 +1195,10 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 
 ### 2026-12-31 15:55 T119（B28A 前端清理，待拍板）
 - 结果：awaiting_human（代码/自动验证/三视口+深色截图对照自检完成，按截图拍板口径待人类确认）；改动：模型服务单页去默认模型与绑定、`/usage` 独立页选中态/返回、设置旧入口/旧路由清理、legacy 样式与测试同步、台账；锁定原型只读 sha256 `43e392188eaa2ea9a89baba06b0605f52113d934df077e01f319adde64d9ad4a`；验证：typecheck、改动文件 eslint、unit 85 文件 594 用例、build 全绿；证据：`output/ia_v2/b28a_cleanup/`（`review.md`、`board_{1440x900,1000x760,390x844}.png`、`impl_*.png`、`proto_*.png`、`interaction_check.json`）；人类动作：查看看板拍板；下一步：通过后改 `done`，后续 B28B(T120→T121)。
+
+
+### 2026-12-31 B32B（T128 站点配置 v2 → T129 关于/隐私/协议 v2，待拍板）
+- 结果：awaiting_human（代码/自动验证/三视口+深色截图对照自检完成，按截图拍板口径待人类确认）；改动：T128 站点配置页仅留「品牌标识」（站点名称/Logo/浏览器图标）与「备案信息」（ICP 备案号）两卡，接入真实 `/site-config`、`/admin/site-config` 与上传接口；上传后端向后兼容扩展 `kind=logo|favicon`（校验类型/大小/尺寸/SVG 消毒、审计与对应字段写回），普通用户无入口；T129 关于/隐私政策/用户协议按锁定原型回流（真实站点配置与 `APP_VERSION`，无硬编码假版本/假备案；吸顶返回、目录与滚动高亮、移动折叠目录、回到顶部、页脚备案/协议切换）。
+- 验证：定向 vitest 9 文件 53 用例通过（含契约、设计令牌、反馈契约、路由守卫）；`site_config.integration.test.ts` 5/5 通过；`npx tsc --noEmit`、改动文件 ESLint 通过；隔离生产构建通过；真实浏览器端到端验证 `ALL_CHECKS_PASSED`（Logo/Favicon 真实上传与校验、保存失败内联、403 权限拒绝、配置实时反映、目录/滚动/移动折叠、无 pageerror/横向溢出）；三视口截图差异 site_config 0.303%/0.425%/0.203%、about 0.499%/0.765%/0.656%、privacy 0.444%/0.755%/0.735%、terms 0.382%/0.651%/0.657%（残差来自原型演示版本/ICP/账号邮箱与真实数据差异）。
+- 证据：`output/b32b/`（`before/`、`prototype/`、`after/`、`diff/`、`diff_report.json`）；锁定原型只读 sha256 `43e392188eaa2ea9a89baba06b0605f52113d934df077e01f319adde64d9ad4a`。
+- 人类动作：查看三视口改前/原型/改后对比与深色截图拍板；下一步：通过后将 T128/T129 改 `done`。

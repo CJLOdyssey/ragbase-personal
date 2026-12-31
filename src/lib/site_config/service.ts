@@ -139,42 +139,49 @@ export async function updateSiteConfig(input: {
 }
 
 /**
- * Persists an uploaded logo URL in `site_config.logo_url` and appends an audit
- * record in one database transaction.
+ * Persists an uploaded site asset URL (Logo or Favicon) in `site_config` and
+ * appends an audit record in one database transaction.
  */
-export async function updateSiteConfigLogo(input: {
-  logoUrl: string;
+export async function updateSiteConfigAsset(input: {
+  kind: 'logo' | 'favicon';
+  assetUrl: string;
   upload: SiteConfigUploadMetadata;
   actorUserId: string;
   ipHash: string | null;
-}): Promise<{ config: SiteConfigDto; previousLogoUrl: string }> {
+}): Promise<{ config: SiteConfigDto; previousUrl: string | null }> {
   const db = getDb();
   return db.transaction(async (tx) => {
     const existing = await selectOrCreateSiteConfig(tx);
     const before = toSiteConfigDto(existing);
     const [updated] = await tx
       .update(siteConfig)
-      .set({ logoUrl: input.logoUrl, updatedBy: input.actorUserId })
+      .set(
+        input.kind === 'favicon'
+          ? { faviconUrl: input.assetUrl, updatedBy: input.actorUserId }
+          : { logoUrl: input.assetUrl, updatedBy: input.actorUserId },
+      )
       .where(eq(siteConfig.id, 1))
       .returning();
     if (!updated) {
-      throw new Error('Failed to update site logo');
+      throw new Error('Failed to update site asset');
     }
     const after = toSiteConfigDto(updated);
+    const field = input.kind === 'favicon' ? 'favicon_url' : 'logo_url';
+    const previousUrl = input.kind === 'favicon' ? before.favicon_url : before.logo_url;
     await tx.insert(auditLogs).values({
       actorUserId: input.actorUserId,
       action: 'site_config.update',
       resourceType: 'site_config',
       resourceId: '1',
       metadataJson: {
-        source: 'logo_upload',
-        changed_fields: ['logo_url'],
-        before: { logo_url: before.logo_url },
-        after: { logo_url: after.logo_url },
+        source: `${input.kind}_upload`,
+        changed_fields: [field],
+        before: { [field]: previousUrl },
+        after: { [field]: input.assetUrl },
         upload: input.upload,
       },
       ipHash: input.ipHash,
     });
-    return { config: after, previousLogoUrl: before.logo_url };
+    return { config: after, previousUrl };
   });
 }

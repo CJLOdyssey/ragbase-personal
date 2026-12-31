@@ -11,11 +11,11 @@ export interface PolicyDocument {
   sections: readonly PolicySection[];
 }
 
-const POLICY_VERSION = 'v2.1';
-const POLICY_EFFECTIVE_DATE = '2026-12-27';
+export const POLICY_VERSION = 'v2.1';
+export const POLICY_EFFECTIVE_DATE = '2026-12-27';
 const SERVICE_DOMAIN = 'ragbase.odopen.top';
-const ICP_NUMBER = '湘ICP备2026028528号-1';
-const CONTACT_EMAIL = 'support@odopen.top';
+export const ICP_NUMBER = '湘ICP备2026028528号-1';
+export const CONTACT_EMAIL = 'support@odopen.top';
 
 export const PRIVACY_POLICY: PolicyDocument = {
   title: '隐私政策',

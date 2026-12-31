@@ -124,10 +124,13 @@ async function patchConfig(
 
 async function uploadLogo(
   file: File,
-  options: { cookie?: string; origin?: string | null } = {},
+  options: { cookie?: string; origin?: string | null; kind?: string } = {},
 ): Promise<Response> {
   const form = new FormData();
   form.set('file', file);
+  if (options.kind !== undefined) {
+    form.set('kind', options.kind);
+  }
   const headers = new Headers();
   headers.set('x-real-ip', TEST_IP);
   if (options.cookie) {
@@ -468,8 +471,60 @@ describe('site configuration and admin operations', () => {
     expect(svgAsset.headers.get('content-type')).toBe('image/svg+xml');
     expect(await svgAsset.text()).not.toContain('<!--');
 
-    const beforeInvalid = await pool.query<{ logo_url: string }>(
-      'SELECT logo_url FROM site_config WHERE id = 1',
+    const faviconPng = makePng(40, 40);
+    const faviconUpload = await uploadLogo(fileFrom(faviconPng, 'favicon.png', 'image/png'), {
+      cookie: admin.cookie,
+      kind: 'favicon',
+    });
+    expect(faviconUpload.status).toBe(200);
+    const faviconBody = (await faviconUpload.json()) as {
+      favicon_url: string;
+      site_config: { favicon_url: string; logo_url: string };
+    };
+    expect(faviconBody.favicon_url).toMatch(/^\/assets\/site\/favicon-[0-9a-f-]+\.png$/);
+    expect(faviconBody.site_config.favicon_url).toBe(faviconBody.favicon_url);
+    expect(faviconBody.site_config.logo_url).toBe(svgBody.logo_url);
+    uploadedFiles.push(faviconBody.favicon_url);
+    const faviconRow = await pool.query<{ favicon_url: string; logo_url: string }>(
+      'SELECT favicon_url, logo_url FROM site_config WHERE id = 1',
+    );
+    expect(faviconRow.rows[0]).toEqual({
+      favicon_url: faviconBody.favicon_url,
+      logo_url: svgBody.logo_url,
+    });
+    const faviconAudit = await pool.query<{
+      metadata_json: { source: string; changed_fields: string[]; upload: Record<string, unknown> };
+    }>(
+      "SELECT metadata_json FROM audit_logs WHERE action = 'site_config.update' AND metadata_json->>'source' = 'favicon_upload'",
+    );
+    expect(faviconAudit.rows).toHaveLength(1);
+    expect(faviconAudit.rows[0]?.metadata_json).toMatchObject({
+      source: 'favicon_upload',
+      changed_fields: ['favicon_url'],
+      upload: { format: 'png', width: 40, height: 40, size: 24 },
+    });
+    const faviconAsset = await fetchAsset([
+      'site',
+      faviconBody.favicon_url.split('/').pop() as string,
+    ]);
+    expect(faviconAsset.status).toBe(200);
+    expect(Buffer.from(await faviconAsset.arrayBuffer())).toEqual(faviconPng);
+    const publicConfigAfterFavicon = (await (await getPublicConfig()).json()) as {
+      favicon_url: string;
+    };
+    expect(publicConfigAfterFavicon.favicon_url).toBe(faviconBody.favicon_url);
+
+    const invalidKindUpload = await uploadLogo(fileFrom(faviconPng, 'favicon.png', 'image/png'), {
+      cookie: admin.cookie,
+      kind: 'avatar',
+    });
+    expect(invalidKindUpload.status).toBe(400);
+    expect(((await invalidKindUpload.json()) as { error: { code: string } }).error.code).toBe(
+      'VALIDATION_FAILED',
+    );
+
+    const beforeInvalid = await pool.query<{ logo_url: string; favicon_url: string }>(
+      'SELECT logo_url, favicon_url FROM site_config WHERE id = 1',
     );
     const invalidUploads: { file: File; code: string; status: number }[] = [
       {
@@ -501,13 +556,18 @@ describe('site configuration and admin operations', () => {
       expect(response.status).toBe(item.status);
       expect(((await response.json()) as { error: { code: string } }).error.code).toBe(item.code);
     }
-    const afterInvalid = await pool.query<{ logo_url: string }>(
-      'SELECT logo_url FROM site_config WHERE id = 1',
+    const afterInvalid = await pool.query<{ logo_url: string; favicon_url: string }>(
+      'SELECT logo_url, favicon_url FROM site_config WHERE id = 1',
     );
-    expect(afterInvalid.rows[0]?.logo_url).toBe(beforeInvalid.rows[0]?.logo_url);
+    expect(afterInvalid.rows[0]).toEqual(beforeInvalid.rows[0]);
 
     const memberUpload = await uploadLogo(fileFrom(png, 'logo.png'), { cookie: member.cookie });
     expect(memberUpload.status).toBe(403);
+    const memberFaviconUpload = await uploadLogo(fileFrom(faviconPng, 'favicon.png'), {
+      cookie: member.cookie,
+      kind: 'favicon',
+    });
+    expect(memberFaviconUpload.status).toBe(403);
     const noOriginUpload = await uploadLogo(fileFrom(png, 'logo.png'), {
       cookie: admin.cookie,
       origin: null,

@@ -1,560 +1,423 @@
 'use client';
 
-import Image from 'next/image';
-import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useEffect, useRef, useState } from 'react';
-import type { FormEvent } from 'react';
-import { BrandLogo, Icon } from '@/components/icons';
-import { useToast } from '@/components/ui/toast';
+import { useCallback, useMemo, useRef, useState } from 'react';
+import type { ChangeEvent, FormEvent } from 'react';
+import { Icon } from '@/components/icons';
 import { apiRequest, getApiErrorMessage } from '@/lib/ui/api_client';
 import {
+  DEFAULT_SITE_FAVICON_URL,
+  DEFAULT_SITE_LOGO_URL,
+  SITE_ASSET_ACCEPT,
+  SITE_CONFIG_LIMITS,
   buildSiteConfigPatch,
   countDirtySiteConfig,
-  DEFAULT_SITE_LOGO_URL,
   isAllowedSiteAssetUrl,
   parseSiteConfigView,
-  SITE_CONFIG_LIMITS,
   toSiteConfigDraft,
+  validateSiteAssetFile,
   validateSiteConfigDraft,
+  type SiteAssetKind,
   type SiteConfigDraft,
   type SiteConfigFieldErrors,
   type SiteConfigView,
 } from '@/lib/ui/site_config';
-
-type BusyOperation = 'save' | 'upload' | null;
-
-interface UploadNotice {
-  kind: 'success' | 'error';
-  message: string;
-}
+import { useToast } from '@/components/ui/toast';
+import './site_config.css';
 
 export interface SiteConfigAdminClientProps {
   initialConfig: SiteConfigView;
-  adminEmail: string;
 }
 
-function inputClassName(hasError: boolean): string {
-  return `rag-admin-input${hasError ? ' invalid' : ''}`;
+type UploadNotice = {
+  target: SiteAssetKind;
+  kind: 'success' | 'error';
+  message: string;
+};
+
+function customPreviewUrl(url: string, defaultUrl: string): string | null {
+  const trimmed = url.trim();
+  if (!trimmed || trimmed === defaultUrl) return null;
+  return isAllowedSiteAssetUrl(trimmed) ? trimmed : null;
 }
 
-/** Admin site configuration form backed by real PATCH and Logo upload APIs. */
-export function SiteConfigAdminClient({ initialConfig, adminEmail }: SiteConfigAdminClientProps) {
+function assetNoun(kind: SiteAssetKind): string {
+  return kind === 'favicon' ? '浏览器图标' : 'Logo ';
+}
+
+export function SiteConfigAdminClient({ initialConfig }: SiteConfigAdminClientProps) {
   const router = useRouter();
   const { showToast } = useToast();
-  const [saved, setSaved] = useState<SiteConfigView>(initialConfig);
-  const [draft, setDraft] = useState<SiteConfigDraft>(() => toSiteConfigDraft(initialConfig));
+  const logoInputRef = useRef<HTMLInputElement>(null);
+  const faviconInputRef = useRef<HTMLInputElement>(null);
+
+  const [saved, setSaved] = useState<SiteConfigView>(() => parseSiteConfigView(initialConfig));
+  const [draft, setDraft] = useState<SiteConfigDraft>(() => toSiteConfigDraft(saved));
   const [errors, setErrors] = useState<SiteConfigFieldErrors>({});
-  const [formError, setFormError] = useState<string | null>(null);
-  const [uploadNotice, setUploadNotice] = useState<UploadNotice | null>(null);
-  const [busy, setBusy] = useState<BusyOperation>(null);
-  const busyRef = useRef(false);
-  const savedRef = useRef(saved);
-  const aliveRef = useRef(true);
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [formError, setFormError] = useState('');
+  const [notice, setNotice] = useState<UploadNotice | null>(null);
+  const [busy, setBusy] = useState<'logo' | 'favicon' | 'save' | null>(null);
 
-  useEffect(() => {
-    aliveRef.current = true;
-    return () => {
-      aliveRef.current = false;
-    };
-  }, []);
+  const dirtyCount = useMemo(() => countDirtySiteConfig(saved, draft), [saved, draft]);
+  const nameLength = Array.from(draft.site_name).length;
 
-  const dirtyCount = countDirtySiteConfig(saved, draft);
-  const announcementLength = Array.from(draft.announcement).length;
-  const logoPreview =
-    draft.logo_url && isAllowedSiteAssetUrl(draft.logo_url)
-      ? draft.logo_url
-      : DEFAULT_SITE_LOGO_URL;
+  const logoPreview = customPreviewUrl(saved.logo_url, DEFAULT_SITE_LOGO_URL);
+  const faviconPreview = customPreviewUrl(saved.favicon_url ?? '', DEFAULT_SITE_FAVICON_URL);
 
-  function updateField(field: keyof SiteConfigDraft, value: string) {
-    if (busyRef.current) {
-      return;
-    }
-    setDraft((current) => ({ ...current, [field]: value }));
-    setErrors((current) => {
-      if (!current[field]) {
-        return current;
-      }
-      const next = { ...current };
-      delete next[field];
+  const updateField = useCallback((key: keyof SiteConfigDraft, value: string) => {
+    setDraft((prev) => ({ ...prev, [key]: value }));
+    setErrors((prev) => {
+      if (!prev[key]) return prev;
+      const next = { ...prev };
+      delete next[key];
       return next;
     });
-    setFormError(null);
-    if (field === 'logo_url') {
-      setUploadNotice(null);
-    }
-  }
+    setFormError('');
+  }, []);
 
-  function resetDraft() {
-    if (busyRef.current) {
-      return;
-    }
-    setDraft(toSiteConfigDraft(savedRef.current));
+  const handleReset = useCallback(() => {
+    setDraft(toSiteConfigDraft(saved));
     setErrors({});
-    setFormError(null);
-    setUploadNotice(null);
-    showToast('已还原未保存的更改', 'info');
-  }
+    setFormError('');
+    setNotice(null);
+    showToast('已还原未保存的更改');
+  }, [saved, showToast]);
 
-  async function handleSave(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (busyRef.current) {
-      return;
-    }
-    const fieldErrors = validateSiteConfigDraft(draft);
-    if (Object.keys(fieldErrors).length > 0) {
-      setErrors(fieldErrors);
-      setFormError('请先修正标出的字段后再保存');
-      return;
-    }
-    const patch = buildSiteConfigPatch(savedRef.current, draft);
-    if (Object.keys(patch).length === 0) {
-      showToast('没有需要保存的更改', 'info');
-      return;
-    }
-
-    busyRef.current = true;
-    setBusy('save');
-    setFormError(null);
-    try {
-      const payload = await apiRequest<unknown>('/api/v1/admin/site-config', {
-        method: 'PATCH',
-        body: patch,
-      });
-      const next = parseSiteConfigView(payload);
-      savedRef.current = next;
-      if (!aliveRef.current) {
+  const handleSave = useCallback(
+    async (event: FormEvent<HTMLFormElement>) => {
+      event.preventDefault();
+      if (busy) return;
+      const fieldErrors = validateSiteConfigDraft(draft);
+      if (Object.keys(fieldErrors).length > 0) {
+        setErrors(fieldErrors);
+        setFormError('请先修正标出的字段后再保存');
+        requestAnimationFrame(() => {
+          const first = document.querySelector<HTMLElement>('.rb-sitecfg [aria-invalid="true"]');
+          if (first) {
+            first.focus({ preventScroll: true });
+            first.scrollIntoView?.({ block: 'center', behavior: 'auto' });
+          }
+        });
         return;
       }
-      setSaved(next);
-      setDraft(toSiteConfigDraft(next));
-      setErrors({});
-      showToast('站点配置已保存并生效', 'success');
-      router.refresh();
-    } catch (caught) {
-      if (!aliveRef.current) {
+      const patch = buildSiteConfigPatch(saved, draft);
+      if (Object.keys(patch).length === 0) {
+        showToast('没有需要保存的更改', 'info');
         return;
       }
-      const message = getApiErrorMessage(caught, '保存失败，请稍后重试');
-      setFormError(message);
-    } finally {
-      busyRef.current = false;
-      if (aliveRef.current) {
+      setBusy('save');
+      setFormError('');
+      try {
+        const response = await apiRequest<unknown>('/api/v1/admin/site-config', {
+          method: 'PATCH',
+          body: patch,
+        });
+        const next = parseSiteConfigView(response);
+        setSaved(next);
+        setDraft(toSiteConfigDraft(next));
+        setErrors({});
+        setNotice(null);
+        showToast('站点配置已保存并生效');
+        router.refresh();
+      } catch (error) {
+        setFormError(getApiErrorMessage(error, '保存失败，请稍后重试'));
+      } finally {
         setBusy(null);
       }
-    }
-  }
+    },
+    [busy, draft, router, saved, showToast],
+  );
 
-  async function handleLogoSelected(file: File | undefined) {
-    if (!file || busyRef.current) {
-      return;
-    }
-    if (file.size <= 0) {
-      setUploadNotice({ kind: 'error', message: 'Logo 文件不能为空，请重新选择' });
-      return;
-    }
-    if (file.size > SITE_CONFIG_LIMITS.logoBytes) {
-      setUploadNotice({ kind: 'error', message: 'Logo 文件不能超过 2MB，请压缩后重试' });
-      return;
-    }
-    busyRef.current = true;
-    setBusy('upload');
-    setUploadNotice(null);
-    setFormError(null);
-    const form = new FormData();
-    form.append('file', file);
-    try {
-      const payload = await apiRequest<{ logo_url?: unknown; site_config?: unknown }>(
-        '/api/v1/admin/site-config/logo',
-        { method: 'POST', body: form },
-      );
-      const next = parseSiteConfigView(payload.site_config);
-      const logoUrl =
-        typeof payload.logo_url === 'string' && payload.logo_url.trim()
-          ? payload.logo_url.trim()
-          : next.logo_url;
-      const merged: SiteConfigView = { ...next, logo_url: logoUrl };
-      savedRef.current = merged;
-      if (!aliveRef.current) {
+  const handleAssetSelected = useCallback(
+    async (kind: SiteAssetKind, event: ChangeEvent<HTMLInputElement>) => {
+      const input = event.currentTarget;
+      const file = input.files?.[0];
+      if (!file) return;
+      const noun = assetNoun(kind);
+      const clientError = validateSiteAssetFile(file, kind);
+      if (clientError) {
+        setNotice({ target: kind, kind: 'error', message: clientError });
+        input.value = '';
         return;
       }
-      setSaved(merged);
-      setDraft((current) => ({ ...current, logo_url: merged.logo_url }));
-      setErrors((current) => {
-        const nextErrors = { ...current };
-        delete nextErrors.logo_url;
-        return nextErrors;
-      });
-      setUploadNotice({ kind: 'success', message: 'Logo 已上传并生效' });
-      router.refresh();
-    } catch (caught) {
-      if (!aliveRef.current) {
+      if (busy) {
+        input.value = '';
         return;
       }
-      const message = getApiErrorMessage(caught, 'Logo 上传失败，请检查文件后重试');
-      setUploadNotice({ kind: 'error', message });
-    } finally {
-      busyRef.current = false;
-      if (aliveRef.current) {
+      setBusy(kind);
+      const form = new FormData();
+      form.append('kind', kind);
+      form.append('file', file, file.name);
+      try {
+        const response = await apiRequest<{ site_config: unknown }>(
+          '/api/v1/admin/site-config/logo',
+          { method: 'POST', body: form },
+        );
+        setSaved(parseSiteConfigView(response.site_config));
+        setNotice({ target: kind, kind: 'success', message: `${noun}已上传并生效` });
+        router.refresh();
+      } catch (error) {
+        setNotice({
+          target: kind,
+          kind: 'error',
+          message: getApiErrorMessage(error, `${noun}上传失败，请稍后重试`),
+        });
+      } finally {
         setBusy(null);
+        input.value = '';
       }
-      if (fileInputRef.current) {
-        fileInputRef.current.value = '';
-      }
-    }
-  }
+    },
+    [busy, router],
+  );
 
-  const operationLocked = busy !== null;
-  const statusText = busy
-    ? busy === 'upload'
-      ? '正在上传 Logo…'
-      : '正在保存…'
-    : dirtyCount > 0
-      ? `已更改 ${dirtyCount} 项`
-      : '配置已保存';
+  const noticeMarkup = (target: SiteAssetKind, id: string) => {
+    const current = notice && notice.target === target ? notice : null;
+    return (
+      <div
+        className={`rb-sitecfg-uploadNotice${current ? ` ${current.kind}` : ''}`}
+        id={id}
+        aria-live="polite"
+        role={current?.kind === 'error' ? 'alert' : 'status'}
+      >
+        {current?.message ?? ''}
+      </div>
+    );
+  };
+
+  const fieldClass = (key: keyof SiteConfigDraft) =>
+    `rag-admin-input${errors[key] ? ' invalid' : ''}`;
+  const describedBy = (key: keyof SiteConfigDraft, inputId: string) =>
+    errors[key] ? `${inputId}Error` : `${inputId}Hint`;
 
   return (
     <div className="page-shell fg-ai-page-shell">
       <div className="page-shell__panel">
-        <div className="page rag-settings-page rag-admin-site-page">
-          <div className="rag-settings-top">
-            <div className="rag-settings-topin">
-              <div className="rag-settings-avatar" aria-hidden="true">
-                <Icon name="key" size={20} />
-              </div>
-              <div className="rag-settings-titletxt">
-                <h1>站点配置</h1>
-                <p>管理站点品牌、合规信息与全站公告</p>
-              </div>
-              <span className="rag-admin-role-pill">
-                <Icon name="lock" size={13} />
-                仅管理员可见
-              </span>
-            </div>
-          </div>
-
-          <div className="rag-settings-scroll">
-            <div className="rag-settings-wrap">
-              <div className="rag-admin-site-main">
-                <div className="rag-settings-head">
-                  <div>
-                    <div className="rag-settings-eyebrow">站点管理</div>
-                    <h2>品牌与公开信息</h2>
-                    <p>保存后立即影响登录页、工作台侧栏、公开协议页与页脚。</p>
+        <div className="page rag-admin-site-page rb-sitecfg">
+          <form className="rb-sitecfg-form" id="siteCfgForm" onSubmit={handleSave} noValidate>
+            <div className="rb-sitecfg-scroll">
+              <div className="rb-sitecfg-wrap">
+                <header className="rb-sitecfg-head">
+                  <div className="rb-sitecfg-headmain">
+                    <h1 className="rb-sitecfg-title">品牌与备案信息</h1>
+                    <p className="rb-sitecfg-sub">
+                      设置站点名称、Logo、浏览器图标与备案号，保存后同步到登录页、工作台侧栏和公开页面。
+                    </p>
                   </div>
-                </div>
-
-                <form className="rag-admin-site-form" onSubmit={handleSave} noValidate>
-                  {formError ? (
-                    <div className="rag-admin-alert" role="alert">
-                      <Icon name="alert-circle" size={15} />
-                      <span>{formError}</span>
+                  <span className="rb-sitecfg-pill">
+                    <Icon name="lock" size={13} />
+                    仅管理员可见
+                  </span>
+                </header>
+                {formError ? (
+                  <div className="rb-sitecfg-alert" id="psAdminFormAlert" role="alert">
+                    <Icon name="alert-circle" size={15} />
+                    <span>{formError}</span>
+                  </div>
+                ) : null}
+                <div className="rb-sitecfg-formfields">
+                  <section className="rb-sitecfg-card" aria-labelledby="siteCfgBrandTitle">
+                    <div className="rb-sitecfg-cardhead">
+                      <h2 id="siteCfgBrandTitle">品牌标识</h2>
+                      <p>用于登录页、工作台品牌区与浏览器标签。</p>
                     </div>
-                  ) : null}
-
-                  <section
-                    className="rag-settings-card rag-admin-card"
-                    aria-labelledby="brandSection"
-                  >
-                    <div className="rag-admin-card-head">
-                      <h3 id="brandSection">品牌与外观</h3>
-                      <p>站点名称、Logo 与浏览器图标。</p>
-                    </div>
-
-                    <div className="rag-admin-field">
-                      <label className="rag-admin-label" htmlFor="siteName">
-                        站点名称
-                      </label>
+                    <div className="rb-sitecfg-field">
+                      <div className="rb-sitecfg-label">
+                        <label className="rb-sitecfg-labelText" htmlFor="siteName">
+                          站点名称
+                        </label>
+                        <span className="rb-sitecfg-count" id="siteNameCount">
+                          {nameLength}/{SITE_CONFIG_LIMITS.siteName}
+                        </span>
+                      </div>
                       <input
                         id="siteName"
                         name="site_name"
-                        className={inputClassName(Boolean(errors.site_name))}
+                        className={fieldClass('site_name')}
                         value={draft.site_name}
                         maxLength={SITE_CONFIG_LIMITS.siteName}
-                        disabled={operationLocked}
+                        autoComplete="off"
+                        required
                         aria-invalid={errors.site_name ? true : undefined}
-                        aria-describedby={errors.site_name ? 'siteNameError' : 'siteNameHint'}
+                        aria-describedby={describedBy('site_name', 'siteName')}
                         onChange={(event) => updateField('site_name', event.target.value)}
                       />
-                      <div className="rag-admin-hint" id="siteNameHint">
+                      <div className="rb-sitecfg-hint" id="siteNameHint">
                         显示在登录页、工作台品牌区和公开页页脚，最多 80 个字符。
                       </div>
                       {errors.site_name ? (
-                        <div className="rag-admin-error" id="siteNameError" role="alert">
-                          {errors.site_name}
+                        <div className="rb-sitecfg-error" id="siteNameError" role="alert">
+                          <Icon name="alert-circle" size={13} />
+                          <span>{errors.site_name}</span>
                         </div>
                       ) : null}
                     </div>
-
-                    <div className="rag-admin-field">
-                      <div className="rag-admin-label">Logo</div>
-                      <div className="rag-admin-logo-row">
-                        <div className="rag-admin-logo-preview">
-                          {logoPreview !== DEFAULT_SITE_LOGO_URL ? (
-                            <Image
-                              key={logoPreview}
-                              src={logoPreview}
+                    <div className="rb-sitecfg-field" id="siteLogoField">
+                      <div className="rb-sitecfg-label">
+                        <span className="rb-sitecfg-labelText">站点 Logo</span>
+                      </div>
+                      <div className="rb-sitecfg-logoRow">
+                        <div className="rb-sitecfg-logoPreview" id="psSiteCfgLogoPreview">
+                          {logoPreview ? (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img src={logoPreview} alt="当前 Logo 预览" width={56} height={56} />
+                          ) : (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img
+                              src={DEFAULT_SITE_LOGO_URL}
                               alt="当前 Logo 预览"
                               width={56}
                               height={56}
-                              unoptimized
                             />
-                          ) : (
-                            <BrandLogo size={36} />
                           )}
                         </div>
-                        <div className="rag-admin-logo-actions">
+                        <div className="rb-sitecfg-logoActions">
                           <input
-                            ref={fileInputRef}
+                            ref={logoInputRef}
                             id="siteLogoFile"
-                            className="rag-admin-file-input"
+                            className="rb-sitecfg-file"
                             type="file"
-                            accept=".png,.jpg,.jpeg,.webp,.svg,image/png,image/jpeg,image/webp,image/svg+xml"
-                            disabled={operationLocked}
-                            onChange={(event) => void handleLogoSelected(event.target.files?.[0])}
+                            accept={SITE_ASSET_ACCEPT}
+                            onChange={(event) => void handleAssetSelected('logo', event)}
                           />
                           <button
                             type="button"
-                            className="btn btn-secondary"
-                            disabled={operationLocked}
-                            onClick={() => fileInputRef.current?.click()}
+                            className="rb-sitecfg-btn"
+                            disabled={busy !== null}
+                            onClick={() => logoInputRef.current?.click()}
                           >
                             <Icon name="upload" size={14} />
-                            {busy === 'upload' ? '上传中…' : '上传新 Logo'}
+                            上传新 Logo
                           </button>
-                          <span className="rag-admin-hint">
-                            PNG / JPG / WebP / SVG，≤ 2MB；位图 32–2000 px，SVG 需为安全静态图形。
-                          </span>
                         </div>
                       </div>
-                      <label className="rag-admin-label rag-admin-label-sub" htmlFor="logoUrl">
-                        Logo 地址
-                      </label>
-                      <input
-                        id="logoUrl"
-                        name="logo_url"
-                        className={inputClassName(Boolean(errors.logo_url))}
-                        value={draft.logo_url}
-                        disabled={operationLocked}
-                        aria-invalid={errors.logo_url ? true : undefined}
-                        onChange={(event) => updateField('logo_url', event.target.value)}
-                      />
-                      {errors.logo_url ? (
-                        <div className="rag-admin-error" role="alert">
-                          {errors.logo_url}
-                        </div>
-                      ) : null}
-                      {uploadNotice ? (
-                        <div
-                          className={`rag-admin-upload-notice ${uploadNotice.kind}`}
-                          role={uploadNotice.kind === 'error' ? 'alert' : 'status'}
-                        >
-                          {uploadNotice.message}
-                        </div>
-                      ) : null}
+                      <div className="rb-sitecfg-hint rb-sitecfg-logoHint" id="psSiteCfgLogoHint">
+                        PNG / JPG / WebP / SVG，≤ 2MB；位图 32–2000 px，SVG 需为安全静态图形。
+                      </div>
+                      {noticeMarkup('logo', 'psSiteCfgUploadNotice')}
                     </div>
-
-                    <div className="rag-admin-field">
-                      <label className="rag-admin-label" htmlFor="faviconUrl">
-                        Favicon 地址
-                      </label>
-                      <input
-                        id="faviconUrl"
-                        name="favicon_url"
-                        className={inputClassName(Boolean(errors.favicon_url))}
-                        value={draft.favicon_url}
-                        disabled={operationLocked}
-                        placeholder="/assets/logo/default_favicon.svg 或 https://…"
-                        aria-invalid={errors.favicon_url ? true : undefined}
-                        onChange={(event) => updateField('favicon_url', event.target.value)}
-                      />
-                      <div className="rag-admin-hint">
-                        可留空；仅允许站内 /assets/ 路径或 HTTPS 地址。
+                    <div className="rb-sitecfg-field" id="siteFaviconField">
+                      <div className="rb-sitecfg-label">
+                        <span className="rb-sitecfg-labelText">浏览器图标</span>
                       </div>
-                      {errors.favicon_url ? (
-                        <div className="rag-admin-error" role="alert">
-                          {errors.favicon_url}
+                      <div className="rb-sitecfg-logoRow">
+                        <div
+                          className="rb-sitecfg-logoPreview rb-sitecfg-logoPreview--favicon"
+                          id="psSiteCfgFaviconPreview"
+                        >
+                          {faviconPreview ? (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img
+                              src={faviconPreview}
+                              alt="当前浏览器图标预览"
+                              width={32}
+                              height={32}
+                            />
+                          ) : (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img
+                              src={DEFAULT_SITE_FAVICON_URL}
+                              alt="当前浏览器图标预览"
+                              width={32}
+                              height={32}
+                            />
+                          )}
                         </div>
-                      ) : null}
+                        <div className="rb-sitecfg-logoActions">
+                          <input
+                            ref={faviconInputRef}
+                            id="siteFaviconFile"
+                            className="rb-sitecfg-file"
+                            type="file"
+                            accept={SITE_ASSET_ACCEPT}
+                            onChange={(event) => void handleAssetSelected('favicon', event)}
+                          />
+                          <button
+                            type="button"
+                            className="rb-sitecfg-btn"
+                            disabled={busy !== null}
+                            onClick={() => faviconInputRef.current?.click()}
+                          >
+                            <Icon name="upload" size={14} />
+                            上传图标
+                          </button>
+                        </div>
+                      </div>
+                      <div
+                        className="rb-sitecfg-hint rb-sitecfg-logoHint"
+                        id="psSiteCfgFaviconHint"
+                      >
+                        显示在浏览器标签与收藏夹，建议使用正方形图形；未更换时沿用默认图标。
+                      </div>
+                      {noticeMarkup('favicon', 'psSiteCfgFaviconNotice')}
                     </div>
                   </section>
-
-                  <section
-                    className="rag-settings-card rag-admin-card"
-                    aria-labelledby="complianceSection"
-                  >
-                    <div className="rag-admin-card-head">
-                      <h3 id="complianceSection">合规与公开内容</h3>
-                      <p>备案号、协议地址与全站公告均实时来自服务端配置。</p>
+                  <section className="rb-sitecfg-card" aria-labelledby="siteCfgComplianceTitle">
+                    <div className="rb-sitecfg-cardhead">
+                      <h2 id="siteCfgComplianceTitle">备案信息</h2>
+                      <p>备案号会展示在登录页页脚与关于页。</p>
                     </div>
-
-                    <div className="rag-admin-field">
-                      <label className="rag-admin-label" htmlFor="icpNumber">
-                        ICP 备案号
+                    <div className="rb-sitecfg-field">
+                      <label className="rb-sitecfg-label" htmlFor="icpNumber">
+                        <span className="rb-sitecfg-labelText">ICP 备案号</span>
                       </label>
                       <input
                         id="icpNumber"
                         name="icp_number"
-                        className={inputClassName(Boolean(errors.icp_number))}
+                        className={fieldClass('icp_number')}
                         value={draft.icp_number}
-                        disabled={operationLocked}
+                        maxLength={SITE_CONFIG_LIMITS.icpNumber}
+                        autoComplete="off"
                         placeholder="例如：粤ICP备xxxxxxxx号-1"
                         aria-invalid={errors.icp_number ? true : undefined}
+                        aria-describedby={describedBy('icp_number', 'icpNumber')}
                         onChange={(event) => updateField('icp_number', event.target.value)}
                       />
-                      <div className="rag-admin-hint">
-                        留空时公开页脚与关于页不展示备案项；填写后链接至工信部备案系统。
+                      <div className="rb-sitecfg-hint" id="icpNumberHint">
+                        留空时不展示备案项；填写后链接至工信部备案系统。
                       </div>
                       {errors.icp_number ? (
-                        <div className="rag-admin-error" role="alert">
-                          {errors.icp_number}
-                        </div>
-                      ) : null}
-                    </div>
-
-                    <div className="rag-admin-two-col">
-                      <div className="rag-admin-field">
-                        <label className="rag-admin-label" htmlFor="privacyPolicyUrl">
-                          隐私政策地址
-                        </label>
-                        <input
-                          id="privacyPolicyUrl"
-                          name="privacy_policy_url"
-                          className={inputClassName(Boolean(errors.privacy_policy_url))}
-                          value={draft.privacy_policy_url}
-                          disabled={operationLocked}
-                          placeholder="#/privacy 或 https://…"
-                          aria-invalid={errors.privacy_policy_url ? true : undefined}
-                          onChange={(event) =>
-                            updateField('privacy_policy_url', event.target.value)
-                          }
-                        />
-                        {errors.privacy_policy_url ? (
-                          <div className="rag-admin-error" role="alert">
-                            {errors.privacy_policy_url}
-                          </div>
-                        ) : (
-                          <div className="rag-admin-hint">留空使用站内 /privacy 页面。</div>
-                        )}
-                      </div>
-                      <div className="rag-admin-field">
-                        <label className="rag-admin-label" htmlFor="termsUrl">
-                          用户协议地址
-                        </label>
-                        <input
-                          id="termsUrl"
-                          name="terms_url"
-                          className={inputClassName(Boolean(errors.terms_url))}
-                          value={draft.terms_url}
-                          disabled={operationLocked}
-                          placeholder="#/terms 或 https://…"
-                          aria-invalid={errors.terms_url ? true : undefined}
-                          onChange={(event) => updateField('terms_url', event.target.value)}
-                        />
-                        {errors.terms_url ? (
-                          <div className="rag-admin-error" role="alert">
-                            {errors.terms_url}
-                          </div>
-                        ) : (
-                          <div className="rag-admin-hint">留空使用站内 /terms 页面。</div>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="rag-admin-field">
-                      <div className="rag-admin-label-row">
-                        <label className="rag-admin-label" htmlFor="announcement">
-                          全站公告
-                        </label>
-                        <span className="rag-admin-counter">{announcementLength}/500</span>
-                      </div>
-                      <textarea
-                        id="announcement"
-                        name="announcement"
-                        className={`rag-admin-input rag-admin-textarea${
-                          errors.announcement ? ' invalid' : ''
-                        }`}
-                        rows={4}
-                        value={draft.announcement}
-                        maxLength={SITE_CONFIG_LIMITS.announcement}
-                        disabled={operationLocked}
-                        placeholder="留空不展示。公告将显示在登录页和工作台顶部，可被用户关闭。"
-                        aria-invalid={errors.announcement ? true : undefined}
-                        onChange={(event) => updateField('announcement', event.target.value)}
-                      />
-                      <div className="rag-admin-hint">纯文本，最多 500 个字符，不支持 HTML。</div>
-                      {errors.announcement ? (
-                        <div className="rag-admin-error" role="alert">
-                          {errors.announcement}
+                        <div className="rb-sitecfg-error" id="icpNumberError" role="alert">
+                          <Icon name="alert-circle" size={13} />
+                          <span>{errors.icp_number}</span>
                         </div>
                       ) : null}
                     </div>
                   </section>
-
-                  <section
-                    className="rag-settings-card rag-admin-card"
-                    aria-labelledby="accountSection"
-                  >
-                    <div className="rag-admin-card-head">
-                      <h3 id="accountSection">账号安全</h3>
-                      <p>当前管理员身份与敏感操作入口。</p>
-                    </div>
-                    <div className="rag-admin-account-row">
-                      <div>
-                        <div className="rag-admin-account-label">当前管理员邮箱</div>
-                        <div className="rag-admin-account-value">{adminEmail}</div>
-                      </div>
-                      <span className="rag-admin-secure-pill">
-                        <Icon name="lock" size={13} />
-                        管理员
-                      </span>
-                    </div>
-                    <div className="rag-admin-account-note">
-                      登录方式为邮箱验证码，不保存长期密码；管理员权限由账号角色与当前服务端
-                      <code>ADMIN_EMAILS</code> 清单双重校验。
-                    </div>
-                    <div className="rag-admin-account-links">
-                      <Link className="btn btn-secondary" href="/settings/data">
-                        数据与回收站
-                      </Link>
-                      <Link className="btn btn-secondary" href="/settings/general">
-                        通用设置
-                      </Link>
-                    </div>
-                  </section>
-
-                  <div className="rag-admin-savebar">
-                    <div className="rag-admin-savein">
-                      <span
-                        className={`rag-admin-save-status${dirtyCount > 0 ? ' dirty' : ''}`}
-                        role="status"
-                      >
-                        {statusText}
-                      </span>
-                      <div className="rag-admin-save-actions">
-                        <button
-                          type="button"
-                          className="btn btn-secondary"
-                          disabled={operationLocked || dirtyCount === 0}
-                          onClick={resetDraft}
-                        >
-                          还原
-                        </button>
-                        <button
-                          type="submit"
-                          className="btn btn-primary"
-                          disabled={operationLocked || dirtyCount === 0}
-                        >
-                          {busy === 'save' ? '保存中…' : '保存配置'}
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                </form>
+                </div>
               </div>
             </div>
-          </div>
+            <div className="rb-sitecfg-savebar">
+              <div className="rb-sitecfg-savein">
+                <span
+                  className={`rb-sitecfg-status${dirtyCount > 0 ? ' dirty' : ''}`}
+                  id="psAdminSaveStatus"
+                  role="status"
+                  aria-live="polite"
+                >
+                  {dirtyCount > 0 ? `已更改 ${dirtyCount} 项` : '配置已保存'}
+                </span>
+                <div className="rb-sitecfg-saveacts">
+                  <button
+                    type="button"
+                    className="rb-sitecfg-btn"
+                    id="psAdminResetBtn"
+                    disabled={dirtyCount === 0 || busy !== null}
+                    onClick={handleReset}
+                  >
+                    还原
+                  </button>
+                  <button
+                    type="submit"
+                    className="rb-sitecfg-btn rb-sitecfg-btn--primary"
+                    id="psAdminSaveBtn"
+                    disabled={dirtyCount === 0 || busy !== null}
+                  >
+                    保存配置
+                  </button>
+                </div>
+              </div>
+            </div>
+          </form>
         </div>
       </div>
     </div>

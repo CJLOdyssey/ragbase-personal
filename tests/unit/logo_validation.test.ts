@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MAX_LOGO_BYTES, validateLogoBuffer } from '@/lib/site_config/logo';
+import { buildLogoObjectName, MAX_LOGO_BYTES, validateLogoBuffer } from '@/lib/site_config/logo';
 
 function makePng(width: number, height: number, extraBytes = 0): Buffer {
   const buffer = Buffer.alloc(24 + extraBytes);
@@ -145,5 +145,34 @@ describe('logo upload validation', () => {
     for (const sample of unsafeSamples) {
       expectLogoError(() => validateLogoBuffer(Buffer.from(sample)), 'SITE_CONFIG_INVALID', 400);
     }
+  });
+
+  it('applies the same validation and storage naming rules to favicon uploads', () => {
+    expect(validateLogoBuffer(makePng(64, 64), 'favicon')).toMatchObject({
+      format: 'png',
+      width: 64,
+      height: 64,
+    });
+    expect(buildLogoObjectName('png')).toMatch(/^site\/logo-/);
+    expect(buildLogoObjectName('svg', 'favicon')).toMatch(/^site\/favicon-/);
+    try {
+      validateLogoBuffer(makePng(16, 16), 'favicon');
+      throw new Error('expected LOGO_DIMENSIONS_INVALID');
+    } catch (error) {
+      expect(error).toMatchObject({
+        code: 'LOGO_DIMENSIONS_INVALID',
+        status: 400,
+        message: '浏览器图标尺寸需在 32–2000 像素之间',
+      });
+    }
+    expectLogoError(
+      () =>
+        validateLogoBuffer(
+          Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"></svg>'),
+          'favicon',
+        ),
+      'SITE_CONFIG_INVALID',
+      400,
+    );
   });
 });

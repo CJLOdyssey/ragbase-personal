@@ -5640,8 +5640,8 @@ paths:
   /admin/site-config/logo:
     post:
       tags: [admin]
-      summary: 管理员上传 Logo（PNG/JPG/WebP/SVG ≤2MB，位图 32–2000px，SVG 需消毒）
-      description: 仅管理员；上传至 OSS site/ 公开前缀并写入 site_config.logo_url，同时记录审计。
+      summary: 管理员上传 Logo 或浏览器图标（PNG/JPG/WebP/SVG ≤2MB，位图 32–2000px，SVG 需消毒）
+      description: 仅管理员；kind 省略时默认 logo（向后兼容）。上传至 OSS site/ 公开前缀并写入 site_config.logo_url 或 site_config.favicon_url，同时记录审计。
       requestBody:
         required: true
         content:
@@ -5653,9 +5653,13 @@ paths:
                 file:
                   type: string
                   format: binary
+                kind:
+                  type: string
+                  enum: [logo, favicon]
+                  description: 资产类型，省略按 logo 处理
       responses:
         '200':
-          description: 已更新，下次读取立即生效；Logo 上传后自动写入 site_config.logo_url
+          description: 已更新，下次读取立即生效；按 kind 自动写入 site_config.logo_url / site_config.favicon_url，响应返回对应 URL 字段
           content:
             application/json:
               schema:
@@ -5663,6 +5667,10 @@ paths:
                 properties:
                   logo_url:
                     type: string
+                    description: kind=logo 时返回
+                  favicon_url:
+                    type: string
+                    description: kind=favicon 时返回
                   site_config:
                     $ref: '#/components/schemas/SiteConfig'
         '400':

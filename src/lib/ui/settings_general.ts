@@ -1,7 +1,5 @@
 /** Pure helpers for the general settings form and persisted preference payloads. */
 
-import { buildPublicPolicyLinks } from './site_config';
-
 export type GeneralTheme = 'light' | 'dark';
 export type GeneralSendMode = 'enter' | 'ctrl_enter';
 export type GeneralAccent = 'indigo' | 'blue' | 'teal' | 'violet' | 'rose';
@@ -99,60 +97,4 @@ export function sendModeButtonLabel(mode: GeneralSendMode, isMac: boolean): stri
     return 'Enter 发送';
   }
   return isMac ? '⌘ + Enter 发送' : 'Ctrl + Enter 发送';
-}
-
-export interface AboutComplianceLink {
-  label: string;
-  href: string;
-}
-
-export interface AboutRow {
-  label: string;
-  value: string;
-  links?: readonly AboutComplianceLink[];
-}
-
-export interface AboutSiteConfig {
-  site_name: string;
-  icp_number: string | null;
-  privacy_policy_url: string | null;
-  terms_url: string | null;
-}
-
-/** Builds truthful about-page rows using runtime version and public site compliance config. */
-export function buildAboutRows(config: AboutSiteConfig, version: string): AboutRow[] {
-  const rows: AboutRow[] = [
-    { label: '版本', value: `v${version} · 会话闭环与多库检索` },
-    { label: '定位', value: '企业级知识库与智能问答 · 多文件可交互应用' },
-    {
-      label: '数据存储',
-      value: '服务端数据存储（PostgreSQL 数据库 + 对象存储 API），API Key 通过加密保存',
-    },
-    { label: '导入格式', value: 'PDF / DOCX / PPTX / XLSX / TXT / MD / CSV / JSON / HTML / 图片' },
-    {
-      label: '搜索方式',
-      value: '全文 / 向量 / 混合检索，暂不含重排模型；多知识库按各库配置联合检索',
-    },
-    { label: '对话模型', value: 'OpenAI 兼容接口（流式），可按知识库指定文本理解模型' },
-    {
-      label: '隐私说明',
-      value:
-        '图片资料与图片附件默认仅存档；仅在为会话配置视觉模型时才会发送给模型；OCR 未联网加载识别引擎（当前未启用）',
-    },
-  ];
-  const icp = config.icp_number?.trim();
-  if (icp) {
-    rows.push({ label: '备案信息', value: icp });
-  }
-  const links: AboutComplianceLink[] = buildPublicPolicyLinks(config).map((link) => ({
-    label: link.label,
-    href: link.href,
-  }));
-  rows.push({ label: '协议与政策', value: '', links });
-  return rows;
-}
-
-export function aboutHeading(siteName: string): string {
-  const name = siteName.trim() || 'RagBase';
-  return `关于 ${name}`;
 }

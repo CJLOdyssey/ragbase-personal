@@ -10,6 +10,7 @@ import {
   resolvePublicPolicyHref,
   SITE_CONFIG_LIMITS,
   toSiteConfigDraft,
+  validateSiteAssetFile,
   validateSiteConfigDraft,
   type SiteConfigView,
 } from '@/lib/ui/site_config';
@@ -61,7 +62,7 @@ describe('site configuration parsing and safe public links', () => {
     expect(resolvePublicPolicyHref(null, '/privacy')).toBe('/privacy');
   });
 
-  it('builds footer and about links from real configuration only', () => {
+  it('builds footer and policy links from real configuration only', () => {
     expect(buildPublicPolicyLinks(SAVED)).toEqual([
       { label: '隐私政策', href: '/privacy', external: false },
       { label: '用户协议', href: '/terms', external: false },
@@ -93,67 +94,73 @@ describe('site configuration parsing and safe public links', () => {
   });
 });
 
-describe('site configuration admin draft validation and patch', () => {
-  it('validates each field with the same boundaries as the server contract', () => {
+describe('site configuration admin v2 draft validation and patch', () => {
+  it('validates only site name and ICP fields per v2 scope', () => {
     expect(validateSiteConfigDraft(toSiteConfigDraft(SAVED))).toEqual({});
     const errors = validateSiteConfigDraft({
       site_name: 'a'.repeat(SITE_CONFIG_LIMITS.siteName + 1),
-      logo_url: 'javascript:alert(1)',
-      favicon_url: 'data:image/svg+xml,<svg/>',
       icp_number: 'x'.repeat(SITE_CONFIG_LIMITS.icpNumber + 1),
-      privacy_policy_url: 'http://example.test/privacy',
-      terms_url: '#/../admin',
-      announcement: 'a'.repeat(SITE_CONFIG_LIMITS.announcement + 1),
     });
-    expect(Object.keys(errors).sort()).toEqual([
-      'announcement',
-      'favicon_url',
-      'icp_number',
-      'logo_url',
-      'privacy_policy_url',
-      'site_name',
-      'terms_url',
-    ]);
+    expect(Object.keys(errors).sort()).toEqual(['icp_number', 'site_name']);
     expect(validateSiteConfigDraft({ ...toSiteConfigDraft(SAVED), site_name: '   ' })).toEqual({
       site_name: '站点名称不能为空',
     });
     expect(
       validateSiteConfigDraft({
         ...toSiteConfigDraft(SAVED),
-        announcement: 'bad\u0007text',
+        icp_number: 'bad\u0007text',
       }),
-    ).toEqual({ announcement: '公告必须为不超过 500 个字符的纯文本' });
+    ).toEqual({ icp_number: '备案号不能超过 80 个字符且不能包含控制字符' });
   });
 
-  it('sends only changed fields and normalizes empty nullable inputs to null', () => {
+  it('sends only changed v2 fields and normalizes empty nullable inputs to null', () => {
     const draft = {
       ...toSiteConfigDraft(SAVED),
       site_name: '  RagBase  ',
-      favicon_url: ' /assets/logo/default_favicon.svg ',
       icp_number: ' 粤ICP备00000000号-1 ',
-      announcement: '维护通知',
     };
-    expect(countDirtySiteConfig(SAVED, draft)).toBe(4);
+    expect(countDirtySiteConfig(SAVED, draft)).toBe(2);
     expect(buildSiteConfigPatch(SAVED, draft)).toEqual({
       site_name: 'RagBase',
-      favicon_url: '/assets/logo/default_favicon.svg',
       icp_number: '粤ICP备00000000号-1',
-      announcement: '维护通知',
     });
     const filled: SiteConfigView = {
       ...SAVED,
-      favicon_url: '/assets/logo/default_favicon.svg',
       icp_number: '粤ICP备00000000号-1',
-      announcement: '维护通知',
     };
     expect(
       buildSiteConfigPatch(filled, {
         ...toSiteConfigDraft(filled),
-        favicon_url: '  ',
         icp_number: '',
-        announcement: '',
       }),
-    ).toEqual({ favicon_url: null, icp_number: null, announcement: null });
+    ).toEqual({ icp_number: null });
     expect(countDirtySiteConfig(SAVED, toSiteConfigDraft(SAVED))).toBe(0);
+  });
+
+  it('preflights Logo and Favicon upload type, empty and 2MB limits', () => {
+    expect(
+      validateSiteAssetFile({ name: 'logo.png', size: 1024, type: 'image/png' }, 'logo'),
+    ).toBeNull();
+    expect(
+      validateSiteAssetFile({ name: 'favicon.svg', size: 512, type: 'image/svg+xml' }, 'favicon'),
+    ).toBeNull();
+    expect(validateSiteAssetFile({ name: 'logo.png', size: 0, type: 'image/png' }, 'logo')).toBe(
+      'Logo 文件为空，请重新选择',
+    );
+    expect(
+      validateSiteAssetFile(
+        { name: 'favicon.png', size: 2 * 1024 * 1024 + 1, type: 'image/png' },
+        'favicon',
+      ),
+    ).toBe('浏览器图标文件不能超过 2MB，请压缩后重试');
+    expect(validateSiteAssetFile({ name: 'logo.gif', size: 1024, type: 'image/gif' }, 'logo')).toBe(
+      'Logo 仅支持 PNG、JPG、WebP 或 SVG',
+    );
+    expect(
+      validateSiteAssetFile({ name: 'favicon.txt', size: 10, type: 'text/plain' }, 'favicon'),
+    ).toBe('浏览器图标仅支持 PNG、JPG、WebP 或 SVG');
+    expect(
+      validateSiteAssetFile({ name: 'favicon.svg', size: 100, type: 'text/plain' }, 'favicon'),
+    ).toBe('浏览器图标仅支持 PNG、JPG、WebP 或 SVG');
   });
 });

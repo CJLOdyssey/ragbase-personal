@@ -7,6 +7,12 @@ export const MAX_LOGO_DIMENSION = 2000;
 
 export type LogoFormat = 'png' | 'jpeg' | 'webp' | 'svg';
 
+export type SiteAssetKind = 'logo' | 'favicon';
+
+function assetNoun(kind: SiteAssetKind): string {
+  return kind === 'favicon' ? '浏览器图标' : 'Logo ';
+}
+
 export interface ValidatedLogo {
   format: LogoFormat;
   contentType: 'image/png' | 'image/jpeg' | 'image/webp' | 'image/svg+xml';
@@ -26,7 +32,7 @@ function logoError(
   return new AppError({ code, message, status });
 }
 
-function checkBitmapDimensions(width: number, height: number): void {
+function checkBitmapDimensions(width: number, height: number, kind: SiteAssetKind): void {
   if (
     !Number.isInteger(width) ||
     !Number.isInteger(height) ||
@@ -35,7 +41,7 @@ function checkBitmapDimensions(width: number, height: number): void {
     height < MIN_LOGO_DIMENSION ||
     height > MAX_LOGO_DIMENSION
   ) {
-    throw logoError('LOGO_DIMENSIONS_INVALID', 'Logo 尺寸需在 32–2000 像素之间');
+    throw logoError('LOGO_DIMENSIONS_INVALID', `${assetNoun(kind)}尺寸需在 32–2000 像素之间`);
   }
 }
 
@@ -152,15 +158,15 @@ function looksLikeSvg(buffer: Buffer): boolean {
  * imports are rejected rather than silently stripped; comments are removed so
  * uploaded SVG output is normalized safe markup.
  */
-function parseSvg(buffer: Buffer): Buffer {
+function parseSvg(buffer: Buffer, kind: SiteAssetKind): Buffer {
   const raw = buffer.toString('utf8');
   if (raw.includes('\u0000')) {
-    throw logoError('SITE_CONFIG_INVALID', 'SVG 内容不合法');
+    throw logoError('SITE_CONFIG_INVALID', `${assetNoun(kind)}的 SVG 内容不合法`);
   }
   const withoutComments = raw.replace(/<!--[\s\S]*?-->/g, '');
   const trimmed = withoutComments.replace(/^\uFEFF/, '').trim();
   if (!/^(?:<\?xml[^?]*\?>\s*)?<svg[\s>]/i.test(trimmed) || !/<\/svg>\s*$/i.test(trimmed)) {
-    throw logoError('SITE_CONFIG_INVALID', 'SVG 内容不合法');
+    throw logoError('SITE_CONFIG_INVALID', `${assetNoun(kind)}的 SVG 内容不合法`);
   }
   if (
     /<!DOCTYPE/i.test(trimmed) ||
@@ -176,13 +182,16 @@ function parseSvg(buffer: Buffer): Buffer {
     /expression\s*\(/i.test(trimmed) ||
     /url\s*\(\s*['"]?(?!#)/i.test(trimmed)
   ) {
-    throw logoError('SITE_CONFIG_INVALID', 'SVG 包含不安全的脚本、事件属性或外部引用');
+    throw logoError(
+      'SITE_CONFIG_INVALID',
+      `${assetNoun(kind)}的 SVG 包含不安全的脚本、事件属性或外部引用`,
+    );
   }
   const hrefPattern = /\s(?:xlink:)?href\s*=\s*("([^"]*)"|'([^']*)'|([^\s>]+))/gi;
   for (const match of trimmed.matchAll(hrefPattern)) {
     const target = (match[2] ?? match[3] ?? match[4] ?? '').trim();
     if (!target.startsWith('#')) {
-      throw logoError('SITE_CONFIG_INVALID', 'SVG 不能引用外部资源');
+      throw logoError('SITE_CONFIG_INVALID', `${assetNoun(kind)}的 SVG 不能引用外部资源`);
     }
   }
   return Buffer.from(trimmed, 'utf8');
@@ -192,17 +201,18 @@ function parseSvg(buffer: Buffer): Buffer {
  * Detects format from magic bytes (never the client filename), validates size,
  * raster dimensions or SVG safety, and returns sanitized bytes for storage.
  */
-export function validateLogoBuffer(buffer: Buffer): ValidatedLogo {
+export function validateLogoBuffer(buffer: Buffer, kind: SiteAssetKind = 'logo'): ValidatedLogo {
+  const noun = assetNoun(kind);
   if (buffer.length === 0) {
-    throw logoError('LOGO_TYPE_UNSUPPORTED', 'Logo 文件为空或格式不受支持');
+    throw logoError('LOGO_TYPE_UNSUPPORTED', `${noun}文件为空或格式不受支持`);
   }
   if (buffer.length > MAX_LOGO_BYTES) {
-    throw logoError('LOGO_TOO_LARGE', 'Logo 文件不能超过 2MB');
+    throw logoError('LOGO_TOO_LARGE', `${noun}文件不能超过 2MB`);
   }
 
   const png = parsePng(buffer);
   if (png) {
-    checkBitmapDimensions(png.width, png.height);
+    checkBitmapDimensions(png.width, png.height, kind);
     return {
       format: 'png',
       contentType: 'image/png',
@@ -216,7 +226,7 @@ export function validateLogoBuffer(buffer: Buffer): ValidatedLogo {
 
   const jpeg = parseJpeg(buffer);
   if (jpeg) {
-    checkBitmapDimensions(jpeg.width, jpeg.height);
+    checkBitmapDimensions(jpeg.width, jpeg.height, kind);
     return {
       format: 'jpeg',
       contentType: 'image/jpeg',
@@ -230,7 +240,7 @@ export function validateLogoBuffer(buffer: Buffer): ValidatedLogo {
 
   const webp = parseWebp(buffer);
   if (webp) {
-    checkBitmapDimensions(webp.width, webp.height);
+    checkBitmapDimensions(webp.width, webp.height, kind);
     return {
       format: 'webp',
       contentType: 'image/webp',
@@ -243,7 +253,7 @@ export function validateLogoBuffer(buffer: Buffer): ValidatedLogo {
   }
 
   if (looksLikeSvg(buffer)) {
-    const sanitized = parseSvg(buffer);
+    const sanitized = parseSvg(buffer, kind);
     return {
       format: 'svg',
       contentType: 'image/svg+xml',
@@ -255,10 +265,13 @@ export function validateLogoBuffer(buffer: Buffer): ValidatedLogo {
     };
   }
 
-  throw logoError('LOGO_TYPE_UNSUPPORTED', 'Logo 仅支持 PNG、JPG、WebP 或 SVG');
+  throw logoError('LOGO_TYPE_UNSUPPORTED', `${noun}仅支持 PNG、JPG、WebP 或 SVG`);
 }
 
 /** Builds the random storage filename without trusting client input. */
-export function buildLogoObjectName(extension: ValidatedLogo['extension']): string {
-  return `site/logo-${randomUUID()}.${extension}`;
+export function buildLogoObjectName(
+  extension: ValidatedLogo['extension'],
+  kind: SiteAssetKind = 'logo',
+): string {
+  return `site/${kind}-${randomUUID()}.${extension}`;
 }

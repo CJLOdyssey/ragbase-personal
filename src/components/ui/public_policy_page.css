@@ -1,0 +1,641 @@
+/* ---------- 法律页（隐私政策 / 用户协议） ---------- */
+.rb-legal {
+  --rb-legal-max: 1120px;
+  --rb-legal-bg: var(--color-bg);
+  --rb-legal-surface: var(--color-surface);
+  --rb-legal-surface-soft: var(--color-surface-low);
+  --rb-legal-text: var(--color-text);
+  --rb-legal-text-2: var(--color-text-muted);
+  --rb-legal-border: var(--color-border);
+  --rb-legal-border-soft: var(--color-border-subtle);
+  --rb-legal-accent: var(--color-text-info);
+  --rb-legal-accent-soft: color-mix(in srgb, var(--rb-legal-accent) 16%, transparent);
+  --rb-legal-header-h: 60px;
+  --rb-legal-radius: var(--radius-xl, 16px);
+  --rb-legal-gap: 24px;
+  --rb-legal-pad-x: 24px;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  background: var(--rb-legal-bg);
+  color: var(--rb-legal-text);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+html body:has(.rb-legal),
+html body:has(.rb-legal) #app {
+  background: var(--rb-legal-bg, var(--color-bg)) !important;
+  color: var(--rb-legal-text, var(--color-text)) !important;
+}
+html body .rb-legal {
+  background: var(--rb-legal-bg);
+  color: var(--rb-legal-text);
+}
+html:has(.rb-legal) {
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+html body:has(.rb-legal) {
+  overflow: visible !important;
+  overflow-x: clip !important;
+  height: auto !important;
+  min-height: 100vh;
+}
+
+.rb-legal-header {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  background: var(--rb-legal-bg);
+  border-bottom: 1px solid var(--rb-legal-border-soft);
+}
+@supports (backdrop-filter: blur(12px)) {
+  .rb-legal-header {
+    background: color-mix(in srgb, var(--rb-legal-bg) 90%, transparent);
+    -webkit-backdrop-filter: blur(12px);
+    backdrop-filter: blur(12px);
+  }
+}
+.rb-legal-header-inner {
+  width: 100%;
+  max-width: var(--rb-legal-max);
+  min-height: var(--rb-legal-header-h);
+  margin: 0 auto;
+  padding: 0 var(--rb-legal-pad-x);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  box-sizing: border-box;
+}
+.rb-legal-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  color: var(--rb-legal-text);
+  text-decoration: none;
+  border-radius: 8px;
+}
+.rb-legal-brand:hover {
+  color: var(--rb-legal-accent);
+}
+.rb-legal-brand:focus-visible {
+  outline: 2px solid var(--rb-legal-accent);
+  outline-offset: 3px;
+}
+.rb-legal-brandlogo {
+  width: 32px;
+  height: 32px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  background: transparent;
+}
+.rb-legal-brandlogo svg,
+.rb-legal-brandlogo img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: contain;
+}
+.rb-legal-brandname {
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rb-legal-back {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--rb-legal-border);
+  border-radius: 9px;
+  background: var(--rb-legal-surface);
+  color: var(--rb-legal-text);
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: none;
+  transition:
+    background 0.15s ease,
+    border-color 0.15s ease;
+}
+.rb-legal-back:hover {
+  background: var(--color-surface-high);
+  border-color: var(--color-border-strong);
+}
+.rb-legal-back:focus-visible {
+  outline: 2px solid var(--rb-legal-accent);
+  outline-offset: 2px;
+}
+.rb-legal-main {
+  flex: 1 1 auto;
+  width: 100%;
+  max-width: var(--rb-legal-max);
+  margin: 0 auto;
+  padding: 22px var(--rb-legal-pad-x) 44px;
+  box-sizing: border-box;
+}
+.rb-legal-grid {
+  display: grid;
+  grid-template-columns: 216px minmax(0, 1fr);
+  gap: var(--rb-legal-gap);
+  align-items: start;
+}
+.rb-legal-aside {
+  position: sticky;
+  top: calc(var(--rb-legal-header-h) + 18px);
+  max-height: calc(100dvh - var(--rb-legal-header-h) - 38px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 12px 10px 10px;
+  border: 1px solid var(--rb-legal-border);
+  border-radius: 14px;
+  background: var(--rb-legal-surface);
+  box-sizing: border-box;
+}
+.rb-legal-toctitle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px 8px;
+  color: var(--rb-legal-text-2);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+.rb-legal-toc {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.rb-legal-toclink {
+  display: block;
+  width: 100%;
+  padding: 7px 9px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--rb-legal-text-2);
+  font: inherit;
+  font-size: 12.5px;
+  line-height: 1.5;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background 0.15s ease,
+    color 0.15s ease;
+}
+.rb-legal-toclink:hover {
+  background: var(--color-surface-high);
+  color: var(--rb-legal-text);
+}
+.rb-legal-toclink.is-active {
+  background: var(--rb-legal-accent-soft);
+  color: var(--rb-legal-accent);
+  font-weight: 600;
+}
+.rb-legal-toclink:focus-visible {
+  outline: 2px solid var(--rb-legal-accent);
+  outline-offset: 1px;
+}
+.rb-legal-article {
+  min-width: 0;
+  padding: 34px 40px 34px;
+  border: 1px solid var(--rb-legal-border);
+  border-radius: var(--rb-legal-radius);
+  background: var(--rb-legal-surface);
+  box-sizing: border-box;
+}
+.rb-legal-head {
+  min-width: 0;
+}
+.rb-legal-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 24px;
+  padding: 0 9px;
+  border-radius: 999px;
+  background: var(--rb-legal-accent-soft);
+  color: var(--rb-legal-accent);
+  font-size: 12px;
+  font-weight: 650;
+  line-height: 1;
+  letter-spacing: 0.02em;
+}
+.rb-legal-article h1 {
+  margin: 12px 0 0;
+  color: var(--rb-legal-text);
+  font-size: 30px;
+  line-height: 1.3;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+.rb-legal-lead {
+  margin: 9px 0 0;
+  max-width: 68ch;
+  color: var(--rb-legal-text-2);
+  font-size: 14px;
+  line-height: 1.75;
+}
+.rb-legal-meta {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0;
+  margin: 20px 0 0;
+  padding: 0;
+  border: 1px solid var(--rb-legal-border-soft);
+  border-radius: 12px;
+  background: var(--rb-legal-surface-soft);
+  overflow: hidden;
+}
+.rb-legal-meta > div {
+  min-width: 0;
+  padding: 10px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.rb-legal-meta > div + div {
+  border-left: 1px solid var(--rb-legal-border-soft);
+}
+.rb-legal-meta dt {
+  margin: 0;
+  color: var(--rb-legal-text-2);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+.rb-legal-meta dd {
+  margin: 0;
+  color: var(--rb-legal-text);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.rb-legal-tocm {
+  display: none;
+}
+.rb-legal-content {
+  min-width: 0;
+}
+html body .rb-legal .rb-doc-section {
+  margin-top: 26px;
+  padding-top: 22px;
+  border-top: 1px solid var(--rb-legal-border-soft);
+  scroll-margin-top: calc(var(--rb-legal-header-h) + 16px);
+}
+html body .rb-legal .rb-doc-section:first-child {
+  margin-top: 24px;
+}
+html body .rb-legal .rb-doc-section h2 {
+  margin: 0 0 10px;
+  color: var(--rb-legal-text);
+  font-size: 16.5px;
+  line-height: 1.5;
+  font-weight: 650;
+  letter-spacing: -0.005em;
+}
+html body .rb-legal .rb-doc-section h2:focus {
+  outline: none;
+}
+html body .rb-legal .rb-doc-section h2:focus-visible {
+  outline: 2px solid var(--rb-legal-accent);
+  outline-offset: 5px;
+  border-radius: 4px;
+}
+html body .rb-legal .rb-doc-section p {
+  margin: 8px 0 0;
+  color: var(--rb-legal-text);
+  font-size: 14px;
+  line-height: 1.9;
+  overflow-wrap: anywhere;
+}
+html body .rb-legal .rb-doc-section ul {
+  margin: 10px 0 0;
+  padding-left: 1.25em;
+  list-style: disc !important;
+  color: var(--rb-legal-text);
+  font-size: 14px;
+  line-height: 1.9;
+}
+html body .rb-legal .rb-doc-section li {
+  margin: 0;
+  padding-left: 2px;
+  overflow-wrap: anywhere;
+}
+html body .rb-legal .rb-doc-section li + li {
+  margin-top: 6px;
+}
+html body .rb-legal .rb-doc-section li::marker {
+  color: var(--rb-legal-text-2);
+}
+html body .rb-legal .rb-doc-section a {
+  color: var(--rb-legal-accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+html body .rb-legal .rb-doc-section a:focus-visible {
+  outline: 2px solid var(--rb-legal-accent);
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+.rb-legal-end {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 26px;
+  padding-top: 18px;
+  border-top: 1px solid var(--rb-legal-border-soft);
+}
+.rb-legal-topbtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--rb-legal-border);
+  border-radius: 8px;
+  background: var(--rb-legal-surface-soft);
+  color: var(--rb-legal-text-2);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background 0.15s ease,
+    color 0.15s ease;
+}
+.rb-legal-topbtn:hover {
+  background: var(--color-surface-high);
+  color: var(--rb-legal-text);
+}
+.rb-legal-topbtn:focus-visible {
+  outline: 2px solid var(--rb-legal-accent);
+  outline-offset: 2px;
+}
+.rb-legal-footer {
+  border-top: 1px solid var(--rb-legal-border-soft);
+  padding: 18px var(--rb-legal-pad-x) calc(22px + env(safe-area-inset-bottom, 0px));
+}
+.rb-legal-footer-inner {
+  width: 100%;
+  max-width: var(--rb-legal-max);
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  color: var(--rb-legal-text-2);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+.rb-legal-footmeta,
+.rb-legal-footnav {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  min-width: 0;
+}
+.rb-legal-footbrand {
+  color: var(--rb-legal-text-2);
+}
+.rb-legal-footdot {
+  opacity: 0.55;
+}
+.rb-legal-footlink {
+  color: var(--rb-legal-text-2);
+  text-decoration: none;
+  border-radius: 4px;
+}
+.rb-legal-footlink:hover {
+  color: var(--rb-legal-accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.rb-legal-footlink[aria-current='page'] {
+  color: var(--rb-legal-text);
+  font-weight: 600;
+}
+.rb-legal-footlink:focus-visible {
+  outline: 2px solid var(--rb-legal-accent);
+  outline-offset: 2px;
+}
+
+@media (max-width: 1040px) {
+  .rb-legal {
+    --rb-legal-gap: 20px;
+    --rb-legal-pad-x: 20px;
+  }
+  .rb-legal-grid {
+    grid-template-columns: 196px minmax(0, 1fr);
+  }
+  .rb-legal-article {
+    padding: 30px 30px 30px;
+  }
+}
+@media (max-width: 860px) {
+  .rb-legal {
+    --rb-legal-header-h: 56px;
+    --rb-legal-pad-x: 16px;
+  }
+  .rb-legal-main {
+    padding: 16px 16px 32px;
+  }
+  .rb-legal-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+  .rb-legal-aside {
+    display: none;
+  }
+  .rb-legal-article {
+    padding: 22px 18px 22px;
+    border-radius: 14px;
+  }
+  .rb-legal-article h1 {
+    font-size: 26px;
+  }
+  .rb-legal-lead {
+    font-size: 13.5px;
+  }
+  .rb-legal-back {
+    height: 44px;
+    padding: 0 12px;
+  }
+  .rb-legal-tocm {
+    display: block;
+    margin-top: 16px;
+    border: 1px solid var(--rb-legal-border-soft);
+    border-radius: 12px;
+    background: var(--rb-legal-surface-soft);
+    overflow: hidden;
+  }
+  .rb-legal-tocm > summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    min-height: 44px;
+    padding: 0 12px;
+    color: var(--rb-legal-text);
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    list-style: none;
+  }
+  .rb-legal-tocm > summary::-webkit-details-marker {
+    display: none;
+  }
+  .rb-legal-tocm > summary > span {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+  .rb-legal-tocm > summary em {
+    font-style: normal;
+    font-weight: 500;
+    color: var(--rb-legal-text-2);
+    font-size: 12px;
+    white-space: nowrap;
+  }
+  .rb-legal-tocm > summary:focus-visible {
+    outline: 2px solid var(--rb-legal-accent);
+    outline-offset: -2px;
+  }
+  .rb-legal-tocm[open] > summary {
+    border-bottom: 1px solid var(--rb-legal-border-soft);
+  }
+  .rb-legal-toc--mobile {
+    gap: 0;
+    max-height: 50dvh;
+    overflow-y: auto;
+    padding: 4px 0;
+  }
+  .rb-legal-toc--mobile .rb-legal-toclink {
+    padding: 10px 12px;
+    border-radius: 0;
+    font-size: 13px;
+    line-height: 1.5;
+  }
+  .rb-legal-toc--mobile .rb-legal-toclink + .rb-legal-toclink {
+    border-top: 1px solid var(--rb-legal-border-soft);
+  }
+  .rb-legal-toc--mobile .rb-legal-toclink.is-active {
+    background: transparent;
+  }
+  .rb-legal-toc--mobile .rb-legal-toclink:focus-visible {
+    outline-offset: -2px;
+  }
+  html body .rb-legal .rb-doc-section {
+    margin-top: 22px;
+    padding-top: 18px;
+  }
+  html body .rb-legal .rb-doc-section h2 {
+    font-size: 15.5px;
+  }
+  html body .rb-legal .rb-doc-section p,
+  html body .rb-legal .rb-doc-section ul {
+    font-size: 14px;
+    line-height: 1.9;
+  }
+  .rb-legal-meta {
+    grid-template-columns: 1fr;
+    padding: 2px 0;
+  }
+  .rb-legal-meta > div {
+    flex-direction: row;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 8px 12px;
+  }
+  .rb-legal-meta > div + div {
+    border-left: 0;
+    border-top: 1px solid var(--rb-legal-border-soft);
+  }
+  .rb-legal-meta dd {
+    text-align: right;
+  }
+  .rb-legal-end {
+    margin-top: 22px;
+  }
+  .rb-legal-topbtn {
+    width: 100%;
+    height: 44px;
+    justify-content: center;
+  }
+  .rb-legal-footer-inner {
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    gap: 8px;
+  }
+  .rb-legal-footmeta,
+  .rb-legal-footnav {
+    justify-content: center;
+  }
+  .rb-legal-footdot {
+    display: none;
+  }
+  .rb-legal-footmeta {
+    gap: 2px 8px;
+  }
+  .rb-legal-footnav {
+    gap: 4px 14px;
+  }
+}
+@media (max-width: 420px) {
+  .rb-legal {
+    --rb-legal-pad-x: 12px;
+  }
+  .rb-legal-main {
+    padding: 14px 12px 28px;
+  }
+  .rb-legal-article {
+    padding: 18px 14px 18px;
+  }
+  .rb-legal-article h1 {
+    font-size: 23px;
+  }
+  .rb-legal-brandname {
+    font-size: 15px;
+  }
+  .rb-legal-back {
+    font-size: 12.5px;
+    padding: 0 10px;
+  }
+  .rb-legal-meta > div {
+    padding: 8px 10px;
+  }
+  html body .rb-legal .rb-doc-section p,
+  html body .rb-legal .rb-doc-section ul {
+    font-size: 13.5px;
+    line-height: 1.85;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .rb-about-linkrow,
+  .rb-legal-back,
+  .rb-legal-toclink,
+  .rb-legal-topbtn {
+    transition: none !important;
+  }
+}
+html[data-theme='dark'] .rb-legal-article,
+html[data-theme='dark'] .rb-legal-aside {
+  border-color: var(--color-border);
+}
+html[data-theme='dark'] .rb-legal-meta,
+html[data-theme='dark'] .rb-legal-tocm {
+  border-color: var(--color-border-subtle);
+}
