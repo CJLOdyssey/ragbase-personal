@@ -51,8 +51,8 @@ describe('B28B / T120 model-bindings removal and deterministic auto selection', 
     expect(autoSelect).toContain("eq(modelServices.status, 'active')");
     expect(autoSelect).toContain('isNull(models.deletedAt)');
     expect(autoSelect).toContain('isNull(modelServices.deletedAt)');
-    expect(autoSelect).toContain(
-      '.orderBy(asc(modelServices.createdAt), asc(modelServices.id), asc(models.createdAt), asc(models.id))',
+    expect(autoSelect).toMatch(
+      /\.orderBy\(\s*asc\(modelServices\.createdAt\),\s*asc\(modelServices\.id\),\s*asc\(models\.createdAt\),\s*asc\(models\.id\),?\s*\)/,
     );
     expect(autoSelect).toContain('.limit(1)');
     expect(autoSelect).toContain('buildModelNotConfiguredError(modelType)');

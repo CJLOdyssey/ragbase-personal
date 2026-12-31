@@ -28,7 +28,7 @@ describe('CI 影响面审计', () => {
   });
 
   it('文档变更不启动数据库、构建和浏览器测试', () => {
-    const files = ['docs/ci/optimization.md'];
+    const files = ['docs/ci/ci_optimization.md'];
     const classification = classifyFiles(files);
     const plan = buildJobPlan(files, classification);
 

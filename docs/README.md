@@ -37,12 +37,14 @@
 | `reference/gb_z_rag_capabilities_2026.md` | GB/Z 253—2026 能力基准两卷：「应」级（必做）与「宜」级（前沿增量），逐条对照实现状态 |
 | `reference/dependency_license_report.md` | 依赖许可证审计报告（`npm run license:check` 生成，不做手改） |
 
-## 四、过程台账（2 份，迭代结束归档）
+## 四、过程台账（4 份，迭代结束归档）
 
 | 文件 | 内容 |
 |---|---|
 | `status/development_task_queue.md` | 任务队列、逐项验收、人类操作与执行记录 |
 | `status/gaps_and_plans.md` | 两卷：前后端差距登记（F/R 编号）与模型服务页 Cherry v2 改造方案；方案落地后移入留档 |
+| `status/batch_execution_protocol.md` | 批次执行协议：开工前清单、并行窗口互斥、验证顺序、提交推送、验收证据与耗时复盘 |
+| `ci/ci_optimization.md` | CI 优化机制：影响面审计、动态分片、构建复用、失败分类、重试与耗时报告 |
 
 ## 五、留档与发布（2 份，只追溯、不作依据）
 
