@@ -119,12 +119,7 @@ function modelQuotaExceeded(resource: 'model_services' | 'models', limit: number
 
 /** Builds the 503 error returned when no enabled model of the requested type exists. */
 export function buildModelNotConfiguredError(modelType: ModelType): AppError {
-  const label =
-    modelType === 'chat'
-      ? '对话'
-      : modelType === 'embedding'
-        ? '嵌入'
-        : '图片理解';
+  const label = modelType === 'chat' ? '对话' : modelType === 'embedding' ? '嵌入' : '图片理解';
   return new AppError({
     code: 'MODEL_NOT_CONFIGURED',
     message: `尚未配置可用的${label}模型，请前往「模型服务」添加服务商并启用至少一个${label}模型`,
@@ -1190,8 +1185,14 @@ export async function getModelServiceReferences(
         isNull(knowledgeBases.deletedAt),
         or(
           inArray(knowledgeBases.embeddingModelId, modelIds),
-          sql`${knowledgeBases.settingsJson}->>'dataset_text_model_id' IN (${sql.join(modelIds.map((id) => sql`${id}`), sql`, `)})`,
-          sql`${knowledgeBases.settingsJson}->>'dataset_image_model_id' IN (${sql.join(modelIds.map((id) => sql`${id}`), sql`, `)})`,
+          sql`${knowledgeBases.settingsJson}->>'dataset_text_model_id' IN (${sql.join(
+            modelIds.map((id) => sql`${id}`),
+            sql`, `,
+          )})`,
+          sql`${knowledgeBases.settingsJson}->>'dataset_image_model_id' IN (${sql.join(
+            modelIds.map((id) => sql`${id}`),
+            sql`, `,
+          )})`,
         ),
       ),
     )

@@ -12,82 +12,138 @@ permissions:
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/develop') }}
 
 env:
   NEXT_TELEMETRY_DISABLED: '1'
   NODE_ENV: test
+  CI_LOG_DIR: output/ci
 
 jobs:
-  static:
-    name: static
+  preflight:
+    name: preflight
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      run_static: ${{ steps.impact.outputs.runStatic }}
+      run_unit: ${{ steps.impact.outputs.runUnit }}
+      run_security: ${{ steps.impact.outputs.runSecurity }}
+      run_migration: ${{ steps.impact.outputs.runMigration }}
+      run_integration: ${{ steps.impact.outputs.runIntegration }}
+      run_build: ${{ steps.impact.outputs.runBuild }}
+      run_e2e: ${{ steps.impact.outputs.runE2e }}
+      run_visual: ${{ steps.impact.outputs.runVisual }}
+      integration_shards: ${{ steps.impact.outputs.integrationShards }}
+      e2e_shards: ${{ steps.impact.outputs.e2eShards }}
+      unit_files: ${{ steps.impact.outputs.affectedUnit }}
+      integration_files: ${{ steps.impact.outputs.affectedIntegration }}
+      e2e_files: ${{ steps.impact.outputs.affectedE2e }}
+      visual_files: ${{ steps.impact.outputs.affectedVisual }}
+    env:
+      PUBLIC_BASE_URL: http://127.0.0.1:3000
+      DATABASE_URL: postgresql://ragbase:ci_test_password@127.0.0.1:5432/ragbase_ci_test
+      REDIS_URL: redis://:ci_test_redis_password@127.0.0.1:6379/0
+      SESSION_SECRET: ci-only-session-secret-0123456789abcdef0123456789abcdef
+      APP_ENCRYPTION_KEY: BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: 22.24.0
           cache: npm
       - run: npm ci
-      - name: Validate test configuration
+      - name: Impact audit
+        id: impact
         env:
-          PUBLIC_BASE_URL: http://127.0.0.1:3000
-          DATABASE_URL: postgresql://ragbase:ci_test_password@127.0.0.1:5432/ragbase_ci_test
-          REDIS_URL: redis://:ci_test_redis_password@127.0.0.1:6379/0
-          SESSION_SECRET: ci-only-session-secret-0123456789abcdef0123456789abcdef
-          APP_ENCRYPTION_KEY: BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=
-        run: npm run config:check
+          CI_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          mkdir -p output/ci
+          npm run ci:impact -- --base "$CI_BASE_SHA" --head "$GITHUB_SHA" --output output/ci/impact-report.json
+      - name: Static gates
+        if: steps.impact.outputs.runStatic == 'true'
+        run: npm run ci:static
       - name: Reject placeholder production configuration
+        if: steps.impact.outputs.runStatic == 'true'
         run: |
           if env -i PATH="$PATH" HOME="$HOME" NODE_ENV=production CONFIG_ENV_FILE=config/.env.example npm run config:check >/tmp/config-check.out 2>/tmp/config-check.err; then
             echo 'placeholder production config unexpectedly passed'
             exit 1
           fi
           echo 'placeholder production config rejected as expected'
-      - run: npm run typecheck
-      - run: npm run lint
-      - run: npm run format:check
-      - name: Design tokens consistency
-        run: npm run tokens:check
+      - name: Upload impact report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-reports-preflight
+          path: output/ci
+          retention-days: 7
 
   unit:
     name: unit
+    needs: preflight
+    if: needs.preflight.result == 'success' && needs.preflight.outputs.run_unit == 'true'
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      UNIT_FILES: ${{ needs.preflight.outputs.unit_files }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: ./.github/actions/setup-ci
+      - name: Run affected unit tests
+        run: |
+          if [ -n "$UNIT_FILES" ]; then
+            mapfile -t files <<< "$UNIT_FILES"
+            bash scripts/ci_run_job.sh unit npx vitest run --config vitest.config.ts "${files[@]}"
+          else
+            bash scripts/ci_run_job.sh unit npm run test:unit
+          fi
+      - name: Upload unit report
+        if: always()
+        uses: actions/upload-artifact@v4
         with:
-          node-version: 22.24.0
-          cache: npm
-      - run: npm ci
-      - run: npm run test:unit
+          name: ci-reports-unit
+          path: output/ci
+          retention-days: 7
 
   security:
     name: security
+    needs: preflight
+    if: needs.preflight.result == 'success' && needs.preflight.outputs.run_security == 'true'
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: ./.github/actions/setup-ci
+      - run: |
+          bash scripts/ci_run_job.sh security bash -lc '
+            npm run license:check &&
+            npm audit --omit=dev --audit-level=high --registry=https://registry.npmjs.org &&
+            npx vitest run --config vitest.config.ts tests/unit/security_regression_scan.test.ts
+          '
+      - name: Upload security report
+        if: always()
+        uses: actions/upload-artifact@v4
         with:
-          node-version: 22.24.0
-          cache: npm
-      - run: npm ci
-      - run: npm run license:check
-      - run: npm audit --omit=dev --audit-level=high --registry=https://registry.npmjs.org
-      - run: npx vitest run --config vitest.config.ts tests/unit/security_regression_scan.test.ts
+          name: ci-reports-security
+          path: output/ci
+          retention-days: 7
 
   integration:
-    name: integration (${{ matrix.shard }}/4)
+    name: integration shard ${{ matrix.shard }}
+    needs: preflight
+    if: needs.preflight.result == 'success' && needs.preflight.outputs.run_integration == 'true'
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: ${{ fromJSON(needs.preflight.outputs.integration_shards) }}
     env:
       DATABASE_URL: postgresql://ragbase:ci_test_password@127.0.0.1:5432/ragbase_ci_test
       TEST_DATABASE_URL: postgresql://ragbase:ci_test_password@127.0.0.1:5432/ragbase_ci_test
       REDIS_URL: redis://127.0.0.1:6379/0
       NODE_ENV: test
+      INTEGRATION_FILES: ${{ needs.preflight.outputs.integration_files }}
     services:
       postgres:
         image: pgvector/pgvector:1.0.0-pg19
@@ -102,8 +158,6 @@ jobs:
           --health-interval 2s
           --health-timeout 2s
           --health-retries 40
-      # Redis 改为并行的 service 容器：与 postgres 同时拉镜像、同时就绪，
-      # 取代原 job 内 `docker run` 的串行约 10s；测试只用 db 0，默认 16 个库足够。
       redis:
         image: redis:8.12.2
         ports:
@@ -114,33 +168,74 @@ jobs:
           --health-timeout 2s
           --health-retries 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: ./.github/actions/setup-ci
         with:
-          node-version: 22.24.0
-          cache: npm
-      - run: npm ci
-      - name: Enable pgvector and write ephemeral test config
+          postgres-container: ${{ job.services.postgres.id }}
+          database-url: ${{ env.DATABASE_URL }}
+          test-database-url: ${{ env.TEST_DATABASE_URL }}
+          redis-url: ${{ env.REDIS_URL }}
+          session-secret: ci-only-session-secret-0123456789abcdef0123456789abcdef
+          encryption-key: BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=
+          migrate: 'true'
+      - name: Restore test duration history
+        uses: actions/cache@v4
+        with:
+          path: output/ci/durations
+          key: ci-test-durations-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: ci-test-durations-${{ runner.os }}-
+      - name: Select balanced integration shard
+        id: shard
         run: |
-          docker exec "${{ job.services.postgres.id }}" \
-            psql -U ragbase -d ragbase_ci_test -c "CREATE EXTENSION IF NOT EXISTS vector;"
-          cat > config/.env.local <<'EOF'
-          NODE_ENV=test
-          PUBLIC_BASE_URL=http://127.0.0.1:3000
-          DATABASE_URL=postgresql://ragbase:ci_test_password@127.0.0.1:5432/ragbase_ci_test
-          TEST_DATABASE_URL=postgresql://ragbase:ci_test_password@127.0.0.1:5432/ragbase_ci_test
-          REDIS_URL=redis://127.0.0.1:6379/0
-          SESSION_SECRET=ci-only-session-secret-0123456789abcdef0123456789abcdef
-          APP_ENCRYPTION_KEY=BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=
-          EOF
-          chmod 600 config/.env.local
-      - run: npm run db:migrate
-      # 分片：每个分片跑独立的 postgres 服务容器，互不共享状态
-      - run: npm run test:integration -- --shard=${{ matrix.shard }}/4
+          file_args=()
+          if [ -n "$INTEGRATION_FILES" ]; then
+            file_args=(--files "$INTEGRATION_FILES")
+          fi
+          mapfile -t files < <(node scripts/ci_shard.mjs \
+            --type integration \
+            --count "${{ fromJSON(needs.preflight.outputs.integration_shards) | length }}" \
+            --shard ${{ matrix.shard }} \
+            --history output/ci/durations/test_durations.json \
+            --format lines \
+            "${file_args[@]}")
+          printf 'files=%s\n' "${files[*]}" >> "$GITHUB_OUTPUT"
+          printf '%s\n' "${files[@]}"
+      - name: Run integration shard
+        run: |
+          file_args=()
+          if [ -n "$INTEGRATION_FILES" ]; then
+            file_args=(--files "$INTEGRATION_FILES")
+          fi
+          mapfile -t files < <(node scripts/ci_shard.mjs \
+            --type integration \
+            --count "${{ fromJSON(needs.preflight.outputs.integration_shards) | length }}" \
+            --shard ${{ matrix.shard }} \
+            --history output/ci/durations/test_durations.json \
+            --format lines \
+            "${file_args[@]}")
+          if [ ${#files[@]} -eq 0 ]; then
+            echo '当前分片没有分配到测试文件，跳过。'
+            exit 0
+          fi
+          bash scripts/ci_run_job.sh integration-${{ matrix.shard }} \
+            npm run test:integration -- \
+            --reporter=default \
+            --reporter=json \
+            --outputFile=output/ci/integration-report.json \
+            "${files[@]}"
+      - name: Upload integration report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-reports-integration-${{ matrix.shard }}
+          path: output/ci
+          retention-days: 7
 
   migration:
     name: migration
+    needs: preflight
+    if: needs.preflight.result == 'success' && needs.preflight.outputs.run_migration == 'true'
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     env:
       DATABASE_URL: postgresql://ragbase:ci_migration_password@127.0.0.1:5432/ragbase_ci_migration_test
       TEST_DATABASE_URL: postgresql://ragbase:ci_migration_password@127.0.0.1:5432/ragbase_ci_migration_test
@@ -161,27 +256,16 @@ jobs:
           --health-timeout 5s
           --health-retries 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: ./.github/actions/setup-ci
         with:
-          node-version: 22.24.0
-          cache: npm
-      - run: npm ci
-      - name: Enable pgvector and write ephemeral test config
-        run: |
-          docker exec "${{ job.services.postgres.id }}" \
-            psql -U ragbase -d ragbase_ci_migration_test -c "CREATE EXTENSION IF NOT EXISTS vector;"
-          cat > config/.env.local <<'EOF'
-          NODE_ENV=test
-          PUBLIC_BASE_URL=http://127.0.0.1:3000
-          DATABASE_URL=postgresql://ragbase:ci_migration_password@127.0.0.1:5432/ragbase_ci_migration_test
-          TEST_DATABASE_URL=postgresql://ragbase:ci_migration_password@127.0.0.1:5432/ragbase_ci_migration_test
-          REDIS_URL=redis://127.0.0.1:6379/0
-          SESSION_SECRET=ci-only-session-secret-0123456789abcdef0123456789abcdef
-          APP_ENCRYPTION_KEY=BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=
-          EOF
-          chmod 600 config/.env.local
-      - name: Run migrations twice (fresh + idempotent)
+          postgres-container: ${{ job.services.postgres.id }}
+          database-name: ragbase_ci_migration_test
+          database-url: ${{ env.DATABASE_URL }}
+          test-database-url: ${{ env.TEST_DATABASE_URL }}
+          redis-url: ${{ env.REDIS_URL }}
+          session-secret: ci-only-session-secret-0123456789abcdef0123456789abcdef
+          encryption-key: BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=
+      - name: Run migrations twice and validate schema
         run: |
           npm run db:migrate
           npm run db:migrate
@@ -196,20 +280,77 @@ jobs:
             *"USING hnsw"*"halfvec_cosine_ops"*) ;;
             *) echo 'HNSW halfvec index validation failed'; exit 1 ;;
           esac
-      - run: npx vitest run --config vitest.config.ts tests/integration/database_migration.integration.test.ts
+      - name: Run migration regression
+        run: bash scripts/ci_run_job.sh migration-regression npx vitest run --config vitest.config.ts tests/integration/database_migration.integration.test.ts
+      - name: Upload migration report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-reports-migration
+          path: output/ci
+          retention-days: 7
+
+  build:
+    name: build
+    needs: preflight
+    if: needs.preflight.result == 'success' && needs.preflight.outputs.run_build == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      PUBLIC_BASE_URL: https://kb.example.test
+      DATABASE_URL: postgresql://ragbase:ci_build_password@127.0.0.1:5432/ragbase_build
+      REDIS_URL: redis://:ci_build_redis_password@127.0.0.1:6379/0
+      SESSION_SECRET: ci-only-session-secret-0123456789abcdef0123456789abcdef
+      APP_ENCRYPTION_KEY: BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=
+    steps:
+      - uses: ./.github/actions/setup-ci
+      - name: Restore Next.js build cache
+        uses: actions/cache@v4
+        with:
+          path: .next/cache
+          key: next-cache-${{ runner.os }}-${{ hashFiles('package-lock.json') }}-${{ hashFiles('next.config.ts') }}
+          restore-keys: next-cache-${{ runner.os }}-
+      - name: Build production bundle
+        run: bash scripts/ci_run_job.sh build npm run build
+      - name: Check build output has no env or private key files
+        run: |
+          if find .next -type f \( -name '.env*' -o -name '*.pem' -o -name '*.key' \) | grep -q .; then
+            echo 'secret-like files found in .next build output'
+            find .next -type f \( -name '.env*' -o -name '*.pem' -o -name '*.key' \)
+            exit 1
+          fi
+      - name: Pack production bundle
+        run: tar -czf next-build.tgz .next src package.json next.config.ts
+      - name: Upload production bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: next-build
+          path: next-build.tgz
+          retention-days: 7
+      - name: Upload build report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-reports-build
+          path: output/ci
+          retention-days: 7
 
   e2e:
-    name: e2e (${{ matrix.shard }}/2)
+    name: e2e shard ${{ matrix.shard }}
+    needs: [preflight, build]
+    if: needs.preflight.result == 'success' && needs.build.result == 'success' && needs.preflight.outputs.run_e2e == 'true'
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: ${{ fromJSON(needs.preflight.outputs.e2e_shards) }}
     env:
       DATABASE_URL: postgresql://ragbase:ci_test_password@127.0.0.1:5432/ragbase_ci_test
       TEST_DATABASE_URL: postgresql://ragbase:ci_test_password@127.0.0.1:5432/ragbase_ci_test
       REDIS_URL: redis://127.0.0.1:6379/0
       NODE_ENV: test
+      E2E_FILES: ${{ needs.preflight.outputs.e2e_files }}
     services:
       postgres:
         image: pgvector/pgvector:1.0.0-pg19
@@ -224,8 +365,6 @@ jobs:
           --health-interval 2s
           --health-timeout 2s
           --health-retries 40
-      # Redis 改为并行的 service 容器：与 postgres 同时拉镜像、同时就绪，
-      # 取代原 job 内 `docker run` 的串行约 10s；测试只用 db 0，默认 16 个库足够。
       redis:
         image: redis:8.12.2
         ports:
@@ -236,56 +375,71 @@ jobs:
           --health-timeout 2s
           --health-retries 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: ./.github/actions/setup-ci
         with:
-          node-version: 22.24.0
-          cache: npm
-      - run: npm ci
-      - name: Enable pgvector and write ephemeral test config
-        run: |
-          docker exec "${{ job.services.postgres.id }}" \
-            psql -U ragbase -d ragbase_ci_test -c "CREATE EXTENSION IF NOT EXISTS vector;"
-          cat > config/.env.local <<'EOF'
-          NODE_ENV=test
-          PUBLIC_BASE_URL=http://127.0.0.1:3000
-          DATABASE_URL=postgresql://ragbase:ci_test_password@127.0.0.1:5432/ragbase_ci_test
-          TEST_DATABASE_URL=postgresql://ragbase:ci_test_password@127.0.0.1:5432/ragbase_ci_test
-          REDIS_URL=redis://127.0.0.1:6379/0
-          SESSION_SECRET=ci-only-session-secret-0123456789abcdef0123456789abcdef
-          APP_ENCRYPTION_KEY=BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=
-          EOF
-          chmod 600 config/.env.local
-      - run: npm run db:migrate
-      - name: Cache Playwright browsers
+          postgres-container: ${{ job.services.postgres.id }}
+          database-url: ${{ env.DATABASE_URL }}
+          test-database-url: ${{ env.TEST_DATABASE_URL }}
+          redis-url: ${{ env.REDIS_URL }}
+          session-secret: ci-only-session-secret-0123456789abcdef0123456789abcdef
+          encryption-key: BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=
+          migrate: 'true'
+          playwright: 'true'
+      - name: Download production build
+        uses: actions/download-artifact@v4
+        with:
+          name: next-build
+          path: .
+      - name: Extract production build
+        run: tar -xzf next-build.tgz
+      - name: Restore e2e duration history
         uses: actions/cache@v4
         with:
-          path: ~/.cache/ms-playwright
-          key: ms-playwright-${{ runner.os }}-${{ runner.arch }}-1.66.1-${{ hashFiles('package-lock.json') }}
-      - name: Install Playwright chromium
-        run: npx playwright install chromium
-      - name: Build application
+          path: output/ci/durations
+          key: ci-test-durations-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: ci-test-durations-${{ runner.os }}-
+      - name: Select balanced e2e shard
+        id: shard
         run: |
-          set -a
-          . config/.env.local
-          set +a
-          npm run build
-      # 按文件轮转分片：Playwright 的 --shard 按用例切片，会切断
-      # full_flow.spec.ts 里 test.describe.configure({ mode: 'serial' }) 的串行链
-      # （实测 --shard=2/2 时该链从中间开始跑，首个用例即失败）。
-      # 文件粒度既保住串行语义，又让每个 spec 恰好落在一个分片里，新增 spec 自动被覆盖。
-      - name: Run e2e (file-granular shard)
+          file_args=()
+          if [ -n "$E2E_FILES" ]; then
+            file_args=(--files "$E2E_FILES")
+          fi
+          mapfile -t files < <(node scripts/ci_shard.mjs \
+            --type e2e \
+            --count "${{ fromJSON(needs.preflight.outputs.e2e_shards) | length }}" \
+            --shard ${{ matrix.shard }} \
+            --history output/ci/durations/test_durations.json \
+            --format lines \
+            "${file_args[@]}")
+          printf 'files=%s\n' "${files[*]}" >> "$GITHUB_OUTPUT"
+          printf '%s\n' "${files[@]}"
+      - name: Run e2e file shard
         run: |
-          shard=${{ matrix.shard }}
-          files=()
-          i=0
-          for f in $(ls tests/e2e/*.spec.ts | sort); do
-            if [ $((i % 2)) -eq $((shard - 1)) ]; then files+=("$f"); fi
-            i=$((i + 1))
-          done
-          if [ ${#files[@]} -eq 0 ]; then echo "分片 ${shard}/2 未分配到任何 spec，按配置错误退出"; exit 1; fi
-          printf '分片 %s/2 分到: %s\n' "$shard" "${files[*]}"
-          npx playwright test --config playwright.config.ts "${files[@]}"
+          file_args=()
+          if [ -n "$E2E_FILES" ]; then
+            file_args=(--files "$E2E_FILES")
+          fi
+          mapfile -t files < <(node scripts/ci_shard.mjs \
+            --type e2e \
+            --count "${{ fromJSON(needs.preflight.outputs.e2e_shards) | length }}" \
+            --shard ${{ matrix.shard }} \
+            --history output/ci/durations/test_durations.json \
+            --format lines \
+            "${file_args[@]}")
+          if [ ${#files[@]} -eq 0 ]; then
+            echo '当前分片没有分配到 E2E 文件，跳过。'
+            exit 0
+          fi
+          bash scripts/ci_run_job.sh e2e-${{ matrix.shard }} \
+            npx playwright test --config playwright.config.ts "${files[@]}"
+      - name: Upload e2e report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-reports-e2e-${{ matrix.shard }}
+          path: output/ci
+          retention-days: 7
       - name: Upload E2E artifacts
         if: failure()
         uses: actions/upload-artifact@v4
@@ -298,12 +452,16 @@ jobs:
 
   visual:
     name: visual
+    needs: preflight
+    if: needs.preflight.result == 'success' && needs.preflight.outputs.run_visual == 'true'
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     env:
       DATABASE_URL: postgresql://ragbase:ci_test_password@127.0.0.1:5432/ragbase_ci_test
       TEST_DATABASE_URL: postgresql://ragbase:ci_test_password@127.0.0.1:5432/ragbase_ci_test
       REDIS_URL: redis://127.0.0.1:6379/0
       NODE_ENV: test
+      VISUAL_BASE_REF: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
     services:
       postgres:
         image: pgvector/pgvector:1.0.0-pg19
@@ -328,46 +486,29 @@ jobs:
           --health-timeout 2s
           --health-retries 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-ci
         with:
-          # 同机 base-vs-head 差分需要拿到 base 提交（push: github.event.before / PR: base.sha）
-          fetch-depth: 0
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22.24.0
-          cache: npm
-      - run: npm ci
-      - name: Enable pgvector and write ephemeral test config
-        run: |
-          docker exec "${{ job.services.postgres.id }}" \
-            psql -U ragbase -d ragbase_ci_test -c "CREATE EXTENSION IF NOT EXISTS vector;"
-          cat > config/.env.local <<'EOF'
-          NODE_ENV=test
-          PUBLIC_BASE_URL=http://127.0.0.1:3121
-          DATABASE_URL=postgresql://ragbase:ci_test_password@127.0.0.1:5432/ragbase_ci_test
-          TEST_DATABASE_URL=postgresql://ragbase:ci_test_password@127.0.0.1:5432/ragbase_ci_test
-          REDIS_URL=redis://127.0.0.1:6379/0
-          SESSION_SECRET=ci-only-session-secret-0123456789abcdef0123456789abcdef
-          APP_ENCRYPTION_KEY=BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=
-          EOF
-          chmod 600 config/.env.local
-      - run: npm run db:migrate
-      - name: Cache Playwright browsers
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/ms-playwright
-          key: ms-playwright-${{ runner.os }}-${{ runner.arch }}-1.66.1-${{ hashFiles('package-lock.json') }}
-      - name: Install Playwright chromium
-        run: npx playwright install chromium
-      # 基线完整性与签名校验的仓库侧部分：锚层清单 + 触发注册表结构。
-      # 用户签署的本地基线在云主机 output/（gitignored），CI 不依赖它；
-      # 视觉回归由下面的同机 base-vs-head 差分负责（不直比入库 golden）。
+          fetch-depth: '0'
+          postgres-container: ${{ job.services.postgres.id }}
+          database-url: ${{ env.DATABASE_URL }}
+          test-database-url: ${{ env.TEST_DATABASE_URL }}
+          redis-url: ${{ env.REDIS_URL }}
+          session-secret: ci-only-session-secret-0123456789abcdef0123456789abcdef
+          encryption-key: BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=
+          public-base-url: http://127.0.0.1:3121
+          migrate: 'true'
+          playwright: 'true'
       - name: Baseline structure check
-        run: npm run test:visual:structure
+        run: bash scripts/ci_run_job.sh visual-structure npm run test:visual:structure
       - name: Same-machine base-vs-head visual diff
-        env:
-          VISUAL_BASE_REF: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
-        run: npm run visual:ci
+        run: bash scripts/ci_run_job.sh visual-diff npm run visual:ci
+      - name: Upload visual report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-reports-visual
+          path: output/ci
+          retention-days: 7
       - name: Upload visual diff artifacts
         if: failure()
         uses: actions/upload-artifact@v4
@@ -378,48 +519,74 @@ jobs:
             tmp/visual_ci/server_*.log
           retention-days: 7
 
-  build:
-    name: build
+  collect-durations:
+    name: collect durations
+    needs: [integration, e2e]
+    if: always()
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22.24.0
           cache: npm
-      - run: npm ci
-      - name: Build production bundle
-        env:
-          PUBLIC_BASE_URL: https://kb.example.test
-          DATABASE_URL: postgresql://ragbase:ci_build_password@127.0.0.1:5432/ragbase_build
-          REDIS_URL: redis://:ci_build_redis_password@127.0.0.1:6379/0
-          SESSION_SECRET: ci-only-session-secret-0123456789abcdef0123456789abcdef
-          APP_ENCRYPTION_KEY: BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=
-        run: npm run build
-      - name: Check build output has no env or private key files
+      - name: Download CI reports
+        uses: actions/download-artifact@v4
+        with:
+          pattern: ci-reports-*
+          path: output/ci/artifacts
+          merge-multiple: true
+      - name: Merge test durations
         run: |
-          if find .next -type f \( -name '.env*' -o -name '*.pem' -o -name '*.key' \) | grep -q .; then
-            echo 'secret-like files found in .next build output'
-            find .next -type f \( -name '.env*' -o -name '*.pem' -o -name '*.key' \)
-            exit 1
-          fi
+          mkdir -p output/ci/durations
+          node scripts/ci_collect_durations.mjs \
+            --input output/ci/artifacts \
+            --output output/ci/durations/test_durations.json
+      - name: Save duration cache
+        uses: actions/cache@v4
+        with:
+          path: output/ci/durations
+          key: ci-test-durations-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
 
-      - name: Pack production bundle
-        if: github.event_name == 'push'
-        # 发布包必须带完整 src：Worker 通过 tsx 直接运行 src/workers/*，只带迁移目录会让 Worker 一直跑旧版本代码。
-        run: tar -czf next-build.tgz .next src package.json next.config.ts
-      - name: Upload production bundle
-        if: github.event_name == 'push'
+  ci-summary:
+    name: CI summary
+    needs:
+      [preflight, unit, security, integration, migration, build, e2e, visual, collect-durations]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.24.0
+          cache: npm
+      - name: Download CI reports
+        uses: actions/download-artifact@v4
+        with:
+          pattern: ci-reports-*
+          path: output/ci/artifacts
+          merge-multiple: true
+      - name: Generate CI summary
+        run: node scripts/ci_report.mjs --input output/ci/artifacts --output output/ci/summary.json
+      - name: Upload CI summary
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: next-build
-          path: next-build.tgz
+          name: ci-summary
+          path: output/ci/summary.*
           retention-days: 7
 
   release-gate:
     name: release-gate
-    if: github.event_name == 'pull_request' && github.base_ref == 'main'
-    needs: [static, unit, security, integration, migration, e2e, visual, build]
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.base_ref == 'main' &&
+      always() &&
+      !contains(needs.*.result, 'failure') &&
+      !contains(needs.*.result, 'cancelled')
+    needs: [preflight, unit, security, integration, migration, e2e, visual, build]
     runs-on: ubuntu-24.04
     steps:
-      - run: echo 'All release gates passed.'
+      - run: echo 'All required release gates passed; skipped jobs were not applicable.'

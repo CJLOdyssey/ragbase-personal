@@ -39,7 +39,14 @@
     "visual:sync": "tsx scripts/capture_ui_baseline.ts",
     "visual:seed": "NODE_OPTIONS=--conditions=react-server tsx scripts/seed_visual_baseline.ts",
     "test:visual:structure": "tsx scripts/verify_visual_baseline.ts --structure",
-    "visual:ci": "node scripts/visual_ci_diff.mjs"
+    "visual:ci": "node scripts/visual_ci_diff.mjs",
+    "ci:static": "npm run config:check && npm run typecheck && npm run lint && npm run format:check && npm run tokens:check",
+    "ci:impact": "node scripts/ci_impact_audit.mjs",
+    "ci:shard": "node scripts/ci_shard.mjs",
+    "ci:collect-durations": "node scripts/ci_collect_durations.mjs",
+    "ci:report": "node scripts/ci_report.mjs",
+    "ci:run-job": "bash scripts/ci_run_job.sh",
+    "preflight": "node scripts/ci_local_preflight.mjs"
   },
   "dependencies": {
     "ai": "7.1.17",

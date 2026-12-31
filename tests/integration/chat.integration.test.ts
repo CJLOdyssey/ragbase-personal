@@ -1194,7 +1194,9 @@ describe('chat sessions and streaming runs', () => {
     expect(requestModels).not.toContain('fallback-chat');
     const retries = capturedLogs.filter((entry) => entry.event === 'chat.model_retry');
     expect(retries.map((entry) => entry.delay_ms)).toEqual([500, 1500]);
-    expect(capturedLogs.filter((entry) => entry.event === 'chat.provider_fallback')).toHaveLength(0);
+    expect(capturedLogs.filter((entry) => entry.event === 'chat.provider_fallback')).toHaveLength(
+      0,
+    );
     const run = await pool.query<{
       status: string;
       provider_fallback: boolean;

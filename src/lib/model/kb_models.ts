@@ -73,7 +73,9 @@ export async function resolveKbTextModel(
   kb: KbModelRef,
 ): Promise<ResolvedModelConfig> {
   const modelId = modelIdFromSettings(kb.settingsJson, SETTINGS_TEXT_MODEL_KEY);
-  return modelId ? resolveModelById(userId, modelId, 'chat') : resolveAutoSelectedModel(userId, 'chat');
+  return modelId
+    ? resolveModelById(userId, modelId, 'chat')
+    : resolveAutoSelectedModel(userId, 'chat');
 }
 
 export async function resolveKbImageModel(

@@ -1083,7 +1083,9 @@ export function KnowledgeBasesClient() {
                 type="button"
                 className="fg-btn-primary"
                 onClick={() => void submitForm()}
-                disabled={!formValidation?.valid || Boolean(embeddingFormError) || formModal.submitting}
+                disabled={
+                  !formValidation?.valid || Boolean(embeddingFormError) || formModal.submitting
+                }
               >
                 {formModal.submitting
                   ? formModal.mode === 'edit'
@@ -1193,198 +1195,198 @@ export function KnowledgeBasesClient() {
               </div>
             ) : null}
             {(
-                  [
-                    {
-                      field: 'embedding' as FormModelField,
-                      label: '索引模型',
-                      required: true,
-                      tip: '索引模型可以将知识库内容转成向量，用于进行语义检索，不同索引模型的知识库支持联合检索。切换索引模型需重建全量向量索引，请根据检索效果与成本慎重选择。',
-                      value: formModal.indexModelId,
-                      options: embeddingOptions,
-                      inputId: 'kbIndexModelPicker',
-                    },
-                    {
-                      field: 'text' as FormModelField,
-                      label: '文本理解模型',
-                      required: false,
-                      tip: '仅用于导入 QA 抽取与自动索引增强；未选择时自动选择可用对话模型。问答对话模型请在对话页单独选择。',
-                      value: formModal.textModelId,
-                      options: kbModelOptionsByType(modelOptions, 'chat'),
-                      inputId: 'kbTextModelPicker',
-                    },
-                    {
-                      field: 'image' as FormModelField,
-                      label: '图片理解模型',
-                      required: false,
-                      tip: '自动标注文档里的图片并生成文本描述，辅助文本检索',
-                      value: formModal.imageModelId,
-                      options: kbModelOptionsByType(modelOptions, 'image'),
-                      inputId: 'kbImageModelPicker',
-                    },
-                  ] as Array<{
-                    field: FormModelField;
-                    label: string;
-                    required: boolean;
-                    tip: string;
-                    value: string;
-                    options: KbModelOption[];
-                    inputId: string;
-                  }>
-                ).map((config) => {
-                  const cur = config.options.find((option) => option.id === config.value);
-                  const open = formModelMenu === config.field;
-                  const placeholder =
-                    config.field === 'embedding'
-                      ? '请选择索引模型'
-                      : config.field === 'text'
-                        ? '自动选择'
-                        : '不设置';
-                  const emptyOptionLabel = config.field === 'text' ? '自动选择' : '不设置';
-                  return (
-                    <div className="fg-kb-modelrow" key={config.field}>
-                      <div className="fg-field-label">
-                        <span>
-                          {config.label}
-                          {config.required ? (
-                            <span style={{ color: 'var(--color-danger)', marginLeft: 2 }}>*</span>
-                          ) : null}
+              [
+                {
+                  field: 'embedding' as FormModelField,
+                  label: '索引模型',
+                  required: true,
+                  tip: '索引模型可以将知识库内容转成向量，用于进行语义检索，不同索引模型的知识库支持联合检索。切换索引模型需重建全量向量索引，请根据检索效果与成本慎重选择。',
+                  value: formModal.indexModelId,
+                  options: embeddingOptions,
+                  inputId: 'kbIndexModelPicker',
+                },
+                {
+                  field: 'text' as FormModelField,
+                  label: '文本理解模型',
+                  required: false,
+                  tip: '仅用于导入 QA 抽取与自动索引增强；未选择时自动选择可用对话模型。问答对话模型请在对话页单独选择。',
+                  value: formModal.textModelId,
+                  options: kbModelOptionsByType(modelOptions, 'chat'),
+                  inputId: 'kbTextModelPicker',
+                },
+                {
+                  field: 'image' as FormModelField,
+                  label: '图片理解模型',
+                  required: false,
+                  tip: '自动标注文档里的图片并生成文本描述，辅助文本检索',
+                  value: formModal.imageModelId,
+                  options: kbModelOptionsByType(modelOptions, 'image'),
+                  inputId: 'kbImageModelPicker',
+                },
+              ] as Array<{
+                field: FormModelField;
+                label: string;
+                required: boolean;
+                tip: string;
+                value: string;
+                options: KbModelOption[];
+                inputId: string;
+              }>
+            ).map((config) => {
+              const cur = config.options.find((option) => option.id === config.value);
+              const open = formModelMenu === config.field;
+              const placeholder =
+                config.field === 'embedding'
+                  ? '请选择索引模型'
+                  : config.field === 'text'
+                    ? '自动选择'
+                    : '不设置';
+              const emptyOptionLabel = config.field === 'text' ? '自动选择' : '不设置';
+              return (
+                <div className="fg-kb-modelrow" key={config.field}>
+                  <div className="fg-field-label">
+                    <span>
+                      {config.label}
+                      {config.required ? (
+                        <span style={{ color: 'var(--color-danger)', marginLeft: 2 }}>*</span>
+                      ) : null}
+                    </span>
+                    <span
+                      className="fgi-tip"
+                      title={config.tip}
+                      role="img"
+                      aria-label={config.tip}
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        color: 'var(--color-text-subtle)',
+                        cursor: 'help',
+                      }}
+                    >
+                      <Icon name="circle-help" size={13} />
+                    </span>
+                  </div>
+                  <div className="fg-kb-modelcontrol">
+                    <div className={`v13-mpick${open ? ' open' : ''}`}>
+                      <button
+                        type="button"
+                        id={config.inputId}
+                        className="v13-mpick-btn"
+                        aria-expanded={open}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          setFormModelMenu(open ? null : config.field);
+                        }}
+                      >
+                        <span className="v13-mpick-ico">
+                          {cur ? (
+                            <KbModelBadge brandKey={cur.brandKey} size={20} />
+                          ) : (
+                            <KbModelBadge brandKey="" size={20} />
+                          )}
                         </span>
-                        <span
-                          className="fgi-tip"
-                          title={config.tip}
-                          role="img"
-                          aria-label={config.tip}
-                          style={{
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            color: 'var(--color-text-subtle)',
-                            cursor: 'help',
-                          }}
+                        <span className={`v13-mpick-txt${cur ? '' : ' ph'}`}>
+                          {cur ? cur.name : placeholder}
+                        </span>
+                        <span className="v13-mpick-chev">
+                          <Icon name="chevron-down" size={14} />
+                        </span>
+                      </button>
+                      {open ? (
+                        <div
+                          className="v13-mpick-menu"
+                          onClick={(event) => event.stopPropagation()}
                         >
-                          <Icon name="circle-help" size={13} />
-                        </span>
-                      </div>
-                      <div className="fg-kb-modelcontrol">
-                        <div className={`v13-mpick${open ? ' open' : ''}`}>
-                          <button
-                            type="button"
-                            id={config.inputId}
-                            className="v13-mpick-btn"
-                            aria-expanded={open}
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              setFormModelMenu(open ? null : config.field);
-                            }}
-                          >
-                            <span className="v13-mpick-ico">
-                              {cur ? (
-                                <KbModelBadge brandKey={cur.brandKey} size={20} />
-                              ) : (
-                                <KbModelBadge brandKey="" size={20} />
-                              )}
-                            </span>
-                            <span className={`v13-mpick-txt${cur ? '' : ' ph'}`}>
-                              {cur ? cur.name : placeholder}
-                            </span>
-                            <span className="v13-mpick-chev">
-                              <Icon name="chevron-down" size={14} />
-                            </span>
-                          </button>
-                          {open ? (
-                            <div
-                              className="v13-mpick-menu"
-                              onClick={(event) => event.stopPropagation()}
-                            >
-                              {config.field !== 'embedding' ? (
-                                <button
-                                  type="button"
-                                  className={`v13-mpick-item${config.value ? '' : ' sel'}`}
-                                  onClick={() => {
-                                    setFormModal((current) =>
-                                      current
-                                        ? {
-                                            ...current,
-                                            ...(config.field === 'text'
-                                              ? { textModelId: '' }
-                                              : { imageModelId: '' }),
-                                            error: null,
-                                          }
-                                        : current,
-                                    );
-                                    setFormModelMenu(null);
-                                  }}
-                                >
-                                  <span className="v13-mpick-ico">
-                                    <KbModelBadge brandKey="" size={20} />
-                                  </span>
-                                  <span className={`v13-mpick-name${config.value ? ' ph' : ''}`}>
-                                    {emptyOptionLabel}
-                                  </span>
-                                  {!config.value ? (
-                                    <span className="v13-mpick-check">
-                                      <Icon name="check" size={14} />
-                                    </span>
-                                  ) : null}
-                                </button>
-                              ) : null}
-                              {config.options.map((option) => {
-                                const on = config.value === option.id;
-                                return (
-                                  <button
-                                    key={option.id}
-                                    type="button"
-                                    className={`v13-mpick-item${on ? ' sel' : ''}`}
-                                    onClick={() => {
-                                      setFormModal((current) =>
-                                        current
-                                          ? {
-                                              ...current,
-                                              ...(config.field === 'embedding'
-                                                ? { indexModelId: option.id }
-                                                : config.field === 'text'
-                                                  ? { textModelId: option.id }
-                                                  : { imageModelId: option.id }),
-                                              error: null,
-                                            }
-                                          : current,
-                                      );
-                                      setFormModelMenu(null);
-                                    }}
-                                  >
-                                    <span className="v13-mpick-ico">
-                                      <KbModelBadge brandKey={option.brandKey} size={20} />
-                                    </span>
-                                    <span className="v13-mpick-name">{option.name}</span>
-                                    {option.providerLabel ? (
-                                      <span className="v13-mpick-prov">{option.providerLabel}</span>
-                                    ) : null}
-                                    {on ? (
-                                      <span className="v13-mpick-check">
-                                        <Icon name="check" size={14} />
-                                      </span>
-                                    ) : null}
-                                  </button>
+                          {config.field !== 'embedding' ? (
+                            <button
+                              type="button"
+                              className={`v13-mpick-item${config.value ? '' : ' sel'}`}
+                              onClick={() => {
+                                setFormModal((current) =>
+                                  current
+                                    ? {
+                                        ...current,
+                                        ...(config.field === 'text'
+                                          ? { textModelId: '' }
+                                          : { imageModelId: '' }),
+                                        error: null,
+                                      }
+                                    : current,
                                 );
-                              })}
-                              {config.options.length === 0 ? (
-                                <div className="v13-mpick-empty">
-                                  {config.field === 'embedding'
-                                    ? '暂无可用的嵌入模型，请先前往「模型服务」配置索引模型'
-                                    : '暂无可选模型，请先前往「模型服务」添加'}
-                                </div>
+                                setFormModelMenu(null);
+                              }}
+                            >
+                              <span className="v13-mpick-ico">
+                                <KbModelBadge brandKey="" size={20} />
+                              </span>
+                              <span className={`v13-mpick-name${config.value ? ' ph' : ''}`}>
+                                {emptyOptionLabel}
+                              </span>
+                              {!config.value ? (
+                                <span className="v13-mpick-check">
+                                  <Icon name="check" size={14} />
+                                </span>
                               ) : null}
+                            </button>
+                          ) : null}
+                          {config.options.map((option) => {
+                            const on = config.value === option.id;
+                            return (
+                              <button
+                                key={option.id}
+                                type="button"
+                                className={`v13-mpick-item${on ? ' sel' : ''}`}
+                                onClick={() => {
+                                  setFormModal((current) =>
+                                    current
+                                      ? {
+                                          ...current,
+                                          ...(config.field === 'embedding'
+                                            ? { indexModelId: option.id }
+                                            : config.field === 'text'
+                                              ? { textModelId: option.id }
+                                              : { imageModelId: option.id }),
+                                          error: null,
+                                        }
+                                      : current,
+                                  );
+                                  setFormModelMenu(null);
+                                }}
+                              >
+                                <span className="v13-mpick-ico">
+                                  <KbModelBadge brandKey={option.brandKey} size={20} />
+                                </span>
+                                <span className="v13-mpick-name">{option.name}</span>
+                                {option.providerLabel ? (
+                                  <span className="v13-mpick-prov">{option.providerLabel}</span>
+                                ) : null}
+                                {on ? (
+                                  <span className="v13-mpick-check">
+                                    <Icon name="check" size={14} />
+                                  </span>
+                                ) : null}
+                              </button>
+                            );
+                          })}
+                          {config.options.length === 0 ? (
+                            <div className="v13-mpick-empty">
+                              {config.field === 'embedding'
+                                ? '暂无可用的嵌入模型，请先前往「模型服务」配置索引模型'
+                                : '暂无可选模型，请先前往「模型服务」添加'}
                             </div>
                           ) : null}
                         </div>
-                      </div>
-                      {config.field === 'embedding' && embeddingFormError ? (
-                        <span className="kb-field-error" role="alert">
-                          {embeddingFormError}
-                        </span>
                       ) : null}
                     </div>
-                  );
-                })}
+                  </div>
+                  {config.field === 'embedding' && embeddingFormError ? (
+                    <span className="kb-field-error" role="alert">
+                      {embeddingFormError}
+                    </span>
+                  ) : null}
+                </div>
+              );
+            })}
             {formModal.mode === 'create' ? (
               <p className="fg-compliance">
                 请确保您的内容严格遵守相关法律法规，避免包含任何违法或侵权的内容。请谨慎上传可能涉及敏感信息的资料。

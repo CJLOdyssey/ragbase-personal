@@ -36,7 +36,12 @@ export async function findAutoSelectedModelId(
         isNull(modelServices.deletedAt),
       ),
     )
-    .orderBy(asc(modelServices.createdAt), asc(modelServices.id), asc(models.createdAt), asc(models.id))
+    .orderBy(
+      asc(modelServices.createdAt),
+      asc(modelServices.id),
+      asc(models.createdAt),
+      asc(models.id),
+    )
     .limit(1);
   return row?.id ?? null;
 }

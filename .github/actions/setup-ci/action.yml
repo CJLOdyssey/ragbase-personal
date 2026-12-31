@@ -1,0 +1,85 @@
+name: Setup CI environment
+description: 统一 checkout、Node、依赖、测试数据库、迁移和 Playwright 缓存。
+
+inputs:
+  node-version:
+    description: Node.js 版本
+    default: '22.24.0'
+  fetch-depth:
+    description: checkout 深度；需要 diff 基线时使用 0
+    default: '1'
+  postgres-container:
+    description: PostgreSQL service 容器 ID；为空时不写数据库环境变量
+    default: ''
+  database-url:
+    default: ''
+  database-name:
+    default: 'ragbase_ci_test'
+  test-database-url:
+    default: ''
+  redis-url:
+    default: ''
+  session-secret:
+    default: ''
+  encryption-key:
+    default: ''
+  public-base-url:
+    default: 'http://127.0.0.1:3000'
+  migrate:
+    description: 是否执行数据库迁移
+    default: 'false'
+  playwright:
+    description: 是否缓存并安装 Chromium
+    default: 'false'
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: ${{ inputs.fetch-depth }}
+
+    - uses: actions/setup-node@v4
+      with:
+        node-version: ${{ inputs.node-version }}
+        cache: npm
+
+    - name: Install dependencies
+      shell: bash
+      run: npm ci
+
+    - name: Enable pgvector and write ephemeral test config
+      if: ${{ inputs.postgres-container != '' }}
+      shell: bash
+      run: |
+        docker exec "${{ inputs.postgres-container }}" \
+          psql -U ragbase -d "${{ inputs.database-name }}" \
+          -c "CREATE EXTENSION IF NOT EXISTS vector;"
+        mkdir -p config
+        cat > config/.env.local <<EOF
+        NODE_ENV=test
+        PUBLIC_BASE_URL=${{ inputs.public-base-url }}
+        DATABASE_URL=${{ inputs.database-url }}
+        TEST_DATABASE_URL=${{ inputs.test-database-url }}
+        REDIS_URL=${{ inputs.redis-url }}
+        SESSION_SECRET=${{ inputs.session-secret }}
+        APP_ENCRYPTION_KEY=${{ inputs.encryption-key }}
+        EOF
+        chmod 600 config/.env.local
+
+    - name: Run migrations
+      if: ${{ inputs.migrate == 'true' }}
+      shell: bash
+      run: npm run db:migrate
+
+    - name: Cache Playwright browsers
+      if: ${{ inputs.playwright == 'true' }}
+      uses: actions/cache@v4
+      with:
+        path: ~/.cache/ms-playwright
+        key: ms-playwright-${{ runner.os }}-${{ runner.arch }}-1.66.1-${{ hashFiles('package-lock.json') }}
+
+    - name: Install Playwright chromium
+      if: ${{ inputs.playwright == 'true' }}
+      shell: bash
+      run: npx playwright install chromium

@@ -1035,9 +1035,9 @@ describe('model services, models and reference protection APIs', () => {
       name: 'embed-two',
       model_type: 'embedding',
     });
-    expect((await patchKb(user.cookie, kb.id, { embedding_model_id: embeddingTwo.id })).status).toBe(
-      200,
-    );
+    expect(
+      (await patchKb(user.cookie, kb.id, { embedding_model_id: embeddingTwo.id })).status,
+    ).toBe(200);
     expect((await deleteModel(user.cookie, embedding.id)).status).toBe(204);
     await expectError(
       await patchModel(user.cookie, embeddingTwo.id, { enabled: false }),

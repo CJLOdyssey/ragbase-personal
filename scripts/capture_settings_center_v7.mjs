@@ -1,7 +1,9 @@
 import { chromium } from 'playwright';
 
-const exe = '/home/user/.cache/ms-playwright/chromium_headless_shell-1259/chrome-headless-shell-linux64/chrome-headless-shell';
-const url = 'file:///home/user/Doubao/chats/38461353245764866/docs/prototype/ragbase_personal.html#/settings/account';
+const exe =
+  '/home/user/.cache/ms-playwright/chromium_headless_shell-1259/chrome-headless-shell-linux64/chrome-headless-shell';
+const url =
+  'file:///home/user/Doubao/chats/38461353245764866/docs/prototype/ragbase_personal.html#/settings/account';
 const out = '/home/user/Doubao/chats/38461353245764866/output/settings_refactor/';
 const browser = await chromium.launch({ executablePath: exe, headless: true });
 
@@ -12,12 +14,21 @@ async function fresh(page) {
   await page.waitForTimeout(750);
 }
 async function hideToast(page) {
-  await page.evaluate(() => { const t = document.getElementById('toast'); if (t) t.classList.remove('is-show'); });
+  await page.evaluate(() => {
+    const t = document.getElementById('toast');
+    if (t) t.classList.remove('is-show');
+  });
   await page.waitForTimeout(100);
 }
 async function fullShot(page, path) {
-  await page.evaluate(() => { const m = document.getElementById('settingsMain'); if (m) m.scrollTop = 0; });
-  await page.addStyleTag({ content: 'html,body{overflow:visible!important;height:auto!important}#app.rb-settings-mode{display:block!important;height:auto!important;overflow:visible!important}#rbSettingsV7{height:auto!important;overflow:visible!important}.settings-shell{height:auto!important;min-height:100vh!important}.settings-main{overflow:visible!important}.settings-sidebar{position:sticky!important;top:0!important;align-self:start!important;height:100vh!important}' });
+  await page.evaluate(() => {
+    const m = document.getElementById('settingsMain');
+    if (m) m.scrollTop = 0;
+  });
+  await page.addStyleTag({
+    content:
+      'html,body{overflow:visible!important;height:auto!important}#app.rb-settings-mode{display:block!important;height:auto!important;overflow:visible!important}#rbSettingsV7{height:auto!important;overflow:visible!important}.settings-shell{height:auto!important;min-height:100vh!important}.settings-main{overflow:visible!important}.settings-sidebar{position:sticky!important;top:0!important;align-self:start!important;height:100vh!important}',
+  });
   await page.waitForTimeout(140);
   await page.screenshot({ path, fullPage: true });
 }
@@ -51,8 +62,30 @@ async function fullShot(page, path) {
   await p.screenshot({ path: out + 'v7_05_data_trash_delete_modal_1440.png' });
   await p.click('.modal .icon-btn');
   await p.waitForTimeout(100);
-  const payload = { format: 'ragbase-backup', version: 1, exportedAt: '2026-12-30T12:00:00.000Z', data: { prefs: { theme: 'system', language: 'zh-CN', timezone: 'Asia/Shanghai' }, profile: { name: '林知远', email: 'admin@acme.com', avatar: '' }, account: { isPasswordSet: true }, trashItems: [{ id: 'tr-doc-1', type: 'doc', name: '产品需求文档.pdf', deletedAt: '2026-12-29 09:12', daysLeft: 29 }] } };
-  await p.setInputFiles('#backupFile', { name: 'ragbase-backup-20261230.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(payload)) });
+  const payload = {
+    format: 'ragbase-backup',
+    version: 1,
+    exportedAt: '2026-12-30T12:00:00.000Z',
+    data: {
+      prefs: { theme: 'system', language: 'zh-CN', timezone: 'Asia/Shanghai' },
+      profile: { name: '林知远', email: 'admin@acme.com', avatar: '' },
+      account: { isPasswordSet: true },
+      trashItems: [
+        {
+          id: 'tr-doc-1',
+          type: 'doc',
+          name: '产品需求文档.pdf',
+          deletedAt: '2026-12-29 09:12',
+          daysLeft: 29,
+        },
+      ],
+    },
+  };
+  await p.setInputFiles('#backupFile', {
+    name: 'ragbase-backup-20261230.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(payload)),
+  });
   await p.waitForTimeout(220);
   await p.screenshot({ path: out + 'v7_06_data_import_modal_1440.png' });
   await p.click('.modal .icon-btn');

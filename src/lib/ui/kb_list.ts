@@ -135,7 +135,10 @@ export function validateKnowledgeBaseForm(
 }
 
 /** Knowledge-base create/edit requires an enabled embedding model; never allow an empty value. */
-export function kbEmbeddingModelError(indexModelId: string, hasEmbeddingModels: boolean): string | null {
+export function kbEmbeddingModelError(
+  indexModelId: string,
+  hasEmbeddingModels: boolean,
+): string | null {
   if (!hasEmbeddingModels) {
     return '暂无可用的嵌入模型，请先前往「模型服务」配置索引模型';
   }

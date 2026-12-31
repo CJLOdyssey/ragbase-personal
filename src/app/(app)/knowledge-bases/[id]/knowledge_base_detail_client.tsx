@@ -488,20 +488,19 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
 
   const bootstrap = useCallback(async () => {
     try {
-      const [kbRaw, docsRaw, collectionsRaw, modelsRaw, servicesRaw] =
-        await Promise.all([
-          apiRequest<unknown>(`/api/v1/knowledge-bases/${kbId}`),
-          apiRequest<unknown>(
-            `/api/v1/knowledge-bases/${kbId}/documents${buildQuery({
-              page: 1,
-              page_size: DOC_PAGE_SIZE,
-              sort: documentServerSort('time', 'desc'),
-            })}`,
-          ),
-          apiRequest<unknown>(`/api/v1/knowledge-bases/${kbId}/collections`),
-          apiRequest<unknown>('/api/v1/models'),
-          apiRequest<unknown>('/api/v1/model-services').catch(() => []),
-        ]);
+      const [kbRaw, docsRaw, collectionsRaw, modelsRaw, servicesRaw] = await Promise.all([
+        apiRequest<unknown>(`/api/v1/knowledge-bases/${kbId}`),
+        apiRequest<unknown>(
+          `/api/v1/knowledge-bases/${kbId}/documents${buildQuery({
+            page: 1,
+            page_size: DOC_PAGE_SIZE,
+            sort: documentServerSort('time', 'desc'),
+          })}`,
+        ),
+        apiRequest<unknown>(`/api/v1/knowledge-bases/${kbId}/collections`),
+        apiRequest<unknown>('/api/v1/models'),
+        apiRequest<unknown>('/api/v1/model-services').catch(() => []),
+      ]);
       if (!isRecord(kbRaw) || typeof kbRaw.id !== 'string') {
         throw new Error('知识库响应格式不正确');
       }

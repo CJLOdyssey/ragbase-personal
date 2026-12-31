@@ -160,7 +160,11 @@ export function KnowledgeBaseImportClient({
 }) {
   const router = useRouter();
   const { showToast } = useToast();
-  const [kb, setKb] = useState<{ id: string; name: string; embedding_model_id: string | null } | null>(null);
+  const [kb, setKb] = useState<{
+    id: string;
+    name: string;
+    embedding_model_id: string | null;
+  } | null>(null);
   const [boot, setBoot] = useState<'loading' | 'ready' | 'missing' | 'error'>('loading');
   const [bootMessage, setBootMessage] = useState('');
   const [source] = useState<ImportSource>(initialSource);
@@ -199,7 +203,11 @@ export function KnowledgeBaseImportClient({
           ),
         ]);
         if (!active) return;
-        setKb({ id: kbRaw.id, name: kbRaw.name, embedding_model_id: kbRaw.embedding_model_id ?? null });
+        setKb({
+          id: kbRaw.id,
+          name: kbRaw.name,
+          embedding_model_id: kbRaw.embedding_model_id ?? null,
+        });
         setExisting((docsRaw.items ?? []).map((item) => ({ id: item.id, name: item.name })));
         setBoot('ready');
       } catch (error) {
@@ -410,7 +418,9 @@ export function KnowledgeBaseImportClient({
   const startUpload = async () => {
     if (uploading) return;
     if (!kb?.embedding_model_id) {
-      setLocalError('当前知识库尚未配置索引模型，请先前往知识库设置选择已启用的嵌入模型；若暂无可用模型，请先前往「模型服务」配置索引模型');
+      setLocalError(
+        '当前知识库尚未配置索引模型，请先前往知识库设置选择已启用的嵌入模型；若暂无可用模型，请先前往「模型服务」配置索引模型',
+      );
       return;
     }
     if (sources.length && sources.every((item) => item.status === 'finish')) {

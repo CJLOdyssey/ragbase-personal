@@ -47,20 +47,21 @@ export default async function ChatPage({ params, searchParams }: ChatPageProps) 
     throw error;
   }
 
-  const [kbPage, defaultChatModelId, models, settings, memories, memorySettings, query] = await Promise.all([
-    listKnowledgeBases(lookup.user.id, {
-      page: 1,
-      page_size: 100,
-      q: null,
-      sort: 'updated_desc',
-    }),
-    findAutoSelectedModelId(lookup.user.id, 'chat'),
-    listModels(lookup.user.id),
-    getGeneralSettings(lookup.user.id),
-    listMemories(lookup.user.id),
-    getMemorySettings(lookup.user.id),
-    searchParams,
-  ]);
+  const [kbPage, defaultChatModelId, models, settings, memories, memorySettings, query] =
+    await Promise.all([
+      listKnowledgeBases(lookup.user.id, {
+        page: 1,
+        page_size: 100,
+        q: null,
+        sort: 'updated_desc',
+      }),
+      findAutoSelectedModelId(lookup.user.id, 'chat'),
+      listModels(lookup.user.id),
+      getGeneralSettings(lookup.user.id),
+      listMemories(lookup.user.id),
+      getMemorySettings(lookup.user.id),
+      searchParams,
+    ]);
 
   const knowledgeBases = kbPage.items.map((item) => ({ id: item.id, name: item.name }));
   const chatModels: HomeModelOption[] = models

@@ -35,7 +35,9 @@ describe('knowledge base and collection validation', () => {
       embedding_model_id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
       settings: { top_k: 5 },
     });
-    expectValidationFailed(() => parseCreateKnowledgeBase({ name: 'Only Name', description: '   ' }));
+    expectValidationFailed(() =>
+      parseCreateKnowledgeBase({ name: 'Only Name', description: '   ' }),
+    );
     expectValidationFailed(() => parseCreateKnowledgeBase({ name: 'x'.repeat(80) }));
     expect(
       parseCreateKnowledgeBase({ name: 'x'.repeat(80), embedding_model_id: VALID_UUID }).name,

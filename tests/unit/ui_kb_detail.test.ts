@@ -593,14 +593,10 @@ describe('model names, history and settings', () => {
       model({ id: 'embed-kb', name: 'KB-Embed' }),
       model({ id: 'embed-global', name: 'Global-Embed' }),
     ];
-    expect(
-      resolveKbEmbeddingModelItem(kb({ embedding_model_id: 'embed-kb' }), models)?.id,
-    ).toBe('embed-kb');
-    expect(
-      resolveKbEmbeddingModelItem(kb({ embedding_model_id: null }), models),
-    ).toBeNull();
-    expect(
-      resolveKbEmbeddingModelItem(kb({ embedding_model_id: 'missing' }), models),
-    ).toBeNull();
+    expect(resolveKbEmbeddingModelItem(kb({ embedding_model_id: 'embed-kb' }), models)?.id).toBe(
+      'embed-kb',
+    );
+    expect(resolveKbEmbeddingModelItem(kb({ embedding_model_id: null }), models)).toBeNull();
+    expect(resolveKbEmbeddingModelItem(kb({ embedding_model_id: 'missing' }), models)).toBeNull();
   });
 });
