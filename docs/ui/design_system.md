@@ -17,7 +17,7 @@
 - 调研日期：2026-12-31
 - 证据等级：**A 官方一手文档/标准**；B 第三方；C 推断（必须写明“推断”）。
 - 原则：**横向对标、提取共性、不照搬视觉皮肤**；最新≠采用，必须说明采用/不采用理由。
-- 对标对象：Material Design 3、Apple Human Interface Guidelines、Microsoft Fluent 2（Windows 设计规范）、IBM Carbon、Shopify Polaris、GitHub Primer、Tailwind CSS v4、W3C WCAG 2.2。
+- 对标对象：Material Design 3、Apple Human Interface Guidelines、Microsoft Fluent 2（Windows 设计规范）、Microsoft Writing Style Guide、IBM Carbon、Shopify Polaris、GitHub Primer、Tailwind CSS v4、W3C WCAG 2.2、W3C WAI-ARIA APG、Design Tokens Format Module 2025.10。
 
 ### 1.2 一手来源清单
 
@@ -41,6 +41,20 @@
 | GitHub Primer — Primitives/Size | 提供 base、border、breakpoint、viewport、layout、size 等基础 token 分类；组件引用基础 token 而非局部字面值 | A | 2026-12-31 访问 | https://primer.style/foundations/primitives/size |
 | Tailwind CSS v4 — Theme variables | `@theme` 命名空间覆盖 `--spacing-*`、`--radius-*`、`--text-*`、`--font-*`、`--breakpoint-*`、`--shadow-*` 等；主题变量同时生成 CSS 变量 | A | 2026-12-31 访问 | https://tailwindcss.com/docs/theme |
 | W3C WCAG 2.2 | 正文对比度至少 4.5:1，大文本至少 3:1；Target Size Minimum(AA) 至少 24×24 CSS px，Target Size Enhanced(AAA) 44×44；Focus Appearance(AAA) 2px 周界面与 3:1 对比；支持 200% 文本缩放与 320px 重排 | A | 2026-12-31 访问 | https://www.w3.org/TR/WCAG22/ |
+| Shopify Polaris — Content | 内容体系覆盖 voice and tone、actionable language、error messages、alternative text、grammar and mechanics、inclusive language、naming；错误文案要求说明哪里错、怎么修、具体数字/日期、避免 invalid 等术语 | A | 2026-12-31 访问 | https://polaris.shopify.com/content |
+| Shopify Polaris — Error messages | 错误消息需说明影响与修复步骤、靠近出错位置、区分 critical/warning、避免过度道歉与内部术语；多错误要逐项列出修什么；Toast 简短明确 | A | 2026-12-31 访问 | https://polaris.shopify.com/content/error-messages |
+| Shopify Polaris — Voice and tone | 语音始终一致，语气随情境调整；日常任务简洁不抢戏；错误场景先解释情况与解决方式；严重问题说明影响、不吓用户；不用夸张词与空洞祝贺 | A | 2026-12-31 访问 | https://polaris.shopify.com/content/voice-and-tone |
+| Microsoft Writing Style Guide | 技术写作原则：简洁、写人话、直接、少 jargon；句子式大小写；标题不加句号；减少弱表达；最后更新 2025-01-08（欢迎页）/ 2026-07-07（Top 10 tips） | A | 2026-12-31 访问 | https://learn.microsoft.com/en-us/style-guide/welcome/ |
+| Microsoft Writing Style Guide — Top 10 tips | 少词大想法、像说话一样写、友好、先说重点、简洁、句首大写、标题不加句末标点、列表逗号、单空格、动词开头 | A | 2026-12-31 访问 | https://learn.microsoft.com/en-us/style-guide/top-10-tips-style-voice |
+| Shopify Polaris — Internationalization | 为文本膨胀预留空间（多数语言平均可长 50%，短标签/按钮可达 300%）；不要依赖空格断词；避免串接字符串；避免在句子中固定 UI 元素；日期/数字/货币按 locale；图标与颜色注意文化差异 | A | 2026-12-31 访问 | https://polaris.shopify.com/foundations/internationalization |
+| IBM Carbon — Data visualization | 先明确可视化目的再选图表类型；比较/趋势/部分与整体/相关性/连接/地理各有对应图表；提供 chart types、chart anatomy、axes/labels、color palettes | A | 2026-12-31 访问 | https://carbondesignsystem.com/data-visualization/getting-started/ |
+| IBM Carbon — Chart types | 图表类型按目的分组：比较（bar/grouped/floating/lollipop/bubble/radar）、趋势（line/area/boxplot/histogram）、部分与整体（donut/pie/stacked bar/bullet/meter/tree map）、相关性（scatter/heat map）、连接（alluvial/network/tree） | A | 2026-12-31 访问 | https://carbondesignsystem.com/data-visualization/chart-types/ |
+| IBM Carbon — Data viz color palettes | 分类色板按固定顺序使用以最大化相邻对比；顺序色板用于关系/趋势；发散色板用于冷热/正负；状态告警色板单独定义；不滥用渐变，不用渐变替代顺序色板 | A | 2026-12-31 访问 | https://carbondesignsystem.com/data-visualization/color-palettes/ |
+| W3C WAI-ARIA APG — Patterns | 提供 Accordion、Alert/Alert Dialog、Breadcrumb、Button、Checkbox、Combobox、Dialog(Modal)、Disclosure、Feed、Grid、Landmarks、Link、Listbox、Menu/Menubar、Menu Button、Meter、Radio Group、Slider、Spinbutton、Switch、Table、Tabs、Toolbar、Tooltip、Tree View、Treegrid、Window Splitter 等模式与键盘/ARIA 要求 | A | 2026-12-31 访问 | https://www.w3.org/WAI/ARIA/apg/patterns/ |
+| W3C WAI-ARIA APG — Home | 提供 Web 组件可访问语义、键盘支持与 functional examples；强调 “No ARIA is better than Bad ARIA” | A | 2026-12-31 访问 | https://www.w3.org/WAI/ARIA/apg/ |
+| Design Tokens Format Module 2025.10 | DTCG 社区组规范：JSON 交换格式、`$type`/`$value`/`$description`/`$deprecated`、组、别名（`{token.path}`）、引用与解析规则、CSS/工具转换基础 | A（社区组规范，非 W3C Recommendation） | 2026-12-31 访问 | https://tr.designtokens.org/format/ |
+| Material Design 3 — Styles | 样式系统明确分为 color、elevation、icons、motion、shape、typography，由 theme 统一驱动 | A | 2026-12-31 访问 | https://m3.material.io/styles |
+| Shopify Polaris — Foundations | Foundations 覆盖 accessibility、information architecture、internationalization、experience values | A | 2026-12-31 访问 | https://polaris.shopify.com/foundations |
 
 ### 1.3 对标结论（共性 → RagBase 采用决策）
 
@@ -394,7 +408,248 @@
 
 ---
 
-## 5. 工程落地与迁移步骤（本草案之后）
+## 5. 内容与文案体系（Content Design）
+
+调研依据：Polaris Content 将 voice/tone、actionable language、error messages、alt text、grammar、inclusive language、naming 作为独立内容体系；Microsoft Writing Style Guide 强调简洁、写人话、先说重点、句子式大小写、标题不加句末标点。RagBase 采用“清晰、克制、可信、可执行”的产品声音，不照搬营销式热情。
+
+### 5.1 声音与语气
+
+- **产品声音（始终不变）**：清晰、直接、专业、克制、可信、可执行；像一个懂技术的同事，不端架子、不卖萌、不训人。
+- **语气随场景变化**：日常操作简短平静；首次使用/空态解释为什么和下一步；错误先说明发生了什么与怎么修；严重故障说明影响和当前进展，不空泛道歉；破坏性操作冷静说明不可逆后果。
+- **禁止**：营销夸大（“一键颠覆”“极致智能”）、夸张感叹号、责怪用户（“你输入错了”）、内部黑话（“chunk 写入失败”“409 冲突”直接暴露）、空洞祝贺（“太棒了！你成功了！”）。
+
+### 5.2 通用文案规则
+
+| 场景 | 规则 | 示例（推荐） | 反例 |
+|---|---|---|---|
+| 按钮 | 动词+对象，明确动作结果；主要按钮不写“确定/提交”这种泛词；危险按钮直接写动作 | “保存修改”“删除知识库”“停止生成”“重新检测” | “确定”“提交”“操作” |
+| 标题/标签 | 简洁名词短语，句首大写规则按语言；标题不加句号/冒号 | “模型服务”“用量统计” | “模型服务：” |
+| 表单标签 | 说明字段含义；必填只标星号并在表单顶部说明；帮助文字与错误分开 | “索引模型（必填）”“用于知识库检索的嵌入模型” | 标签里塞完整说明段落 |
+| 帮助文案 | 只解释不直观的“为什么/范围/影响”，不重复标签 | “仅用于导入解析，不参与问答检索” | 把标签重复一遍 |
+| 错误文案 | **影响 + 修复动作**；具体到字段/数字/日期；靠近出错位置；不把一句错误拆成多处 | “无法保存：服务商名称不能为空。请填写名称后重试。” | “请求失败，请稍后重试。” |
+| 多错误 | 顶部摘要逐项列出待修复项，字段就近显示 | “保存前请修复 2 项：填写名称、填写 API 地址” | “有 2 个错误” |
+| 空状态 | 这是什么 + 为什么为空 + 一个主下一步 | “还没有知识库。创建一个知识库后即可导入资料并开始问答。” | “暂无数据” |
+| 确认弹窗 | 说明对象 + 后果 + 是否可恢复；危险动作按钮用具体动词 | “删除后知识库内资料与对话引用将无法恢复。” + “删除知识库” | “确定要删除吗？” |
+| Toast | 简短陈述结果，不打断；成功不抢焦点；失败需可重试/定位 | “已保存”“已停止生成”“连接超时，请重试” | “操作成功完成！” |
+| 加载/处理中 | 说明正在做什么 + 是否能取消/耗时预期（有真实依据才写） | “正在上传资料…”“正在解析文档” | 假进度百分比/“请耐心等待” |
+| 安全/权限 | 说明谁能看到/做什么，不写空泛承诺；无权限说明联系管理员路径（如适用） | “仅管理员可见” | “无权限” |
+| 英文术语 | API、URL、ID、PDF、Token 等保留业界写法；同一概念只用一个中文名 | “API 密钥”“模型 ID” | 混用“接口密钥/APIKey” |
+
+### 5.3 术语表（与锁定原型统一）
+
+- 知识库、资料、分块、索引模型、文本理解模型、图片理解模型、检索测试、导入向导
+- 模型服务、服务商、模型、API 密钥、检测、同步模型、用量统计、费用
+- 设置中心、个人资料与账号、偏好设置、数据与隐私、站点配置、关于、隐私政策、用户协议
+- 禁止在同一页面混用“知识库/知识库空间”“模型服务/模型服务商/模型供应商”“资料/文档/文件”等不同叫法；新增术语先进本表。
+
+### 5.4 文案验收
+
+- 每个页面/弹窗/Toast/空态/错误态必须有真实文案，禁止 `TODO`、`lorem`、空白按钮、无意义“成功”。
+- 错误文案必须能回答“发生了什么 + 我该做什么”；不能只写“操作失败”。
+- 文案改动不得与锁定原型冲突；原型已定文案按原型，原型缺口登记后统一走本规范。
+
+---
+
+## 6. 交互模式与异步状态体系
+
+调研依据：W3C WAI-ARIA APG 为 Dialog、Menu、Tabs、Combobox、Checkbox、Switch、Tooltip、Table、Toolbar、Alert 等提供键盘与 ARIA 模式；Polaris/Material 对空态、错误、加载和浮层有明确模式。
+
+### 6.1 统一状态模型
+
+| 场景 | 状态序列 | 必须显示 | 禁止 |
+|---|---|---|---|
+| 页面读取 | `idle → loading → success / empty / error` | 骨架/进度、真实空态、可重试错误 | 白屏、假数据、无限转圈无出口 |
+| 表单读取 | `loading → ready / error（可重试）` | 字段禁用/骨架、错误重试 | 空表单可提交 |
+| 表单提交 | `idle → submitting → success / field-error / error` | 按钮 loading、锁定重复提交、字段错误 | 重复提交、成功后无反馈 |
+| 删除/危险操作 | `idle → confirm → submitting → success / error` | 对象与后果、明确危险按钮、成功/失败反馈 | 无确认直接删、成功后保留幽灵项 |
+| 流式生成 | `connecting → streaming → done / stopped / interrupted / error` | 生成状态、停止按钮、失败重试入口 | 假装完成、把中断写成成功 |
+| 导入/索引任务 | `queued / pending → processing → indexed / failed / canceled` | 真实状态与失败原因、可取消/重试（按能力） | 前端本地假进度、刷新丢失 |
+| 模型检测 | `idle → checking → success / failed / partial` | 逐模型/逐密钥结果、超时原因 | 一次全绿假结果 |
+| 轮询/长任务 | `polling → done / timeout / error` | 最后更新时间/超时提示 | 无上限轮询、页面卡死 |
+
+### 6.2 统一交互规则
+
+- **乐观更新**：只允许可逆且低风险的操作（如开关/收藏）；失败必须回滚并提示；删除/支付/密钥等高风险操作禁止乐观更新。
+- **重试**：网络/429/5xx 可重试；4xx 参数错误不自动重试；重试按钮要有明确文案，重试时显示 loading。
+- **取消/停止**：长任务（流式生成、上传、导入、检测）提供停止/取消入口；取消后状态明确为“已取消/已停止”，不显示成功。
+- **未保存离开**：有未保存表单时离开路由/关闭弹窗先确认；仅纯展示弹窗可直接关闭。
+- **焦点管理**：打开 Modal/Drawer/Menu 后焦点进入浮层；关闭后归还触发元素；同一时间最多一层模态，嵌套确认弹窗不超过 2 层。
+- **键盘**：所有操作可用 Tab/Shift+Tab、Enter/Space、方向键、ESC 完成；焦点顺序与视觉顺序一致；不设正数 `tabindex`。
+- **拖拽**：拖拽排序/移动必须提供键盘或菜单替代操作（WCAG 2.5.7 Dragging Movements AA）。
+- **加载反馈**：超过 300ms 才显示 spinner/骨架；短操作不闪屏；骨架必须贴合最终布局，避免 CLS。
+- **空/错状态**：空态给下一个动作；错误给重试/返回；部分成功要列成功与失败项，不整批静默丢弃。
+- **移动端**：底部抽屉/菜单不遮挡主操作；滚动锁定；键盘弹出不遮挡输入框；触控目标 ≥44×44 优先。
+
+### 6.3 浮层与反馈选型
+
+| 需求 | 组件 | 规则 |
+|---|---|---|
+| 聚焦完成任务/必须处理 | Modal / Drawer | 焦点陷阱、背景 inert、ESC/遮罩关闭策略明确；破坏性确认用 AlertDialog 语义 |
+| 选择操作 | DropdownMenu / MenuButton | 键盘上下/Home/End/typeahead，ESC 关闭并归还焦点 |
+| 轻量提示 | Tooltip | 仅补充信息，不承载唯一关键信息；hover/focus 均触发，可 ESC 关闭 |
+| 操作结果 | Toast | 不抢焦点、auto-dismiss 合理、可关闭；错误不自动消失或保留可定位入口 |
+| 页面级错误/警告 | NoticeStrip / Alert | 图标+文字+可选动作；重要错误不只用颜色 |
+| 二次确认 | ConfirmDialog | 明确对象、后果、按钮动词；危险操作 accent 用 danger |
+
+---
+
+## 7. 数据展示与可视化体系
+
+调研依据：Carbon Data Visualization 强调先明确目的再选图表类型，并提供比较、趋势、部分与整体、相关性、连接、地理等图表分类；Carbon 色板区分分类/顺序/发散/告警色板，分类色按固定顺序保证相邻对比；W3C WCAG 2.2 要求非文本对比度 3:1、不仅靠颜色传达信息。
+
+### 7.1 先选目的，再选图表
+
+| 目的 | 首选 | 慎用/禁止 |
+|---|---|---|
+| 比较离散类别 | 条形图/分组条形图/堆叠条形图 | 3D 图、倾斜文字柱状图 |
+| 看趋势 | 折线图/面积图 | 饼图、过多系列的折线 |
+| 部分与整体 | 环形图/堆叠条/树图（类别少时） | 类别 >5 的饼图、立体饼图 |
+| 分布/相关性 | 散点图/箱线图/直方图/热力图 | 把散点截成饼图 |
+| 排名/进度 | 横向条形、meter/进度条 | 只用颜色区分进度 |
+| 时间强度 | 热力图（按日/周） | 无图例的渐变色块 |
+
+### 7.2 图表结构
+
+- 必填：标题（说明指标+范围）、主指标/副指标、时间范围/筛选、图例、坐标轴/单位、数据更新时间、空/加载/错误状态。
+- 可选：tooltip、导出、图表/表格切换（按原型是否有入口）。
+- 所有数值必须来自真实接口；无数据时显示空态，不画假曲线/假柱。
+- 坐标轴从 0 开始（条形图必须；折线图按业务需要可截断但须标注）；单位写在轴标题或数值旁。
+- 数值格式：千分位、百分比 1 位小数（不夸大精度）、Token 数可按上下文显示完整/紧凑；金额按币种。
+- 表格：数值右对齐、`font-variant-numeric: tabular-nums`；表头固定；长文本截断 + tooltip/展开；空值用 `—`，真实的 0 显示 `0`，不得混淆。
+- 热力图：色阶必须有 0/低/中/高图例；颜色深浅要有足够区分；不可只靠颜色表达状态。
+- 图表可访问性：每个图表必须有可读标题/摘要（`aria-label` 或可见摘要）；复杂图表提供可读数据表/文本摘要；keyboard 可查看数据点或提供数据表切换；图形对比度 ≥3:1；禁止红绿唯一区分（配合形状/纹理/标签）。
+
+### 7.3 数据可视化色板（沿用现有颜色令牌）
+
+- 分类色固定顺序（来自现有语义令牌）：`chart-1 = --color-accent`、`chart-2 = --color-rerank`、`chart-3 = --color-success`、`chart-4 = --color-warning`、`chart-5 = --color-danger`、`chart-6 = --color-mix-end`；不新增十六进制色值。
+- 顺序色阶：从 `--color-accent` 与透明/表面色 `color-mix` 派生 `chart-seq-1..5`（浅→深/深→浅）；顺序方向在深浅主题相反，浅色主题越深值越大，深色主题越浅值越大。
+- 告警/状态：错误/危险用 `--color-danger*`，警告用 `--color-warning*`，成功用 `--color-success*`；只用作状态，不混入分类色板前几项。
+- 网格线/坐标轴：`--color-border-subtle` / `--color-text-subtle`；tooltip 使用 `--color-surface-elevated` + `--color-border` + `shadow.2`。
+- 不允许使用 Matplotlib/默认图表库自带色板或彩虹色板；图表库只负责绘制，颜色由令牌注入。
+
+---
+
+## 8. 国际化与格式化体系
+
+调研依据：Polaris Internationalization 要求为文本膨胀留空间（多数语言平均 +50%，短标签可 +300%）、不要依赖空格断词、避免串接字符串、不要把固定 UI 元素塞进句子、日期/数字/货币按 locale、注意颜色/图标的文化差异；Microsoft Writing Style Guide 也提供 Global Communications 指南。
+
+### 8.1 当前语言与长期准备
+
+- 当前产品界面：**zh-CN 为唯一已交付 locale**；代码与布局预留国际化能力，不引入未验证的翻译内容。
+- 文本容器禁止写死窄宽度导致中文/英文/未来翻译截断；按钮/标签用 `min-width` 而非固定 `width`；标题允许换行但保持语义完整。
+- 禁止把句子拆成多个独立字符串拼接（如“已选择”+变量+“个文件”）；需要动态文案时使用完整句式或组件化模板，变量按 locale 语序插入。
+- 不使用俚语、网络梗、随意缩写；技术缩写首次出现在帮助文案中可给全称。
+
+### 8.2 数字、日期、时间与单位
+
+| 类型 | 显示规则 | 实现要求 |
+|---|---|---|
+| 整数 | 千分位分组；大数按空间可用紧凑单位但 tooltip 给完整值 | `Intl.NumberFormat` 或统一格式化工具 |
+| 百分比 | 默认 0–1 位小数，按指标精度固定；不伪造精度 | 统一 formatter，不在组件内 `toFixed` 各写一套 |
+| 金额/单价 | 显示币种符号 + 金额；多币种必须显式标币种；小数位按币种/定价精度 | 不混用 ¥/$；不用无币种数字 |
+| Token 数 | 小数值完整显示；大数值可紧凑但保留 tooltip 完整值 | 与用量/计费口径一致 |
+| 文件大小 | 二进制 KiB/MiB/GiB 或与产品现有显示一致，保留 1 位小数 | 统一 formatter |
+| 日期时间 | 界面按用户 locale/时区显示；API 使用 ISO 8601；相对时间仅用于近期（如“3 分钟前”）并提供绝对时间 tooltip | `Intl.DateTimeFormat` / `Intl.RelativeTimeFormat` |
+| 时长 | 毫秒/秒/分按场景；不显示无意义小数 | 统一 formatter |
+
+### 8.3 布局与语言适应
+
+- 字符串外留 30% 余量用于常见翻译膨胀；短标签/按钮按最坏情况测试（不折行溢出）。
+- 中文/日文等字符语言避免依赖空格断词，允许 CJK 正常断行；确保 `word-break` 不破坏英文 API/URL/模型 ID。
+- 数字、模型 ID、密钥、URL 使用可断点或 `overflow-wrap:anywhere` 的显式类，不撑破卡片。
+- 颜色语义注意文化差异：不把红色仅用于“错误”而忽略中国市场语境中的积极含义；状态必须配图标/文案，避免跨文化误解。
+- 多语言/未来 locale 接入时，所有格式化集中到一个 `format` 工具模块，禁止散落 `toLocaleString()`。
+
+---
+
+## 9. 品牌与图标资产治理体系
+
+- **品牌资产冻结**：Logo、Favicon、品牌字标只使用已验收冻结文件；路径、尺寸、哈希登记；禁止自绘、拉伸、改色、加阴影/描边；需要更新只替换文件并同步记录，不新起图形。
+- **服务商品牌图标**：只使用官方 glyph（`src/lib/ui/provider_brand_glyphs.ts` / `provider_brand_icon.tsx` 现有冻结映射）；缺图标先登记，不拿首字母/emoji 冒充官方品牌图标。
+- **文件类型图标**：PDF/Word/Excel/图片/网页等沿用现有官方文件类型图标；不手绘近似图标。
+- **线性图标**：沿用 `src/components/icons.tsx` 同源图标集；尺寸 12/16/20/24px；默认描边 1.5px/2px 按现有资产；同一按钮/列表不混用两套图标风格。
+- **可访问性**：纯装饰图标 `aria-hidden="true"`；图标按钮必须有 `aria-label`；图标+文字按钮图标不单独承担语义。
+- **资产命名**：`provider_brand_icon`、文件类型图标按业务名 kebab-case；新增资产需注明来源、许可、尺寸、适用场景。
+
+---
+
+## 10. 组件 API 与工程治理体系
+
+### 10.1 组件 API 契约
+
+- 统一使用 React 19 + TypeScript 函数组件；需要DOM引用时使用 `forwardRef`/ref 传递；组件必须暴露可预测的 `className`（仅布局）与 `data-testid`（可选）。
+- 变体通过有限枚举 props 表达：`variant`（primary/secondary/outline/ghost/danger）、`size`（sm/md/lg）、`tone`（neutral/success/warning/danger/info）；禁止业务侧复制类名另造变体。
+- 受控/非受控：表单组件优先受控（`value` + `onChange`），提供 `defaultValue` 时按需；禁止内部偷偷改值不回传。
+- 组合优于配置爆炸：复杂组件允许子组件组合（如 `Modal.Header/Body/Footer` 或 props 等价），但同一视觉只能有一个实现源。
+- 浮层统一 portal 到 `document.body`；关闭行为、焦点归还、`aria-*` 由基础组件统一处理，业务页面不重复实现。
+- 业务页面不得直接写 `style={{ color/background/borderRadius/fontSize/shadow }}`；只允许布局类/尺寸类扩展；新增样式必须落令牌或组件变体。
+- 组件必须覆盖状态：default / hover / focus-visible / active / disabled / loading / error / selected（按组件适用）；缺状态不得标记 done。
+
+### 10.2 令牌治理（向后兼容 DTCG 2025.10）
+
+- **当前过渡**：运行时颜色仍以 `docs/ui/design_tokens.json`（现有 schema v2）为准，生成到 `globals.css`；本草案新增令牌先独立 `design_tokens_draft.json`，经用户确认后合并生成。
+- **目标规范**：对齐 Design Tokens Format Module 2025.10 的核心概念：`$type`、`$value`、`$description`、`$deprecated`、组、别名 `{token.path}`、禁止循环引用；生成器迁移前不得混用两种 schema。
+- **变更流程**：新增令牌 → 草案/评审 → 生成 CSS → 守卫测试 → 组件使用 → 旧令牌标 `@deprecated` → 迁移完调用点 → 删除旧令牌。禁止直接改名/改值不做迁移。
+- **守卫**：令牌 JSON 与 CSS 双向一致；浅深成对；业务 CSS/TSX 不允许新增字面色值；新组件不允许出现 12.5/13.5px、550/650 字重、任意 z-index、任意阴影。
+
+### 10.3 CSS 架构与命名
+
+- 分层：`tokens（CSS 变量） → ui components（ui-* 类） → page layout（页面作用域类）`；新共享组件统一 `ui-` 前缀；旧 `fg-*`、`cs-*`、`kb-*` 只减不增，重建页面时随旧结构删除。
+- `globals.css` 继续使用 `@layer legacy` 保持层叠兼容；新增共享组件样式尽量收口到独立文件/模块或 `ui-` 段，不继续把新样式堆进历史页面段。
+- 禁止在 JSX 里拼装 CSS 字符串/内联 hex；动态状态用语义类或 CSS 变量（如 `--ui-accent` 映射到系统 token）。
+- 一个组件一个样式来源；禁止同一按钮在 `globals.css`、CSS Module、页面 scoped 样式里各写一套。
+
+### 10.4 文档与版本治理
+
+- 单一来源：本 `docs/ui/design_system.md` 是设计体系唯一正文；`docs/ui/ui.md` 继续负责视觉还原与验收；`docs/ui/design_tokens.json` 负责颜色运行时真源；不得新开平行体系文档。
+- 破坏性变更走 ADR 并在 `docs/README.md` 登记；组件废弃先在 JSDoc 标 `@deprecated` 并保留至少一个完整批次迁移窗口，调用点清零后删除。
+- 设计体系变更必须附调研依据（官方来源/日期/等级）与影响范围（令牌/组件/页面/测试/截图）。
+
+---
+
+## 11. 业务模式体系（按锁定原型）
+
+所有业务页面以锁定主原型 `docs/prototype/ragbase_personal.html` 为视觉与功能基准；以下只规定统一模式，不新增原型外功能。
+
+| 业务域 | 统一模式 | 关键规则 |
+|---|---|---|
+| 认证 auth-v2 | 登录/注册/找回密码独立公开壳层；表单校验、验证码倒计时、协议确认、错误/锁定/停用/SMTP 失败状态；真实邮箱验证码 API | 无假登录、无假倒计时；桌面/手机/深色三套按原型；错误可修正 |
+| 对话 / RAG | 首页新对话 + 对话页；模型/知识库选择、附件上传展示、流式输出、停止/重试、思考状态、正文引用编号与底部来源卡片；复制/反馈 | 不伪造流式完成；不暴露“分块”内部术语；引用可追溯；用户上传文件全部展示不折叠（按原型/项目约束） |
+| 知识库 | 列表 → 详情（资料/数据与配置/搜索测试/导入向导）；导入四步向导与资料状态 `queued/pending/processing/indexed/failed/canceled` | 真实任务状态与进度；失败原因可见可重试；删除/重建有引用与不可逆确认；空库/空结果有下一步 |
+| 模型服务 | 服务商单页为主（列表分组已启用/未启用计数）；服务商详情、模型列表、API 密钥、检测、同步/拉取、费用/用量入口 | 默认模型相关旧 UI 清零；密钥只显示掩码/可复制按权限；检测逐项真实结果；删除/停用做引用校验；不造假模型目录 |
+| 用量统计 | 独立 `/usage` 页；概览指标卡、时间范围筛选、热力图、分析/请求明细、导出/空态/错误态 | 数值真实、单位币种清晰；无数据不画假曲线；大数字排版不溢出 |
+| 设置中心 | 锁定原型三页：个人资料与账号 / 偏好设置 / 数据与隐私；桌面独立壳层 + 手机列表→详情；保存栏不孤行 | 不硬加企业后台/成员/计费/长期记忆等原型外模块；保存成功/失败真实；危险区明确后果 |
+| 站点配置 / 关于协议 | 管理员站点配置（站点名/Logo/Favicon/主题/公告/URL 校验/备案/协议/保存反馈）；`/about`、`/privacy`、`/terms` 读取真实配置 | 普通用户无入口；危险 URL 拒绝；无硬编码假版本/假备案；站点配置变化实时反映 |
+| 公共页 | 登录/协议/页脚共用公开排版；页脚备案/协议入口来自配置；移动端单行备案贴底不重复 | 仅配置有值时展示；外链 HTTPS 且安全属性齐全 |
+
+---
+
+## 12. 质量门禁体系
+
+### 12.1 自动化门禁
+
+- **令牌守卫**：`design_tokens.json` 与 `globals.css` 双向一致；浅深成对；禁止业务代码新增字面色值；新增文字/间距/圆角/阴影/动效/层级作为后续守卫项。
+- **组件测试**：每个共享组件至少覆盖默认/禁用/加载/错误/键盘操作/焦点归还；表单覆盖校验与提交锁定；浮层覆盖 ESC/遮罩/焦点陷阱。
+- **可访问性检查**：键盘走查、对比度检查（正文 4.5:1/大字 3:1/UI 与焦点 3:1）、ARIA 名称、焦点可见、reduced motion、200% 缩放、320px 重排；可接入 axe-core 等自动检查，但人工签名不可省。
+- **视觉回归**：1440×900、1000×760、390×844 三视口 + 深色（原型覆盖时）对比锁定原型；页面 P0/P1=0；截图拍板后才验收/推送。
+- **视觉稳定性**：图片/图标/骨架固定尺寸；字体加载不造成明显 CLS；动画只用 transform/opacity 为主；不阻塞主线程。
+
+### 12.2 发布前设计审查清单
+
+- [ ] 组件/页面只引语义令牌，无字面色值、无任意 z-index、无任意阴影。
+- [ ] 文字角色、字重、间距、圆角、阴影符合本规范；无新增旧兼容值。
+- [ ] 空/加载/错误/禁用/选中/焦点状态完整且真实。
+- [ ] 文案符合内容体系，错误可行动，危险操作有明确确认。
+- [ ] 图表有标题/图例/单位/空错态/无障碍摘要，颜色来自图表令牌。
+- [ ] 日期/数字/金额/文件大小走统一格式化，文本可适应膨胀。
+- [ ] 品牌/图标资产来源合法且未自绘。
+- [ ] 键盘/焦点/对比度/reduced motion/缩放通过。
+- [ ] 旧前端、旧组件、旧类名、旧文案、旧路由残留清零。
+- [ ] 锁定原型 sha256 未变；截图已由用户拍板。
+
+---
+
+## 13. 工程落地与迁移步骤（本草案之后）
 
 > 本轮只交付规范与令牌草案，不动 `src/` 与锁定原型。以下为后续实施顺序，需用户确认后分批次执行。
 

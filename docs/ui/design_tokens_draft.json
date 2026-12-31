@@ -325,5 +325,47 @@
     "ringColor": "var(--color-accent)",
     "ringContrast": "至少 3:1",
     "rule": "所有键盘可交互元素必须有 focus-visible 样式，禁止 outline: none 后不补焦点环；浮层打开时焦点必须被约束且关闭后归还触发元素。"
+  },
+  "tokenFormat": {
+    "current": "过渡 schema：保留现有 design_tokens.json 的 schemaVersion 2 生成链路；本草案用于评审，不直接被运行时读取。",
+    "target": "Design Tokens Format Module 2025.10（DTCG 社区组规范）：$type / $value / $description / $deprecated、组、别名 {token.path}、禁止循环引用；迁移生成器时一次性切换，禁止新旧 schema 混用。",
+    "authority": "docs/ui/design_system.md"
+  },
+  "dataVisualization": {
+    "palette": {
+      "categorical": [
+        "var(--color-accent)",
+        "var(--color-rerank)",
+        "var(--color-success)",
+        "var(--color-warning)",
+        "var(--color-danger)",
+        "var(--color-mix-end)"
+      ],
+      "sequential": {
+        "1": "color-mix(in srgb, var(--color-accent) 10%, var(--color-surface-card))",
+        "2": "color-mix(in srgb, var(--color-accent) 28%, var(--color-surface-card))",
+        "3": "color-mix(in srgb, var(--color-accent) 50%, var(--color-surface-card))",
+        "4": "color-mix(in srgb, var(--color-accent) 74%, var(--color-surface-card))",
+        "5": "var(--color-accent)"
+      },
+      "alert": {
+        "error": "var(--color-danger)",
+        "warning": "var(--color-warning)",
+        "success": "var(--color-success)"
+      },
+      "grid": "var(--color-border-subtle)",
+      "axis": "var(--color-text-subtle)",
+      "label": "var(--color-text-muted)",
+      "surface": "var(--color-surface-card)",
+      "tooltipSurface": "var(--color-surface-elevated)",
+      "tooltipBorder": "var(--color-border)"
+    },
+    "rules": [
+      "分类色必须按 categorical 顺序使用，不得从中间挑色或使用图表库默认色板。",
+      "顺序色阶只由 --color-accent 与 --color-surface-card 派生，浅色主题越深值越大，深色主题越浅值越大。",
+      "状态色只表达成功/警告/错误，不混入分类系列。",
+      "颜色不能作为唯一编码，必须配图例、标签、纹理或数值。",
+      "所有图表必须有标题、单位、图例/空态/错误态与可读文本摘要或数据表。"
+    ]
   }
 }
