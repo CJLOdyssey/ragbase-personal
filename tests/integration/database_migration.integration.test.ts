@@ -175,7 +175,7 @@ describe('database migrations on fresh PostgreSQL 19 + pgvector 1.0.0', () => {
   });
 
   it('creates the full P0 table, index, and trigger catalog', async () => {
-    expect(firstRun).toEqual({ appliedMigrations: 25, totalMigrations: 25 });
+    expect(firstRun).toEqual({ appliedMigrations: 26, totalMigrations: 26 });
 
     const tables = await client.query<{ tablename: string }>(
       "SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename",
@@ -469,7 +469,7 @@ describe('database migrations on fresh PostgreSQL 19 + pgvector 1.0.0', () => {
       'SELECT count(*)::int AS count FROM users',
     );
     const secondRun = await runMigrations(testDatabaseUrl);
-    expect(secondRun).toEqual({ appliedMigrations: 25, totalMigrations: 25 });
+    expect(secondRun).toEqual({ appliedMigrations: 26, totalMigrations: 26 });
     const countAfter = await client.query<{ count: number }>(
       'SELECT count(*)::int AS count FROM users',
     );

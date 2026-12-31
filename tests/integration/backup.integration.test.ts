@@ -23,6 +23,7 @@ import { processCleanupJob } from '@/lib/trash/cleanup_processor';
 import { clearAiPresetEnvForTests } from '../support/env_fixture';
 import { SmtpSink } from '../support/smtp_sink';
 import { ensureRegisteredTestUser } from '../support/auth_login';
+import { resetTestDatabase } from '../support/test_db_reset';
 
 const ORIGIN = 'http://localhost:3000';
 const TEST_IP = '203.0.113.181';
@@ -385,7 +386,7 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
-  await pool.query('TRUNCATE users, verifications, sessions, audit_logs RESTART IDENTITY CASCADE');
+  await resetTestDatabase(pool);
   await flushRedis();
   sink.clear();
   process.env.REDIS_URL = goodRedisUrl;

@@ -63,6 +63,15 @@ Skill 根目录：当前环境为 `/home/user/.doubao/agent_mode/workspace/.skil
 4. “启用 Skill”指读取并执行其 `SKILL.md` 和按需 references，不新建额外子 Agent，不突破 75 分钟时间盒和单主任务限制。
 5. 不能以“任务简单”“赶时间”“已在历史对话看过”为由跳过命中的 Skill；历史摘要不能替代本轮读取。
 
+## 本地并行执行提速约定（必须执行）
+
+1. **先定位再动手**：开工先用 `bash scripts/locate_scope.sh <关键字>` 找候选文件，并在回复开头写 5 行定位卡（目标页面/路由、原型区块、目标文件、验证命令、是否涉及共享文件）。不要整份通读锁定原型、任务台账或全仓源码。
+2. **只验证本窗口的明确文件**：用 `bash scripts/fast_verify.sh <明确改动文件或测试文件...>` 跑定向 format/lint/typecheck/单测/集成测试；脚本不自动扫描 `git diff`，避免把其他窗口改动卷进来。本地不跑全量单测、全量集成和全量 build，全量门禁交 CI。集成测试默认合并为一次 `--no-isolate --maxWorkers=1` 串行批跑；如怀疑跨文件污染再传 `--isolate-integration` 恢复逐文件独立进程。
+3. **测试依赖共享常驻，重置数据库用快速 helper**：本地测试统一使用 `bash scripts/start_local_test_services.sh start|status` 管理的 PostgreSQL 55432 和 Redis 6379，不要每个窗口自建私有实例。集成测试 `beforeEach` 必须使用 `tests/support/test_db_reset.ts` 的 `resetTestDatabase(pool)`（按外键顺序单事务 DELETE），禁止新增 `TRUNCATE ... CASCADE`（单次约 5 秒，会拖慢整组测试）。集成测试共用同一个测试库，多窗口不得同时跑集成测试。
+4. **构建必须串行并复用缓存**：本地生产构建统一执行 `bash scripts/build_prod.sh`，它持单窗口构建锁（锁被占用时直接退出 75），并会把上一轮 `.next/cache` 硬链接到新构建目录；禁止并行执行 `npm run build`、`npx next build`。构建前确认没有窗口正在用 `.next` 起服务或截图，构建会替换 `.next`。
+5. **写窗口不负责 build 和截图，QA 用波次级脚本**：写窗口完成代码和定向验证后交给收口/QA 窗口。同一波只在全部写窗口完成后用 `node scripts/run_wave_qa.mjs --build --port 3121 -- "<截图命令1>" "<截图命令2>"` 构建一次、启动一次 Next 服务、顺序执行全部视口/深色/弹窗截图命令，结束后自动关服务；不要再让每个窗口各自 build 或各自起服务。被调用的截图脚本必须读取 `process.env.WAVE_QA_URL`（不要自己再起 `next start`），截图前用 `scripts/wait_for_ui_ready.mjs` 的 `waitForUiReady` / `screenshotWhenReady` 等字体、图片、加载态和两帧渲染稳定，禁止用固定 `waitForTimeout(500/1000)` 赌加载完成。
+6. **任务粒度按 45–90 分钟拆**：提示词必须写明只允许改的文件、禁止触碰的共享文件、验收命令和停止条件；同一并行组写窗口不超过 4 个，按文件归属互斥，其余窗口只做只读盘点或独立范围内的实现。
+
 ## Git 规范
 
 完整细则见 `docs/engineering/engineering.md`；以下为不可违反的摘要。

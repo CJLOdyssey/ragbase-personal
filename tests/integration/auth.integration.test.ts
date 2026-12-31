@@ -21,6 +21,7 @@ import { closeDb } from '@/lib/db/client';
 import { runMigrations } from '@/lib/db/migrate';
 import { createLogger, resetLoggerForTests, setLoggerForTests } from '@/lib/logger';
 import { SmtpSink } from '../support/smtp_sink';
+import { resetTestDatabase } from '../support/test_db_reset';
 
 const ORIGIN = 'http://localhost:3000';
 const TEST_IP = '203.0.113.10';
@@ -342,9 +343,7 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
-  await pool.query(
-    'TRUNCATE users, verifications, audit_logs, auth_email_codes, account_deletion_codes RESTART IDENTITY CASCADE',
-  );
+  await resetTestDatabase(pool);
   await flushRedis();
   sink.clear();
   logLines.length = 0;

@@ -20,6 +20,7 @@ import { resetServerConfigCacheForTests } from '@/lib/config/server';
 import { clearAiPresetEnvForTests } from '../support/env_fixture';
 import { SmtpSink } from '../support/smtp_sink';
 import { ensureRegisteredTestUser } from '../support/auth_login';
+import { resetTestDatabase } from '../support/test_db_reset';
 
 const execFileAsync = promisify(execFile);
 const ORIGIN = 'http://localhost:3000';
@@ -246,9 +247,7 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
-  await pool.query(
-    'TRUNCATE users, verifications, sessions, site_config, audit_logs RESTART IDENTITY CASCADE',
-  );
+  await resetTestDatabase(pool);
   await flushRedis();
   sink.clear();
   process.env.ADMIN_EMAILS = ADMIN_EMAIL;

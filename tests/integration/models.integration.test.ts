@@ -46,6 +46,7 @@ import {
 } from '@/app/api/v1/model-bindings/route';
 import { SmtpSink } from '../support/smtp_sink';
 import { ensureRegisteredTestUser } from '../support/auth_login';
+import { resetTestDatabase } from '../support/test_db_reset';
 
 const ORIGIN = 'http://localhost:3000';
 const TEST_IP = '203.0.113.80';
@@ -539,7 +540,7 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
-  await pool.query('TRUNCATE users, verifications, sessions, audit_logs RESTART IDENTITY CASCADE');
+  await resetTestDatabase(pool);
   clearAiPresetEnv();
   resetLoggerForTests();
   resetServerConfigCacheForTests();

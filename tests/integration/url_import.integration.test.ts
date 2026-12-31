@@ -34,6 +34,7 @@ import { clearAiPresetEnvForTests } from '../support/env_fixture';
 import { startTestEmbeddingServer, type TestEmbeddingServer } from '../support/embedding_server';
 import { SmtpSink } from '../support/smtp_sink';
 import { ensureRegisteredTestUser } from '../support/auth_login';
+import { resetTestDatabase } from '../support/test_db_reset';
 
 const ORIGIN = 'http://localhost:3000';
 const TEST_IP = '203.0.113.93';
@@ -463,7 +464,7 @@ beforeEach(async () => {
   retryMode = 'pdf';
   slowReady = false;
   urlRequests.length = 0;
-  await pool.query('TRUNCATE users, verifications, sessions, audit_logs RESTART IDENTITY CASCADE');
+  await resetTestDatabase(pool);
   await flushRedis();
   await obliterateImportQueueForTests();
   sink.clear();

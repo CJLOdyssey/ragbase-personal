@@ -23,6 +23,7 @@ import { runMigrations } from '@/lib/db/migrate';
 import { closeRedis, getRedis } from '@/lib/redis/client';
 import { SmtpSink } from '../support/smtp_sink';
 import { ensureRegisteredTestUser } from '../support/auth_login';
+import { resetTestDatabase } from '../support/test_db_reset';
 
 const ORIGIN = 'http://localhost:3000';
 const TEST_IP = '203.0.113.40';
@@ -428,7 +429,7 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
-  await pool.query('TRUNCATE users, verifications, sessions, audit_logs RESTART IDENTITY CASCADE');
+  await resetTestDatabase(pool);
   await flushRedis();
   sink.clear();
   await rm(STORAGE_ROOT, { recursive: true, force: true });
@@ -892,9 +893,7 @@ describe('document uploads, lists, batch actions and idempotency', () => {
     process.env.QUOTA_STORAGE_BYTES = '1572864';
     resetServerConfigCacheForTests();
     await rm(STORAGE_ROOT, { recursive: true, force: true });
-    await pool.query(
-      'TRUNCATE users, verifications, sessions, audit_logs, knowledge_bases RESTART IDENTITY CASCADE',
-    );
+    await resetTestDatabase(pool);
     const fresh = await login('upload-storage-quota@example.test');
     const freshKb = await createKb(fresh.cookie, 'Storage Quota KB');
     const chunk = Buffer.alloc(900_000, 0x61);

@@ -30,6 +30,7 @@ import { expireTrashItems, TRASH_RETENTION_DAYS } from '@/lib/trash/service';
 import { clearAiPresetEnvForTests } from '../support/env_fixture';
 import { SmtpSink } from '../support/smtp_sink';
 import { ensureRegisteredTestUser } from '../support/auth_login';
+import { resetTestDatabase } from '../support/test_db_reset';
 
 const ORIGIN = 'http://localhost:3000';
 const TEST_IP = '203.0.113.60';
@@ -392,7 +393,7 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
-  await pool.query('TRUNCATE users, verifications, sessions, audit_logs RESTART IDENTITY CASCADE');
+  await resetTestDatabase(pool);
   await flushRedis();
   sink.clear();
   await rm(STORAGE_ROOT, { recursive: true, force: true });

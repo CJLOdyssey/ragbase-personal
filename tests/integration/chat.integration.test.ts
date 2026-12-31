@@ -31,6 +31,7 @@ import { startTestEmbeddingServer, type TestEmbeddingServer } from '../support/e
 import { SmtpSink } from '../support/smtp_sink';
 import { startTestChatServer, type TestChatServer } from '../support/chat_server';
 import { ensureRegisteredTestUser } from '../support/auth_login';
+import { resetTestDatabase } from '../support/test_db_reset';
 
 const ORIGIN = 'http://localhost:3000';
 const TEST_IP = '203.0.113.140';
@@ -525,7 +526,7 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
-  await pool.query('TRUNCATE users, verifications, sessions, audit_logs RESTART IDENTITY CASCADE');
+  await resetTestDatabase(pool);
   await flushRedis();
   sink.clear();
   embeddingServer.reset();
