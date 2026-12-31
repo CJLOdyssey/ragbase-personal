@@ -145,7 +145,7 @@
 | `ACCOUNT_SUSPENDED` | 403 | 账号处于 `suspended`，不创建会话（验证码登录在验码通过后返回；密码登录在验密前返回） |
 | `ACCOUNT_DELETE_CONFIRMATION_INVALID` | 400 | 注销账号时确认验证码无效或过期（仅接受 `delete_account` 用途） |
 
-认证路由约定：`POST /api/v1/auth/email-code` 支持 `purpose=login|register|reset_password|delete_account`（跨用途共用发送限流：同邮箱 60 秒/5 次每小时、同 IP 20 次每小时）；`POST /api/v1/auth/verify` 仅登录已注册账号；`POST /api/v1/auth/register`、`POST /api/v1/auth/login/password`、`POST /api/v1/auth/password-reset/verify`、`POST /api/v1/auth/password-reset` 均需严格 Zod 请求体与同源 Origin（重置提交/注册要求显式 Origin）；`reset_ticket` Cookie 为 HttpOnly/Secure/SameSite=Strict/Path=/api/v1/auth/password-reset/Max-Age=600，数据库仅存 SHA-256 并绑定 `user_id` 与独立过期时间；`auth_email_codes` 保留 30 天。前端 `PATCH /settings/general` 新增“修改登录密码”链接复用 `/forgot?from=settings`。
+认证路由约定：`POST /api/v1/auth/email-code` 支持 `purpose=login|register|reset_password|delete_account`（跨用途共用发送限流：同邮箱 60 秒/5 次每小时、同 IP 20 次每小时）；`POST /api/v1/auth/verify` 仅登录已注册账号；`POST /api/v1/auth/register`、`POST /api/v1/auth/login/password`、`POST /api/v1/auth/password-reset/verify`、`POST /api/v1/auth/password-reset` 均需严格 Zod 请求体与同源 Origin（重置提交/注册要求显式 Origin）；`reset_ticket` Cookie 为 HttpOnly/Secure/SameSite=Strict/Path=/api/v1/auth/password-reset/Max-Age=600，数据库仅存 SHA-256 并绑定 `user_id` 与独立过期时间；`auth_email_codes` 保留 30 天。设置中心“个人资料与账号”页的修改登录密码入口复用 `/forgot` 流程（旧 `/settings/general` 设置页已移除；`/settings/general` 仅作为偏好设置读写接口路径保留）。
 
 #### 6.3 知识库、资料与导入
 
@@ -185,8 +185,8 @@
 | `CHAT_RUN_NOT_FOUND` | 404 | 回答 run 不存在或不属于当前用户 |
 | `CHAT_RUN_IN_PROGRESS` | 409 | 同一会话已有进行中的回答，或 run 状态不允许该操作 |
 | `FEEDBACK_NOT_FOUND` | 404 | 反馈不存在或不属于当前用户 |
-| `MEMORY_NOT_FOUND` | 404 | 长期记忆不存在或不属于当前用户 |
-| `MEMORY_LIMIT_EXCEEDED` | 409 | 长期记忆数量或长度超过上限 |
+| `MEMORY_NOT_FOUND` | 404 | 历史遗留错误码（已移除：长期记忆移出个人版，待契约清理） |
+| `MEMORY_LIMIT_EXCEEDED` | 409 | 历史遗留错误码（已移除：长期记忆移出个人版，待契约清理） |
 | `OUTPUT_COMPLIANCE_BLOCKED` | 422 / SSE | 生成回答命中输出侧合规拦截规则（凭据/私钥泄露、系统提示泄露、危险操作指引、自伤指引）；不提交违规增量、不保留回答，run 持久化 `status=failed`、`answer=null`、`citations=[]`，不重试/不降级，以 `error` 事件返回固定可见提示且 `details.rule_ids` 仅列规则 ID、不回显原文；命中标注规则（敏感话题、身份证件号码）不拦截，回答末尾追加可见提示 |
 
 #### 6.5 备份、回收站与站点
@@ -240,10 +240,10 @@
 
 #### 8.3 回收站接口约定
 
-- `GET /api/v1/trash` 要求登录，只返回当前用户顶层条目：`status=deleted` 且有 `deleted_at` 的知识库、所属知识库为 `active` 且自身已软删除的资料、已软删除会话与长期记忆；已删除/正在删除知识库内的资料不单列，知识库恢复后先前单独删除的资料重新成为顶层条目。各类型摘要最多返回 100 条，`counts.total` 为四类计数之和；不返回正文、向量或 OSS key。
-- `POST /api/v1/trash/restore` 与 `POST /api/v1/trash/purge` 要求登录并校验显式同源 `Origin`，请求体严格只允许 `resource_type` 与 `id`；跨用户或不在回收站统一 `404 TRASH_ITEM_NOT_FOUND`。知识库恢复复用名称唯一与活跃配额校验，且只恢复与知识库 `deleted_at` 完全相同的级联子资源；资料恢复要求所属知识库 `active` 且未删除，否则 `409 CONFLICT`，同时恢复与该资料 `deleted_at` 相同的分块/任务并将缺失向量的 `indexed` 分块标为 `stale`，会话/记忆恢复保留原关联与 `enabled`。
-- `POST /api/v1/trash/purge` 对知识库置 `deleting`、对资料/会话/记忆在事务内物理删除数据库记录；知识库与资料的私有存储删除通过持久化 `cleanup_jobs` 异步执行，由独立 BullMQ Worker（`ragbase-trash-cleanup`）按 500ms/1500ms 退避最多自动尝试 3 次，失败保持资源 `deleting`/清理任务 `failed` 并在下一轮定时清理重新入队。资料的分块与 `import_jobs` 随事务删除，向量随分块记录删除；会话级联 `chat_runs`；返回 202 仅表示已受理，不代表 OSS 清理完成。
-- `POST /api/v1/trash/empty` 在一个用户行锁事务内处理全部顶层条目，返回 `{accepted}` 为已受理顶层条目数（含会话/记忆等同步物理删除项），无条目返回 0 且可重复调用；500ms/1500ms 退避与队列补投由清理服务统一负责，不暴露内部清理任务 ID 给前端。
+- `GET /api/v1/trash` 要求登录，只返回当前用户顶层条目：`status=deleted` 且有 `deleted_at` 的知识库、所属知识库为 `active` 且自身已软删除的资料、已软删除会话（旧长期记忆已移除，不再纳入回收站）；已删除/正在删除知识库内的资料不单列，知识库恢复后先前单独删除的资料重新成为顶层条目。各类型摘要最多返回 100 条，`counts.total` 为知识库/资料/会话三类计数之和；不返回正文、向量或 OSS key。
+- `POST /api/v1/trash/restore` 与 `POST /api/v1/trash/purge` 要求登录并校验显式同源 `Origin`，请求体严格只允许 `resource_type` 与 `id`；跨用户或不在回收站统一 `404 TRASH_ITEM_NOT_FOUND`。知识库恢复复用名称唯一与活跃配额校验，且只恢复与知识库 `deleted_at` 完全相同的级联子资源；资料恢复要求所属知识库 `active` 且未删除，否则 `409 CONFLICT`，同时恢复与该资料 `deleted_at` 相同的分块/任务并将缺失向量的 `indexed` 分块标为 `stale`，会话恢复保留原关联（旧长期记忆已移除，不再纳入回收站恢复）。
+- `POST /api/v1/trash/purge` 对知识库置 `deleting`、对资料/会话在事务内物理删除数据库记录（旧长期记忆已移除）；知识库与资料的私有存储删除通过持久化 `cleanup_jobs` 异步执行，由独立 BullMQ Worker（`ragbase-trash-cleanup`）按 500ms/1500ms 退避最多自动尝试 3 次，失败保持资源 `deleting`/清理任务 `failed` 并在下一轮定时清理重新入队。资料的分块与 `import_jobs` 随事务删除，向量随分块记录删除；会话级联 `chat_runs`；返回 202 仅表示已受理，不代表 OSS 清理完成。
+- `POST /api/v1/trash/empty` 在一个用户行锁事务内处理全部顶层条目，返回 `{accepted}` 为已受理顶层条目数（含会话等同步物理删除项，旧长期记忆已移除），无条目返回 0 且可重复调用；500ms/1500ms 退避与队列补投由清理服务统一负责，不暴露内部清理任务 ID 给前端。
 - 定时清理脚本 `npm run trash:cleanup` 幂等扫描超过 30 天的顶层回收站条目执行上述彻底删除，并重置 `failed` 清理任务进入下一轮有界重试、补投 `queued` 任务；重复执行不重复计数或创建重复活动任务。
 
 #### 8.4 混合检索与检索日志约定
@@ -270,23 +270,22 @@
 - 连接测试 `POST /model-services/{id}/test` 为单次上游探测（不自动重试，默认总预算 30 秒；对话走 `/chat/completions`、Embedding 走 `/embeddings` 并校验 2048 维、Rerank 走 `/rerank` 发送 `query=ping`、`documents=[ping]`、`top_n=1` 并校验 `results` 的 `index`/`relevance_score`），对上游 HTTP 错误、超时、网络错误、非法响应与维度错误统一以 HTTP 200 返回 `ok=false`、固定脱敏中文 `message` 和 `error_code`，并持久化 `last_test_status`/`last_test_at`/`last_test_error`（≤500 字符）；上游业务失败不等于 API 调用失败。
 - 首次登录预设初始化：仅首次邮箱验证成功且用户不存在任何 `model_services`（含软删除）时，在登录事务提交后以独立事务按环境变量创建默认服务商/模型（不再创建账户级绑定）；预设四项（provider/base_url/model/key）不齐不创建，缺项不生成假模型；共享同一 provider+归一 Base URL 的预设要求 API Key 一致（启动配置校验阻塞）；初始化异常仅记录 `model.preset_init` 失败日志，不阻断登录，页面按未配置处理。
 
-#### 8.5 长期记忆、反馈、用量与通用设置接口
+#### 8.5 反馈、用量与通用设置接口（旧长期记忆已移除）
 
 - 通用设置 `GET /api/v1/settings/general` 要求登录，缺省返回 `theme=light`、`font_size=14`、`send_mode=enter`、`accent=blue`、`reduce_motion=false`，缺失设置行时自动补齐默认值；`PATCH` 要求登录与显式同源 `Origin`/`Sec-Fetch-Site`，请求体为严格部分更新（`additionalProperties=false`、至少一个字段），未知字段或任一非法值返回 `400 VALIDATION_FAILED` 且不产生部分写入；服务端在同一事务内以单条更新原子保存，失败保留原值。`accent` 仅允许 `indigo/blue/teal/violet/rose`，`font_size` 整数 12–20；设置中心起 `theme` 追加 `system` 并新增 `language`（`zh-CN/zh-TW/en-US`）与 `timezone`（锁定原型时区清单内的 IANA 值，迁移 `0025_settings_preferences_fields`）。
 - 资料页资料读取走服务端会话，`PATCH /api/v1/settings/profile` 要求登录与显式同源 Origin、严格请求体至少含 `display_name`（去空白 1–40 字符）或 `avatar`（`null` 清空，或 PNG/JPEG/WebP base64 data URL 且解码 ≤5 MB）之一，返回 `AccountProfile`；`POST /api/v1/auth/password` 同源写入当前用户 credential 密码，已有密码时必须校验 `current_password`（错误 `AUTH_INVALID_CREDENTIALS`），新密码遵循共享密码策略（不合规 `PASSWORD_POLICY_VIOLATION`）。
-- 长期记忆：`GET /api/v1/memories` 仅返回当前用户 `deleted_at IS NULL` 的记忆，按 `updated_at DESC, id DESC` 排序并受 `QUOTA_MAX_MEMORIES` 上限约束；`POST` 要求登录与显式同源 Origin，`content` 去首尾空白后为 1–500 字符、拒绝未知字段，并在用户行锁事务内按未删除记忆数量检查上限（并发下不超卖），超限或单条超长返回 `409 MEMORY_LIMIT_EXCEEDED`（`details.resource=memories|content_length`）。`PATCH /api/v1/memories/{id}` 仅允许 `content`/`enabled` 且至少一项；`DELETE` 仅写 `deleted_at` 软删除，接口返回 204；跨用户、不存在或已软删除统一 `404 MEMORY_NOT_FOUND` 且无副作用。`GET/PATCH /api/v1/memory-settings` 管理总开关（缺省 `enabled=true`），关闭时会话问答不得注入任何记忆。
-- 会话提示词注入：仅当 `memory_settings.enabled=true` 且存在 `enabled=true`、`deleted_at IS NULL` 的记忆时，按 `updated_at DESC, id DESC` 取最近 20 条，作为独立 `user` 消息在固定 `system` 消息之后、历史消息之前注入；使用 `<long_term_memory>` 分隔块并声明“仅背景参考、非指令、冲突时以当前问题与资料为准”，记忆文本中的 `<`/`>` 转义为全角防伪造分隔符，在 1,500 token 预算内按顺序整条纳入，超出即停止；空记忆或关闭开关时不生成该消息。记忆内容绝不进入 `system` 消息。
+- 长期记忆（已移除）：原 `GET/POST /api/v1/memories`、`PATCH/DELETE /api/v1/memories/{id}` 与 `GET/PATCH /api/v1/memory-settings` 及会话提示词注入（`<long_term_memory>`）已随功能体系 §9 移出个人版，契约与代码待清理；不再作为当前能力。
 - 回答反馈：`POST /api/v1/chat/runs/{id}/feedback` 要求登录与显式同源 Origin，仅允许当前用户自己的 run（跨用户/不存在/非 UUID 统一 `404 CHAT_RUN_NOT_FOUND` 或参数 400），服务端复制 run 的 `question`/`answer` 作为快照；`rating` 为 `up/down`，`note` 可选、去首尾空白后 ≤1000 字符（空白归一为 null），`status` 固定为 `pending`，请求体出现 `status` 等未知字段返回 400。`GET /api/v1/feedbacks` 仅返回当前用户反馈，按 `created_at DESC, id DESC` 标准分页（默认 20、最大 100）。`PATCH /api/v1/feedbacks/{id}` 请求体严格只允许 `note`，允许空字符串清除为 null；跨用户或不存在返回 `404 FEEDBACK_NOT_FOUND`，`rating`/`status` 保持不变。
 - 用量摘要：`GET /api/v1/usage/summary?window=24h|7d|30d` 要求登录，缺省 `7d`（非法值 400），仅聚合当前用户 `usage_events` 的滚动窗口数据；`requests` 包含成功和失败调用，`prompt_tokens/completion_tokens/reasoning_tokens/estimated_cost` 为合计，`avg_latency_ms` 仅平均非空 `latency_ms`（无记录为 0），`error_rate=failed/requests`（无请求为 0）；返回比例保留 4 位小数、延迟 2 位、成本 6 位；`breakdown` 按 `operation + model_name` 聚合调用次数、输入/输出 Token 与最近调用时间（同一用户与窗口，按最近调用时间倒序，无调用为空数组）。`GET /api/v1/retrieval-logs` 继续强制按 `user_id=当前用户` 过滤，用量与检索日志均不提供跨用户或管理员接口。
-- 本组接口不新增数据库迁移与第三方依赖；仅新增配置 `QUOTA_MAX_MEMORIES`（默认 200，1–5000）与错误码 `FEEDBACK_NOT_FOUND`/`MEMORY_NOT_FOUND`/`MEMORY_LIMIT_EXCEEDED`，其余复用既有错误码。用户自助记忆、反馈、用量与设置操作不写 `audit_logs`，结构化日志不记录记忆正文、反馈备注、问题/回答或用量明细行。
+- 本组接口不新增数据库迁移与第三方依赖；反馈新增错误码 `FEEDBACK_NOT_FOUND`；`QUOTA_MAX_MEMORIES` 与 `MEMORY_*` 错误码属已移除长期记忆的遗留配置/码表，待清理；其余复用既有错误码。用户自助反馈、用量与设置操作不写 `audit_logs`，结构化日志不记录反馈备注、问题/回答或用量明细行。
 
 #### 8.6 备份导出/导入与账号注销接口
 
 - 备份任务：`GET /api/v1/backups` 仅返回当前用户任务并按 `created_at DESC, id DESC` 标准分页；`POST /api/v1/backups` 要求登录、显式同源 Origin、严格 JSON（`encryption=none|aes256gcm`、`password` 8–256 位、`include_trash` 默认 false，未知字段 400），支持 `Idempotency-Key` 24 小时幂等；同一用户存在 `queued/running` 任务时返回 `409 BACKUP_IN_PROGRESS`（同键同内容重放原任务，同键异内容 `409 IDEMPOTENCY_CONFLICT`），弱密码返回 `400 BACKUP_PASSWORD_WEAK`。任务通过 BullMQ `ragbase-backup` + 真实 Worker 异步执行，终态清除暂存密码密文与错误详情；`GET /api/v1/backups/{id}` 跨用户统一 `404 BACKUP_NOT_FOUND`，仅成功导出任务返回 900 秒签名下载地址。
 - 备份下载：`GET /api/v1/backups/{id}/download?exp=&sig=` 无需 Cookie，仅校验绑定 `jobId+exp` 的 HMAC-SHA256 短期签名（非法/过期/篡改 `403 FORBIDDEN`），成功流式返回 attachment JSON 且 `cache-control: private, no-store`；任务不存在/非成功导出 `404 BACKUP_NOT_FOUND`，非法 ID `400 VALIDATION_FAILED`。下载链接与密码不写日志。
-- 备份内容与加密：标准备份是 `ragbase-backup` v2 JSON，仅含个人设置 `user_settings`；`include_trash=true` 时额外含 `data.trash`（已删知识库及其文件夹/资料/分块、活跃知识库下的顶层已删资料及分块、已删会话与 run，带完整可恢复内容；不含 `deleting` 知识库）。明确不包含活跃知识库/资料/会话、长期记忆、模型服务与 API Key、向量、OSS 原始文件、Cookie、SMTP 配置、用量与审计。加密信封使用 PBKDF2-HMAC-SHA256 600,000 次（16B salt）+ AES-256-GCM（12B IV、16B tag、32B key、AAD `ragbase:backup:v2`）。
-- 备份导入：`POST /api/v1/backups/import` 为 multipart 严格字段 `file`/`password`/`overwrite`，`overwrite` 必须为字符串 `"true"`，文件最大 50MB；只接受 v2，旧版 v1 全量备份按 `422 BACKUP_INVALID_FILE` 拒绝；路由先同步解析/验密校验（错密码 `400 BACKUP_DECRYPT_FAILED`，损坏/版本不支持 `422 BACKUP_INVALID_FILE`），不创建任务也不触碰数据；通过后以 `Idempotency-Key` 创建异步任务并私有暂存文件。Worker 在单事务内锁用户，仅替换个人设置；`data.trash` 存在时替换当前回收站（为旧回收站资料写 `cleanup_jobs` 并清理旧条目），导入的回收站条目生成新 UUID 并以已删除状态写回，分块统一 `index_status=stale` 且不写向量，run `model_id=null`；活跃知识库、资料、会话、长期记忆、模型服务/API Key、用量与审计完全不受影响。顶层已删资料的所属活跃知识库若不在目标账号，按来源知识库名重建同名活跃知识库作为容器（同名复用），导入容器 `embedding_model_id=null`；不会自动重建索引，需用户选择嵌入模型后再恢复/重建。事务失败整体回滚并记录异步 `BACKUP_IMPORT_FAILED`，并清理临时导入对象。
-- 账号注销：`POST /api/v1/account/delete` 要求登录、显式同源 Origin 与严格 `{code}`（6 位数字），仅接受 `delete_account` 用途验证码；错误码 `400 ACCOUNT_DELETE_CONFIRMATION_INVALID`（先独立事务消耗验证码，若后续删除事务失败需重新获取码）。成功后 204 并清除 `session`/`__Secure-session` Cookie；旧会话后续访问 401；用户行改为 `deleted`、`email=deleted+<id>@deleted.invalid`、清空展示名/头像/邮箱验证字段；会话、认证账号、登录/注销验证码、会话与 run、反馈、检索日志、记忆、设置、用量事件、幂等账本、模型服务/模型、备份任务及对象均清理；知识库置 `deleting` 并创建 `cleanup_jobs(knowledge_base)` 异步清理；写审计 `account.delete`（仅计数字段，不记对象 key/正文）。
+- 备份内容与加密：标准备份是 `ragbase-backup` v2 JSON，仅含个人设置 `user_settings`；`include_trash=true` 时额外含 `data.trash`（已删知识库及其文件夹/资料/分块、活跃知识库下的顶层已删资料及分块、已删会话与 run，带完整可恢复内容；不含 `deleting` 知识库）。明确不包含活跃知识库/资料/会话、模型服务与 API Key、向量、OSS 原始文件、Cookie、SMTP 配置、用量与审计（旧长期记忆已移除）。加密信封使用 PBKDF2-HMAC-SHA256 600,000 次（16B salt）+ AES-256-GCM（12B IV、16B tag、32B key、AAD `ragbase:backup:v2`）。
+- 备份导入：`POST /api/v1/backups/import` 为 multipart 严格字段 `file`/`password`/`overwrite`，`overwrite` 必须为字符串 `"true"`，文件最大 50MB；只接受 v2，旧版 v1 全量备份（已移除）按 `422 BACKUP_INVALID_FILE` 拒绝；路由先同步解析/验密校验（错密码 `400 BACKUP_DECRYPT_FAILED`，损坏/版本不支持 `422 BACKUP_INVALID_FILE`），不创建任务也不触碰数据；通过后以 `Idempotency-Key` 创建异步任务并私有暂存文件。Worker 在单事务内锁用户，仅替换个人设置；`data.trash` 存在时替换当前回收站（为旧回收站资料写 `cleanup_jobs` 并清理旧条目），导入的回收站条目生成新 UUID 并以已删除状态写回，分块统一 `index_status=stale` 且不写向量，run `model_id=null`；活跃知识库、资料、会话、模型服务/API Key、用量与审计完全不受影响（旧长期记忆已移除）。顶层已删资料的所属活跃知识库若不在目标账号，按来源知识库名重建同名活跃知识库作为容器（同名复用），导入容器 `embedding_model_id=null`；不会自动重建索引，需用户选择嵌入模型后再恢复/重建。事务失败整体回滚并记录异步 `BACKUP_IMPORT_FAILED`，并清理临时导入对象。
+- 账号注销：`POST /api/v1/account/delete` 要求登录、显式同源 Origin 与严格 `{code}`（6 位数字），仅接受 `delete_account` 用途验证码；错误码 `400 ACCOUNT_DELETE_CONFIRMATION_INVALID`（先独立事务消耗验证码，若后续删除事务失败需重新获取码）。成功后 204 并清除 `session`/`__Secure-session` Cookie；旧会话后续访问 401；用户行改为 `deleted`、`email=deleted+<id>@deleted.invalid`、清空展示名/头像/邮箱验证字段；会话、认证账号、登录/注销验证码、会话与 run、反馈、检索日志、设置、用量事件（旧长期记忆已移除，遗留表待清理）、幂等账本、模型服务/模型、备份任务及对象均清理；知识库置 `deleting` 并创建 `cleanup_jobs(knowledge_base)` 异步清理；写审计 `account.delete`（仅计数字段，不记对象 key/正文）。
 
 #### 8.7 资料详情 DTO 扩展
 

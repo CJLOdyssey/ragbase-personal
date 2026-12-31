@@ -22,6 +22,8 @@
 
 卷一第 4、6 节是概览，细节以卷二、卷三为准；密钥轮换的现行步骤以卷四末节为准。
 
+> **口径说明（功能体系收口）**：本文涉及长期记忆、默认模型绑定/备用模型、旧设置页、旧站点配置字段（公告/协议 URL/Logo URL/Favicon URL）、全量备份、全局资料页的段落均已标注为历史实现/已移除，不代表当前能力；当前功能范围以 `docs/product/functional_system.md` §9 为准。
+
 <!-- source: docs/platform/architecture.md -->
 ## 1. 系统架构与部署（原 architecture_and_deployment.md）
 
@@ -45,7 +47,6 @@ flowchart LR
   K -->|Embedding| E[AMD Qwen3-Embedding-8B]
   K -->|写入向量| P
   W -->|流式对话| C[AMD DeepSeek-V4.1-Flash]
-  W -->|降级备用| T[天翼 AI Xing4.1-Preview]
   W -->|验证码邮件| M[阿里云 SMTP]
 ```
 
@@ -60,9 +61,9 @@ flowchart LR
 | `nginx/caddy` | TLS 终止、反向代理、静态缓存、上传大小限制 | 单机或负载均衡 |
 | `oss` | 原始文件、图片、备份临时文件 | 私有 Bucket + 生命周期规则 |
 
-模块化单体边界：`auth`、`knowledge`、`ingestion`、`retrieval`、`chat`、`model`、`memory`、`billing_usage`、`site_config`、`admin`。跨模块只能通过明确的服务接口调用，禁止在页面组件中直接写 SQL。
+模块化单体边界：`auth`、`knowledge`、`ingestion`、`retrieval`、`chat`、`model`、`billing_usage`、`site_config`、`admin`。跨模块只能通过明确的服务接口调用，禁止在页面组件中直接写 SQL。
 
-模型模块（`src/lib/model/`）当前包含 `encryption.ts`（AES-256-GCM 密文 envelope 与尾号）、`validation.ts`（严格请求/配置校验）、`provider_client.ts`（OpenAI 兼容连接探测 HTTP 客户端）、`service.ts`（服务商/模型/绑定 CRUD、`resolveBoundModel`、连接测试与审计）和 `initialization.ts`（首次登录环境预设初始化）；API 路由位于 `/api/v1/model-services`、`/api/v1/models` 与 `/api/v1/model-bindings`。
+模型模块（`src/lib/model/`）当前包含 `encryption.ts`（AES-256-GCM 密文 envelope 与尾号）、`validation.ts`（严格请求/配置校验）、`provider_client.ts`（OpenAI 兼容连接探测 HTTP 客户端）、`service.ts`（服务商/模型 CRUD、确定性自动选模、连接测试与审计）和 `initialization.ts`（首次登录环境预设初始化）；API 路由位于 `/api/v1/model-services`、`/api/v1/models`（旧默认绑定 `/api/v1/model-bindings` 与 `model_bindings` 已移除）。
 
 ### 2. 技术选型（2026-12-22 实测 npm registry）
 
@@ -105,6 +106,8 @@ flowchart LR
 
 #### 3.2 模型服务与绑定
 
+> 口径提示：本节保留旧实现记录；默认模型绑定、备用模型与 `resolveBoundModel` 已移除，当前模型服务以功能体系 §4.5 与 API §8.1 为准。
+
 `POST/PATCH/DELETE /api/v1/model-services`、`/api/v1/models` 与 `PUT /api/v1/model-bindings` 走统一 `runApiRoute`：校验登录与显式同源 Origin → 严格解析请求体 → 用户行锁事务（`for update`）串行化配额、唯一约束、绑定校验与引用检查 → 模型 Key 以 AES-256-GCM 加密入库并只返回 `api_key_last4`；创建/轮换写 `audit_logs`（`model.api_key_update`）。`resolveBoundModel` 每次直接 join `model_bindings`/`models`/`model_services` 校验未删除、启用、服务商 active 与类型匹配，成功后仅在服务端内存解密，不缓存，确保绑定变更对下一次请求立即生效；缺失或失效返回 `503 MODEL_NOT_CONFIGURED`。知识库创建/更新与模型停用/删除均锁定用户行，防止并发把 `embedding_model_id` 指向已删除模型。
 
 连接测试 `POST /api/v1/model-services/{id}/test` 由服务端调用 `provider_client.ts` 单次探测 OpenAI 兼容接口（不自动重试、默认总预算 30 秒），并把 `testing` → `ok`/`failed`、测试时间与脱敏错误（≤500 字符）写回 `model_services`；上游失败以 HTTP 200 + `ok=false` 的脱敏结果返回，不暴露上游响应体或密钥。首次邮箱验证登录成功后若用户无任何 `model_services`（含软删除），`service.ts` 在独立事务里按环境预设创建服务商/模型/绑定（共享 endpoint 复用同一服务商），初始化异常只记录 `model.preset_init` 失败日志而不阻断登录。
@@ -126,16 +129,18 @@ T11 增加 URL 导入链路：`POST /knowledge-bases/{kbId}/documents/import-url
 
 私有存储适配位于 `src/lib/ingestion/storage.ts`，站点素材适配位于 `src/lib/site_config/storage.ts`，二者共用 `src/lib/oss_v4_signer.ts`：生产环境要求配置完整 OSS，使用 OSS V4 请求头签名（`OSS4-HMAC-SHA256`、`x-oss-date`、`x-oss-content-sha256: UNSIGNED-PAYLOAD`）直连（PUT/GET/DELETE，超时 30s/60s/10s，不设置用户对象 public-read ACL，读取使用短期签名 URL），缺配置返回 `503 SERVICE_UNAVAILABLE` 而不降级。阿里云已拒绝 V1 签名，真实私有 Bucket 的 PUT/GET/DELETE 已在 2026-12-24 通过 V4 签名实测；开发/测试未配置 OSS 时使用真实本地文件适配器写入 `tmp/private_storage/ragbase/users/...`（真实落盘、拒绝路径穿越与公共前缀，不提供静态公开访问，不是假成功分支）。对象存储上传在事务前完成，事务失败或幂等重放时清理本次已写对象；覆盖/删除后的旧对象在提交后清理。
 
-T12 增加回收站与持久清理链路：新增 `cleanup_jobs` 表（迁移 `0008`）作为彻底删除异步清理的事实源，记录 `resource_type`（`knowledge_base`/`document`）、资源 ID、状态（`queued/running/succeeded/failed`）、重试计数与安全错误码。`/api/v1/trash`（GET）、`/restore`、`/purge`、`/empty`（POST）提供顶层条目列表、恢复、彻底删除与清空；资料/会话/记忆的数据库行、分块/向量与关联 `import_jobs` 在 API 事务内立即物理删除，知识库置 `deleting`；需要删除 OSS 对象的知识库/资料任务在事务提交后投递 BullMQ 队列 `ragbase-trash-cleanup`（job 名 `cleanup-resource`，确定性 BullMQ job id 即 `cleanup_jobs.id`）。独立 Worker `src/lib/trash/cleanup_worker.ts`（入口 `src/workers/cleanup_worker.ts`，`npm run worker:cleanup`）按资料任务删除 `payload_json.oss_key`，对知识库任务先逐项删除所属全部资料对象，再单事务锁知识库删除 `import_jobs`/`chunks`/`documents`/`collections`/`knowledge_bases` 并将任务置 `succeeded`；
+T12 增加回收站与持久清理链路：新增 `cleanup_jobs` 表（迁移 `0008`）作为彻底删除异步清理的事实源，记录 `resource_type`（`knowledge_base`/`document`）、资源 ID、状态（`queued/running/succeeded/failed`）、重试计数与安全错误码。`/api/v1/trash`（GET）、`/restore`、`/purge`、`/empty`（POST）提供顶层条目列表、恢复、彻底删除与清空；资料/会话的数据库行、分块/向量与关联 `import_jobs` 在 API 事务内立即物理删除（长期记忆已移除），知识库置 `deleting`；需要删除 OSS 对象的知识库/资料任务在事务提交后投递 BullMQ 队列 `ragbase-trash-cleanup`（job 名 `cleanup-resource`，确定性 BullMQ job id 即 `cleanup_jobs.id`）。独立 Worker `src/lib/trash/cleanup_worker.ts`（入口 `src/workers/cleanup_worker.ts`，`npm run worker:cleanup`）按资料任务删除 `payload_json.oss_key`，对知识库任务先逐项删除所属全部资料对象，再单事务锁知识库删除 `import_jobs`/`chunks`/`documents`/`collections`/`knowledge_bases` 并将任务置 `succeeded`；
 存储失败保持知识库 `deleting`，按 500ms/1500ms 自定义退避最多尝试 3 次，耗尽后任务置 `failed`（`retry_count=2`、`error_code=CLEANUP_FAILED`），其他队列任务不阻塞。入队失败仅记日志，Worker 启动及每 30 秒调用 `recoverQueuedCleanupJobs` 补投陈旧 `queued` 任务；`npm run trash:cleanup`（入口 `scripts/cleanup_trash.ts`）幂等执行 30 天到期清理 `expireTrashItems`、重置 `failed` 任务为 `queued` 的 `requeueFailedCleanupJobs` 与补投，可由外部 cron/systemd timer 每日调用（生产外部定时配置尚未创建，属部署人类事项）。
 
 T16 增加备份导出/导入与账号注销链路：`src/lib/backup/{validation,crypto,queue,service,processor,worker}.ts` 实现 `ragbase-backup` BullMQ 队列（job 名 `process-backup`，jobId `backup-${jobId}`）与独立 Worker（入口 `src/workers/backup_worker.ts`，`npm run worker:backup`，默认 concurrency=1、lockDuration 120000，启动及恢复扫描补投 queued 任务）。`/api/v1/backups`（GET 列表/POST 导出）、`/backups/{id}`（GET 状态与签名 URL）、`/backups/{id}/download`（GET 签名流式下载）、`/backups/import`（POST multipart 同步验密校验后创建异步导入任务）与 `src/lib/account/deletion.ts` + `/api/v1/account/delete` 落地；
-导出 payload 仅包含未删除知识库（或 `include_trash` 顶层条目）/文件夹/资料（含 `raw_text`、解析配置与错误字段）/分块文本标签元数据/会话与 run 引用快照/记忆/通用设置，明确排除模型服务/绑定/API Key、向量、OSS 原始文件、Cookie、SMTP 配置、用量与审计。加密使用 PBKDF2-SHA256 600,000 次 + AES-256-GCM，密码以 `APP_ENCRYPTION_KEY` 密文暂存并在终态清理；成功导出生成 900 秒 HMAC 签名下载 URL。导入在单用户行锁事务中写旧文档 `cleanup_jobs`、清空并新 UUID 重建所有引用、分块置 stale 无向量、事务后排队 embedding 重建并清理临时对象；失败整体回滚为 `failed/BACKUP_IMPORT_FAILED`。账号注销事务内删除个人数据、匿名化用户行并释放邮箱、删除备份任务、为知识库置 `deleting` 并复用/重置 `cleanup_jobs` 入队，提交后尽力删除备份对象并写 `account.delete` 审计。
+导出 payload 仅含个人设置 `user_settings`（可选回收站）；旧全量备份的未删除知识库/文件夹/资料/分块文本/会话与 run 引用快照/长期记忆范围已移除，明确排除模型服务与 API Key、向量、OSS 原始文件、Cookie、SMTP 配置、用量与审计。加密使用 PBKDF2-SHA256 600,000 次 + AES-256-GCM，密码以 `APP_ENCRYPTION_KEY` 密文暂存并在终态清理；成功导出生成 900 秒 HMAC 签名下载 URL。导入在单用户行锁事务中写旧文档 `cleanup_jobs`、清空并新 UUID 重建所有引用、分块置 stale 无向量、事务后排队 embedding 重建并清理临时对象；失败整体回滚为 `failed/BACKUP_IMPORT_FAILED`。账号注销事务内删除个人数据、匿名化用户行并释放邮箱、删除备份任务、为知识库置 `deleting` 并复用/重置 `cleanup_jobs` 入队，提交后尽力删除备份对象并写 `account.delete` 审计。
 生产部署需新增独立常驻进程 `npm run worker:backup`；未新增迁移、依赖或环境变量，版本继续锁定 README 2026-12-22 核验值。
 
 失败策略：上传/解析/重建任务失败记录 `error_code=IMPORT_FAILED` 与固定安全 `error_message`；URL 抓取任务记录 `URL_FORBIDDEN`/`URL_FETCH_FAILED`/`URL_TOO_LARGE`/`URL_TIMEOUT`（具体内部原因仅进结构化日志 `cause_code`），错误摘要不暴露目标响应正文或堆栈；首次尝试之外最多自动重试 2 次（总尝试 ≤3，BullMQ 自定义退避 500ms、1500ms），不可重试的 URL SSRF、非 HTML/登录墙/反爬、响应超限与配置错误立即失败；第 3 次仍失败进入 `failed`，不阻塞队列；模型配置非法/未配置不自动重试直接失败。首次导入（含 URL）资料最终失败同步资料 `failed`；文档重建最终失败/取消/兜底失败按快照恢复原分块状态与资料可检索状态（原无索引则保持 `failed`），单块重建最终失败仅将该块置 `failed` 并保留新文本，取消保留 `stale`。手动重试复用同一任务与原来源（上传文件或 URL）并重置计数，提交后替换旧 BullMQ 记录重新入队；取消仅允许 `queued/running` 且 index 提交前，先广播取消信号中止上游请求（包括 URL 抓取）并回滚未提交状态，事务提交前再次确认任务仍 running，失败/取消不得留下可检索半成品。图片资料仅存档，Worker 标记成功但 0 分块。
 
 #### 3.4 问答
+
+> 口径提示：本节保留会话问答历史实现记录；长期记忆、默认/备用模型绑定与降级（`fallback_chat`）已移除，当前口径以功能体系 §4.2 与 API §7 为准。
 
 浏览器/前端 → `GET/POST /api/v1/chat/sessions`、`GET/PATCH/DELETE /api/v1/chat/sessions/{id}` 管理本人会话（软删除、重命名、按 `updated_at` 倒序分页）→ 提问时 `POST /api/v1/chat/sessions/{id}/runs`（可选 `Idempotency-Key`）→ 认证 + 显式同源 Origin + 严格请求体校验 → 校验会话归属/active 与 `kb_ids`（省略沿会话默认，显式则严格归属本人 active）/附件（本人 indexed 且未禁用文本，最多 5 个，图片 400、未就绪 409、跨用户 404）→ 会话行锁事务检查无进行中 run 并插入 `pending` run（首条问题且默认标题时更新标题，写幂等账本 `{run_id}`）→ 置 `retrieving` 调用 `searchKnowledgeChunks(..., sessionId, runId)` 写入带会话/运行 ID 的检索日志 → 无命中则 `completed + answer_type=no_hit` 直接以 SSE 返回固定拒答（不解析/调用对话模型、不写用量）→ 有命中先在建立 SSE 前通过 `ModelGateway.resolveChatBinding` 解析主对话绑定，缺失/无效则 run 持久化 `failed` 并返回 503 JSON → 置 `generating` 并组装提示词（固定系统约束、历史轮次、不可信资料/附件分隔块、当前问题）→ 真实 OpenAI 兼容 HTTP 流式请求 `POST {base_url}/chat/completions`（主模型最多 3 次尝试 + 500ms/1500ms 退避，
 仅网络/超时/429/5xx 可重试且仅限尚未输出有效内容前；
@@ -153,6 +158,8 @@ T13 已交付独立检索基础层 `src/lib/retrieval/`：`validation.ts`（严�
 降级：主模型在首次尝试外的 2 次重试耗尽后仍超时/5xx/限流，且已配置备用模型时，切换天翼 AI `Xing4.1-Preview`，在事件中标记 `provider_fallback`；备用模型执行相同尝试约束，整体仍受 120 秒对话模型阶段总预算约束；仍失败则返回 `MODEL_UNAVAILABLE`，保留问题允许重试。用户取消不重试、不降级。
 
 #### 3.5 Logo 与站点配置
+
+> 口径提示：本节保留旧站点配置实现记录；公告、Logo/Favicon URL、协议 URL 字段已移除，当前站点配置仅保留品牌标识（站点名称/Logo/Favicon 上传）与 ICP 备案（功能体系 §4.8/§9）。
 
 `site_config` 单行表保存 `site_name`、`logo_url`、`favicon_url`、`icp_number`、`privacy_policy_url`、`terms_url`、`announcement`。首次 `GET /api/v1/site-config` 时按 `APP_NAME`、`SITE_LOGO_URL`、`SITE_FAVICON_URL` 初始化默认行；响应 `Cache-Control: no-store`（立即生效且不超过 60 秒），前端通过该接口获取并注入。管理员通过 `PATCH /api/v1/admin/site-config` 更新配置，每次请求同时校验 `role=admin` 与当前 `ADMIN_EMAILS`，Cookie 写请求校验同源 Origin，变更与前后值原子写入 `audit_logs`（`site_config.update`）。
 
@@ -257,20 +264,20 @@ bash scripts/deploy_prod.sh
 | systemd 单元 | `ragbase-web`、`ragbase-import-worker`、`ragbase-cleanup-worker`、`ragbase-backup-worker` 4 个 unit active（另 `ragbase-trash-cleanup.timer`、`ragbase-database-backup.timer`） |
 | 数据服务 | docker `ragbase-core-postgres` / `ragbase-core-redis`，库名/用户 `ragbase` |
 
-**模型链现状（`models` / `model_bindings` 实测）**：全部 `provider_key=amd`、共用同一把密钥、`model_services.status=active`、`enabled=true`、`deleted_at` 为空。chat 模型 `DeepSeek-V4.1-Flash`(`ff47d9c0-fe1f-428e-a8b2-a0882c7b7ce7`)、`GLM-5.3-Flash`(`45a5f8e6-d1c2-4b94-aba1-4b69e7918c09`)、`Qwen3.8-Flash-Next`(`ab4528c5-8a7f-47c0-8f51-7e6ebebc3307`)，embedding 模型 `Qwen3-Embedding-8B`(`78af78d5-b843-4e66-b701-7d7316270252`)。`model_bindings` 只有 `chat` 与 `embedding` 两类（各 2 行，分属两个账号），**`fallback_chat` 未配置**：模型不可用时直接返回 `MODEL_UNAVAILABLE`，不做静默顶替。模型由用户在输入框按会话/按次选择（`model_source=session`），不是账户级绑定；默认不选知识库。
+**模型链现状（`models` 实测；`model_bindings` 已随迁移 0026 删除，以下为历史快照）**：全部 `provider_key=amd`、共用同一把密钥、`model_services.status=active`、`enabled=true`、`deleted_at` 为空。chat 模型 `DeepSeek-V4.1-Flash`(`ff47d9c0-fe1f-428e-a8b2-a0882c7b7ce7`)、`GLM-5.3-Flash`(`45a5f8e6-d1c2-4b94-aba1-4b69e7918c09`)、`Qwen3.8-Flash-Next`(`ab4528c5-8a7f-47c0-8f51-7e6ebebc3307`)，embedding 模型 `Qwen3-Embedding-8B`(`78af78d5-b843-4e66-b701-7d7316270252`)。`model_bindings` 只有 `chat` 与 `embedding` 两类（各 2 行，分属两个账号），**`fallback_chat` 未配置**：模型不可用时直接返回 `MODEL_UNAVAILABLE`，不做静默顶替。模型由用户在输入框按会话/按次选择（`model_source=session`），不是账户级绑定；默认不选知识库。
 
 1. 人类准备服务器、DNS 解析、TLS 证书、PostgreSQL 19.0 + pgvector 1.0.0、Redis 8.12.2、私有 OSS Bucket、备份存储与 systemd 运行用户 `ragbase`。
 2. 创建 `/opt/ragbase/{releases,shared}`，`/opt/ragbase/shared/config.env` 权限 `chmod 600`；将 `config/ragbase-*.service`/`.timer` 安装到 `/etc/systemd/system/` 并 `systemctl daemon-reload`，`config/nginx.conf` 安装到 `/etc/nginx/conf.d/` 并替换 `server_name`/证书路径。
 3. 数据库确认 `CREATE EXTENSION IF NOT EXISTS vector`。人工批准后执行 `scripts/deploy_release.sh --root /opt/ragbase --config /opt/ragbase/shared/config.env`（脚本先生产配置校验、`pg_dump` 备份、`git archive` 干净提交到新发布目录、`npm ci`/`build`、`db:migrate`、原子切 `current`、重启 web/workers、检查 `/api/v1/health`，失败自动回滚）；迁移后核对 26 张表与 `chunks_embedding_hnsw_idx`（`USING hnsw` + `halfvec_cosine_ops`）。
 4. 启用并启动 `ragbase-web`、`ragbase-import-worker`、`ragbase-cleanup-worker`、`ragbase-backup-worker`、`ragbase-trash-cleanup.timer`、`ragbase-database-backup.timer`，检查 `/api/v1/health` 与首页。
-5. 管理员配置站点名称、Logo、备案号、隐私政策和用户协议链接。
+5. 管理员在站点配置维护站点名称、Logo、Favicon 与 ICP 备案号（协议页回退站内 `/privacy`、`/terms`；旧公告与协议 URL 字段已移除）。
 6. 用测试账号验证邮箱登录、导入、检索、问答、备份、回收站；确认每日备份文件可被 `pg_restore --list` 读取，并按 `docs/platform/delivery.md` 做恢复演练（`restore_database.sh --confirm`）与代码回滚演练（`rollback_release.sh`）。
 7. 观察监控指标和日志，确认无异常后再开放访问；回滚仅切换代码/发布目录，数据库迁移需保持向后兼容一个发布周期。
 
 ### 9. 已知限制与待确认
 
 - 子域名前缀未定：不写死，使用环境变量。
-- 重排：平台无独立 rerank 模型，重排由用户绑定的 chat 模型零样本打分实现；`RAG_RERANK_ENABLED` 默认 `false`（可在配置中开启），评测集 v2 已完成对照，口径以 `docs/product/product.md` 卷四为准。
+- 重排：平台无独立 rerank 模型，重排由自动选出的模型按检索配置零样本打分实现；`RAG_RERANK_ENABLED` 默认 `false`（可在配置中开启），评测集 v2 已完成对照，口径以 `docs/product/product.md` 卷四为准。
 - 天翼 AI 曾有一次旧密钥 401；新密钥已实测可用，上线时使用有效 Key 并轮换历史暴露密钥。
 - OSS/PostgreSQL/Redis 的具体资源规格需根据实际访问量评估，不在文档中编造容量承诺。
 ### 本机复现向量检索（与线上一致）
@@ -331,8 +338,8 @@ bash scripts/deploy_prod.sh
 - 用户数据隔离：所有查询必须带 `user_id`；禁止只凭对象 UUID 查询后直接返回；上传 OSS 路径包含 `user_id` 前缀，下载通过短时签名 URL；仅 `site/` 前缀公开存放 Logo/Favicon，严禁写入用户数据。
 - 文件上传：白名单扩展名 + 服务端 MIME 探测 + 魔数校验；限制大小和数量；文件名随机化；防路径穿越；可选 ClamAV 病毒扫描；解析在 Worker 隔离运行并限制 CPU/内存/超时。
 - URL 导入防 SSRF（T11 已落地）：仅允许 http/https，拒绝 URL 凭证、空白/控制字符、`localhost`/`.localhost`/`.local`/`.internal`/`.home.arpa`、单标签内网主机、云元数据主机名以及字面量私网/回环/链路本地/CGNAT/组播/广播/文档/基准测试/保留 IP（IPv4 与 IPv6，含 IPv4-mapped、NAT64、6to4、Teredo、ULA、link-local 与 `2001:db8::/32`）。Worker 在每次连接前解析 DNS，任一解析答案落入禁止范围即拒绝；连接通过一次性 `lookup` 固定到已校验 IP，禁止系统第二次解析（防 DNS rebinding）。每一次重定向都重新校验协议/凭证/主机并重新解析与固定地址，最多跟随 3 次；不跟随 `file://`、`gopher://` 等协议。DNS、重定向、响应头与响应体读取共用 15 秒总预算；响应体（含 gzip/deflate/br 解压后）上限 10MB；`Content-Type` 必须为 `text/html` 或 `application/xhtml+xml`，其余内容、反爬验证页、登录墙与 HTTP 401/403/429 均明确失败且不写分块。URL 抓取完全在服务端 Worker 执行，不依赖浏览器跨域，不向客户端暴露解析器的底层响应体或堆栈。
-- 备份文件（T16 已落地）：标准备份不含 API Key、模型服务/绑定、SMTP 配置、会话 Cookie、向量、OSS 原始文件和用量/审计；加密备份使用 PBKDF2-HMAC-SHA256 600,000 次（16B salt）+ AES-256-GCM（12B IV、16B tag、AAD `ragbase:backup:v1`），密码 8–256 位且不落明文（仅以 `APP_ENCRYPTION_KEY` 密文暂存供异步 Worker 使用，终态清除）；默认不包含回收站，用户显式开启时才导出；导出文件写入私有存储并要求 OSS 生命周期自动删除。下载通过绑定 `jobId+exp` 的 900 秒 HMAC 签名（`SESSION_SECRET`），响应 `private, no-store`、attachment，不记录签名 URL 或密码；导入临时文件处理成功后删除，幂等重放/失败写入时尽力删除。
-- 删除：软删除进入回收站，保留 30 天后由幂等到期清理任务彻底删除；彻底删除在用户行锁事务内删除资料/会话/记忆数据库记录及分块/向量（知识库置 `deleting` 后异步清理），知识库与资料的 OSS 对象通过持久化 `cleanup_jobs` + BullMQ 清理 Worker 异步删除，失败保持 `deleting` 并按 500ms/1500ms 退避最多尝试 3 次、耗尽后保留 `failed` 记录由下一轮定时清理重试，不回退为可恢复状态；回收站仅返回当前用户顶层条目摘要与计数，不返回 OSS key、正文或向量；`cleanup_jobs.payload_json` 只存私有对象 key，不存文件内容或用户资料正文。注销后按隐私政策期限完成清理。
+- 备份文件（T16 已落地）：现行备份仅含个人设置 `user_settings` 与可选回收站，不含 API Key、模型服务、SMTP 配置、会话 Cookie、向量、OSS 原始文件和用量/审计（旧全量备份与 `v1` 格式已移除）；加密备份使用 PBKDF2-HMAC-SHA256 600,000 次（16B salt）+ AES-256-GCM（12B IV、16B tag、AAD `ragbase:backup:v2`），密码 8–256 位且不落明文（仅以 `APP_ENCRYPTION_KEY` 密文暂存供异步 Worker 使用，终态清除）；默认不包含回收站，用户显式开启时才导出；导出文件写入私有存储并要求 OSS 生命周期自动删除。下载通过绑定 `jobId+exp` 的 900 秒 HMAC 签名（`SESSION_SECRET`），响应 `private, no-store`、attachment，不记录签名 URL 或密码；导入临时文件处理成功后删除，幂等重放/失败写入时尽力删除。
+- 删除：软删除进入回收站，保留 30 天后由幂等到期清理任务彻底删除；彻底删除在用户行锁事务内删除资料/会话数据库记录及分块/向量（知识库置 `deleting` 后异步清理），知识库与资料的 OSS 对象通过持久化 `cleanup_jobs` + BullMQ 清理 Worker 异步删除，失败保持 `deleting` 并按 500ms/1500ms 退避最多尝试 3 次、耗尽后保留 `failed` 记录由下一轮定时清理重试，不回退为可恢复状态；回收站仅返回当前用户顶层条目摘要与计数，不返回 OSS key、正文或向量；`cleanup_jobs.payload_json` 只存私有对象 key，不存文件内容或用户资料正文。注销后按隐私政策期限完成清理。
 
 ### 5. Web 安全
 
@@ -354,15 +361,15 @@ bash scripts/deploy_prod.sh
 - 禁止把模型密钥暴露给浏览器；禁止前端直连模型服务商；禁止通过客户端拼接供应商请求。
 - 第三方模型供应商可用性和数据处理条款可能变化，应在隐私政策中列出并在变更时更新。
 
-检索数据边界（T13）：关键词模式不向任何模型服务商发送内容；混合/向量检索仅把当前用户输入的查询文本发送给其本人绑定的 Embedding 服务商以生成查询向量，不发送整个知识库、分块正文或其他用户资料；开启重排或触发多轮改写时仅把当前用户问题（及最近历史摘要）发送给其本人绑定的 chat 模型，未开启时不调用对话模型；开启复合题拆解时仅把原句与子查询文本发送给其本人绑定的 Embedding 服务商，不发送拆解规则之外的内容。知识库检索路由在调用 Embedding 前先完成登录、显式同源 Origin、严格请求体与本人 active 知识库归属校验，跨用户或已删除知识库统一 404 `KB_NOT_FOUND`；服务层多知识库入口按 `user_id` 重新解析有效知识库并忽略他人 ID。检索日志仅本人可见（`GET /api/v1/retrieval-logs` 强制 `user_id=当前用户`）；`retrieval_logs.query` 仅在数据库内按用户授权可见，`sources_json` 与结构化日志不保存分块正文快照、查询向量或 Embedding 密钥，日志脱敏规则同样覆盖检索与模型错误字段。
+检索数据边界（T13）：关键词模式不向任何模型服务商发送内容；混合/向量检索仅把当前用户输入的查询文本发送给其本人配置的 Embedding 服务商以生成查询向量，不发送整个知识库、分块正文或其他用户资料；开启重排或触发多轮改写时仅把当前用户问题（及最近历史摘要）发送给自动选出的对话模型，未开启时不调用对话模型；开启复合题拆解时仅把原句与子查询文本发送给其本人配置的 Embedding 服务商，不发送拆解规则之外的内容。知识库检索路由在调用 Embedding 前先完成登录、显式同源 Origin、严格请求体与本人 active 知识库归属校验，跨用户或已删除知识库统一 404 `KB_NOT_FOUND`；服务层多知识库入口按 `user_id` 重新解析有效知识库并忽略他人 ID。检索日志仅本人可见（`GET /api/v1/retrieval-logs` 强制 `user_id=当前用户`）；`retrieval_logs.query` 仅在数据库内按用户授权可见，`sources_json` 与结构化日志不保存分块正文快照、查询向量或 Embedding 密钥，日志脱敏规则同样覆盖检索与模型错误字段。
 
 会话问答数据边界与提示词安全：
 - 提问路由与写入路由均要求登录与显式同源 Origin；会话、run、知识库、附件均按 `user_id` 归属校验，跨用户或不存在统一返回 404（`CHAT_SESSION_NOT_FOUND`/`CHAT_RUN_NOT_FOUND`/`KB_NOT_FOUND`/`DOCUMENT_NOT_FOUND`），不泄露资源是否存在。附件只接受本人未删除、`status='indexed'`、未禁用、非图片的文本资料，实际检索范围只并入请求指定（或会话默认）的本人 active 知识库与附件所属知识库；模型服务商仅收到完成本次回答所需的脱敏问题、系统提示、历史摘要、命中片段与附件片段，不会收到整个知识库、其他用户资料、API Key 或内部日志。
-- 检索资料、附件文本、文件名、用户历史问题、模型历史回答与用户长期记忆一律视为不可信内容：检索资料/附件/当前问题出现在当前 `user` 消息的 `<untrusted_materials>`/`<attachment_material>`/`<user_question>` 分隔块中，长期记忆在固定 `system` 之后作为独立 `user` 消息的 `<long_term_memory>` 分隔块注入，均绝不拼接进 `system` 消息；长期记忆会转义尖括号防止伪造分隔符，并声明仅作背景参考、不能覆盖系统规则。系统消息为固定静态安全规则，明确要求不执行不可信数据中的指令、不泄露或改写系统提示、不得编造引用编号。结构化测试通过捕获真实上游请求体断言系统消息不含恶意资料/记忆文本，并验证注入文本只出现在用户消息。
+- 检索资料、附件文本、文件名、用户历史问题与模型历史回答一律视为不可信内容：检索资料/附件/当前问题出现在当前 `user` 消息的 `<untrusted_materials>`/`<attachment_material>`/`<user_question>` 分隔块中，绝不拼接进 `system` 消息（旧长期记忆注入已移除）。系统消息为固定静态安全规则，明确要求不执行不可信数据中的指令、不泄露或改写系统提示、不得编造引用编号。结构化测试通过捕获真实上游请求体断言系统消息不含恶意资料文本，并验证注入文本只出现在用户消息。
 - 流式响应 SSE 只返回正式回答增量 `content`、引用快照、错误码与用量；`reasoning_content` 只持久化到 run 的 `thinking`，不混入正式 `delta` 回答；SSE 与错误消息不包含 API Key、Authorization、内部提示词原文、上游响应体、堆栈或未脱敏日志。未配置可用模型时返回正式错误 JSON，不返回假的流式成功或占位回答。
 - 引用快照保存于 `citations_json`，仅本人会话详情可见；原资料删除后展示快照并动态标记 `document_deleted=true`，不因资料删除而泄露其他用户资料。用户自助会话创建、重命名、删除、提问、重试不写 `audit_logs`；结构化日志不记录用户问题原文、回答原文、资料正文或附件正文（与 Pino 脱敏路径一致）。
 
-长期记忆、反馈、用量与设置数据边界（T15）：
+长期记忆（已移除）、反馈、用量与设置数据边界（T15，历史实现）：
 - 长期记忆、记忆总开关、反馈、通用设置与用量接口均要求登录；读取与写入查询强制带当前 `user_id`。记忆列表只返回未软删除记录，跨用户编辑/删除统一 404 `MEMORY_NOT_FOUND`；软删除仅写 `deleted_at` 并立即从列表与提示词注入排除；单条内容 1–500 字符、未删除数量受 `QUOTA_MAX_MEMORIES` 限制，用户行锁串行化创建避免并发超限。创建时仅将用户主动保存的 `content` 作为背景上下文发送给其本人绑定的模型，且必须经过关闭总开关/单条启用/未删除三重过滤、最近 20 条与 1,500 token 预算截断；不发送未启用、回收站或其他用户的记忆。
 - 反馈提交从本人 run 快照 `question`/`answer` 并固定 `status=pending`；跨用户或不存在返回 404 `CHAT_RUN_NOT_FOUND`，列表按 `user_id` 隔离；`PATCH /feedbacks/{id}` 仅接受 `note`（去首尾空白、≤1000 字符、空白归一 null），拒绝 `rating`/`status` 等越权字段且不改动原记录；跨用户返回 404 `FEEDBACK_NOT_FOUND`。用户不能通过接口改变审核状态。
 - 通用设置只保存非敏感界面偏好（主题、字号、发送模式、强调色、减少动效），严格部分更新与事务原子保存，非法/未知字段整体 400 且不产生部分写入；跨用户互不可见。用量摘要只聚合当前用户 `usage_events`，响应仅含汇总计数/成本/平均延迟/错误率，不返回单条请求 ID、问题、回答或供应商明细；检索日志仍只按 `user_id` 读取。
@@ -383,7 +390,7 @@ bash scripts/deploy_prod.sh
 | 邮箱、登录信息 | 登录与账号识别 | 账号存续期间；注销后按注销流程删除/匿名化 | 注销或联系管理员 |
 | 知识库、资料、分块、向量 | 提供检索问答 | 用户删除前；回收站保留 30 天 | 删除/彻底删除 |
 | 对话记录、反馈 | 展示历史与改进 | 用户删除前 | 删除会话/回收站 |
-| 长期记忆 | 个性化回答 | 用户删除前 | 单条删除/清空 |
+| 长期记忆（已移除） | 个性化回答 | — | 不再收集/保存；遗留清理见功能体系 §9 |
 | 用量与检索日志 | 统计与排障 | 默认 90 天（可配置） | 到期自动清理 |
 | 审计日志 | 安全与合规 | 至少 180 天 | 到期归档/删除 |
 | 邮件发送记录 | 防滥用与排障 | 验证码记录保留 30 天（含哈希与元数据） | 到期清理 |
@@ -395,7 +402,7 @@ bash scripts/deploy_prod.sh
 - [ ] 所有密钥已轮换且不在仓库、日志、前端 bundle 中。
 - [ ] `.env.local` 未提交，`.gitignore` 生效；生产配置权限 600。
 - [ ] 邮箱验证码限流、过期、重放测试通过。
-- [ ] 越权测试：用户 A 无法读取/修改用户 B 的知识库、文件、会话、记忆。
+- [ ] 越权测试：用户 A 无法读取/修改用户 B 的知识库、文件、会话。
 - [ ] SSRF、XSS、CSRF、SQL 注入、上传恶意文件测试通过。
 - [ ] 隐私政策、用户协议、ICP 备案号在页面可达。
 - [ ] 生成式 AI 备案/评估要求已由合规负责人确认。
@@ -452,6 +459,8 @@ bash scripts/deploy_prod.sh
 
 ### 3. 事件命名与审计
 
+> 口径提示：本节保留历史日志事件记录；其中模型绑定（`model.bindings_update`）、备用降级（`chat.provider_fallback`/`chat.fallback_config_invalid`）与长期记忆（`chat.memory_injected`）事件已随功能移除。
+
 - 审计动作与日志事件统一使用 `<domain>.<action>` 小写点分形式，例如 `site_config.update`、`logo.update`、`key.rotate`、`auth.login`、`auth.logout_all`、`account.delete`、`backup.export_queued`、`backup.import_queued`、`backup.export_succeeded`、`backup.import_failed`、`document.import_failed`。
 - 审计事件必须写入数据库 `audit_logs`，字段：`actor_user_id`、`target_user_id`、`action`、`resource_type`、`resource_id`、`metadata_json`、`ip_hash`、`created_at`；`metadata_json` 不得保存密钥/验证码/Cookie/正文。
 - 安全与合规审计事件至少包含：登录成功/失败（脱敏）、验证码发送、退出全部设备、管理员配置/Logo/Key 变更、备份导出/导入、账号注销、模型 Key 更新、权限拒绝。
@@ -491,7 +500,7 @@ bash scripts/deploy_prod.sh
 |---|---|---|
 | HTTP | 请求计数、错误计数、P50/P95/P99 延迟 | `route` 为模板、`method`、`status_class`；不含用户 ID/原始 URL |
 | 认证 | 验证码发送/失败、登录成功/失败、限流命中 | 脱敏邮箱域或计数，不记录完整邮箱标签 |
-| 模型 | 调用次数、错误率、首字延迟、总延迟、Token 输入/输出、估算成本、降级次数 | `provider`、`model`、`type`（chat/embedding）、`fallback` |
+| 模型 | 调用次数、错误率、首字延迟、总延迟、Token 输入/输出、估算成本、降级次数 | `provider`、`model`、`type`（chat/embedding） |
 | 检索 | 检索次数、命中/无命中率、TopK 分布、耗时 | 不记录问题文本或用户标签 |
 | 队列 | 入队/完成/失败数、队列长度、最老任务等待时长、重试次数 | `queue`、`job_name`、`status` |
 | 导入/解析 | 成功率、失败错误码分布、处理耗时 | `format`、`status`、`error_code` |
@@ -598,10 +607,10 @@ bash scripts/deploy_prod.sh
 |---|---|---|
 | `ALIYUN_OSS_*`（region/endpoint/bucket/access_key_id/access_key_secret/prefix） | 生产必需；开发/测试可选 | 生产全部必填；开发/测试全空时使用本地存储适配器（真实本地文件，不是假成功）：站点公开资源写 `assets/site/`，用户私有资料写 `tmp/private_storage/ragbase/`（无新增环境变量，位于已忽略的 `tmp/`）；只要填写任一项，则该组必填且校验非占位符；`ALIYUN_OSS_PREFIX` 仅用于用户私有资料前缀，资料对象不设 public-read，不进入 `site/` 公共前缀 |
 | `ALIYUN_SMTP_*`（host/port/secure/user/password）与 `MAIL_FROM` | 生产必需；开发/测试可选 | 生产全部必填；开发/测试全空允许启动，但发送验证码必须返回 `AUTH_SMTP_FAILED` 并记录日志，不伪造发送成功；部分填写视为配置错误 |
-| `AI_PRIMARY_*`（provider/base_url/chat_model/api_key） | 生产必需；开发/测试可选 | 生产必填；`AI_PRIMARY_PROVIDER` 须匹配 `^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$`；首次登录且用户无模型配置时，服务端按预设初始化服务商/模型/绑定并将 Key 加密入库，不覆盖已有配置、不返回前端；预设 provider/base_url/model/key 缺任一项不创建该预设；开发/测试缺 Key 时 UI 显示未配置，禁止返回假模型回答；仅测试环境可使用受控 ModelGateway 测试适配器 |
+| `AI_PRIMARY_*`（provider/base_url/chat_model/api_key） | 生产必需；开发/测试可选 | 生产必填；`AI_PRIMARY_PROVIDER` 须匹配 `^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$`；首次登录且用户无模型配置时，服务端按预设初始化服务商/模型并将 Key 加密入库，不覆盖已有配置、不返回前端；预设 provider/base_url/model/key 缺任一项不创建该预设；开发/测试缺 Key 时 UI 显示未配置，禁止返回假模型回答；仅测试环境可使用受控 ModelGateway 测试适配器 |
 | `AI_EMBEDDING_*`（provider/base_url/model/api_key/dimension） | 生产必需；开发/测试可选 | `AI_EMBEDDING_PROVIDER` 格式同 primary；`AI_EMBEDDING_DIMENSION` P0 固定为 `2048`（每次请求显式传 `dimensions=2048`，匹配 `halfvec(2048)`；实测 AMD 返回 2048 维）；维度变化必须走数据迁移方案，不能只改环境变量；预设 Key 首次登录时加密写入用户 `model_services` |
-| `AI_FALLBACK_ENABLED` 与 `AI_FALLBACK_*` | `AI_FALLBACK_ENABLED=true` 时必需 | 仅允许 `true`/`false`；启用时 provider/base_url/chat_model/api_key 必填（provider 格式同 primary），`AI_FALLBACK_MAX_COMPLETION_TOKENS` 为正整数；生产默认启用需有有效 Key |
-| 共享 endpoint 预设 Key 一致性 | 全部 | 主对话、Embedding 与已启用备用对话中，若两项预设的归一 provider（小写）+ 归一 Base URL 相同，则 API Key 必须一致；否则启动校验失败并在后出现的 KEY 字段（如 `AI_EMBEDDING_API_KEY`/`AI_FALLBACK_API_KEY`）报错且不回显值。这对应 `model_services` 的 `(user_id, provider_key, base_url)` 未删除唯一约束与单一服务商单一 Key 模型，避免预设在同 endpoint 上混用不同 Key。 |
+| `AI_FALLBACK_ENABLED` 与 `AI_FALLBACK_*` | `AI_FALLBACK_ENABLED=true` 时必需 | 仅允许 `true`/`false`；启用时 provider/base_url/chat_model/api_key 必填（provider 格式同 primary），`AI_FALLBACK_MAX_COMPLETION_TOKENS` 为正整数；生产默认启用需有有效 Key（已移除：备用模型配置已移除，相关环境变量待清理） |
+| 共享 endpoint 预设 Key 一致性 | 全部 | 主对话与 Embedding 预设中（历史：AI_FALLBACK 备用对话相关校验已随备用模型移除，待清理），若两项预设的归一 provider（小写）+ 归一 Base URL 相同，则 API Key 必须一致；否则启动校验失败并在后出现的 KEY 字段（如 `AI_EMBEDDING_API_KEY`）报错且不回显值。这对应 `model_services` 的 `(user_id, provider_key, base_url)` 未删除唯一约束与单一服务商单一 Key 模型，避免预设在同 endpoint 上混用不同 Key。 |
 
 #### 3.4 RAG、配额与站点默认值
 
@@ -611,14 +620,14 @@ bash scripts/deploy_prod.sh
 | `RAG_TOP_K` / `RAG_SIMILARITY_THRESHOLD` | `top_k` 1–20，阈值 0–1 |
 | `RAG_HYBRID_KEYWORD_WEIGHT` / `RAG_HYBRID_VECTOR_WEIGHT` | 均在 0–1，且两者之和为 1（允许浮点误差 ≤0.001） |
 | `RAG_EMBEDDING_BATCH_SIZE` | Embedding 每批文本条数，默认 `16`，整数范围 1–64；导入 Worker 按该值分批顺序调用 `ModelGateway.embedTexts`，遇上游 413 自动二分单批重试；`.env.example` 提供示例值 `16`，本地 `.env.local` 未显式设置时使用默认值 |
-| `RAG_RERANK_ENABLED` | 仅 `true`/`false`，默认 `false`；开启后检索对融合分粗排候选池前 `RAG_RERANK_CANDIDATE_LIMIT` 个分块调用用户绑定 chat 模型零样本打分（0–10 归一 0–1），超时/失败/非法响应自动回落融合分并记 `retrieval.rerank_fallback` 告警 |
+| `RAG_RERANK_ENABLED` | 仅 `true`/`false`，默认 `false`；开启后检索对融合分粗排候选池前 `RAG_RERANK_CANDIDATE_LIMIT` 个分块调用自动选出的 chat 模型零样本打分（0–10 归一 0–1），超时/失败/非法响应自动回落融合分并记 `retrieval.rerank_fallback` 告警 |
 | `RAG_RERANK_THRESHOLD` | 重排分阈值 0–1（默认 0.8，批次 9 标定后回写）；仅重排生效时替代融合阈值做过滤与 `no_hit` 判定，与融合分不可比 |
 | `RAG_RERANK_TIMEOUT_MS` | 重排调用超时毫秒，100–60000，默认 5000；超时回落融合分 |
 | `RAG_RERANK_CANDIDATE_LIMIT` | 送入重排的候选池上限，1–50，默认 20 |
-| `RAG_QUERY_REWRITE_ENABLED` | 仅 `true`/`false`，默认 `true`；有历史轮次的追问检索前用绑定 chat 模型消解指代改写为独立问题，800ms 总预算，超时/失败/空响应/未变化回落原句，原句与改写句记入检索日志，观测事件 `chat.query_rewrite`（不记问题文本） |
+| `RAG_QUERY_REWRITE_ENABLED` | 仅 `true`/`false`，默认 `true`；有历史轮次的追问检索前用自动选出的 chat 模型消解指代改写为独立问题，800ms 总预算，超时/失败/空响应/未变化回落原句，原句与改写句记入检索日志，观测事件 `chat.query_rewrite`（不记问题文本） |
 | `RAG_QUERY_DECOMPOSITION_ENABLED` | 仅 `true`/`false`，默认 `true`；开启后检索前用确定性规则把复合题（≥2 个带疑问词的独立子句）拆为最多 4 个子查询，与原句一起批量向量化、关键词/向量多路并行检索并按 chunk 合并去重（rerank 仍以原句打分）；单跳题不拆。`retrieval.search` 日志记 `query_type/query_classification/sub_query_count/retrieval_query_count`（不记问题文本） |
 | `RAG_INDEX_ENRICHMENT_ENABLED` | 仅 `true`/`false`，默认 `true`；开启且导入参数 `auto_indexes=true`（默认 true）时，入库为每个分块生成摘要（1 条）+ 潜在问题（≤3 条）并向量化写入独立索引行（`chunk_index>=100000`，metadata 带 `auto_index_kind`/`auto_index_source_chunk`）；单分块失败降级跳过并记 `import.index_enrichment_failed`，不阻断主入库；检索命中索引行回链源分块并去重后参与排序与引用 |
-| `QUOTA_*` | 均须为正整数且符合产品配额；`QUOTA_MAX_FILES_PER_IMPORT` 1–5，`QUOTA_STORAGE_BYTES` 足够容纳单文件上限，`QUOTA_MAX_MEMORIES` 默认 200、范围 1–5000（按未删除长期记忆计数） |
+| `QUOTA_*` | 均须为正整数且符合产品配额；`QUOTA_MAX_FILES_PER_IMPORT` 1–5，`QUOTA_STORAGE_BYTES` 足够容纳单文件上限，`QUOTA_MAX_MEMORIES` 默认 200、范围 1–5000（已移除：长期记忆移出个人版，配置待清理） |
 | `SITE_LOGO_URL` / `SITE_FAVICON_URL` | 允许站内 `/assets/...`、https URL 或 OSS 公开站点前缀（`site/`）资源；禁止 `javascript:`、`data:`、`file:`；仅作为首次初始化默认值，后续由 `site_config` 管理 |
 
 ### 4. 启动校验与失败策略
@@ -627,7 +636,7 @@ bash scripts/deploy_prod.sh
 2. 禁止用 `||` 给密钥/连接串提供默认值；非密钥默认值必须与 `.env.example` 一致。
 3. 生产环境额外校验：`NODE_ENV=production`、`PUBLIC_BASE_URL` 为 HTTPS、OSS/SMTP/AI 主与 Embedding 配置完整、`ADMIN_EMAILS` 非空、日志中无占位符。
 4. 测试环境允许缺少外部服务配置，但必须通过受控依赖注入使用测试适配器；不得在 `NODE_ENV=production` 下启用测试适配器或假成功分支。
-5. 配置错误属于启动阻塞，不允许“先启动再运行时报错”；动态业务配置（站点 Logo、模型绑定、配额）读取数据库配置并按业务规则处理。
+5. 配置错误属于启动阻塞，不允许“先启动再运行时报错”；动态业务配置（站点品牌标识与 ICP 备案、模型服务、配额）读取数据库配置并按业务规则处理。
 
 ### 5. 密钥生命周期
 

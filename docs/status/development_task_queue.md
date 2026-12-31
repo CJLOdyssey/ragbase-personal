@@ -147,7 +147,7 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 | 00 工程环境 > 前端 > 组件库 > 共享组件补齐与组件 API 契约 | T132 | pending | 现有共享组件仅 Modal/ConfirmDialog/DropdownMenu/Toast/Tabs/Pagination/NoticeStrip/InlineError/ErrorBoundary/PageErrorState/PublicFooter/PublicPolicyPage；缺 Button/Input/Select/FormField/Checkbox/Switch/Card/Table/Drawer/Popover/Tooltip/EmptyState 等 | T131 |
 | 00 工程环境 > 前端 > 样式 > 旧 legacy 样式与字面量迁移清零 | T133 | pending | `globals.css` 仍约 2.2 万行 legacy 与约 1094 类选择器，存在大量字号/字重/字面色值/圆角/阴影/z-index 字面值；需迁移令牌并按锁定原型删旧样式 | T131,T132；B30/B31/B32 页面回流完成 |
 | 00 工程环境 > 文档 > 设计体系 > 设计体系全领域落地验收 | T134 | pending | 需按 design_system.md 逐域验收令牌/组件/内容文案/交互状态/可视化/国际化/品牌图标/治理/业务模式/质量门禁并留证据 | T131–T133 |
-| 00 工程环境 > 文档 > 功能体系 > 旧实现文档与功能体系同步、零旧术语守卫 | T135 | pending | `api.md`/`data.md`/`architecture.md`/`delivery.md` 仍含长期记忆、默认绑定、旧设置页、旧站点配置、全量备份等旧实现描述；需在代码清理后同步并加文档守卫 | T119,T120,T121,T122,T128,T129 |
+| 00 工程环境 > 文档 > 功能体系 > 旧实现文档与功能体系同步、零旧术语守卫 | T135 | done | 2027-01-01 完成：活跃文档同步与旧能力历史/已移除标注、decisions 顶部与 19 个相关 ADR 标注、新增 `docs_legacy_terms_guard` 守卫；证据 `output/b35a/` | T119,T120,T121,T122,T128,T129 |
 | 00 工程环境 > 文档 > 功能体系 > 全模块权限/状态机/接口映射与已移除功能审计 | T136 | pending | 需按 functional_system.md §2/§4/§6/§7/§9/§10 逐模块核对实现与权限边界、状态机、接口映射、跨用户隔离、已移除残留并输出缺口表 | T122–T129,T119–T121,T135 |
 
 ### 4.2 卡点归并
@@ -1193,7 +1193,7 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 
 ### 2026-12-31 B14（T49 模型服务基础页核对与真实接口收口，已验收）
 - 结果：done（2026-12-31 用户回复「通过」拍板）；按锁定原型 v44 重写 `src/app/(app)/ai-services/`（服务商分组/搜索筛选/启停、密钥与地址动作、模型分组/能力标签/增删改、基础浮层，全部真实 `/api/v1/model-services*` 与 `/api/v1/models*` 接口；删除旧 `model_service_cherry.module.css`；`icons.tsx` +10 图标、`lib/ui/ai_services.ts` 增 `validateBaseUrlInput`、单测 +9 例），未改锁定原型（sha256 `43e39218…` 未变）；B25–B27 Cherry 增量留后续批次。验证：tsc/ESLint/Prettier、定向单测 7 文件 72 例、`models.integration.test.ts` 10/10、生产构建、三视口×浅/深截图（0.33%–0.65%，无溢出/pageerror/console error）、真实接口交互 22/22 通过；证据 `output/b14/`（`review.md`、`diff_report.json`、`api_flow_report.json` 及 `before/`、`prototype/`、`after/`、`diff/`、`states/`、`boards/`）。下一步：本批提交推送完成；后续 B22A/B25 等依赖已解锁。
-
 ### 2026-12-31 B28B/B29B 收口（T120/T121/T122，已验收）
 - 结果：T120/T121/T122 done（2026-12-31 人类回复「通过」拍板）；B28B 删除 model-bindings、迁移 0026 回填 KB embedding 并 DROP 表、会话自动选模无 fallback_chat、KB 嵌入必选与文本理解自动选模；B29B 设置中心 v7 三页与旧设置清理、备份后端口径补齐为 `ragbase-backup` v2（仅 `user_settings` + 可选可恢复 `data.trash`，旧 v1 全包拒绝，导入不触碰活跃数据）。验证：tsc/ESLint/Prettier 通过；定向单测 20 文件 197 用例、backup 3/3、security_regression 6/6、account_data 4/4 及 B28B 12 个集成分片通过；B28B 27 张 after 与 B29B 18 组浅/深对照全 PASS（`output/b29b/diff_report.json`、证据看板 `output/b28b_kb/review_board.png`、`output/b29b/review_board_*.png`）；锁定原型 sha256 未变。
 - 2027-01-01 B22A/T67：model_type 枚举新增 `rerank`（校验/0027 迁移 check/契约与测试/连接测试 POST `/rerank`/UI kinds→rerank 折算对齐 v44 无视觉差异）；新增 `resolveRerankModel`（显式 id 严格解析，缺省按服务启用顺序取首个启用 rerank，无则 null 关闭重排）；引用保护沿用知识库并在 T65 检索配置落库时接入检索引用；验证：定向单测 9 文件 81 用例、models 集成 11 用例（含 rerank 新建与缺省按服务顺序选择）、preflight 全绿，原型 sha256 未变；下一步 B22B/T65→T66 同窗。
+- **2027-01-01 B35-A/T135 旧实现文档同步与零旧术语守卫**（done）｜提交见 git 历史｜改动 `api.md`/`data.md`/`architecture.md`/`delivery.md`/`decisions.md`/台账 + 新增 `tests/unit/docs_legacy_terms_guard.test.ts`｜证据 `output/b35a/`（改动清单、守卫命中/例外清单、命令输出）；锁定原型 sha256 未变。

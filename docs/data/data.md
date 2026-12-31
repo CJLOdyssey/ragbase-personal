@@ -26,12 +26,12 @@
 
 数据库：PostgreSQL 19.0 + pgvector 1.0.0（版本核验日期 2026-12-22）。ORM：Drizzle。所有表主键默认 `uuid`（`gen_random_uuid()`），时间默认 `timestamptz`。字段名使用 `snake_case`，接口 JSON 也保持 `snake_case`。
 
-实现与迁移基线（2026-12-28 复核）：Drizzle schema 位于 `src/lib/db/schema/`（按 domain 分模块，由 `index.ts` 聚合），迁移文件位于 `src/lib/db/migrations/`，Drizzle 配置为 `drizzle.config.ts`。当前已落地 **24 个迁移**（`0000_enable_pgvector` … `0023_index_enrichment_versions_confidence`），在全新 PostgreSQL 19.0 + pgvector 1.0.0 上创建 **28 张表**（`pg_tables` 实测，含 `audit_logs`、`index_versions`）、**59 个显式索引**（`pg_indexes` 排除主键实测）、全部命名 CHECK 约束与 20 个 `updated_at` 触发器。Better Auth 1.7.31 认证表与独立的注销验证码表 `account_deletion_codes` 已在 T03 随迁移落地；`0005` 修正文件夹同父目录唯一索引，物理字段与逻辑契约的映射见第 2 节及第 9 节。
+实现与迁移基线（2026-12-28 复核）：Drizzle schema 位于 `src/lib/db/schema/`（按 domain 分模块，由 `index.ts` 聚合），迁移文件位于 `src/lib/db/migrations/`，Drizzle 配置为 `drizzle.config.ts`。当前已落地 **24 个迁移**（`0000_enable_pgvector` … `0023_index_enrichment_versions_confidence`），在全新 PostgreSQL 19.0 + pgvector 1.0.0 上创建 **28 张表**（`pg_tables` 实测，含 `audit_logs`、`index_versions`）、**59 个显式索引**（`pg_indexes` 排除主键实测）、全部命名 CHECK 约束与 20 个 `updated_at` 触发器。Better Auth 1.7.31 认证表与独立的注销验证码表 `account_deletion_codes` 已在 T03 随迁移落地；`0005` 修正文件夹同父目录唯一索引，物理字段与逻辑契约的映射见第 2 节及第 9 节。历史基线快照：迁移 `0026` 已删除 `model_bindings` 表，长期记忆相关表/字段已随功能体系 §9 移出当前个人版并待清理；后续迁移以 `src/lib/db/migrations/` 为准。
 
 ### 1. 通用约束
 
 - `id`：`uuid PRIMARY KEY DEFAULT gen_random_uuid()`。
-- `created_at` / `updated_at`：`timestamptz NOT NULL DEFAULT now()`；`updated_at` 由数据库触发器 `set_updated_at()` 在 `BEFORE UPDATE` 时写入 `now()`（或由 ORM 同步更新），共覆盖 `users`、`site_config`、`knowledge_bases`、`collections`、`documents`、`chunks`、`import_jobs`、`model_services`、`models`、`model_bindings`、`chat_sessions`、`chat_runs`、`memories`、`memory_settings`、`user_settings`、`feedbacks`、`accounts`、`sessions`、`verifications` 共 19 张表；对应触发器命名为 `trg_<table>_updated_at`。
+- `created_at` / `updated_at`：`timestamptz NOT NULL DEFAULT now()`；`updated_at` 由数据库触发器 `set_updated_at()` 在 `BEFORE UPDATE` 时写入 `now()`（或由 ORM 同步更新），共覆盖 `users`、`site_config`、`knowledge_bases`、`collections`、`documents`、`chunks`、`import_jobs`、`model_services`、`models`、`model_bindings`、`chat_sessions`、`chat_runs`、`memories`、`memory_settings`、`user_settings`、`feedbacks`、`accounts`、`sessions`、`verifications` 共 19 张表（历史口径：`model_bindings` 已随迁移 0026 删除，`memories`/`memory_settings` 属已移除长期记忆遗留表；当前清单以迁移文件为准）；对应触发器命名为 `trg_<table>_updated_at`。
 - `deleted_at`：`timestamptz NULL`；未删除为 `NULL`。
 - 金额/成本使用 `numeric(12,6)`，币种 `currency` 默认 `CNY`。
 - 向量维度以 Embedding 模型实际输出为准。AMD `Qwen3-Embedding-8B` 默认输出 4096 维，实测请求参数 `dimensions=2048` 返回 **2048 维**；P0 固定请求 `dimensions=2048` 并使用 **`halfvec(2048)`**。pgvector 的 `vector` 类型 HNSW 索引最多 2000 维，`halfvec` 最多 4000 维，因此 4096 维不能建 HNSW；P0 使用 `halfvec(2048)` + `halfvec_cosine_ops` HNSW，锁定 pgvector 1.0.0（支持 PostgreSQL 15+，要求 ≥ 0.7 能力基线）。切换其他维度模型必须新建列/表并重建索引，禁止运行时随意改维度。
@@ -148,12 +148,12 @@
 |---|---|---|---|
 | id | smallint | PK DEFAULT 1 | 单行配置 |
 | site_name | varchar(80) | NOT NULL | 站点名称 |
-| logo_url | text | NOT NULL | Logo 地址，允许 HTTPS（含 OSS `site/` 公开前缀）或站内 `/assets/...` |
-| favicon_url | text | NULL | Favicon 地址 |
+| logo_url | text | NOT NULL | 历史遗留列（已移除：功能体系 §9 站点配置仅保留 Logo 上传；字段待迁移清理） |
+| favicon_url | text | NULL | 历史遗留列（已移除：Favicon 上传；字段待迁移清理） |
 | icp_number | varchar(80) | NULL | ICP 备案号 |
-| privacy_policy_url | text | NULL | 隐私政策地址（站内 `#/privacy` 或 HTTPS） |
-| terms_url | text | NULL | 用户协议地址（站内 `#/terms` 或 HTTPS） |
-| announcement | varchar(500) | NULL | 全站公告纯文本 |
+| privacy_policy_url | text | NULL | 历史遗留列（已移除：公开协议页回退站内 `/privacy`；字段待迁移清理） |
+| terms_url | text | NULL | 历史遗留列（已移除：公开协议页回退站内 `/terms`；字段待迁移清理） |
+| announcement | varchar(500) | NULL | 历史遗留列（已移除：站点公告功能已移除；字段待迁移清理） |
 | updated_by | uuid | FK users.id ON DELETE SET NULL | 修改管理员 |
 | updated_at | timestamptz | NOT NULL | |
 
@@ -169,7 +169,7 @@
 | user_id | uuid | FK users.id NOT NULL | 所有者 |
 | name | varchar(80) | NOT NULL | 同用户内大小写不敏感唯一 |
 | description | text | NULL | |
-| embedding_model_id | uuid | FK models.id NULL | 为空表示跟随默认绑定 |
+| embedding_model_id | uuid | FK models.id NULL | 知识库索引模型；新建/保存须显式选择（旧默认绑定已移除），回收站导入容器可为 NULL |
 | kb_type | varchar(20) | NOT NULL DEFAULT 'dataset' | P0 固定 `dataset`；`website` / `api` 不在 P0 创建入口出现，启用前必须更新业务规则 |
 | status | varchar(20) | NOT NULL DEFAULT 'active' | `active` / `deleting` / `deleted` |
 | settings_json | jsonb | NOT NULL DEFAULT '{}' | 检索参数：mode、top_k、threshold、rerank=false、citation_limit |
@@ -279,7 +279,7 @@
 
 实现语义补充（T11，未改表结构）：URL 导入任务 `source_type='url'`、`document_id` 指向创建事务中生成的网站资料，初始 `stage='parse'`、`progress=0`。Worker 在 `parse/5` 状态调用服务端抓取器，抓取及重定向复验完成后推进 `parse/10`，再进入既有清洗/分块/Embedding/索引链路。每条 URL 任务对应独立资料与任务，无跨 URL 原子批次；一个任务失败不影响同批其他任务。`error_code` 按抓取原因写 `URL_FORBIDDEN`（SSRF/危险协议，不可重试）、`URL_FETCH_FAILED`（非 HTML、登录墙、反爬、HTTP 4xx 或网络/DNS/无效重定向等）、`URL_TOO_LARGE`（超过 10MB，不可重试）或 `URL_TIMEOUT`（超过 15 秒总预算）；`error_message` 仅保存固定安全中文摘要，`cause_code` 结构化日志字段记录内部原因枚举，不保存目标响应正文或堆栈。`size_bytes` 与 `content_hash` 仅在抓取并成功提交索引时回写，失败/取消保持 0/NULL；重试沿用同一 `document_id` 与 `source_ref`。
 
-实现语义补充（T12）：回收站顶层条目由 `knowledge_bases(status='deleted')`、所属知识库 `active` 且 `documents.deleted_at` 非空的资料、`chat_sessions.deleted_at` 非空的会话、`memories.deleted_at` 非空的记忆组成；知识库 `deleting` 与已删除知识库内的资料不计入。资料软删除时写入同一 `deleted_at` 的 chunks/import_jobs 随资料恢复；恢复后 `index_status='indexed'` 但 `embedding IS NULL` 的分块改为 `stale`，不保留无效索引。会话恢复回到 `active` 并保留 `chat_runs`；会话彻底删除级联 `chat_runs`。记忆恢复保留原 `enabled` 与 `source_run_id`。超过 30 天的顶层条目由 `expireTrashItems` 按用户事务处理：知识库转 `deleting` 并建 `cleanup_jobs`，资料物理删除数据库记录并建 `cleanup_jobs` 清理 OSS，会话/记忆物理删除；重复运行不重复计数或创建活动清理任务。
+实现语义补充（T12）：回收站顶层条目由 `knowledge_bases(status='deleted')`、所属知识库 `active` 且 `documents.deleted_at` 非空的资料、`chat_sessions.deleted_at` 非空的会话、（旧长期记忆已移除，不再计入）；知识库 `deleting` 与已删除知识库内的资料不计入。资料软删除时写入同一 `deleted_at` 的 chunks/import_jobs 随资料恢复；恢复后 `index_status='indexed'` 但 `embedding IS NULL` 的分块改为 `stale`，不保留无效索引。会话恢复回到 `active` 并保留 `chat_runs`；会话彻底删除级联 `chat_runs`。旧长期记忆已移除，不再纳入回收站恢复。超过 30 天的顶层条目由 `expireTrashItems` 按用户事务处理：知识库转 `deleting` 并建 `cleanup_jobs`，资料物理删除数据库记录并建 `cleanup_jobs` 清理 OSS，会话物理删除（旧长期记忆已移除）；重复运行不重复计数或创建活动清理任务。
 
 ### 5. 模型服务
 
@@ -321,19 +321,11 @@
 
 索引：`UNIQUE INDEX models_service_name_type_unique (service_id, name, model_type) WHERE deleted_at IS NULL`、`INDEX models_user_service_idx (user_id, service_id)`。
 
-#### model_bindings
+#### model_bindings（已删除，迁移 0026）
 
-| 字段 | 类型 | 约束 | 说明 |
-|---|---|---|---|
-| id | uuid | PK | |
-| user_id | uuid | NOT NULL | |
-| binding_key | varchar(30) | NOT NULL | `chat` / `embedding` / `fallback_chat`；P0 不提供 `vision` 绑定 |
-| model_id | uuid | FK models.id NOT NULL | |
-| created_at / updated_at | timestamptz | NOT NULL | |
+原账户级默认模型绑定表已随迁移 `0026_remove_model_bindings_and_auto_model` 删除并回填知识库 `embedding_model_id`；旧 `/api/v1/model-bindings`、`fallback_chat` 与 `resolveBoundModel` 已移除，不再存在。
 
-索引：`UNIQUE(user_id, binding_key)`。
-
-实现语义补充（T08，未改表结构）：`model_services` 活跃记录上限 20、`models` 活跃记录上限 100（超限 `QUOTA_EXCEEDED`）；`model_services` 的 `(provider_key, base_url)` 部分唯一约束与 `models` 的 `(service_id, name, model_type)` 部分唯一约束仅约束未删除记录。`api_key_ciphertext` 使用 `encryption.ts` 的 `v1` AES-256-GCM envelope；解密或加密失败（主密钥格式/篡改/版本非法）统一 `ENCRYPTION_FAILED`（500）。绑定键 `chat`/`fallback_chat` 必须指向启用且服务商 active 的 `chat` 模型，`embedding` 必须指向启用且服务商 active 的 `embedding` 模型；`PUT /api/v1/model-bindings` 全量替换（省略/`null` 解绑），`resolveBoundModel` 每次查库不缓存并在缺失/失效时抛 `MODEL_NOT_CONFIGURED`（503）。`models`/`model_services` 删除均为软删除且不提供恢复；被绑定（含备用）或被未删除知识库引用时禁止删除或停用并返回 `MODEL_IN_USE`（409，`details.binding_keys`/`knowledge_base_ids`）。首次登录预设写入复用已存在 `(user_id, provider_key, base_url)` 服务商。
+实现语义补充（历史）：`model_services` 活跃记录上限 20、`models` 活跃记录上限 100（超限 `QUOTA_EXCEEDED`）；`model_services` 的 `(provider_key, base_url)` 部分唯一约束与 `models` 的 `(service_id, name, model_type)` 部分唯一约束仅约束未删除记录。`api_key_ciphertext` 使用 `encryption.ts` 的 AES-256-GCM envelope；解密或加密失败统一 `ENCRYPTION_FAILED`（500）。`models`/`model_services` 删除均为软删除且不提供恢复；被未删除知识库 `embedding_model_id` 或数据集引用时禁止删除或停用并返回 `MODEL_IN_USE`（409，`details.knowledge_base_ids`）。首次登录预设写入复用已存在 `(user_id, provider_key, base_url)` 服务商。
 
 ### 6. 对话与检索
 
