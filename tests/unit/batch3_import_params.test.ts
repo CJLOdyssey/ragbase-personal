@@ -284,7 +284,7 @@ describe('batch 3 model bindings and contract cleanup (F06/F07/F25/F31)', () => 
         dataset_text_model_id: 'chat-1',
       }),
     ).toEqual({
-      settings: { search: { top_k: 5 }, dataset_text_model_id: 'chat-2' },
+      settings: { dataset_text_model_id: 'chat-2' },
     });
     expect(
       buildKnowledgeBaseModelPatch('text', '', {
@@ -293,7 +293,7 @@ describe('batch 3 model bindings and contract cleanup (F06/F07/F25/F31)', () => 
         dataset_image_model_id: 'img-1',
       }),
     ).toEqual({
-      settings: { search: { top_k: 5 }, dataset_image_model_id: 'img-1' },
+      settings: { dataset_image_model_id: 'img-1' },
     });
     expect(
       buildKnowledgeBaseModelPatch('image', 'img-2', { dataset_image_model_id: 'img-1' }),
