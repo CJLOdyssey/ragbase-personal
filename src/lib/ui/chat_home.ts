@@ -28,6 +28,7 @@ export interface HomeDocumentOption {
 export interface HomeModelOption {
   id: string;
   name: string;
+  brandKey?: string;
 }
 
 /** Local lifecycle of a file attached to the composer. */
@@ -50,6 +51,8 @@ export interface ComposerAttachment {
   /** 0-100 while uploading. */
   progress: number;
   message: string | null;
+  /** Original file byte size, used by the sent-message attachment card. */
+  sizeBytes?: number;
 }
 
 /** Returns the real knowledge-base scope for the next session. */

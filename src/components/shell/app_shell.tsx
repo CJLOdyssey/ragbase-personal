@@ -156,6 +156,12 @@ export function AppShell({
   const isChatSurface =
     canonicalPath === '/' || canonicalPath === '/chat' || canonicalPath.startsWith('/chat/');
   const navKey: SidebarNavKey | null = activeSidebarNav(canonicalPath);
+  const chatSessionId = canonicalPath.startsWith('/chat/')
+    ? canonicalPath.slice('/chat/'.length)
+    : null;
+  const chatTitle = chatSessionId
+    ? sessions.find((session) => session.id === chatSessionId)?.title?.trim() || '新对话'
+    : '新对话';
   const isAdmin = user.role === 'admin';
   const isPersonalView = isPersonalViewPath(canonicalPath);
   const isSettingsV7 =
@@ -515,7 +521,7 @@ export function AppShell({
             </span>
           </div>
         ) : (
-          <div className="page-topbar">
+          <div className={`page-topbar${isChatSurface ? ' page-topbar--center-title' : ''}`}>
             <button
               ref={sbToggleRef}
               type="button"
@@ -543,6 +549,11 @@ export function AppShell({
             >
               <Icon name={sidebarVisible ? 'panel-left' : 'panel-right'} size={18} />
             </button>
+            {isChatSurface ? (
+              <span className="page-topbar-title" title={chatTitle}>
+                {chatTitle}
+              </span>
+            ) : null}
           </div>
         )}
         <ErrorBoundary>{children}</ErrorBoundary>

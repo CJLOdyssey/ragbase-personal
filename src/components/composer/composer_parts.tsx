@@ -2,7 +2,9 @@
 
 import Link from 'next/link';
 import { useState } from 'react';
-import { Icon, type IconName } from '@/components/icons';
+import { Icon } from '@/components/icons';
+import { ProviderBrandIcon } from '@/components/model/provider_brand_icon';
+import { FileTypeIcon } from '@/components/composer/file_type_icon';
 import {
   type ComposerAttachment,
   type HomeKnowledgeBase,
@@ -11,43 +13,41 @@ import {
   isAllKnowledgeBaseSelected,
 } from '@/lib/ui/chat_home';
 import { REASONING_EFFORT_OPTIONS, reasoningEffortLabel } from '@/lib/ui/reasoning';
+import { fileTypeLabel, resolveFileTypeIconKey } from '@/lib/ui/file_type_icons';
 import type { ReasoningEffort } from '@/lib/model/validation';
 
-/** Type block colour + icon per extension; falls back to a neutral file block. */
-const FILE_KIND: Record<string, { tint: string; icon: IconName }> = {
-  PDF: { tint: 'pdf', icon: 'file-text' },
-  DOC: { tint: 'doc', icon: 'file-text' },
-  DOCX: { tint: 'doc', icon: 'file-text' },
-  XLS: { tint: 'xls', icon: 'file-spreadsheet' },
-  XLSX: { tint: 'xls', icon: 'file-spreadsheet' },
-  CSV: { tint: 'xls', icon: 'file-spreadsheet' },
-  PPT: { tint: 'ppt', icon: 'presentation' },
-  PPTX: { tint: 'ppt', icon: 'presentation' },
-  PNG: { tint: 'img', icon: 'file-image' },
-  JPG: { tint: 'img', icon: 'file-image' },
-  JPEG: { tint: 'img', icon: 'file-image' },
-  WEBP: { tint: 'img', icon: 'file-image' },
-  MD: { tint: 'txt', icon: 'file-text' },
-  TXT: { tint: 'txt', icon: 'file-text' },
-};
-
-function fileKind(ext: string): { tint: string; icon: IconName; label: string } {
-  const hit = FILE_KIND[ext];
-  if (hit) {
-    return { ...hit, label: ext };
-  }
-  return { tint: 'txt', icon: 'file-text', label: ext || 'FILE' };
+/** 原型文件图标类型对应的既有色块 tint。 */
+function fileKind(item: Pick<ComposerAttachment, 'name' | 'ext'>): { tint: string; label: string } {
+  const label = item.ext || fileTypeLabel(item.name);
+  const iconKey = resolveFileTypeIconKey(item.name || item.ext).replace(/\.svg$/, '');
+  const tint =
+    iconKey === 'pdf'
+      ? 'pdf'
+      : iconKey === 'docx'
+        ? 'doc'
+        : iconKey === 'xlsx' || iconKey === 'csv'
+          ? 'xls'
+          : iconKey === 'pptx'
+            ? 'ppt'
+            : iconKey === 'photo' || iconKey === 'vector'
+              ? 'img'
+              : 'txt';
+  return { tint, label };
 }
 
 function attachmentMeta(item: ComposerAttachment): { text: string; tone: string } {
-  const kind = fileKind(item.ext);
+  const { label } = fileKind(item);
   if (item.status === 'uploading') {
-    return { text: item.progress > 0 ? `上传中 ${item.progress}%` : '上传中…', tone: 'busy' };
+    const progress = item.progress > 0 ? `上传中 ${item.progress}%` : '上传中…';
+    return { text: [label, item.kbName, progress].filter(Boolean).join(' · '), tone: 'busy' };
   }
   if (item.status === 'failed') {
-    return { text: item.message ?? '上传失败 · 点此重试', tone: 'fail' };
+    return {
+      text: [label, item.kbName, item.message ?? '上传失败 · 点此重试'].filter(Boolean).join(' · '),
+      tone: 'fail',
+    };
   }
-  const parts = [kind.label];
+  const parts = [label];
   if (item.kbName) {
     parts.push(item.kbName);
   }
@@ -74,7 +74,7 @@ export function ComposerAttachmentTrack({
     <div className="cmp-files" role="list" aria-label="待发送的文件">
       <div className="cmp-files-track">
         {items.map((item) => {
-          const kind = fileKind(item.ext);
+          const kind = fileKind(item);
           const meta = attachmentMeta(item);
           return (
             <div
@@ -84,7 +84,7 @@ export function ComposerAttachmentTrack({
               aria-label={`${item.name}，${meta.text}`}
             >
               <span className={`cmp-file-type t-${kind.tint}`} aria-hidden="true">
-                {kind.tint === 'img' ? <Icon name={kind.icon} size={16} /> : kind.label}
+                <FileTypeIcon name={item.name} size={30} />
               </span>
               <span className="cmp-file-main">
                 <span className="cmp-file-name" title={item.name}>
@@ -309,7 +309,13 @@ export function ComposerModelMenu({
                 disabled={busy}
                 onClick={() => onPick(model.id)}
               >
-                <Icon name="box" size={15} />
+                <span className="cmp-model-brand" aria-hidden="true">
+                  <ProviderBrandIcon
+                    brandKey={model.brandKey || 'default'}
+                    fallbackText={model.name}
+                    size={16}
+                  />
+                </span>
                 <span className="cmp-item-label" title={model.name}>
                   {model.name}
                 </span>

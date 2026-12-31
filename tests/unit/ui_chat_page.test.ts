@@ -1,15 +1,23 @@
 import { describe, expect, it } from 'vitest';
+import { fileTypeLabel, formatFileSize, resolveFileTypeIconKey } from '@/lib/ui/file_type_icons';
 import {
   buildRetrievalSummary,
   canRegenerateRun,
   consumeSseBuffer,
   formatCitationPercent,
   formatCitationPercentPrecise,
+  formatRunDuration,
   parseChatHandoff,
   resolveChatErrorText,
   resolveChatRunThinking,
+  resolveFeedbackAction,
+  resolveQuoteChips,
+  resolveThinkingSeconds,
+  resolveThinkingState,
   splitAnswerParagraphs,
+  thinkingStateLabel,
   tokenizeCitations,
+  tokenizeRichInline,
 } from '@/lib/ui/chat_page';
 
 const DOC_A = '11111111-1111-4111-8111-111111111111';
@@ -75,7 +83,7 @@ describe('chat page helpers', () => {
 
   it('derives truthful retrieval rationale and only falls back when citations exist', () => {
     expect(buildRetrievalSummary({ hitCount: 4, selectedCount: 3 })).toBe(
-      '检索到 4 个相关分块，按相关度排序后选取 3 条作为回答依据。',
+      '检索到 4 条相关资料，按相关度排序后选取 3 条用于回答。',
     );
     expect(buildRetrievalSummary({ hitCount: 0, selectedCount: 2 })).toBe('');
     expect(
@@ -85,7 +93,7 @@ describe('chat page helpers', () => {
         answer_type: 'rag',
         status: 'completed',
       }),
-    ).toBe('已选取 2 条相关分块作为回答依据。');
+    ).toBe('已选取 2 条相关资料用于回答。');
     expect(
       resolveChatRunThinking({
         thinking: '模型思考摘要',
@@ -138,5 +146,72 @@ describe('chat page helpers', () => {
       '回答未通过内容合规检查，已拦截。',
     );
     expect(resolveChatErrorText('SOMETHING_NEW')).toBe('回答生成失败，请稍后重试。');
+  });
+});
+
+describe('T56 chat reflow helpers', () => {
+  it('tokenizes bold, inline code, links and citations without emitting internal terms', () => {
+    expect(tokenizeRichInline('**重点**[1] 与 `code` 和 [官网](https://example.com)', 1)).toEqual([
+      { type: 'bold', value: '重点' },
+      { type: 'citation', value: '[1]', index: 1 },
+      { type: 'text', value: ' 与 ' },
+      { type: 'code', value: 'code' },
+      { type: 'text', value: ' 和 ' },
+      { type: 'link', value: '官网', href: 'https://example.com' },
+    ]);
+    expect(tokenizeRichInline('越界[3]', 1)).toEqual([{ type: 'text', value: '越界[3]' }]);
+  });
+
+  it('derives thinking state, label and duration for live / done / interrupted runs', () => {
+    const created = '2027-01-01T00:00:00.000Z';
+    const live = { status: 'generating', created_at: created, latency_ms: null, streaming: true };
+    expect(resolveThinkingState(live)).toBe('thinking');
+    expect(thinkingStateLabel('thinking')).toBe('正在思考');
+    expect(resolveThinkingSeconds(live, new Date(created).getTime() + 2500)).toBe(2);
+    const done = { status: 'completed', created_at: created, latency_ms: 4200 };
+    expect(resolveThinkingState(done)).toBe('done');
+    expect(thinkingStateLabel('done')).toBe('思考完成');
+    expect(resolveThinkingSeconds(done, 0)).toBe(4);
+    const interrupted = { status: 'cancelled', created_at: created, latency_ms: null };
+    expect(resolveThinkingState(interrupted)).toBe('interrupted');
+    expect(thinkingStateLabel('interrupted')).toBe('思考中断');
+    expect(resolveThinkingSeconds(interrupted, new Date(created).getTime() + 1500)).toBe(1);
+    expect(formatRunDuration(3400)).toBe('3.40s');
+    expect(formatRunDuration(null)).toBeNull();
+  });
+
+  it('dedupes quote chips by document name and toggles feedback on repeated click', () => {
+    const citation = (name: string, id: string) =>
+      ({
+        document_name: name,
+        document_id: id,
+        kb_id: 'kb',
+        chunk_id: id,
+        similarity: 0.9,
+        text: '',
+        metadata: {},
+        document_deleted: false,
+        chunk_index: 0,
+      }) as never;
+    expect(
+      resolveQuoteChips([citation('a.pdf', '1'), citation('b.pdf', '2'), citation('a.pdf', '3')]),
+    ).toEqual([
+      { index: 1, document_id: '1', document_name: 'a.pdf', kb_id: 'kb' },
+      { index: 2, document_id: '2', document_name: 'b.pdf', kb_id: 'kb' },
+    ]);
+    expect(resolveFeedbackAction('good', 'good')).toEqual({ next: null, action: 'remove' });
+    expect(resolveFeedbackAction('good', 'bad')).toEqual({ next: 'bad', action: 'create' });
+    expect(resolveFeedbackAction(null, 'good')).toEqual({ next: 'good', action: 'create' });
+  });
+
+  it('resolves file icons, labels and sizes from the prototype assets', () => {
+    expect(resolveFileTypeIconKey('报告.PDF')).toBe('pdf.svg');
+    expect(resolveFileTypeIconKey('unknown.bin')).toBe('genericfile.svg');
+    expect(resolveFileTypeIconKey('archive.tar')).toBe('archive.svg');
+    expect(fileTypeLabel('年度报告.pdf')).toBe('PDF');
+    expect(fileTypeLabel('README')).toBe('文件');
+    expect(formatFileSize(2.3 * 1024 * 1024)).toBe('2.3 MB');
+    expect(formatFileSize(1536)).toBe('2 KB');
+    expect(formatFileSize(0)).toBe('');
   });
 });

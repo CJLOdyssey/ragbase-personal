@@ -28,6 +28,12 @@ export interface ChatMemoryRefItem {
   content: string;
 }
 
+export interface ChatRunAttachmentItem {
+  document_id: string;
+  name: string;
+  size_bytes?: number | null;
+}
+
 export interface ChatRunItem {
   id: string;
   session_id: string;
@@ -43,6 +49,7 @@ export interface ChatRunItem {
   error_code: string | null;
   latency_ms: number | null;
   created_at: string;
+  attachments?: ChatRunAttachmentItem[];
 }
 
 export interface ChatSessionItem {
@@ -208,7 +215,7 @@ export function buildRetrievalSummary(input: { hitCount: number; selectedCount: 
   if (input.hitCount <= 0 || input.selectedCount <= 0) {
     return '';
   }
-  return `检索到 ${input.hitCount} 个相关分块，按相关度排序后选取 ${input.selectedCount} 条作为回答依据。`;
+  return `检索到 ${input.hitCount} 条相关资料，按相关度排序后选取 ${input.selectedCount} 条用于回答。`;
 }
 
 export interface RetrievalScope {
@@ -232,7 +239,7 @@ export function resolveRetrievalScope(
   }
   const kbCount = new Set(citations.map((item) => item.kb_id).filter(Boolean)).size;
   const chunkCount = citations.length;
-  const label = kbCount > 0 ? `${kbCount} 个知识库 · ${chunkCount} 条分块` : `${chunkCount} 条分块`;
+  const label = kbCount > 0 ? `${kbCount} 个知识库 · ${chunkCount} 条资料` : `${chunkCount} 条资料`;
   return { kbCount, chunkCount, label };
 }
 
@@ -248,7 +255,7 @@ export function resolveChatRunThinking(
     run.citations.length > 0 &&
     ['completed', 'partial', 'cancelled'].includes(run.status)
   ) {
-    return `已选取 ${run.citations.length} 条相关分块作为回答依据。`;
+    return `已选取 ${run.citations.length} 条相关资料用于回答。`;
   }
   return null;
 }
@@ -293,4 +300,140 @@ export function formatChatTime(iso: string): string {
 /** Only terminal runs with an answer can be regenerated. */
 export function canRegenerateRun(run: Pick<ChatRunItem, 'status'>): boolean {
   return isTerminalRunStatus(run.status);
+}
+
+export interface RichInlineToken {
+  type: 'text' | 'citation' | 'bold' | 'code' | 'link';
+  value: string;
+  index?: number;
+  href?: string;
+}
+
+/** Renders prototype `fgMd` inline markdown: bold, inline code, links and in-range citations. */
+export function tokenizeRichInline(paragraph: string, citationCount: number): RichInlineToken[] {
+  const tokens: RichInlineToken[] = [];
+  const pattern =
+    /(`[^`\n]+`|\*\*[^*\n]+\*\*|\[[^\]\n]+\]\((?:https?:\/\/|\/)[^)\s]+\)|\[\d{1,2}\])/g;
+  let cursor = 0;
+  let match: RegExpExecArray | null;
+  while ((match = pattern.exec(paragraph)) !== null) {
+    const raw = match[0];
+    const isLink = raw.startsWith('[') && raw.includes('](');
+    const isCitation = raw.startsWith('[') && !isLink;
+    if (isCitation) {
+      const candidate = Number(raw.slice(1, -1));
+      if (candidate < 1 || candidate > citationCount) {
+        continue;
+      }
+    }
+    if (match.index > cursor) {
+      tokens.push({ type: 'text', value: paragraph.slice(cursor, match.index) });
+    }
+    if (raw.startsWith('`')) {
+      tokens.push({ type: 'code', value: raw.slice(1, -1) });
+    } else if (raw.startsWith('**')) {
+      tokens.push({ type: 'bold', value: raw.slice(2, -2) });
+    } else if (isLink) {
+      const close = raw.indexOf('](');
+      tokens.push({ type: 'link', value: raw.slice(1, close), href: raw.slice(close + 2, -1) });
+    } else {
+      tokens.push({ type: 'citation', value: raw, index: Number(raw.slice(1, -1)) });
+    }
+    cursor = match.index + raw.length;
+  }
+  if (cursor < paragraph.length) {
+    tokens.push({ type: 'text', value: paragraph.slice(cursor) });
+  }
+  return tokens.length > 0 ? tokens : [{ type: 'text', value: paragraph }];
+}
+
+export type ThinkingState = 'thinking' | 'done' | 'interrupted';
+export type ChatFeedbackRating = 'good' | 'bad';
+
+/** Prototype fgThinkState: active → 正在思考；cancelled → 思考中断；其余 → 思考完成。 */
+export function resolveThinkingState(
+  run: Pick<ChatRunItem, 'status'> & { streaming?: boolean },
+): ThinkingState {
+  if (run.streaming || isActiveRunStatus(run.status)) {
+    return 'thinking';
+  }
+  if (run.status === 'cancelled') {
+    return 'interrupted';
+  }
+  return 'done';
+}
+
+export function thinkingStateLabel(state: ThinkingState): string {
+  if (state === 'thinking') return '正在思考';
+  if (state === 'interrupted') return '思考中断';
+  return '思考完成';
+}
+
+/** Prototype fgThinkSec：进行中实时计时（可为 0），完成/中断至少 1 秒。 */
+export function resolveThinkingSeconds(
+  run: Pick<ChatRunItem, 'status' | 'created_at' | 'latency_ms'> & { streaming?: boolean },
+  nowMs: number,
+): number {
+  const state = resolveThinkingState(run);
+  if (state === 'thinking') {
+    const started = new Date(run.created_at).getTime();
+    if (!Number.isFinite(started)) return 0;
+    return Math.max(0, Math.floor((nowMs - started) / 1000));
+  }
+  if (typeof run.latency_ms === 'number' && Number.isFinite(run.latency_ms)) {
+    return Math.max(1, Math.floor(run.latency_ms / 1000));
+  }
+  const started = new Date(run.created_at).getTime();
+  if (!Number.isFinite(started)) return 1;
+  return Math.max(1, Math.floor((nowMs - started) / 1000));
+}
+
+/** Prototype fgRunDuration：延迟毫秒转为 `3.40s`。 */
+export function formatRunDuration(latencyMs: number | null | undefined): string | null {
+  if (typeof latencyMs !== 'number' || !Number.isFinite(latencyMs) || latencyMs < 0) return null;
+  return `${(latencyMs / 1000).toFixed(2)}s`;
+}
+
+export interface QuoteChipItem {
+  index: number;
+  document_id: string;
+  document_name: string;
+  kb_id: string;
+}
+
+/** Prototype fgQuoteChips：按文档名去重，保留首次出现的引用序号。 */
+export function resolveQuoteChips(citations: readonly ChatCitationItem[]): QuoteChipItem[] {
+  const seen = new Set<string>();
+  const chips: QuoteChipItem[] = [];
+  citations.forEach((citation, idx) => {
+    const name = (citation.document_name || '').trim() || '未命名文档';
+    const key = name;
+    if (seen.has(key)) return;
+    seen.add(key);
+    chips.push({
+      index: idx + 1,
+      document_id: citation.document_id,
+      document_name: name,
+      kb_id: citation.kb_id,
+    });
+  });
+  return chips;
+}
+
+/** 反馈点击切换：再次点击同一评价取消（DELETE），否则保存/切换（POST）。 */
+export function resolveFeedbackAction(
+  current: ChatFeedbackRating | null,
+  clicked: ChatFeedbackRating,
+): { next: ChatFeedbackRating | null; action: 'create' | 'remove' } {
+  if (current === clicked) {
+    return { next: null, action: 'remove' };
+  }
+  return { next: clicked, action: 'create' };
+}
+
+/** Prototype 抽屉的综合排名：按相似度降序，并列时按原序号。 */
+export function resolveCitationRank(citations: readonly ChatCitationItem[], index: number): number {
+  const target = citations[index - 1];
+  if (!target) return 1;
+  return citations.filter((item) => item.similarity > target.similarity).length + 1;
 }

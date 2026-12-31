@@ -415,6 +415,10 @@
     "color-text-on-danger": {
       "light": "#ffffff",
       "dark": "#ffffff"
+    },
+    "color-user-bubble": {
+      "light": "#f3eee7",
+      "dark": "#2d2a25"
     }
   }
 }

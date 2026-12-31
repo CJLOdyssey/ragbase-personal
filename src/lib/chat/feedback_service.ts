@@ -108,6 +108,32 @@ export async function submitRunFeedback(
   return toFeedbackDto(row);
 }
 
+export async function deleteRunFeedback(
+  userId: string,
+  runId: string,
+): Promise<{ removed: number }> {
+  const db = getDb();
+  const [run] = await db
+    .select({ id: chatRuns.id })
+    .from(chatRuns)
+    .where(and(eq(chatRuns.id, runId), eq(chatRuns.userId, userId)))
+    .limit(1);
+  if (!run) {
+    throw runNotFound();
+  }
+  const removedRows = await db
+    .delete(feedbacks)
+    .where(and(eq(feedbacks.userId, userId), eq(feedbacks.runId, runId)))
+    .returning({ id: feedbacks.id });
+  getLogger().info({
+    event: 'feedback.deleted',
+    msg: 'answer feedback removed',
+    run_id: runId,
+    removed: removedRows.length,
+  });
+  return { removed: removedRows.length };
+}
+
 export async function listFeedbacks(
   userId: string,
   query: FeedbackListQuery,

@@ -12,6 +12,9 @@ import { DEFAULT_REASONING_EFFORT, storeReasoningEffort } from '@/lib/ui/reasoni
 import type { ReasoningEffort } from '@/lib/model/validation';
 import { Icon } from '@/components/icons';
 import { useToast } from '@/components/ui/toast';
+import { ChatSourcesDrawer, QuoteChips } from './chat_refs';
+import { FileTypeIcon } from '@/components/composer/file_type_icon';
+import { fileTypeLabel, formatFileSize } from '@/lib/ui/file_type_icons';
 import { ApiError, apiRequest, buildQuery, getApiErrorMessage } from '@/lib/ui/api_client';
 import {
   MAX_HOME_ATTACHMENTS,
@@ -34,16 +37,20 @@ import {
   canRegenerateRun,
   consumeSseBuffer,
   formatChatTime,
-  formatCitationPercent,
-  formatCitationPercentPrecise,
+  formatRunDuration,
   isActiveRunStatus,
   parseChatHandoff,
   resolveChatErrorText,
   resolveChatRunThinking,
-  resolveRetrievalScope,
+  resolveFeedbackAction,
+  resolveQuoteChips,
+  resolveThinkingSeconds,
+  resolveThinkingState,
   splitAnswerParagraphs,
-  tokenizeCitations,
+  thinkingStateLabel,
+  tokenizeRichInline,
   type ChatCitationItem,
+  type ChatRunAttachmentItem,
   type ChatRunItem,
   type ChatSessionItem,
 } from '@/lib/ui/chat_page';
@@ -133,6 +140,8 @@ export function ChatClient({
   const [feedback, setFeedback] = useState<Record<string, 'good' | 'bad'>>({});
   const [feedbackError, setFeedbackError] = useState<Record<string, string>>({});
   const [collapsedThinking, setCollapsedThinking] = useState<Record<string, boolean>>({});
+  const [collapsedRefs, setCollapsedRefs] = useState<Record<string, boolean>>({});
+  const [nowMs, setNowMs] = useState(0);
   const [sourcesModal, setSourcesModal] = useState<SourcesModalState | null>(null);
   const [memoryModalOpen, setMemoryModalOpen] = useState(false);
 
@@ -153,6 +162,13 @@ export function ChatClient({
   const initialScrollSkippedRef = useRef(false);
 
   const activeRuns = runs.filter((run) => isActiveRunStatus(run.status));
+  useEffect(() => {
+    if (activeRuns.length === 0 && streamingRunId === null) {
+      return;
+    }
+    const timer = setInterval(() => setNowMs(Date.now()), 500);
+    return () => clearInterval(timer);
+  }, [activeRuns.length, streamingRunId]);
   // 慢响应提示：模型首包超过阈值的 run，用于把"空白 + 三个点"变成有解释的等待态。
   const [slowStreaming, setSlowStreaming] = useState(false);
   // 慢响应阈值：默认 12s 首包无内容即提示；验收环境可通过 NEXT_PUBLIC_CHAT_SLOW_HINT_MS 收紧。
@@ -299,9 +315,9 @@ export function ChatClient({
 
   /** Resolves names/status of attachments handed over from the home composer. */
   const hydrateHandoffAttachments = useCallback(
-    async (ids: string[]) => {
+    async (ids: string[]): Promise<ComposerAttachment[]> => {
       if (ids.length === 0) {
-        return;
+        return [];
       }
       let lookup = new Map<string, HomeDocumentOption>();
       try {
@@ -313,25 +329,25 @@ export function ChatClient({
         // 名称解析失败不影响提问，卡片退化为「附件 N」。
       }
       if (!mountedRef.current) {
-        return;
+        return [];
       }
       const kbNames = new Map(knowledgeBases.map((kb) => [kb.id, kb.name]));
-      setAttachments(
-        ids.map((id, index) => {
-          const doc = lookup.get(id);
-          return {
-            key: id,
-            name: doc?.name ?? `附件 ${index + 1}`,
-            status: doc && doc.status === 'indexed' ? 'ready' : 'parsing',
-            documentId: id,
-            kbId: doc?.kb_id ?? null,
-            kbName: doc ? (kbNames.get(doc.kb_id) ?? null) : null,
-            ext: fileExtension(doc?.name ?? ''),
-            progress: 100,
-            message: null,
-          };
-        }),
-      );
+      const hydrated: ComposerAttachment[] = ids.map((id, index) => {
+        const doc = lookup.get(id);
+        return {
+          key: id,
+          name: doc?.name ?? `附件 ${index + 1}`,
+          status: doc && doc.status === 'indexed' ? 'ready' : 'parsing',
+          documentId: id,
+          kbId: doc?.kb_id ?? null,
+          kbName: doc ? (kbNames.get(doc.kb_id) ?? null) : null,
+          ext: fileExtension(doc?.name ?? ''),
+          progress: 100,
+          message: null,
+        };
+      });
+      setAttachments(hydrated);
+      return hydrated;
     },
     [knowledgeBases],
   );
@@ -430,6 +446,7 @@ export function ChatClient({
           ext: fileExtension(file.name),
           progress: 0,
           message: null,
+          sizeBytes: file.size,
         };
       });
       setAttachments((items) => [...items, ...created]);
@@ -525,7 +542,12 @@ export function ChatClient({
   };
 
   const streamRun = useCallback(
-    async (input: { question: string; endpoint: string; body?: unknown }) => {
+    async (input: {
+      question: string;
+      endpoint: string;
+      body?: unknown;
+      attachments?: ChatRunAttachmentItem[];
+    }) => {
       if (sendingRef.current) {
         return;
       }
@@ -545,7 +567,7 @@ export function ChatClient({
         session_id: session.id,
         question: input.question,
         answer: '',
-        thinking: '正在查找相关资料…',
+        thinking: null,
         memory_refs: [],
         answer_type: 'rag',
         status: 'pending',
@@ -555,6 +577,7 @@ export function ChatClient({
         error_code: null,
         latency_ms: null,
         created_at: new Date().toISOString(),
+        attachments: input.attachments ?? [],
       };
       setRuns((current) => [...current, provisional]);
       let targetId = localId;
@@ -760,7 +783,11 @@ export function ChatClient({
   );
 
   const submitQuestion = useCallback(
-    (rawQuestion: string, explicitAttachmentIds?: string[]) => {
+    (
+      rawQuestion: string,
+      explicitAttachmentIds?: string[],
+      explicitAttachments?: ComposerAttachment[],
+    ) => {
       if (activeStreamRef.current) {
         return;
       }
@@ -774,6 +801,15 @@ export function ChatClient({
         return;
       }
       const attachmentIds = explicitAttachmentIds ?? readyAttachmentIds(attachments);
+      const sourceAttachments = explicitAttachments ?? attachments;
+      const sentAttachments: ChatRunAttachmentItem[] = attachmentIds.map((documentId, index) => {
+        const local = sourceAttachments.find((item) => item.documentId === documentId);
+        return {
+          document_id: documentId,
+          name: local?.name ?? `附件 ${index + 1}`,
+          size_bytes: local?.sizeBytes ?? null,
+        };
+      });
       setComposerError(null);
       setDraft('');
       void streamRun({
@@ -786,6 +822,7 @@ export function ChatClient({
           reasoning_effort: reasoningEffort,
           ...(activeModelId ? { model_id: activeModelId } : {}),
         },
+        attachments: sentAttachments,
       });
     },
     [activeModelId, attachments, effectiveKbIds, reasoningEffort, session.id, streamRun],
@@ -805,13 +842,14 @@ export function ChatClient({
       return;
     }
     router.replace(`/chat/${session.id}`, { scroll: false });
-    if (parsed.attachmentIds.length > 0) {
-      void hydrateHandoffAttachments(parsed.attachmentIds);
-    }
     const question = parsed.question;
-    queueMicrotask(() => {
-      void submitQuestion(question, parsed.attachmentIds);
-    });
+    void (async () => {
+      let hydrated: ComposerAttachment[] = [];
+      if (parsed.attachmentIds.length > 0) {
+        hydrated = await hydrateHandoffAttachments(parsed.attachmentIds);
+      }
+      void submitQuestion(question, parsed.attachmentIds, hydrated);
+    })();
   }, [
     hydrateHandoffAttachments,
     initialAsk,
@@ -852,32 +890,51 @@ export function ChatClient({
       if (run.id.startsWith('local-') || feedbackBusyRef.current.has(run.id)) {
         return;
       }
+      const currentRating = feedback[run.id] ?? null;
+      const { next, action } = resolveFeedbackAction(currentRating, rating);
       feedbackBusyRef.current.add(run.id);
       setFeedbackError((current) => {
         if (!(run.id in current)) return current;
-        const next = { ...current };
-        delete next[run.id];
-        return next;
+        const copy = { ...current };
+        delete copy[run.id];
+        return copy;
       });
       try {
-        await apiRequest<FeedbackResponse>(`/api/v1/chat/runs/${run.id}/feedback`, {
-          method: 'POST',
-          body: { rating: rating === 'good' ? 'up' : 'down' },
-        });
+        if (action === 'remove') {
+          await apiRequest<{ removed: number }>(`/api/v1/chat/runs/${run.id}/feedback`, {
+            method: 'DELETE',
+          });
+        } else {
+          await apiRequest<FeedbackResponse>(`/api/v1/chat/runs/${run.id}/feedback`, {
+            method: 'POST',
+            body: { rating: rating === 'good' ? 'up' : 'down' },
+          });
+        }
         if (mountedRef.current) {
-          setFeedback((current) => ({ ...current, [run.id]: rating }));
-          showToast('感谢反馈', 'success');
+          setFeedback((current) => {
+            const updated = { ...current };
+            if (next === null) {
+              delete updated[run.id];
+            } else {
+              updated[run.id] = next;
+            }
+            return updated;
+          });
+          showToast(action === 'remove' ? '已取消反馈' : '感谢反馈，已保存', 'success');
         }
       } catch (error) {
         if (mountedRef.current) {
-          const message = getApiErrorMessage(error, '提交反馈失败，请稍后重试');
+          const message = getApiErrorMessage(
+            error,
+            action === 'remove' ? '取消反馈失败，请稍后重试' : '提交反馈失败，请稍后重试',
+          );
           setFeedbackError((current) => ({ ...current, [run.id]: message }));
         }
       } finally {
         feedbackBusyRef.current.delete(run.id);
       }
     },
-    [showToast],
+    [feedback, showToast],
   );
 
   const copyText = useCallback(
@@ -928,6 +985,10 @@ export function ChatClient({
   };
 
   const modalRun = sourcesModal ? runs.find((run) => run.id === sourcesModal.runId) : null;
+  const kbNames = useMemo(
+    () => new Map(knowledgeBases.map((kb) => [kb.id, kb.name])),
+    [knowledgeBases],
+  );
 
   return (
     <div className="chat-page chat-session-page" ref={rootRef}>
@@ -937,20 +998,59 @@ export function ChatClient({
             const active = isActiveRunStatus(run.status) || run.id === streamingRunId;
             const answer = run.answer ?? '';
             const paragraphs = splitAnswerParagraphs(answer);
-            const thinking = active
-              ? run.thinking?.trim() || '正在查找相关资料…'
-              : resolveChatRunThinking(run);
+            const thinking = active ? run.thinking?.trim() || '' : resolveChatRunThinking(run);
             const thinkingCollapsed = collapsedThinking[run.id] === true;
-            const scope = resolveRetrievalScope(run.citations);
+            const thinkingState = resolveThinkingState({ status: run.status, streaming: active });
+            const thinkingSeconds = resolveThinkingSeconds(
+              {
+                status: run.status,
+                created_at: run.created_at,
+                latency_ms: run.latency_ms,
+                streaming: active,
+              },
+              nowMs || new Date(run.created_at).getTime(),
+            );
             const time = formatChatTime(run.created_at);
             const terminal = !active && canRegenerateRun(run);
             const rated = feedback[run.id];
             const failed = run.status === 'failed' || run.status === 'partial';
             const cancelled = run.status === 'cancelled';
+            const runAttachments = (run.attachments ?? []).filter((item) => item.name);
+            const chips = resolveQuoteChips(run.citations);
+            const refsCollapsed = collapsedRefs[run.id] === true;
+            const refDuration = formatRunDuration(run.latency_ms);
+            const thinkingStart = new Date(run.created_at).getTime();
             return (
               <Fragment key={run.id}>
                 <div className="chat-msg user">
                   <div className="user-msg-col">
+                    {runAttachments.length > 0 ? (
+                      <div className="user-attach-list">
+                        {runAttachments.map((item) => {
+                          const meta = [fileTypeLabel(item.name), formatFileSize(item.size_bytes)]
+                            .filter(Boolean)
+                            .join(' · ');
+                          return (
+                            <div
+                              className="user-attach-card"
+                              key={`${item.document_id}-${item.name}`}
+                            >
+                              <FileTypeIcon
+                                name={item.name}
+                                size={28}
+                                className="user-attach-ico"
+                              />
+                              <div className="user-attach-main">
+                                <span className="user-attach-name" title={item.name}>
+                                  {item.name}
+                                </span>
+                                <span className="user-attach-meta">{meta}</span>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ) : null}
                     <div className="user-bubble">{run.question}</div>
                     <div className="msg-meta">
                       <button
@@ -977,10 +1077,17 @@ export function ChatClient({
                 <div className="chat-msg assistant">
                   <div className="assistant-body" data-run-id={run.id}>
                     {thinking ? (
-                      <div className="thinking-box">
-                        <button
-                          type="button"
+                      <div
+                        className="thinking-box"
+                        data-think-state={thinkingState}
+                        data-think-start={
+                          Number.isFinite(thinkingStart) ? thinkingStart : undefined
+                        }
+                      >
+                        <div
                           className="thinking-head"
+                          role="button"
+                          tabIndex={0}
                           aria-expanded={!thinkingCollapsed}
                           onClick={() =>
                             setCollapsedThinking((current) => ({
@@ -988,10 +1095,27 @@ export function ChatClient({
                               [run.id]: !thinkingCollapsed,
                             }))
                           }
+                          onKeyDown={(event) => {
+                            if (event.key === 'Enter' || event.key === ' ') {
+                              event.preventDefault();
+                              setCollapsedThinking((current) => ({
+                                ...current,
+                                [run.id]: !thinkingCollapsed,
+                              }));
+                            }
+                          }}
                         >
-                          <Icon name="sparkle" size={13} />
-                          <span>回答依据</span>
-                          {scope ? <span className="thinking-scope">{scope.label}</span> : null}
+                          <Icon
+                            name={thinkingState === 'interrupted' ? 'circle-alert' : 'sparkle'}
+                            size={13}
+                          />
+                          <span className="thinking-label">
+                            {thinkingStateLabel(thinkingState)}
+                          </span>
+                          <span className="thinking-time">用时 {thinkingSeconds} 秒</span>
+                          {thinkingState === 'thinking' ? (
+                            <span className="spinner thinking-spinner" aria-hidden="true" />
+                          ) : null}
                           <span className="think-toggle">
                             {thinkingCollapsed ? '展开' : '收起'}
                           </span>
@@ -999,7 +1123,7 @@ export function ChatClient({
                             name={thinkingCollapsed ? 'chevron-down' : 'chevron-up'}
                             size={12}
                           />
-                        </button>
+                        </div>
                         {!thinkingCollapsed ? (
                           <div className="thinking-text">{thinking}</div>
                         ) : null}
@@ -1012,30 +1136,69 @@ export function ChatClient({
                             <Fragment key={`${run.id}-p-${paragraphIndex}`}>
                               {paragraphIndex > 0 ? <div className="fg-md-gap" /> : null}
                               <div className="chat-md-p">
-                                {tokenizeCitations(paragraph, run.citations.length).map(
-                                  (token, tokenIndex) =>
-                                    token.type === 'citation' ? (
-                                      <button
-                                        key={`${run.id}-c-${paragraphIndex}-${tokenIndex}`}
-                                        type="button"
-                                        className="chat-cite"
-                                        title={`查看第 ${token.index} 条参考资料`}
-                                        aria-label={`查看第 ${token.index} 条参考资料`}
-                                        onClick={() =>
-                                          openSourcesModal(run.id, token.index ?? null)
-                                        }
-                                      >
-                                        {token.value}
-                                      </button>
-                                    ) : (
+                                {tokenizeRichInline(paragraph, run.citations.length).map(
+                                  (token, tokenIndex) => {
+                                    if (token.type === 'citation') {
+                                      return (
+                                        <button
+                                          key={`${run.id}-c-${paragraphIndex}-${tokenIndex}`}
+                                          type="button"
+                                          className="chat-cite"
+                                          title={`查看第 ${token.index} 条引用`}
+                                          aria-label={`查看第 ${token.index} 条引用`}
+                                          onClick={() =>
+                                            openSourcesModal(run.id, token.index ?? null)
+                                          }
+                                        >
+                                          {token.value}
+                                        </button>
+                                      );
+                                    }
+                                    if (token.type === 'bold') {
+                                      return (
+                                        <strong key={`${run.id}-b-${paragraphIndex}-${tokenIndex}`}>
+                                          {token.value}
+                                        </strong>
+                                      );
+                                    }
+                                    if (token.type === 'code') {
+                                      return (
+                                        <code key={`${run.id}-k-${paragraphIndex}-${tokenIndex}`}>
+                                          {token.value}
+                                        </code>
+                                      );
+                                    }
+                                    if (token.type === 'link') {
+                                      return (
+                                        <a
+                                          key={`${run.id}-l-${paragraphIndex}-${tokenIndex}`}
+                                          className="chat-md-link"
+                                          href={token.href}
+                                          target="_blank"
+                                          rel="noreferrer"
+                                        >
+                                          {token.value}
+                                        </a>
+                                      );
+                                    }
+                                    return (
                                       <Fragment key={`${run.id}-t-${paragraphIndex}-${tokenIndex}`}>
                                         {token.value}
                                       </Fragment>
-                                    ),
+                                    );
+                                  },
                                 )}
                               </div>
                             </Fragment>
                           ))}
+                        </div>
+                      </div>
+                    ) : null}
+                    {active && paragraphs.length === 0 && !thinking ? (
+                      <div className="ai-text">
+                        <div className="chat-inline-note" role="status">
+                          <span className="spinner" aria-hidden="true" />
+                          正在查找资料并整理回答…
                         </div>
                       </div>
                     ) : null}
@@ -1045,49 +1208,62 @@ export function ChatClient({
                         <span>模型响应较慢，仍在等待回答…</span>
                       </div>
                     ) : null}
-                    {active && paragraphs.length === 0 ? (
-                      <div className="ai-text chat-pending" aria-label="回答生成中">
-                        <span className="chat-typing-dot" />
-                        <span className="chat-typing-dot" />
-                        <span className="chat-typing-dot" />
-                      </div>
-                    ) : null}
                     {run.citations.length > 0 ? (
-                      <div className="sources-card">
-                        <div className="sources-head">
+                      <div
+                        className={`sources-card fg-refs-card${refsCollapsed ? ' is-collapsed' : ''}`}
+                      >
+                        <div
+                          className="sources-head"
+                          role="button"
+                          tabIndex={0}
+                          aria-expanded={!refsCollapsed}
+                          onClick={() =>
+                            setCollapsedRefs((current) => ({
+                              ...current,
+                              [run.id]: !refsCollapsed,
+                            }))
+                          }
+                          onKeyDown={(event) => {
+                            if (event.key === 'Enter' || event.key === ' ') {
+                              event.preventDefault();
+                              setCollapsedRefs((current) => ({
+                                ...current,
+                                [run.id]: !refsCollapsed,
+                              }));
+                            }
+                          }}
+                        >
                           <span className="src-left">
-                            参考资料 ({run.citations.length})
-                            <Icon name="chevron-down" size={12} />
+                            <span className="src-label">引用</span>
                           </span>
-                          {run.citations.length > 2 ? (
-                            <button
-                              type="button"
-                              className="view-detail"
-                              onClick={() => openSourcesModal(run.id, 1)}
-                            >
-                              <Icon name="eye" size={12} />
-                              查看全部
-                            </button>
-                          ) : null}
+                          <span className="src-rule" aria-hidden="true" />
                         </div>
-                        {run.citations.slice(0, 2).map((citation, index) => (
-                          <button
-                            key={`${run.id}-src-${citation.chunk_id}`}
-                            type="button"
-                            className="source-item"
-                            onClick={() => openSourcesModal(run.id, index + 1)}
-                          >
-                            <div className="si-title">
-                              <span>
-                                [{index + 1}] {citation.document_name}
-                                {citation.document_deleted ? '（已删除）' : ''}{' '}
-                                <span>匹配度 {formatCitationPercent(citation.similarity)}%</span>
+                        {!refsCollapsed ? (
+                          <>
+                            <QuoteChips
+                              chips={chips}
+                              onOpen={(index) => openSourcesModal(run.id, index)}
+                            />
+                            <div className="fg-refs-meta">
+                              <span className="fg-refs-tag is-ref">
+                                {run.citations.length}条引用
                               </span>
-                              <Icon name="chevron-right" size={12} />
+                              <span className="fg-refs-tag is-ctx">
+                                {run.citations.length}条上下文
+                              </span>
+                              {refDuration ? (
+                                <span className="fg-refs-tag is-time">{refDuration}</span>
+                              ) : null}
+                              <button
+                                type="button"
+                                className="fg-refs-tag is-detail"
+                                onClick={() => openSourcesModal(run.id, 1)}
+                              >
+                                查看详情
+                              </button>
                             </div>
-                            <p>{citation.text}</p>
-                          </button>
-                        ))}
+                          </>
+                        ) : null}
                       </div>
                     ) : null}
                     {run.memory_refs.length > 0 ? (
@@ -1097,6 +1273,13 @@ export function ChatClient({
                             <Icon name="brain" size={13} />
                             长期记忆 ({run.memory_refs.length})
                           </span>
+                          <button
+                            type="button"
+                            className="view-detail"
+                            onClick={() => setMemoryModalOpen(true)}
+                          >
+                            管理记忆
+                          </button>
                         </div>
                         <div className="v30-memref-note">
                           已作为背景附加给模型，仅在相关时参考。
@@ -1329,60 +1512,13 @@ export function ChatClient({
       </div>
 
       {sourcesModal && modalRun ? (
-        <div
-          className="modal-backdrop"
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget) {
-              closeModal();
-            }
-          }}
-        >
-          <div
-            className="modal chat-sources-modal"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="chat-sources-modal-title"
-          >
-            <div className="modal-head">
-              <h2 className="modal-title" id="chat-sources-modal-title">
-                参考资料
-              </h2>
-              <button
-                type="button"
-                className="icon-btn"
-                aria-label="关闭参考资料"
-                onClick={closeModal}
-              >
-                <Icon name="x" size={16} />
-              </button>
-            </div>
-            <div className="modal-body">
-              <p className="chat-sources-question">问题：{modalRun.question}</p>
-              <div className="chat-sources-list">
-                {modalRun.citations.map((citation, index) => (
-                  <div
-                    key={`${citation.chunk_id}-modal`}
-                    className={`chat-source-modal-item${sourcesModal.focusIndex === index + 1 ? ' focus' : ''}`}
-                  >
-                    <div className="chat-source-modal-head">
-                      <span>
-                        #{index + 1} {citation.document_name}
-                        {citation.document_deleted ? '（已删除）' : ''}
-                      </span>
-                      <span>匹配度 {formatCitationPercentPrecise(citation.similarity)}%</span>
-                    </div>
-                    <p>{citation.text}</p>
-                  </div>
-                ))}
-              </div>
-            </div>
-            <div className="modal-foot">
-              <button type="button" className="btn btn-secondary" onClick={closeModal}>
-                关闭
-              </button>
-            </div>
-          </div>
-        </div>
+        <ChatSourcesDrawer
+          run={modalRun}
+          focusIndex={sourcesModal.focusIndex}
+          kbNames={kbNames}
+          onFocusChange={(index) => setSourcesModal({ runId: modalRun.id, focusIndex: index })}
+          onClose={closeModal}
+        />
       ) : null}
 
       {memoryModalOpen ? (

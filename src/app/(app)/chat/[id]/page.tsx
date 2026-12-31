@@ -5,7 +5,8 @@ import { getSessionLookup } from '@/lib/auth/session';
 import { getChatSessionDetail } from '@/lib/chat/service';
 import { listKnowledgeBases } from '@/lib/knowledge/service';
 import { getMemorySettings, listMemories } from '@/lib/memory/service';
-import { listModels } from '@/lib/model/service';
+import { listModelServices, listModels } from '@/lib/model/service';
+import { resolveModelBrandKey } from '@/lib/ui/kb_models';
 import { findAutoSelectedModelId } from '@/lib/model/auto_select';
 import { getGeneralSettings } from '@/lib/settings/general';
 import { AppError } from '@/lib/errors/app_error';
@@ -47,7 +48,7 @@ export default async function ChatPage({ params, searchParams }: ChatPageProps) 
     throw error;
   }
 
-  const [kbPage, defaultChatModelId, models, settings, memories, memorySettings, query] =
+  const [kbPage, defaultChatModelId, models, services, settings, memories, memorySettings, query] =
     await Promise.all([
       listKnowledgeBases(lookup.user.id, {
         page: 1,
@@ -57,6 +58,7 @@ export default async function ChatPage({ params, searchParams }: ChatPageProps) 
       }),
       findAutoSelectedModelId(lookup.user.id, 'chat'),
       listModels(lookup.user.id),
+      listModelServices(lookup.user.id),
       getGeneralSettings(lookup.user.id),
       listMemories(lookup.user.id),
       getMemorySettings(lookup.user.id),
@@ -66,7 +68,11 @@ export default async function ChatPage({ params, searchParams }: ChatPageProps) 
   const knowledgeBases = kbPage.items.map((item) => ({ id: item.id, name: item.name }));
   const chatModels: HomeModelOption[] = models
     .filter((model) => model.enabled && model.model_type === 'chat')
-    .map((model) => ({ id: model.id, name: model.name }));
+    .map((model) => ({
+      id: model.id,
+      name: model.name,
+      brandKey: resolveModelBrandKey(model, services) || undefined,
+    }));
   const boundChatModel = chatModels.find((model) => model.id === defaultChatModelId);
   const enabledMemories = memorySettings.enabled
     ? memories.filter((memory) => memory.enabled).map((memory) => memory.content)

@@ -127,6 +127,12 @@ export interface ChatMemoryRef {
   content: string;
 }
 
+export interface ChatRunAttachmentDto {
+  document_id: string;
+  name: string;
+  size_bytes: number | null;
+}
+
 export interface ChatRunDto {
   id: string;
   session_id: string;
@@ -143,6 +149,7 @@ export interface ChatRunDto {
   error_code: string | null;
   latency_ms: number | null;
   created_at: string;
+  attachments: ChatRunAttachmentDto[];
 }
 
 export interface ChatSessionDetail {
@@ -291,7 +298,11 @@ function parseStoredMemoryRefs(raw: unknown): ChatMemoryRef[] {
     .filter((item): item is ChatMemoryRef => item !== null);
 }
 
-function toRunDto(row: ChatRunRow, citations: ChatCitationSnapshot[]): ChatRunDto {
+function toRunDto(
+  row: ChatRunRow,
+  citations: ChatCitationSnapshot[],
+  attachments: ChatRunAttachmentDto[] = [],
+): ChatRunDto {
   return {
     id: row.id,
     session_id: row.sessionId,
@@ -308,6 +319,7 @@ function toRunDto(row: ChatRunRow, citations: ChatCitationSnapshot[]): ChatRunDt
     error_code: row.errorCode,
     latency_ms: row.latencyMs,
     created_at: row.createdAt.toISOString(),
+    attachments,
   };
 }
 
@@ -611,6 +623,22 @@ export async function getChatSessionDetail(
     .from(chatRuns)
     .where(and(eq(chatRuns.sessionId, sessionId), eq(chatRuns.userId, userId)))
     .orderBy(asc(chatRuns.createdAt), asc(chatRuns.id));
+  const attachmentIds = Array.from(
+    new Set(
+      runRows
+        .flatMap((row) =>
+          Array.isArray(row.attachmentDocumentIds) ? row.attachmentDocumentIds : [],
+        )
+        .filter((id): id is string => typeof id === 'string' && id.length > 0),
+    ),
+  );
+  const attachmentDocs = attachmentIds.length
+    ? await db
+        .select({ id: documents.id, name: documents.name, sizeBytes: documents.sizeBytes })
+        .from(documents)
+        .where(and(eq(documents.userId, userId), inArray(documents.id, attachmentIds)))
+    : [];
+  const attachmentMap = new Map(attachmentDocs.map((doc) => [doc.id, doc]));
   const runs: ChatRunDto[] = [];
   for (const row of runRows) {
     const citations = await markDeletedCitations(
@@ -618,7 +646,18 @@ export async function getChatSessionDetail(
       userId,
       parseStoredCitations(row.citationsJson),
     );
-    runs.push(toRunDto(row, citations));
+    const runAttachmentIds = Array.isArray(row.attachmentDocumentIds)
+      ? row.attachmentDocumentIds
+      : [];
+    const attachments = runAttachmentIds
+      .map((documentId) => attachmentMap.get(documentId))
+      .filter((doc): doc is (typeof attachmentDocs)[number] => Boolean(doc && doc.name))
+      .map((doc) => ({
+        document_id: doc.id,
+        name: doc.name,
+        size_bytes: doc.sizeBytes ?? null,
+      }));
+    runs.push(toRunDto(row, citations, attachments));
   }
   return { session: toSessionDto(session), runs };
 }

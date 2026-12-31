@@ -693,6 +693,21 @@ components:
         created_at:
           type: string
           format: date-time
+        attachments:
+          type: array
+          description: 本次 run 关联的附件快照（用户消息附件卡展示，按提交顺序）
+          items:
+            type: object
+            properties:
+              document_id:
+                type: string
+                format: uuid
+              name:
+                type: string
+              size_bytes:
+                type: integer
+                nullable: true
+            required: [document_id, name, size_bytes]
 
     IndexVersion:
       type: object
@@ -4104,6 +4119,42 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+    delete:
+      tags: [chat]
+      summary: 取消回答反馈
+      description: 要求登录与显式同源 Origin；删除当前用户在该 chat_run 上的全部反馈（原型再次点击同一评价取消）；跨用户/不存在返回 404 CHAT_RUN_NOT_FOUND。
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      responses:
+        '200':
+          description: 已取消（removed 为删除的反馈条数）
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  removed:
+                    type: integer
+                required: [removed]
+        '401':
+          description: 未登录（UNAUTHENTICATED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 缺少显式同源 Origin（FORBIDDEN）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: 对话运行记录不存在或不属于当前用户（CHAT_RUN_NOT_FOUND）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
   /feedbacks:
     get:
       tags: [chat]

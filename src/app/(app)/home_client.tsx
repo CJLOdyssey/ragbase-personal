@@ -245,6 +245,7 @@ export function HomeClient({
           ext: fileExtension(file.name),
           progress: 0,
           message: null,
+          sizeBytes: file.size,
         };
       });
       setAttachments((items) => [...items, ...created]);
