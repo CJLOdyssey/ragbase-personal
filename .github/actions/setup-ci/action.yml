@@ -5,9 +5,6 @@ inputs:
   node-version:
     description: Node.js 版本
     default: '22.24.0'
-  fetch-depth:
-    description: checkout 深度；需要 diff 基线时使用 0
-    default: '1'
   postgres-container:
     description: PostgreSQL service 容器 ID；为空时不写数据库环境变量
     default: ''
@@ -35,10 +32,6 @@ inputs:
 runs:
   using: composite
   steps:
-    - uses: actions/checkout@v4
-      with:
-        fetch-depth: ${{ inputs.fetch-depth }}
-
     - uses: actions/setup-node@v4
       with:
         node-version: ${{ inputs.node-version }}
