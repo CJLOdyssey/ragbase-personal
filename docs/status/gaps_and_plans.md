@@ -1085,7 +1085,7 @@ grep -n "tmp\|output" .gitignore     → tmp/*、output/* 已忽略
 | 资料标签后端残留 | 删除 `documents?tag=` 解析/校验/过滤与 `POST /documents/batch` 的 `add_tags`/`remove_tags`/`tags` 校验与持久化；批量动作严格只收 `delete`/`move`，单条 PATCH `tags` 保留；契约与 API 文档同步，守卫断言契约不再声明 `tag` 查询参数、批量 `tags` 字段与标签动作 | `tests/unit/ingestion_validation.test.ts`、`tests/integration/documents.integration.test.ts`、`tests/unit/api_contract_guard.test.ts` |
 | AI 生成标识 | 按 T38 原口径保留为独立缺口，不在本批宣称闭环 | `docs/status/development_task_queue.md` |
 
-### 2027-01-01 B32C（T126 对话原型全量回流，待拍板）缺口与偏离
+### 2027-01-01 B32C（T126 对话原型全量回流，已验收）缺口与偏离
 
 1. **原型 DOM 有、CSS 缺失**：锁定原型 T56 新增 `.fg-quote-*`、`.fg-refs-meta`、`.fg-refs-card`、`.user-attach-*`、`.fg-src-*`、`.thinking-label` 等类没有对应 CSS 规则；实现按原型 DOM/class 与语义令牌补齐样式，未编辑或复制锁定原型（sha256 `43e392188eaa2ea9a89baba06b0605f52113d934df077e01f319adde64d9ad4a` 未变）。
 2. **工具 / skill 调用思考流**：任务与台账提及「顶部总摘要条 + 能力盒内思考行与调用行交错」，但原型无 tool/skill 事件组件、后端 SSE 无 `tool`/`skill` 事件与持久化字段；本批未新增原型外 UI，待原型与后端补齐数据模型。
@@ -1095,4 +1095,5 @@ grep -n "tmp\|output" .gitignore     → tmp/*、output/* 已忽略
 6. **附件接口**：真实上传仅支持知识库文档，无「无知识库通用云附件」；对话 run 附件 DTO 由 `attachment_document_ids` 批量查文档得到，缺失文档跳过。
 7. **思考时长**：完成态以 `latency_ms` 近似（至少 1 秒）；中断态无结束时间时回退 1 秒，SSR 初始值确定性避免水合不一致。
 8. **原型与 App 路由差异**：原型 `?pv=chat` 为 hash 路由演示数据，App 为 `/` 与 `/chat/[id]`；验收截图对原型注入等价样例数据。
+9. **短用户消息气泡宽度（用户拍板确认的偏离）**：锁定原型桌面规则 `min-width: 348px; height: 48px` 会把「你好」等短消息撑宽并在右侧留空；按人类「只改已发送的用户消息气泡、底部输入框不要动」要求，实现改为桌面 `width: fit-content; min-width: 0; min-height: 48px; height: auto; padding: 11px 20px`，移动端补 `width: fit-content`（保留 `max-width: 88%`）；输入框维持 `.composer-float` `158px` / textarea `94px` / toolbar `64px`，发送按钮与暖米灰气泡底色未改；锁定原型未改，原型外缺口仅登记。回归断言见 `tests/unit/ui_feedback_contract.test.ts`。
 

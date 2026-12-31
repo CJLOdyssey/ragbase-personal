@@ -309,4 +309,25 @@ describe('第二轮反馈整改：单一载体与字段关联', () => {
     expect(kbList).not.toContain('--color-surface-muted');
     expect(kbList).not.toContain('--color-text-secondary');
   });
+
+  it('短用户消息气泡随文字收缩，底部输入框保持原型固定高度', async () => {
+    const css = await read('src/app/globals.css');
+    const bubbleBlocks = [...css.matchAll(/\.chat-msg\.user \.user-bubble\s*\{([^}]*)\}/g)].map(
+      (match) => match[1] ?? '',
+    );
+    const bubbleBlock = bubbleBlocks.find((block) => block.includes('min-height: 48px')) ?? '';
+    expect(bubbleBlock).toContain('width: fit-content');
+    expect(bubbleBlock).toContain('min-height: 48px');
+    expect(bubbleBlock).toContain('height: auto');
+    expect(bubbleBlock).not.toContain('min-width: 348px');
+
+    const mobileBubbleBlock = bubbleBlocks.find((block) => block.includes('max-width: 88%')) ?? '';
+    expect(mobileBubbleBlock).toContain('width: fit-content');
+    expect(mobileBubbleBlock).toContain('height: auto');
+
+    const composerStart = css.indexOf('.composer-float {');
+    const composerBlock = css.slice(composerStart, css.indexOf('}', composerStart));
+    expect(composerBlock).toContain('height: 158px');
+    expect(composerBlock).not.toContain('height: auto');
+  });
 });
