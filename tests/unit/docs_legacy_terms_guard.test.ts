@@ -82,7 +82,7 @@ function buildSectionAnnotations(lines: string[]): boolean[] {
   }> = [];
   lines.forEach((line, i) => {
     const match = /^(#{1,6})\s+(.+)$/.exec(line);
-    if (match)
+    if (match?.[1] && match[2])
       headings.push({
         i,
         level: match[1].length,
@@ -93,26 +93,29 @@ function buildSectionAnnotations(lines: string[]): boolean[] {
   });
   headings.forEach((heading, idx) => {
     for (let j = idx + 1; j < headings.length; j += 1) {
-      if (headings[j].level <= heading.level) {
-        heading.end = headings[j].i;
+      const next = headings[j];
+      if (next && next.level <= heading.level) {
+        heading.end = next.i;
         break;
       }
     }
     const followLines: string[] = [];
     for (let k = heading.i + 1; k < heading.end && followLines.length < 2; k += 1) {
-      const text = lines[k].trim();
+      const candidate = lines[k] ?? '';
+      const text = candidate.trim();
       if (!text || /^#{1,6}\s+/.test(text)) continue;
-      followLines.push(lines[k]);
+      followLines.push(candidate);
     }
     heading.self =
-      ANNOTATION_PATTERN.test(lines[heading.i]) ||
+      ANNOTATION_PATTERN.test(lines[heading.i] ?? '') ||
       followLines.some((line) => ANNOTATION_PATTERN.test(line));
   });
   headings.forEach((heading, idx) => {
     let parent: (typeof headings)[number] | undefined;
     for (let j = idx - 1; j >= 0; j -= 1) {
-      if (headings[j].level < heading.level && headings[j].end > heading.i) {
-        parent = headings[j];
+      const candidate = headings[j];
+      if (candidate && candidate.level < heading.level && candidate.end > heading.i) {
+        parent = candidate;
         break;
       }
     }
@@ -133,18 +136,23 @@ function buildSectionAnnotations(lines: string[]): boolean[] {
 function buildBlockAnnotations(lines: string[]): boolean[] {
   const marks = lines.map(() => false);
   for (let i = 0; i < lines.length; i += 1) {
-    if (!lines[i].trim()) continue;
-    if (lines[i].startsWith('|') || /^#{1,6}\s+/.test(lines[i])) {
-      marks[i] = ANNOTATION_PATTERN.test(lines[i]);
+    const current = lines[i] ?? '';
+    if (!current.trim()) continue;
+    if (current.startsWith('|') || /^#{1,6}\s+/.test(current)) {
+      marks[i] = ANNOTATION_PATTERN.test(current);
       continue;
     }
     let j = i;
-    while (
-      j < lines.length &&
-      lines[j].trim() &&
-      !lines[j].startsWith('|') &&
-      !/^#{1,6}\s+/.test(lines[j])
-    ) {
+    for (;;) {
+      const candidate = lines[j];
+      if (
+        !candidate ||
+        !candidate.trim() ||
+        candidate.startsWith('|') ||
+        /^#{1,6}\s+/.test(candidate)
+      ) {
+        break;
+      }
       j += 1;
     }
     const blockMarked = lines.slice(i, j).some((line) => ANNOTATION_PATTERN.test(line));
@@ -166,7 +174,10 @@ describe('docs legacy terms guard', () => {
           ({ label }) => label,
         );
         if (!terms.length) return;
-        const annotated = ANNOTATION_PATTERN.test(line) || sectionAnnotated[i] || blockAnnotated[i];
+        const annotated =
+          ANNOTATION_PATTERN.test(line) ||
+          Boolean(sectionAnnotated[i]) ||
+          Boolean(blockAnnotated[i]);
         if (!annotated) {
           invalidHits.push({ file, line: i + 1, terms, text: line.trim().slice(0, 160) });
         }
