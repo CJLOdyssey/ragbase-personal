@@ -533,64 +533,76 @@ test('runs the full product flow through the real UI and backing services', asyn
 
   await runStage('model_config', page, async () => {
     await page.goto(`${ORIGIN}/ai-services`, { waitUntil: 'networkidle' });
-    // 对齐 Cherry 2.2.12 后：服务商通过右侧抽屉创建，密钥与接口选项走真实接口
+    // 锁定原型基础页：添加服务商走「添加自定义服务商」弹窗
     await page.getByRole('button', { name: '添加服务商' }).first().click();
-    const providerDrawer = page.getByRole('dialog', { name: '添加服务商' });
-    await providerDrawer.waitFor({ state: 'visible', timeout: 8_000 });
-    await providerDrawer.getByLabel('名称').fill('DeepSeek');
-    await providerDrawer.getByLabel('API 地址').fill(upstreamBaseUrl);
-    await providerDrawer.getByLabel('API 密钥').fill(API_KEY);
+    const providerDialog = page.getByRole('dialog', { name: '添加自定义服务商' });
+    await providerDialog.waitFor({ state: 'visible', timeout: 8_000 });
+    await providerDialog.getByLabel('服务商名称').fill('DeepSeek');
+    await providerDialog.getByLabel('OpenAI').fill(upstreamBaseUrl);
+    await providerDialog.getByLabel('API 密钥').fill(API_KEY);
     const createPromise = page.waitForResponse(
       (response) =>
         response.url().endsWith('/api/v1/model-services') && response.request().method() === 'POST',
     );
-    await providerDrawer.getByRole('button', { name: '保存', exact: true }).click();
+    await providerDialog.getByRole('button', { name: '添加', exact: true }).click();
     const createResponse = await createPromise;
     expect(createResponse.status()).toBe(201);
-    await providerDrawer.waitFor({ state: 'hidden', timeout: 8_000 });
+    await providerDialog.waitFor({ state: 'hidden', timeout: 8_000 });
 
-    // 模型服务仅保留「服务商」单页：直接在服务商工作区添加模型，不再存在默认模型页签/绑定。
+    // 模型服务仅保留「服务商」单页：直接在服务商工作区添加模型。
     await page.getByRole('button', { name: '添加模型' }).click();
-    const chatModelDrawer = page.getByRole('dialog', { name: '添加模型' });
-    await chatModelDrawer.waitFor({ state: 'visible', timeout: 8_000 });
-    await chatModelDrawer.getByLabel('模型 ID').fill(CHAT_MODEL_NAME);
+    const chatModelDialog = page.getByRole('dialog', { name: '添加模型' });
+    await chatModelDialog.waitFor({ state: 'visible', timeout: 8_000 });
+    await chatModelDialog.getByLabel('模型 ID').fill(CHAT_MODEL_NAME);
     const chatPromise = page.waitForResponse(
       (response) =>
         response.url().endsWith('/api/v1/models') && response.request().method() === 'POST',
     );
-    await chatModelDrawer.getByRole('button', { name: '保存', exact: true }).click();
+    await chatModelDialog.getByRole('button', { name: '添加模型', exact: true }).click();
     expect((await chatPromise).status()).toBe(201);
-    await chatModelDrawer.waitFor({ state: 'hidden', timeout: 8_000 });
+    await chatModelDialog.waitFor({ state: 'hidden', timeout: 8_000 });
 
     await page.getByRole('button', { name: '添加模型' }).click();
-    const embedModelDrawer = page.getByRole('dialog', { name: '添加模型' });
-    await embedModelDrawer.waitFor({ state: 'visible', timeout: 8_000 });
-    await embedModelDrawer.getByLabel('模型 ID').fill(EMBED_MODEL_NAME);
-    await embedModelDrawer.getByRole('button', { name: '文本', exact: true }).click();
-    await embedModelDrawer.getByRole('button', { name: '嵌入', exact: true }).click();
+    const embedModelDialog = page.getByRole('dialog', { name: '添加模型' });
+    await embedModelDialog.waitFor({ state: 'visible', timeout: 8_000 });
+    await embedModelDialog.getByLabel('模型 ID').fill(EMBED_MODEL_NAME);
+    await embedModelDialog.getByRole('button', { name: '更多设置' }).click();
+    await embedModelDialog.getByRole('button', { name: '文本', exact: true }).click();
+    await embedModelDialog.getByRole('button', { name: '嵌入', exact: true }).click();
     const embedPromise = page.waitForResponse(
       (response) =>
         response.url().endsWith('/api/v1/models') && response.request().method() === 'POST',
     );
-    await embedModelDrawer.getByRole('button', { name: '保存', exact: true }).click();
+    await embedModelDialog.getByRole('button', { name: '添加模型', exact: true }).click();
     expect((await embedPromise).status()).toBe(201);
-    await embedModelDrawer.waitFor({ state: 'hidden', timeout: 8_000 });
+    await embedModelDialog.waitFor({ state: 'hidden', timeout: 8_000 });
 
-    // 仍停留在服务商单页，对刚创建的服务商执行真实模型检测（非流式请求打到本地上游）
-    await page
-      .getByRole('button', { name: /模型检测/ })
-      .first()
-      .click();
-    await page.waitForFunction(() => document.body.innerText.includes('连接正常'), null, {
+    // 通过服务商行更多菜单进入模型检测弹窗，对刚创建的对话模型执行真实检测（非流式请求打到本地上游）
+    await page.locator('.msc-pitem.is-sel .msc-pitem-more').click({ force: true });
+    await page.getByRole('menuitem', { name: '模型检测' }).click();
+    const checkDialog = page.getByRole('dialog', { name: '模型检测' });
+    await checkDialog.waitFor({ state: 'visible', timeout: 8_000 });
+    await checkDialog.getByLabel('选择模型').selectOption({ label: CHAT_MODEL_NAME });
+    const checkPromise = page.waitForResponse(
+      (response) =>
+        response.request().method() === 'POST' &&
+        /\/api\/v1\/model-services\/[0-9a-f-]+\/test$/.test(new URL(response.url()).pathname),
+    );
+    await checkDialog.getByRole('button', { name: /开始检测/ }).click();
+    expect((await checkPromise).status()).toBe(200);
+    // 锁定原型：点击「开始检测」即关闭弹窗并在模型行上回写检测徽标
+    await checkDialog.waitFor({ state: 'hidden', timeout: 8_000 });
+    await page.waitForFunction(() => document.body.innerText.includes('模型检测完成：通过'), null, {
       timeout: 15_000,
     });
     expect(upstreamRequests.some((item) => !item.stream)).toBe(true);
 
     const createdModels = await waitForDb(
       () =>
-        pool.query<{ name: string }>('SELECT name FROM models WHERE user_id = $1 ORDER BY name', [
-          userId,
-        ]),
+        pool.query<{ id: string; name: string }>(
+          'SELECT id, name FROM models WHERE user_id = $1 ORDER BY name',
+          [userId],
+        ),
       (rows) =>
         rows.some((row) => row.name === CHAT_MODEL_NAME) &&
         rows.some((row) => row.name === EMBED_MODEL_NAME),
@@ -598,6 +610,16 @@ test('runs the full product flow through the real UI and backing services', asyn
       'chat and embedding models',
     );
     expect(createdModels.map((row) => row.name)).toEqual([CHAT_MODEL_NAME, EMBED_MODEL_NAME]);
+    // T119 移除默认模型页签后不再有绑定 UI：通过真实绑定接口恢复全流程所需的默认对话/向量模型
+    const bindResponse = await page.request.put(`${ORIGIN}/api/v1/model-bindings`, {
+      headers: { Origin: ORIGIN },
+      data: {
+        chat: createdModels.find((row) => row.name === CHAT_MODEL_NAME)?.id ?? null,
+        embedding: createdModels.find((row) => row.name === EMBED_MODEL_NAME)?.id ?? null,
+        fallback_chat: null,
+      },
+    });
+    expect(bindResponse.status()).toBe(200);
   });
 
   await runStage('create_knowledge_base', page, async () => {
@@ -776,7 +798,7 @@ test('runs the full product flow through the real UI and backing services', asyn
 
   await runStage('logo_config', page, async () => {
     await page.goto(`${ORIGIN}/admin/site-config`, { waitUntil: 'networkidle' });
-    await page.waitForSelector('.rag-admin-site-form');
+    await page.waitForSelector('.rb-sitecfg-form');
     const uploadPromise = page.waitForResponse(
       (response) =>
         response.url().endsWith('/api/v1/admin/site-config/logo') &&
