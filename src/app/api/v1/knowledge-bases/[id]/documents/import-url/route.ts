@@ -49,6 +49,7 @@ export async function POST(request: Request, context: ImportUrlRouteContext): Pr
         chunkSize: input.params.chunk_size,
         chunkOverlap: input.params.chunk_overlap,
         importParams: input.params,
+        duplicatePolicy: input.duplicatePolicy,
       });
       const result = await createUrlImports({
         requestId,
@@ -59,6 +60,7 @@ export async function POST(request: Request, context: ImportUrlRouteContext): Pr
         chunkSize: input.params.chunk_size,
         chunkOverlap: input.params.chunk_overlap,
         importParams: input.params,
+        duplicatePolicy: input.duplicatePolicy,
         idempotencyKey,
         requestHash,
       });

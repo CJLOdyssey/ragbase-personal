@@ -27,6 +27,9 @@ export interface DocumentItem {
   error_message: string | null;
   chunk_count: number;
   is_disabled: boolean;
+  parse_config?: Record<string, unknown> | null;
+  raw_text_length?: number;
+  raw_text?: string | null;
   created_at: string;
   updated_at: string;
   deleted_at: string | null;
@@ -55,6 +58,7 @@ export interface KnowledgeBaseDetailItem {
   deleted_at: string | null;
   document_count: number;
   chunk_count: number;
+  training_document_count?: number;
   settings: Record<string, unknown>;
   created_at: string;
   updated_at: string;
@@ -514,6 +518,17 @@ export function hasActiveDocuments(items: readonly DocumentItem[]): boolean {
   return items.some((item) => item.status === 'pending' || item.status === 'processing');
 }
 
+/** 训练中判定同时参考服务端全库计数与当前页资料状态，避免只看单页 20 条。 */
+export function kbHasTrainingDocuments(
+  kb: Pick<KnowledgeBaseDetailItem, 'training_document_count'> | null | undefined,
+  items: readonly Pick<DocumentItem, 'status'>[],
+): boolean {
+  return (
+    Number(kb?.training_document_count ?? 0) > 0 ||
+    items.some((item) => item.status === 'pending' || item.status === 'processing')
+  );
+}
+
 export function toggleId(ids: readonly string[], id: string): string[] {
   return ids.includes(id) ? ids.filter((item) => item !== id) : [...ids, id];
 }
@@ -691,17 +706,6 @@ export function buildKnowledgeBaseModelPatch(
   return { settings: next };
 }
 
-export function chunkLimitFromSettings(
-  settings: Record<string, unknown> | null | undefined,
-  embeddingModel?: ModelListItem | null,
-): number {
-  if (embeddingModel !== undefined) {
-    return resolveEmbeddingChunkLimit(embeddingModel);
-  }
-  const raw = settings && typeof settings.chunk_limit === 'number' ? settings.chunk_limit : null;
-  return raw && raw > 0 ? raw : DEFAULT_EMBEDDING_CHUNK_LIMIT;
-}
-
 /* ---------- 资料详情（P11 / 原型 fgd-* 视图） ---------- */
 
 export interface ChunkItem {
@@ -753,6 +757,32 @@ export function chunkStatusMeta(status: ChunkItem['index_status']): {
   return { cls: 'ready', label: '已索引' };
 }
 
+export type DocumentTrainingType = 'chunk' | 'qa';
+
+/** 处理模式真实契约：parse_config.training_type（缺省为分块存储）。 */
+export function documentTrainingType(
+  doc: Pick<DocumentItem, 'parse_config'> | null | undefined,
+): DocumentTrainingType {
+  const config = doc?.parse_config;
+  return config && typeof config === 'object' && config.training_type === 'qa' ? 'qa' : 'chunk';
+}
+
+export function documentProcessingModeLabel(
+  doc: Pick<DocumentItem, 'parse_config'> | null | undefined,
+): string {
+  return documentTrainingType(doc) === 'qa' ? '问答对提取' : '分块存储';
+}
+
+export function documentRawTextLength(doc: Pick<DocumentItem, 'raw_text_length'>): number {
+  const value = doc.raw_text_length;
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.floor(value) : 0;
+}
+
+export function documentChunkCount(doc: Pick<DocumentItem, 'chunk_count'>): number {
+  const value = doc.chunk_count;
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.floor(value) : 0;
+}
+
 export function itemSourceTypeLabel(source: DocumentItem['source']): string {
   if (source === 'url') return '网页链接';
   if (source === 'custom_text') return '自定义文本';
@@ -774,9 +804,7 @@ export function formatByteSize(bytes: number | null | undefined): string {
 }
 
 /** 资料详情右侧元数据（字段与项目真实文档字段对齐）。 */
-export function itemDetailMetaFields(
-  doc: DocumentItem & { raw_text?: string | null },
-): Array<[string, string]> {
+export function itemDetailMetaFields(doc: DocumentItem): Array<[string, string]> {
   const fields: Array<[string, string]> = [
     ['集合 ID', doc.id],
     ['数据来源', itemSourceTypeLabel(doc.source)],
@@ -785,10 +813,12 @@ export function itemDetailMetaFields(
     ['创建时间', formatDetailDate(doc.created_at)],
     ['更新时间', formatDetailDate(doc.updated_at)],
   ];
-  if (typeof doc.raw_text === 'string' && doc.raw_text.length > 0) {
-    fields.push(['原文长度', String(doc.raw_text.length)]);
+  const rawTextLength = documentRawTextLength(doc);
+  if (rawTextLength > 0) {
+    fields.push(['原文长度', String(rawTextLength)]);
   }
-  fields.push(['分块数', String(doc.chunk_count ?? 0)]);
+  fields.push(['分块数', String(documentChunkCount(doc))]);
+  fields.push(['处理模式', documentProcessingModeLabel(doc)]);
   return fields;
 }
 

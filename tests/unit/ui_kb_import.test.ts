@@ -1,14 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildPreviewChunks,
-  detectImportDuplicates,
-  duplicatePolicyForItem,
+  duplicateReasonLabel,
   formatImportSize,
+  groupServerDuplicates,
   IMPORT_FORMATS,
   importSourceFromQuery,
   isImageImportName,
   isSupportedImportName,
   parseImportUrls,
+  parseServerDuplicateEntries,
   stepButtonLabel,
   validateCustomText,
   validateImportFile,
@@ -108,30 +109,93 @@ describe('kb import pure helpers', () => {
     expect(buildPreviewChunks('  \n\n \t ')).toEqual({ total: 0, chunks: [] });
   });
 
-  it('detects duplicate names case-insensitively and skips repeated hits', () => {
-    const duplicates = detectImportDuplicates(
-      ['产品使用手册.PDF', '其他.txt', '产品使用手册.pdf'],
-      [
-        { id: 'd1', name: '产品使用手册.pdf' },
-        { id: 'd2', name: '另一份.txt' },
+  it('parses server duplicate details and aggregates matches per source row', () => {
+    const entries = parseServerDuplicateEntries({
+      duplicates: [
+        {
+          file_index: 0,
+          name: '产品使用手册.PDF',
+          reasons: ['name'],
+          existing_document_id: 'd1',
+          existing_name: '产品使用手册.pdf',
+        },
+        {
+          file_index: 0,
+          name: '产品使用手册.PDF',
+          reasons: ['content', 'name', 'unknown'],
+          existing_document_id: 'd2',
+          existing_name: '另一份.txt',
+        },
+        {
+          file_index: 1,
+          name: 'example.com/dup',
+          reasons: ['url'],
+          existing_document_id: null,
+          existing_name: 'example.com/dup',
+        },
+        {
+          file_index: 2,
+          name: 'bad.txt',
+          reasons: ['unknown'],
+          existing_document_id: 'd3',
+          existing_name: 'bad.txt',
+        },
       ],
-    );
-    expect(duplicates).toEqual([
+    });
+    expect(entries).toEqual([
       {
-        sourceName: '产品使用手册.PDF',
-        existingId: 'd1',
+        fileIndex: 0,
+        name: '产品使用手册.PDF',
+        reasons: ['name'],
+        existingDocumentId: 'd1',
         existingName: '产品使用手册.pdf',
-        reason: 'name',
+      },
+      {
+        fileIndex: 0,
+        name: '产品使用手册.PDF',
+        reasons: ['content', 'name'],
+        existingDocumentId: 'd2',
+        existingName: '另一份.txt',
+      },
+      {
+        fileIndex: 1,
+        name: 'example.com/dup',
+        reasons: ['url'],
+        existingDocumentId: null,
+        existingName: 'example.com/dup',
       },
     ]);
+    expect(
+      groupServerDuplicates(entries, [
+        { id: 'src-1', name: '产品使用手册.PDF' },
+        { id: 'src-2', name: 'https://example.com/dup' },
+        { id: 'src-3', name: 'unused' },
+      ]),
+    ).toEqual([
+      {
+        sourceId: 'src-1',
+        sourceName: '产品使用手册.PDF',
+        reasons: ['name', 'content'],
+        existingNames: ['产品使用手册.pdf', '另一份.txt'],
+      },
+      {
+        sourceId: 'src-2',
+        sourceName: 'example.com/dup',
+        reasons: ['url'],
+        existingNames: ['example.com/dup'],
+      },
+    ]);
+    expect(parseServerDuplicateEntries(null)).toEqual([]);
+    expect(parseServerDuplicateEntries({ duplicates: 'oops' })).toEqual([]);
   });
 
-  it('maps a per-file duplicate choice to an upload policy value', () => {
-    expect(duplicatePolicyForItem(null, false)).toBe('reject');
-    expect(duplicatePolicyForItem(null, true)).toBe('keep');
-    expect(duplicatePolicyForItem('skip', true)).toBe('skip');
-    expect(duplicatePolicyForItem('overwrite', true)).toBe('overwrite');
-    expect(duplicatePolicyForItem('keep', false)).toBe('keep');
+  it('labels server duplicate reasons for local, content and URL conflicts', () => {
+    expect(duplicateReasonLabel(['name'])).toBe('同名文件');
+    expect(duplicateReasonLabel(['content'])).toBe('相同内容');
+    expect(duplicateReasonLabel(['url'])).toBe('相同链接');
+    expect(duplicateReasonLabel(['name', 'url'])).toBe('同名文件、相同链接');
+    expect(duplicateReasonLabel(['name', 'name'])).toBe('同名文件');
+    expect(duplicateReasonLabel([])).toBe('重复资料');
   });
 
   it('keeps the import whitelist a subset of what the backend accepts (F28 guard)', () => {

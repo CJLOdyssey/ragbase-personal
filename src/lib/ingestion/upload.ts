@@ -22,6 +22,7 @@ import {
   type PrivateObjectStorage,
 } from './storage';
 import { toImportJobDto } from './documents';
+import { duplicateError, type DuplicateEntry, type DuplicateReason } from './duplicates';
 import { enqueueQueuedImportJobs } from './queue';
 import type { DocumentSkippedDto, DuplicatePolicy, ImportJobDto } from './validation';
 import {
@@ -42,14 +43,6 @@ export interface UploadResult {
   skipped: DocumentSkippedDto[];
 }
 
-interface DuplicateEntry {
-  file_index: number;
-  name: string;
-  reasons: ('name' | 'content')[];
-  existing_document_id: string | null;
-  existing_name: string;
-}
-
 interface PreparedUpload {
   file: ValidatedUploadFile;
   objectKey: string;
@@ -66,15 +59,6 @@ function idempotencyConflict(): AppError {
     code: 'IDEMPOTENCY_CONFLICT',
     message: '幂等键已用于不同的请求内容',
     status: 409,
-  });
-}
-
-function duplicateError(duplicates: DuplicateEntry[]): AppError {
-  return new AppError({
-    code: 'DOCUMENT_DUPLICATE',
-    message: '知识库中已存在同名或相同内容的资料',
-    status: 409,
-    details: { duplicates },
   });
 }
 
@@ -157,8 +141,8 @@ async function lockUser(tx: UploadTransaction, userId: string): Promise<void> {
   }
 }
 
-function matchReasons(row: DocumentRow, file: ValidatedUploadFile): ('name' | 'content')[] {
-  const reasons: ('name' | 'content')[] = [];
+function matchReasons(row: DocumentRow, file: ValidatedUploadFile): DuplicateReason[] {
+  const reasons: DuplicateReason[] = [];
   if (row.name.toLowerCase() === file.name.toLowerCase()) {
     reasons.push('name');
   }
@@ -388,7 +372,7 @@ async function persistUploads(input: {
           }
         }
         for (const previous of previousFiles) {
-          const reasons: ('name' | 'content')[] = [];
+          const reasons: DuplicateReason[] = [];
           if (previous.name.toLowerCase() === file.name.toLowerCase()) {
             reasons.push('name');
           }

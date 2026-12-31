@@ -1,15 +1,24 @@
 import 'server-only';
 import { createHash } from 'node:crypto';
-import { and, eq, isNull, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 import { getServerConfig } from '@/lib/config/server';
 import { getDb, type Database } from '@/lib/db/client';
-import { documents, idempotencyKeys, importJobs, knowledgeBases, users } from '@/lib/db/schema';
+import {
+  chunks,
+  documents,
+  idempotencyKeys,
+  importJobs,
+  knowledgeBases,
+  users,
+} from '@/lib/db/schema';
 import { AppError } from '@/lib/errors/app_error';
 import { getLogger } from '@/lib/logger';
 import { assertKbEmbeddingConfigured } from '@/lib/model/kb_models';
 import { toImportJobDto } from './documents';
+import { duplicateError, type DuplicateReason } from './duplicates';
 import { enqueueQueuedImportJobs } from './queue';
-import type { ImportJobDto } from './validation';
+import { createPrivateObjectStorage, type PrivateObjectStorage } from './storage';
+import type { DocumentSkippedDto, DuplicatePolicy, ImportJobDto } from './validation';
 import {
   importParamsToParseConfig,
   normalizeImportParams,
@@ -21,6 +30,45 @@ type CustomTextTx = Parameters<Parameters<Database['transaction']>[0]>[0];
 export const CUSTOM_TEXT_ENDPOINT = 'POST /api/v1/knowledge-bases/{kbId}/documents/custom-text';
 const IDEMPOTENCY_TTL_MS = 24 * 60 * 60 * 1000;
 
+export interface CustomTextResult {
+  jobs: ImportJobDto[];
+  skipped: DocumentSkippedDto[];
+}
+
+interface PersistedCustomTextResult {
+  response: CustomTextResult;
+  replayed: boolean;
+  cleanupKeys: string[];
+}
+
+async function cleanupReplacedObjects(
+  storage: PrivateObjectStorage,
+  keys: string[],
+  context: { requestId: string; userId: string },
+): Promise<void> {
+  if (keys.length === 0) {
+    return;
+  }
+  let failed = 0;
+  for (const key of keys) {
+    try {
+      await storage.deleteObject(key);
+    } catch {
+      failed += 1;
+    }
+  }
+  if (failed > 0) {
+    getLogger().warn({
+      event: 'document.custom_text_cleanup_failed',
+      msg: 'failed to remove replaced document objects',
+      request_id: context.requestId,
+      actor_user_id: context.userId,
+      key_count: keys.length,
+      failed_count: failed,
+    });
+  }
+}
+
 /** Stable fingerprint for Idempotency-Key replay validation on custom text imports. */
 export function buildCustomTextRequestHash(input: {
   kbId: string;
@@ -30,6 +78,7 @@ export function buildCustomTextRequestHash(input: {
   chunkSize?: number | null;
   chunkOverlap?: number | null;
   importParams?: ImportParams | null;
+  duplicatePolicy?: DuplicatePolicy | null;
 }): string {
   return createHash('sha256')
     .update(
@@ -40,6 +89,7 @@ export function buildCustomTextRequestHash(input: {
         chunk_size: input.chunkSize ?? null,
         chunk_overlap: input.chunkOverlap ?? null,
         import_params: input.importParams ?? null,
+        duplicate_policy: input.duplicatePolicy ?? 'reject',
       }),
     )
     .digest('hex');
@@ -71,33 +121,6 @@ function documentQuotaExceeded(limit: number, used: number): AppError {
   });
 }
 
-function duplicateError(input: {
-  id: string;
-  name: string;
-  nameMatch: boolean;
-  contentMatch: boolean;
-}): AppError {
-  return new AppError({
-    code: 'DOCUMENT_DUPLICATE',
-    message: '知识库中已存在同名或相同内容的资料',
-    status: 409,
-    details: {
-      duplicates: [
-        {
-          file_index: 0,
-          name: input.name,
-          reasons: [
-            ...(input.nameMatch ? ['name'] : []),
-            ...(input.contentMatch ? ['content'] : []),
-          ],
-          existing_document_id: input.id,
-          existing_name: input.name,
-        },
-      ],
-    },
-  });
-}
-
 async function lockUser(tx: CustomTextTx, userId: string): Promise<void> {
   const [user] = await tx
     .select({ id: users.id })
@@ -110,10 +133,27 @@ async function lockUser(tx: CustomTextTx, userId: string): Promise<void> {
   }
 }
 
-async function findIdempotentJob(
+function parseStoredJobs(value: unknown): ImportJobDto[] | null {
+  if (!Array.isArray(value)) return null;
+  const jobs: ImportJobDto[] = [];
+  for (const item of value) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return null;
+    const job = item as Partial<ImportJobDto>;
+    if (typeof job.id !== 'string' || typeof job.status !== 'string') return null;
+    jobs.push(job as ImportJobDto);
+  }
+  return jobs;
+}
+
+function parseStoredSkipped(value: unknown): DocumentSkippedDto[] | null {
+  if (!Array.isArray(value)) return null;
+  return value as DocumentSkippedDto[];
+}
+
+async function findIdempotentResponse(
   tx: CustomTextTx,
   input: { userId: string; key: string; requestHash: string; now: Date },
-): Promise<{ job: ImportJobDto; replayed: true } | null> {
+): Promise<CustomTextResult | null> {
   const [record] = await tx
     .select()
     .from(idempotencyKeys)
@@ -136,25 +176,70 @@ async function findIdempotentJob(
   if (record.requestHash !== input.requestHash) {
     throw idempotencyConflict();
   }
-  const stored = record.responseJson as { id?: unknown; status?: unknown } | null;
-  if (!stored || typeof stored.id !== 'string' || typeof stored.status !== 'string') {
-    throw idempotencyConflict();
+  const stored = record.responseJson;
+  if (stored && typeof stored === 'object' && !Array.isArray(stored)) {
+    const candidate = stored as {
+      jobs?: unknown;
+      skipped?: unknown;
+      id?: unknown;
+      status?: unknown;
+    };
+    if (candidate.jobs !== undefined) {
+      const jobs = parseStoredJobs(candidate.jobs);
+      const skipped = parseStoredSkipped(candidate.skipped ?? []);
+      if (jobs && skipped) {
+        return { jobs, skipped };
+      }
+      throw idempotencyConflict();
+    }
+    // Legacy idempotency records stored the single job DTO directly.
+    if (typeof candidate.id === 'string' && typeof candidate.status === 'string') {
+      const [job] = await tx
+        .select()
+        .from(importJobs)
+        .where(and(eq(importJobs.id, candidate.id), eq(importJobs.userId, input.userId)))
+        .limit(1);
+      if (!job) {
+        throw idempotencyConflict();
+      }
+      return { jobs: [toImportJobDto(job)], skipped: [] };
+    }
   }
-  const [job] = await tx
-    .select()
-    .from(importJobs)
-    .where(and(eq(importJobs.id, stored.id), eq(importJobs.userId, input.userId)))
-    .limit(1);
-  if (!job) {
-    throw idempotencyConflict();
-  }
-  return { job: toImportJobDto(job), replayed: true };
+  throw idempotencyConflict();
+}
+
+async function cancelActiveJobsForDocument(
+  tx: CustomTextTx,
+  userId: string,
+  documentId: string,
+  now: Date,
+  errorMessage = '资料已被覆盖',
+): Promise<void> {
+  await tx
+    .update(importJobs)
+    .set({ status: 'cancelled', finishedAt: now, errorMessage })
+    .where(
+      and(
+        eq(importJobs.userId, userId),
+        eq(importJobs.documentId, documentId),
+        inArray(importJobs.status, ['queued', 'running']),
+        isNull(importJobs.deletedAt),
+      ),
+    );
+}
+
+async function deleteDocumentChunks(
+  tx: CustomTextTx,
+  userId: string,
+  documentId: string,
+): Promise<void> {
+  await tx.delete(chunks).where(and(eq(chunks.userId, userId), eq(chunks.documentId, documentId)));
 }
 
 /**
  * Creates one virtual text document and one queued parse job in a single
- * transaction. Duplicate name/content checks are scoped to active documents
- * in the same knowledge base, then the job is enqueued after commit.
+ * transaction. Duplicate name/content checks run server-side and honor the
+ * reject / skip / overwrite / keep policy before enqueuing after commit.
  */
 export async function createCustomTextImport(input: {
   requestId: string;
@@ -166,25 +251,28 @@ export async function createCustomTextImport(input: {
   chunkSize?: number;
   chunkOverlap?: number;
   importParams?: ImportParams;
+  duplicatePolicy?: DuplicatePolicy;
   idempotencyKey: string | null;
   requestHash: string;
-}): Promise<{ job: ImportJobDto; replayed: boolean }> {
+}): Promise<CustomTextResult> {
   const config = getServerConfig();
   const now = new Date();
+  const duplicatePolicy = input.duplicatePolicy ?? 'reject';
   const contentHash = customTextContentHash(input.text);
   const sizeBytes = Buffer.byteLength(input.text, 'utf8');
 
-  const persisted = await getDb().transaction(async (tx) => {
+  const persisted = await getDb().transaction(async (tx): Promise<PersistedCustomTextResult> => {
+    const cleanupKeys: string[] = [];
     await lockUser(tx, input.userId);
     if (input.idempotencyKey) {
-      const replayed = await findIdempotentJob(tx, {
+      const replayed = await findIdempotentResponse(tx, {
         userId: input.userId,
         key: input.idempotencyKey,
         requestHash: input.requestHash,
         now,
       });
       if (replayed) {
-        return replayed;
+        return { response: replayed, replayed: true, cleanupKeys: [] };
       }
     }
 
@@ -210,87 +298,198 @@ export async function createCustomTextImport(input: {
       settingsJson: null,
     });
 
-    const [duplicate] = await tx
-      .select({ id: documents.id, name: documents.name, contentHash: documents.contentHash })
-      .from(documents)
-      .where(
-        and(
-          eq(documents.kbId, input.kbId),
-          eq(documents.userId, input.userId),
-          isNull(documents.deletedAt),
-          sql`(lower(${documents.name}) = lower(${input.name}) or ${documents.contentHash} = ${contentHash})`,
-        ),
-      )
-      .limit(1);
-    if (duplicate) {
-      throw duplicateError({
-        id: duplicate.id,
-        name: input.name,
-        nameMatch: duplicate.name.toLowerCase() === input.name.toLowerCase(),
-        contentMatch: duplicate.contentHash === contentHash,
-      });
+    const matchedRows =
+      duplicatePolicy === 'keep'
+        ? []
+        : await tx
+            .select()
+            .from(documents)
+            .where(
+              and(
+                eq(documents.kbId, input.kbId),
+                eq(documents.userId, input.userId),
+                isNull(documents.deletedAt),
+                or(
+                  sql`lower(${documents.name}) = lower(${input.name})`,
+                  eq(documents.contentHash, contentHash),
+                ),
+              ),
+            )
+            .orderBy(asc(documents.createdAt), asc(documents.id))
+            .for('update');
+
+    const reasons: DuplicateReason[] = [];
+    if (matchedRows.some((row) => row.name.toLowerCase() === input.name.toLowerCase())) {
+      reasons.push('name');
+    }
+    if (matchedRows.some((row) => row.contentHash === contentHash)) {
+      reasons.push('content');
+    }
+    const nameMatch = matchedRows.find(
+      (row) => row.name.toLowerCase() === input.name.toLowerCase(),
+    );
+    const primaryMatch = nameMatch ?? matchedRows[0];
+
+    if (duplicatePolicy === 'reject' && primaryMatch) {
+      throw duplicateError([
+        {
+          file_index: 0,
+          name: input.name,
+          reasons,
+          existing_document_id: primaryMatch.id,
+          existing_name: primaryMatch.name,
+        },
+      ]);
     }
 
-    const [usage] = await tx
-      .select({ count: sql<number>`count(*)::int` })
-      .from(documents)
-      .where(and(eq(documents.userId, input.userId), isNull(documents.deletedAt)));
-    const used = Number(usage?.count ?? 0);
-    if (used + 1 > config.quota.maxDocuments) {
-      throw documentQuotaExceeded(config.quota.maxDocuments, used);
+    let jobRow: typeof importJobs.$inferSelect | null = null;
+    let skipped: DocumentSkippedDto[] = [];
+
+    if (duplicatePolicy === 'skip' && matchedRows.length > 0) {
+      skipped = [
+        {
+          file_index: 0,
+          name: input.name,
+          reasons,
+          existing_document_ids: matchedRows.map((row) => row.id),
+          existing_names: matchedRows.map((row) => row.name),
+        },
+      ];
+    } else {
+      const [usage] = await tx
+        .select({ count: sql<number>`count(*)::int` })
+        .from(documents)
+        .where(and(eq(documents.userId, input.userId), isNull(documents.deletedAt)));
+      const used = Number(usage?.count ?? 0);
+      const parseConfig = importParamsToParseConfig(
+        input.importParams ??
+          normalizeImportParams({
+            chunk_size: input.chunkSize ?? config.rag.chunkSize,
+            chunk_overlap: input.chunkOverlap ?? config.rag.chunkOverlap,
+          }),
+      );
+
+      if (duplicatePolicy === 'overwrite' && primaryMatch) {
+        const primary = primaryMatch;
+        const secondary = matchedRows.filter((row) => row.id !== primary.id);
+        for (const duplicateRow of secondary) {
+          await cancelActiveJobsForDocument(tx, input.userId, duplicateRow.id, now);
+          await deleteDocumentChunks(tx, input.userId, duplicateRow.id);
+          await tx
+            .delete(documents)
+            .where(and(eq(documents.id, duplicateRow.id), eq(documents.userId, input.userId)));
+          if (duplicateRow.ossKey) {
+            cleanupKeys.push(duplicateRow.ossKey);
+          }
+        }
+        await cancelActiveJobsForDocument(tx, input.userId, primary.id, now);
+        await deleteDocumentChunks(tx, input.userId, primary.id);
+        if (primary.ossKey) {
+          cleanupKeys.push(primary.ossKey);
+        }
+        const updatedDocs = await tx
+          .update(documents)
+          .set({
+            name: input.name,
+            docType: 'virtual',
+            format: 'txt',
+            mimeType: 'text/plain; charset=utf-8',
+            sizeBytes,
+            source: 'custom_text',
+            sourceRef: null,
+            ossKey: null,
+            contentHash,
+            rawText: input.text,
+            parseConfigJson: parseConfig,
+            status: 'pending',
+            errorCode: null,
+            errorMessage: null,
+            chunkCount: 0,
+          })
+          .where(
+            and(
+              eq(documents.id, primary.id),
+              eq(documents.userId, input.userId),
+              isNull(documents.deletedAt),
+            ),
+          )
+          .returning({ id: documents.id });
+        if (!updatedDocs[0]) {
+          throw new Error('Custom text overwrite returned no row');
+        }
+        const [job] = await tx
+          .insert(importJobs)
+          .values({
+            userId: input.userId,
+            kbId: input.kbId,
+            documentId: primary.id,
+            sourceType: 'custom_text',
+            status: 'queued',
+            stage: 'parse',
+            progress: 0,
+            retryCount: 0,
+          })
+          .returning();
+        if (!job) {
+          throw new Error('Custom text import job insert returned no row');
+        }
+        jobRow = job;
+      } else {
+        if (used + 1 > config.quota.maxDocuments) {
+          throw documentQuotaExceeded(config.quota.maxDocuments, used);
+        }
+        const [document] = await tx
+          .insert(documents)
+          .values({
+            userId: input.userId,
+            kbId: input.kbId,
+            collectionId: null,
+            name: input.name,
+            docType: 'virtual',
+            format: 'txt',
+            mimeType: 'text/plain; charset=utf-8',
+            sizeBytes,
+            source: 'custom_text',
+            sourceRef: null,
+            ossKey: null,
+            contentHash,
+            rawText: input.text,
+            parseConfigJson: parseConfig,
+            status: 'pending',
+            errorCode: null,
+            errorMessage: null,
+            chunkCount: 0,
+            tags: [],
+            isDisabled: false,
+          })
+          .returning();
+        if (!document) {
+          throw new Error('Custom text document insert returned no row');
+        }
+        const [job] = await tx
+          .insert(importJobs)
+          .values({
+            userId: input.userId,
+            kbId: input.kbId,
+            documentId: document.id,
+            sourceType: 'custom_text',
+            status: 'queued',
+            stage: 'parse',
+            progress: 0,
+            retryCount: 0,
+          })
+          .returning();
+        if (!job) {
+          throw new Error('Custom text import job insert returned no row');
+        }
+        jobRow = job;
+      }
     }
 
-    const [document] = await tx
-      .insert(documents)
-      .values({
-        userId: input.userId,
-        kbId: input.kbId,
-        collectionId: null,
-        name: input.name,
-        docType: 'virtual',
-        format: 'txt',
-        mimeType: 'text/plain; charset=utf-8',
-        sizeBytes,
-        source: 'custom_text',
-        sourceRef: null,
-        ossKey: null,
-        contentHash,
-        rawText: input.text,
-        parseConfigJson: importParamsToParseConfig(
-          input.importParams ??
-            normalizeImportParams({
-              chunk_size: input.chunkSize ?? config.rag.chunkSize,
-              chunk_overlap: input.chunkOverlap ?? config.rag.chunkOverlap,
-            }),
-        ),
-        status: 'pending',
-        errorCode: null,
-        errorMessage: null,
-        chunkCount: 0,
-        tags: [],
-        isDisabled: false,
-      })
-      .returning();
-    if (!document) {
-      throw new Error('Custom text document insert returned no row');
-    }
-    const [job] = await tx
-      .insert(importJobs)
-      .values({
-        userId: input.userId,
-        kbId: input.kbId,
-        documentId: document.id,
-        sourceType: 'custom_text',
-        status: 'queued',
-        stage: 'parse',
-        progress: 0,
-        retryCount: 0,
-      })
-      .returning();
-    if (!job) {
-      throw new Error('Custom text import job insert returned no row');
-    }
-    const dto = toImportJobDto(job);
+    const response: CustomTextResult = {
+      jobs: jobRow ? [toImportJobDto(jobRow)] : [],
+      skipped,
+    };
     if (input.idempotencyKey) {
       await tx.insert(idempotencyKeys).values({
         userId: input.userId,
@@ -298,28 +497,39 @@ export async function createCustomTextImport(input: {
         idempotencyKey: input.idempotencyKey,
         requestHash: input.requestHash,
         resourceType: 'import_job',
-        resourceId: job.id,
+        resourceId: jobRow?.id ?? null,
         responseStatus: 202,
-        responseJson: dto,
+        responseJson: response,
         expiresAt: new Date(now.getTime() + IDEMPOTENCY_TTL_MS),
       });
     }
-    return { job: dto, replayed: false };
+    return { response, replayed: false, cleanupKeys: [...new Set(cleanupKeys)] };
   });
 
-  await enqueueQueuedImportJobs([persisted.job.id], input.requestId);
+  if (persisted.cleanupKeys.length > 0) {
+    await cleanupReplacedObjects(createPrivateObjectStorage(config), persisted.cleanupKeys, {
+      requestId: input.requestId,
+      userId: input.userId,
+    });
+  }
+  await enqueueQueuedImportJobs(
+    persisted.response.jobs.map((job) => job.id),
+    input.requestId,
+  );
+  const firstJob = persisted.response.jobs[0];
   getLogger().info({
     event: persisted.replayed
       ? 'document.custom_text_idempotent_replay'
       : 'document.custom_text_accepted',
     msg: persisted.replayed
       ? 'custom text import replayed from idempotency ledger'
-      : 'custom text import job queued',
+      : 'custom text import processed',
     request_id: input.requestId,
     actor_user_id: input.userId,
     kb_id: input.kbId,
-    job_id: persisted.job.id,
-    document_id: persisted.job.document_id,
+    ...(firstJob ? { job_id: firstJob.id, document_id: firstJob.document_id } : {}),
+    job_count: persisted.response.jobs.length,
+    skipped_count: persisted.response.skipped.length,
   });
-  return persisted;
+  return persisted.response;
 }

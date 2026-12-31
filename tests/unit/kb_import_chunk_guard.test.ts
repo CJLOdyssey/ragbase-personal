@@ -36,6 +36,16 @@ describe('import chunk parameters (P02)', () => {
     expect(parsed.urls).toEqual(['https://example.com/a']);
     expect(parsed.params.chunk_size).toBe(800);
     expect(parsed.params.chunk_overlap).toBe(80);
+    expect(parsed.duplicatePolicy).toBe('reject');
+    expect(
+      parseImportUrlInput({
+        urls: ['https://example.com/b'],
+        duplicate_policy: 'overwrite',
+      }).duplicatePolicy,
+    ).toBe('overwrite');
+    expect(() =>
+      parseImportUrlInput({ urls: ['https://example.com/c'], duplicate_policy: 'bad' }),
+    ).toThrow();
   });
 
   it('passes explicit chunk parameters through custom text import', () => {
@@ -43,6 +53,14 @@ describe('import chunk parameters (P02)', () => {
     expect(parsed.params.chunk_size).toBe(2000);
     // R01：custom 模式只给 chunk_size 时按 FastGPT 20% 对齐（2000 → 400）。
     expect(parsed.params.chunk_overlap).toBe(400);
+    expect(parsed.duplicatePolicy).toBe('reject');
+    expect(
+      parseCustomTextInput({ name: 'notes', text: '正文2', duplicate_policy: 'keep' })
+        .duplicatePolicy,
+    ).toBe('keep');
+    expect(() =>
+      parseCustomTextInput({ name: 'notes', text: '正文3', duplicate_policy: 'bad' }),
+    ).toThrow();
   });
 
   it('rejects out-of-range and contradictory chunk parameters', () => {
@@ -68,6 +86,15 @@ describe('import chunk parameters (P02)', () => {
     const text = { kbId: 'kb_1', name: 'n', text: 'body' };
     expect(buildCustomTextRequestHash({ ...text, chunkOverlap: 64 })).not.toBe(
       buildCustomTextRequestHash({ ...text, chunkOverlap: 128 }),
+    );
+    expect(buildImportUrlRequestHash(base)).toBe(
+      buildImportUrlRequestHash({ ...base, duplicatePolicy: 'reject' }),
+    );
+    expect(buildImportUrlRequestHash({ ...base, duplicatePolicy: 'skip' })).not.toBe(
+      buildImportUrlRequestHash({ ...base, duplicatePolicy: 'reject' }),
+    );
+    expect(buildCustomTextRequestHash({ ...text, duplicatePolicy: 'overwrite' })).not.toBe(
+      buildCustomTextRequestHash({ ...text, duplicatePolicy: 'reject' }),
     );
     expect(DEFAULT_CHUNK_SIZE).toBeGreaterThan(MIN_CHUNK_SIZE - 1);
     expect(IMPORT_MAX_URLS).toBeGreaterThan(0);

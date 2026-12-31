@@ -174,6 +174,9 @@ components:
           type: integer
         chunk_count:
           type: integer
+        training_document_count:
+          type: integer
+          description: 当前未删除且状态为 pending/processing 的资料数，用于客户端展示与索引模型切换禁用态
         settings:
           type: object
           additionalProperties: true
@@ -2233,7 +2236,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '409':
-          description: 名称冲突（KB_NAME_CONFLICT）
+          description: 名称冲突（KB_NAME_CONFLICT）或存在训练中/重建中资料时切换索引模型（KB_TRAINING_IN_PROGRESS）
           content:
             application/json:
               schema:
@@ -2918,10 +2921,9 @@ paths:
       tags: [import]
       summary: 导入网页 URL
       description: >-
-        要求登录与显式同源 Origin。严格接收 `{urls, selector?, chunk_size?, chunk_overlap?}`（urls 为 1–10 个去重后的 http/https URL，单个最长 2048 字符，拒绝用户名密码、空白/控制字符、本机/内网/云元数据主机与字面量私网或保留 IP；chunk_size 200–4000、chunk_overlap 0–400 且必须小于 chunk_size，缺省时按服务端全局 RAG 配置）。
-        在单事务内校验知识库归属、资料数量配额、幂等账本（24h，请求哈希覆盖 kb_id、规范化 URL 列表、selector 与分块参数）并为每个 URL 创建一条 `documents(source=url, doc_type=website, format=html, status=pending)` 与一条 `import_jobs(source_type=url, stage=parse, status=queued)`，提交后入队并返回 202 与 `{jobs}`。
-        URL 抓取在服务端 Worker 执行而非浏览器跨域：每一跳重定向都重新做 DNS 公网 IP 校验并固定连接已校验 IP，限制 3 次重定向、响应体 10MB、总超时 15 秒；仅接受 HTML/XHTML。DNS 解析、重定向或其后的失败记录在任务的 `error_code`/`error_message` 中（`URL_FORBIDDEN`、`URL_FETCH_FAILED`、`URL_TOO_LARGE`、`URL_TIMEOUT`），不同步返回抓取结果。
-        同 Idempotency-Key 同请求体重放首次 202 响应，同 key 异体返回 409 IDEMPOTENCY_CONFLICT。
+        要求登录与显式同源 Origin。严格接收 `{urls, selector?, duplicate_policy?, chunk_size?, chunk_overlap?}`（urls 为 1–10 个去重后的 http/https URL，单个最长 2048 字符，拒绝用户名密码、空白/控制字符、本机/内网/云元数据主机与字面量私网或保留 IP；chunk_size 200–4000、chunk_overlap 0–400 且必须小于 chunk_size，缺省时按服务端全局 RAG 配置）。
+        在单事务内校验知识库归属、资料数量配额、幂等账本（24h，请求哈希覆盖 kb_id、规范化 URL 列表、selector、duplicate_policy 与分块参数）并为每个非跳过 URL 创建或覆盖 `documents(source=url, doc_type=website, format=html, status=pending)` 与对应 `import_jobs(source_type=url, stage=parse, status=queued)`，提交后入队并返回 202 与 `{jobs, skipped}`。
+        服务端按派生资料名（忽略大小写）与 `source_ref`（相同 URL）判定重复，`duplicate_policy=reject`（默认）返回 409 DOCUMENT_DUPLICATE 与 `details.duplicates`；`skip` 跳过重复项并写入 `skipped`；`overwrite` 复用同 URL 优先、否则同名/最早的已有资料并重建任务；`keep` 保留两份。幂等指纹覆盖 `duplicate_policy`，同 Idempotency-Key 同请求体重放首次 202 响应，同 key 异体返回 409 IDEMPOTENCY_CONFLICT。
       parameters:
         - name: kbId
           in: path
@@ -2951,6 +2953,11 @@ paths:
                   type: string
                   maxLength: 200
                   description: 可选 CSS 选择器，只取该元素内部正文
+                duplicate_policy:
+                  type: string
+                  enum: [reject, skip, overwrite, keep]
+                  default: reject
+                  description: 默认 reject；检测到同名或相同链接资料时返回 409 与重复项列表，由用户选择 skip/overwrite/keep 后重新提交
                 chunk_size:
                   type: integer
                   minimum: 200
@@ -3028,6 +3035,30 @@ paths:
                     type: array
                     items:
                       $ref: '#/components/schemas/ImportJob'
+                  skipped:
+                    type: array
+                    description: duplicate_policy=skip 跳过的 URL；其他策略为空数组
+                    items:
+                      type: object
+                      properties:
+                        file_index:
+                          type: integer
+                        name:
+                          type: string
+                        reasons:
+                          type: array
+                          items:
+                            type: string
+                            enum: [name, url]
+                        existing_document_ids:
+                          type: array
+                          items:
+                            type: string
+                            format: uuid
+                        existing_names:
+                          type: array
+                          items:
+                            type: string
         '400':
           description: 请求校验失败（VALIDATION_FAILED）或 URL 被 SSRF 规则拒绝（URL_FORBIDDEN，details.reason 为 protocol_not_allowed/credentials_not_allowed/ip_not_allowed/host_not_allowed）
           content:
@@ -3053,7 +3084,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '409':
-          description: 资料数超限（DOCUMENT_QUOTA_EXCEEDED）或幂等键冲突（IDEMPOTENCY_CONFLICT）
+          description: 存在重复资料（DOCUMENT_DUPLICATE，details.duplicates 的 reasons 可为 name/url）、资料数超限（DOCUMENT_QUOTA_EXCEEDED）或幂等键冲突（IDEMPOTENCY_CONFLICT）
           content:
             application/json:
               schema:
@@ -3091,6 +3122,11 @@ paths:
                 text:
                   type: string
                   maxLength: 500000
+                duplicate_policy:
+                  type: string
+                  enum: [reject, skip, overwrite, keep]
+                  default: reject
+                  description: 默认 reject；检测到同名或相同内容资料时返回 409 与重复项列表，由用户选择 skip/overwrite/keep 后重新提交
                 chunk_size:
                   type: integer
                   minimum: 200
@@ -3159,11 +3195,69 @@ paths:
 
       responses:
         '202':
-          description: 已创建导入任务
+          description: 已创建导入任务（skip 时 jobs 为空、skipped 返回跳过项）
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/ImportJob'
+                type: object
+                properties:
+                  jobs:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ImportJob'
+                  skipped:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        file_index:
+                          type: integer
+                        name:
+                          type: string
+                        reasons:
+                          type: array
+                          items:
+                            type: string
+                            enum: [name, content]
+                        existing_document_ids:
+                          type: array
+                          items:
+                            type: string
+                            format: uuid
+                        existing_names:
+                          type: array
+                          items:
+                            type: string
+        '400':
+          description: 请求参数校验失败（VALIDATION_FAILED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: 未登录（UNAUTHENTICATED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 写请求来源校验失败（FORBIDDEN）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: 知识库不存在或属于他人（KB_NOT_FOUND）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: 存在重复资料（DOCUMENT_DUPLICATE，details.duplicates 的 reasons 可为 name/content）、资料数超限（DOCUMENT_QUOTA_EXCEEDED）或幂等键冲突（IDEMPOTENCY_CONFLICT）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /documents/{id}:
     parameters:
       - $ref: '#/components/parameters/ResourceId'

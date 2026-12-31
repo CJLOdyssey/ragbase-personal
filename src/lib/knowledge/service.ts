@@ -44,6 +44,7 @@ interface KnowledgeBaseRow {
   updatedAt: Date;
   documentCount: number;
   chunkCount: number;
+  trainingDocumentCount: number;
 }
 
 type CollectionRow = typeof collections.$inferSelect;
@@ -70,6 +71,13 @@ const kbSelection = {
       AND c.user_id = knowledge_bases.user_id
       AND c.deleted_at IS NULL
       AND c.enabled = true
+  )`,
+  trainingDocumentCount: sql<number>`(
+    SELECT count(*)::int FROM documents d
+    WHERE d.kb_id = knowledge_bases.id
+      AND d.user_id = knowledge_bases.user_id
+      AND d.deleted_at IS NULL
+      AND d.status IN ('pending', 'processing')
   )`,
 };
 
@@ -141,6 +149,7 @@ export function toKnowledgeBaseDto(row: KnowledgeBaseRow): KnowledgeBaseDto {
     deleted_at: row.deletedAt ? row.deletedAt.toISOString() : null,
     document_count: Number(row.documentCount ?? 0),
     chunk_count: Number(row.chunkCount ?? 0),
+    training_document_count: Number(row.trainingDocumentCount ?? 0),
     settings: normalizeSettings(row.settingsJson),
     created_at: row.createdAt.toISOString(),
     updated_at: row.updatedAt.toISOString(),
@@ -488,6 +497,28 @@ export async function updateKnowledgeBase(
         patch.embedding_model_id !== existing.embeddingModelId;
       if (patch.embedding_model_id !== undefined) {
         await assertEmbeddingModelAssignable(tx, userId, patch.embedding_model_id);
+      }
+      if (switchingEmbeddingModel) {
+        const [trainingRow] = await tx
+          .select({ count: sql<number>`count(*)::int` })
+          .from(documents)
+          .where(
+            and(
+              eq(documents.userId, userId),
+              eq(documents.kbId, kbId),
+              isNull(documents.deletedAt),
+              inArray(documents.status, ['pending', 'processing']),
+            ),
+          );
+        const trainingCount = Number(trainingRow?.count ?? 0);
+        if (trainingCount > 0) {
+          throw new AppError({
+            code: 'KB_TRAINING_IN_PROGRESS',
+            message: '知识库有训练中或正在重建的索引，暂时无法切换索引模型',
+            status: 409,
+            details: { training_document_count: trainingCount },
+          });
+        }
       }
       if (patch.settings !== undefined) {
         await assertKbUnderstandingModels(tx, userId, patch.settings);

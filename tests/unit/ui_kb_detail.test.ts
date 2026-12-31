@@ -4,7 +4,11 @@ import {
   buildKnowledgeBaseModelPatch,
   buildSearchRequestBody,
   childCollections,
-  chunkLimitFromSettings,
+  documentChunkCount,
+  documentProcessingModeLabel,
+  documentRawTextLength,
+  itemDetailMetaFields,
+  kbHasTrainingDocuments,
   resolveEmbeddingChunkLimit,
   resolveKbEmbeddingModelItem,
   collectionChain,
@@ -58,6 +62,8 @@ function doc(overrides: Partial<DocumentItem>): DocumentItem {
     error_message: null,
     chunk_count: 1,
     is_disabled: false,
+    parse_config: { training_type: 'chunk' },
+    raw_text_length: 0,
     created_at: '2026-12-15T02:00:00.000Z',
     updated_at: '2026-12-20T03:30:00.000Z',
     deleted_at: null,
@@ -89,6 +95,7 @@ function kb(overrides: Partial<KnowledgeBaseDetailItem>): KnowledgeBaseDetailIte
     deleted_at: null,
     document_count: 0,
     chunk_count: 0,
+    training_document_count: 0,
     settings: {},
     created_at: '2026-12-17T00:00:00.000Z',
     updated_at: '2026-12-22T00:00:00.000Z',
@@ -457,6 +464,63 @@ describe('document presentation helpers', () => {
     expect(hasActiveDocuments([doc({ status: 'pending' })])).toBe(true);
     expect(hasActiveDocuments([doc({ status: 'processing' })])).toBe(true);
   });
+
+  it('derives processing mode from parse_config.training_type rather than legacy processing_mode', () => {
+    expect(documentProcessingModeLabel(doc({ parse_config: { training_type: 'chunk' } }))).toBe(
+      '分块存储',
+    );
+    expect(documentProcessingModeLabel(doc({ parse_config: { training_type: 'qa' } }))).toBe(
+      '问答对提取',
+    );
+    expect(
+      documentProcessingModeLabel(
+        doc({ parse_config: { processing_mode: 'qa', training_type: 'chunk' } }),
+      ),
+    ).toBe('分块存储');
+    expect(documentProcessingModeLabel(doc({ parse_config: { processing_mode: 'qa' } }))).toBe(
+      '分块存储',
+    );
+    expect(documentProcessingModeLabel(doc({ parse_config: null }))).toBe('分块存储');
+  });
+
+  it('uses raw_text_length and chunk_count for item detail metadata instead of loaded chunks', () => {
+    const qa = doc({
+      id: 'doc-qa',
+      name: '客服问答资料.md',
+      chunk_count: 3,
+      raw_text_length: 1280,
+      raw_text: '只有少量预览正文',
+      parse_config: { training_type: 'qa' },
+    });
+    expect(documentRawTextLength(qa)).toBe(1280);
+    expect(documentChunkCount(qa)).toBe(3);
+    expect(itemDetailMetaFields(qa)).toEqual(
+      expect.arrayContaining([
+        ['原文长度', '1280'],
+        ['分块数', '3'],
+        ['处理模式', '问答对提取'],
+      ]),
+    );
+    const noRaw = doc({ raw_text_length: 0, raw_text: 'legacy', chunk_count: 2 });
+    const fields = itemDetailMetaFields(noRaw);
+    expect(fields.some(([label]) => label === '原文长度')).toBe(false);
+    expect(fields).toEqual(
+      expect.arrayContaining([
+        ['分块数', '2'],
+        ['处理模式', '分块存储'],
+      ]),
+    );
+  });
+
+  it('guards KB training state with server count even when the current page has no pending docs', () => {
+    const pageDocs = [doc({ status: 'indexed' })];
+    expect(kbHasTrainingDocuments(kb({ training_document_count: 1 }), pageDocs)).toBe(true);
+    expect(kbHasTrainingDocuments(kb({ training_document_count: 0 }), pageDocs)).toBe(false);
+    expect(
+      kbHasTrainingDocuments(kb({ training_document_count: 0 }), [doc({ status: 'processing' })]),
+    ).toBe(true);
+    expect(kbHasTrainingDocuments(null, pageDocs)).toBe(false);
+  });
 });
 
 describe('filter, tree and selection helpers', () => {
@@ -585,13 +649,9 @@ describe('model names, history and settings', () => {
     expect(resolveEmbeddingChunkLimit(model({ capabilities: { maxTokens: 16384 } }))).toBe(16384);
     expect(resolveEmbeddingChunkLimit(model({ capabilities: { max_tokens: 0 } }))).toBe(8000);
     expect(resolveEmbeddingChunkLimit(model({ capabilities: { max_tokens: '4096' } }))).toBe(8000);
-    // 旧 settings.chunk_limit 不再参与；传入模型时忽略历史 settings 字段。
-    expect(
-      chunkLimitFromSettings(
-        { chunk_limit: 4000 },
-        model({ capabilities: { context_window: 2048 } }),
-      ),
-    ).toBe(2048);
+    expect(resolveEmbeddingChunkLimit(model({ capabilities: { context_window: 2048 } }))).toBe(
+      2048,
+    );
   });
 
   it('resolves the KB embedding model item strictly from embedding_model_id without global fallback', () => {

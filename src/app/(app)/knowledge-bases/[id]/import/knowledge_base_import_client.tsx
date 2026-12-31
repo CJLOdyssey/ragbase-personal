@@ -10,28 +10,30 @@ import {
   buildImportPayload,
   buildPreviewForImportParams,
   DEFAULT_IMPORT_UI_PARAMS,
-  detectImportDuplicates,
+  duplicateReasonLabel,
+  formatImportSize,
+  groupServerDuplicates,
   IMPORT_DEFAULT_CHUNK_SIZE,
   type ImportUiParams,
   IMPORT_MAX_CHUNK_SIZE,
   IMPORT_MIN_CHUNK_SIZE,
-  duplicatePolicyForItem,
-  formatImportSize,
   importFileFormat,
   importStageLabel,
   isImageImportName,
   parseImportUrls,
+  parseServerDuplicateEntries,
   stepButtonLabel,
   validateCustomText,
   validateImportFile,
 } from '@/lib/ui/kb_import';
 import { parseImportJob } from '@/lib/ui/import_job';
-import type { DuplicateAction, DuplicateMatch, ImportSource } from '@/lib/ui/kb_import';
+import type {
+  DuplicateAction,
+  DuplicateDialogRow,
+  DuplicatePolicy,
+  ImportSource,
+} from '@/lib/ui/kb_import';
 
-interface ExistingDocument {
-  id: string;
-  name: string;
-}
 interface SourceItem {
   id: string;
   name: string;
@@ -68,7 +70,7 @@ interface QueuedImportJob {
 
 /**
  * 从上传/导入响应里取出排队任务，用于接入真实的 stage/progress（R06）。
- * 多文件上传与 URL 导入返回 `{ jobs: [...] }`，自定义文本返回单个 job 对象。
+ * 上传、URL 与自定义文本统一返回 `{ jobs: [...], skipped: [...] }`；兼容旧单 job 响应。
  */
 function readQueuedJobs(payload: unknown): QueuedImportJob[] {
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return [];
@@ -91,6 +93,29 @@ function readQueuedJobs(payload: unknown): QueuedImportJob[] {
     });
   }
   return jobs;
+}
+
+function readSkippedIndexes(payload: unknown): Set<number> {
+  const indexes = new Set<number>();
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return indexes;
+  const skipped = (payload as { skipped?: unknown }).skipped;
+  if (!Array.isArray(skipped)) return indexes;
+  for (const entry of skipped) {
+    if (!entry || typeof entry !== 'object') continue;
+    const index = (entry as { file_index?: unknown }).file_index;
+    if (typeof index === 'number' && Number.isInteger(index) && index >= 0) {
+      indexes.add(index);
+    }
+  }
+  return indexes;
+}
+
+function duplicateRowsFromError(
+  error: unknown,
+  ordered: ReadonlyArray<{ id: string; name: string }>,
+): DuplicateDialogRow[] {
+  if (!(error instanceof ApiError) || error.code !== 'DOCUMENT_DUPLICATE') return [];
+  return groupServerDuplicates(parseServerDuplicateEntries(error.details), ordered);
 }
 
 function readDocumentStatus(payload: unknown): string | null {
@@ -182,8 +207,7 @@ export function KnowledgeBaseImportClient({
   const [localError, setLocalError] = useState('');
   const [overflowIgnored, setOverflowIgnored] = useState(0);
   const [selectorHintOpen, setSelectorHintOpen] = useState(false);
-  const [existing, setExisting] = useState<ExistingDocument[]>([]);
-  const [duplicates, setDuplicates] = useState<DuplicateMatch[]>([]);
+  const [duplicates, setDuplicates] = useState<DuplicateDialogRow[]>([]);
   const [choices, setChoices] = useState<DuplicateAction[]>([]);
   const [uploading, setUploading] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -194,21 +218,17 @@ export function KnowledgeBaseImportClient({
       await Promise.resolve();
       if (!active) return;
       try {
-        const [kbRaw, docsRaw] = await Promise.all([
-          apiRequest<{ id: string; name: string; embedding_model_id?: string | null }>(
-            `/api/v1/knowledge-bases/${kbId}`,
-          ),
-          apiRequest<{ items?: ExistingDocument[] }>(
-            `/api/v1/knowledge-bases/${kbId}/documents?page=1&page_size=100`,
-          ),
-        ]);
+        const kbRaw = await apiRequest<{
+          id: string;
+          name: string;
+          embedding_model_id?: string | null;
+        }>(`/api/v1/knowledge-bases/${kbId}`);
         if (!active) return;
         setKb({
           id: kbRaw.id,
           name: kbRaw.name,
           embedding_model_id: kbRaw.embedding_model_id ?? null,
         });
-        setExisting((docsRaw.items ?? []).map((item) => ({ id: item.id, name: item.name })));
         setBoot('ready');
       } catch (error) {
         if (!active) return;
@@ -318,15 +338,6 @@ export function KnowledgeBaseImportClient({
       }
       setLocalError('');
       setSources(ready);
-      const dups = detectImportDuplicates(
-        ready.map((item) => item.name),
-        existing,
-      );
-      if (dups.length) {
-        setDuplicates(dups);
-        setChoices(dups.map(() => 'skip'));
-        return;
-      }
       return setStep(1);
     }
     if (source === 'url') {
@@ -393,26 +404,220 @@ export function KnowledgeBaseImportClient({
     setStep(1);
   };
 
+  const showDuplicateDialog = (rows: DuplicateDialogRow[], resetIds: Iterable<string>) => {
+    const ids = new Set(resetIds);
+    setSources((cur) =>
+      cur.map((item) => (ids.has(item.id) ? { ...item, status: 'waiting', error: null } : item)),
+    );
+    setDuplicates(rows);
+    setChoices(rows.map(() => 'skip'));
+  };
+
+  const processSources = async (items: SourceItem[]) => {
+    setUploading(true);
+    try {
+      if (source === 'local') {
+        for (const item of items) {
+          if (item.status === 'finish' || item.status === 'processing') continue;
+          patchSource(item.id, { status: 'creating', error: null });
+          try {
+            if (!item.file) throw new Error('文件不存在');
+            const form = new FormData();
+            form.append('files', item.file, item.name);
+            for (const [key, value] of Object.entries(buildImportPayload(params))) {
+              if (value !== undefined && value !== null) {
+                form.append(key, String(value));
+              }
+            }
+            const policy: DuplicatePolicy = item.duplicateChoice ?? 'reject';
+            form.append('duplicate_policy', policy);
+            const payload = await apiRequest<unknown>(
+              `/api/v1/knowledge-bases/${kbId}/documents/upload`,
+              {
+                method: 'POST',
+                body: form,
+                headers: { 'Idempotency-Key': `import-${item.id}-${policy}` },
+              },
+            );
+            const queued = readQueuedJobs(payload)[0];
+            if (!queued) {
+              patchSource(item.id, {
+                status: 'error',
+                error: '服务端未返回导入任务，请稍后在资料列表确认',
+              });
+            } else {
+              patchSource(item.id, {
+                status: 'processing',
+                jobId: queued.id,
+                documentId: queued.documentId,
+                stage: queued.stage,
+                progress: 0,
+              });
+            }
+          } catch (error) {
+            const rows = duplicateRowsFromError(error, [item]);
+            if (rows.length > 0) {
+              showDuplicateDialog(rows, [item.id]);
+              return;
+            }
+            patchSource(item.id, { status: 'error', error: errInfo(error).message });
+          }
+        }
+        return;
+      }
+
+      if (source === 'url') {
+        const active = items.filter(
+          (item) => item.status !== 'finish' && item.status !== 'processing',
+        );
+        if (!active.length) return;
+        const groups: Array<{ policy: DuplicatePolicy; group: SourceItem[] }> = [];
+        for (const policy of ['reject', 'overwrite', 'keep'] as const) {
+          const group = active.filter((item) => (item.duplicateChoice ?? 'reject') === policy);
+          if (group.length > 0) groups.push({ policy, group });
+        }
+        for (const { policy, group } of groups) {
+          const groupIds = new Set(group.map((item) => item.id));
+          setSources((cur) =>
+            cur.map((item) =>
+              groupIds.has(item.id) ? { ...item, status: 'creating', error: null } : item,
+            ),
+          );
+          try {
+            const payload = await apiRequest<unknown>(
+              `/api/v1/knowledge-bases/${kbId}/documents/import-url`,
+              {
+                method: 'POST',
+                body: {
+                  urls: group.map((item) => item.url ?? item.name),
+                  ...(selector.trim() ? { selector: selector.trim() } : {}),
+                  ...buildImportPayload(params),
+                  duplicate_policy: policy,
+                },
+                headers: {
+                  'Idempotency-Key': `import-urls-${Date.now().toString(36)}-${policy}-${Math.random()
+                    .toString(36)
+                    .slice(2, 6)}`,
+                },
+              },
+            );
+            const queued = readQueuedJobs(payload);
+            const skippedIndexes = readSkippedIndexes(payload);
+            const updates = new Map<string, Partial<SourceItem>>();
+            let jobCursor = 0;
+            group.forEach((item, index) => {
+              if (skippedIndexes.has(index)) {
+                updates.set(item.id, { status: 'error', error: '重复资料已跳过，未导入' });
+                return;
+              }
+              const job = queued[jobCursor];
+              jobCursor += 1;
+              if (!job) {
+                updates.set(item.id, { status: 'error', error: '服务端未返回导入任务' });
+                return;
+              }
+              updates.set(item.id, {
+                status: 'processing',
+                jobId: job.id,
+                documentId: job.documentId,
+                stage: job.stage,
+                progress: 0,
+                error: null,
+              });
+            });
+            setSources((cur) =>
+              cur.map((item) => {
+                const patch = updates.get(item.id);
+                return patch ? { ...item, ...patch } : item;
+              }),
+            );
+          } catch (error) {
+            const rows = duplicateRowsFromError(error, group);
+            if (rows.length > 0) {
+              showDuplicateDialog(
+                rows,
+                group.map((item) => item.id),
+              );
+              return;
+            }
+            const message = errInfo(error).message;
+            setSources((cur) =>
+              cur.map((item) =>
+                groupIds.has(item.id) ? { ...errorRow(item, message), status: 'error' } : item,
+              ),
+            );
+          }
+        }
+        return;
+      }
+
+      const item = items[0];
+      if (!item || item.status === 'finish' || item.status === 'processing') return;
+      patchSource(item.id, { status: 'creating', error: null });
+      try {
+        const policy: DuplicatePolicy = item.duplicateChoice ?? 'reject';
+        const payload = await apiRequest<unknown>(
+          `/api/v1/knowledge-bases/${kbId}/documents/custom-text`,
+          {
+            method: 'POST',
+            body: {
+              name: item.name,
+              text: item.text,
+              ...buildImportPayload(params),
+              duplicate_policy: policy,
+            },
+            headers: { 'Idempotency-Key': `import-custom-${item.id}-${policy}` },
+          },
+        );
+        const queued = readQueuedJobs(payload)[0];
+        if (!queued) {
+          patchSource(item.id, {
+            status: 'error',
+            error: '服务端未返回导入任务，请稍后在资料列表确认',
+          });
+        } else {
+          patchSource(item.id, {
+            status: 'processing',
+            jobId: queued.id,
+            documentId: queued.documentId,
+            stage: queued.stage,
+            progress: 0,
+          });
+        }
+      } catch (error) {
+        const rows = duplicateRowsFromError(error, [item]);
+        if (rows.length > 0) {
+          showDuplicateDialog(rows, [item.id]);
+          return;
+        }
+        patchSource(item.id, { status: 'error', error: errInfo(error).message });
+      }
+    } finally {
+      setUploading(false);
+    }
+  };
+
   const applyDuplicates = () => {
-    const choicesByName = new Map<string, DuplicateAction>();
+    const choicesById = new Map<string, DuplicateAction>();
     duplicates.forEach((duplicate, index) => {
-      choicesByName.set(duplicate.sourceName.toLowerCase(), choices[index] ?? 'skip');
+      choicesById.set(duplicate.sourceId, choices[index] ?? 'skip');
     });
     const remaining = sources
-      .filter((item) => choicesByName.get(item.name.toLowerCase()) !== 'skip')
+      .filter((item) => choicesById.get(item.id) !== 'skip')
       .map((item) => {
-        const choice = choicesByName.get(item.name.toLowerCase());
+        const choice = choicesById.get(item.id);
         return choice === 'overwrite' || choice === 'keep'
-          ? { ...item, duplicateChoice: choice }
+          ? { ...item, duplicateChoice: choice, status: 'waiting' as const, error: null }
           : item;
       });
     setDuplicates([]);
+    setChoices([]);
     if (!remaining.length) {
-      setLocalError('重复文件已全部跳过，未导入任何文件');
+      showToast('重复文件已全部跳过，未导入任何文件', 'warning');
       return;
     }
     setSources(remaining);
-    setStep(1);
+    void processSources(remaining);
   };
 
   const startUpload = async () => {
@@ -427,125 +632,9 @@ export function KnowledgeBaseImportClient({
       router.push(`/knowledge-bases/${kbId}`);
       return;
     }
-    setUploading(true);
-    if (source === 'local') {
-      for (const item of sources) {
-        if (item.status === 'finish' || item.status === 'processing') continue;
-        patchSource(item.id, { status: 'creating', error: null });
-        try {
-          if (!item.file) throw new Error('文件不存在');
-          const form = new FormData();
-          form.append('files', item.file, item.name);
-          for (const [key, value] of Object.entries(buildImportPayload(params))) {
-            if (value !== undefined && value !== null) {
-              form.append(key, String(value));
-            }
-          }
-          const policy = duplicatePolicyForItem(
-            item.duplicateChoice,
-            existing.some((d) => d.name.toLowerCase() === item.name.toLowerCase()),
-          );
-          form.append('duplicate_policy', policy);
-          const payload = await apiRequest<unknown>(
-            `/api/v1/knowledge-bases/${kbId}/documents/upload`,
-            {
-              method: 'POST',
-              body: form,
-              headers: { 'Idempotency-Key': `import-${item.id}` },
-            },
-          );
-          const queued = readQueuedJobs(payload)[0];
-          if (!queued) {
-            patchSource(item.id, {
-              status: 'error',
-              error: '服务端未返回导入任务，请稍后在资料列表确认',
-            });
-          } else {
-            patchSource(item.id, {
-              status: 'processing',
-              jobId: queued.id,
-              documentId: queued.documentId,
-              stage: queued.stage,
-              progress: 0,
-            });
-          }
-        } catch (error) {
-          patchSource(item.id, { status: 'error', error: errInfo(error).message });
-        }
-      }
-    } else if (source === 'url') {
-      setSources((cur) => cur.map((item) => ({ ...item, status: 'creating' })));
-      try {
-        const payload = await apiRequest<unknown>(
-          `/api/v1/knowledge-bases/${kbId}/documents/import-url`,
-          {
-            method: 'POST',
-            body: {
-              urls: sources.map((item) => item.url ?? item.name),
-              ...(selector.trim() ? { selector: selector.trim() } : {}),
-              ...buildImportPayload(params),
-            },
-            headers: { 'Idempotency-Key': `import-urls-${Date.now().toString(36)}` },
-          },
-        );
-        const queued = readQueuedJobs(payload);
-        setSources((cur) =>
-          cur.map((item, index) => {
-            const job = queued[index];
-            return job
-              ? {
-                  ...item,
-                  status: 'processing' as const,
-                  jobId: job.id,
-                  documentId: job.documentId,
-                  stage: job.stage,
-                  progress: 0,
-                }
-              : { ...item, status: 'error' as const, error: '服务端未返回导入任务' };
-          }),
-        );
-      } catch (error) {
-        const message = errInfo(error).message;
-        setSources((cur) => cur.map((item) => ({ ...errorRow(item, message), status: 'error' })));
-      }
-    } else {
-      const item = sources[0];
-      if (item) {
-        patchSource(item.id, { status: 'creating' });
-        try {
-          const payload = await apiRequest<unknown>(
-            `/api/v1/knowledge-bases/${kbId}/documents/custom-text`,
-            {
-              method: 'POST',
-              body: {
-                name: item.name,
-                text: item.text,
-                ...buildImportPayload(params),
-              },
-              headers: { 'Idempotency-Key': `import-custom-${item.id}` },
-            },
-          );
-          const queued = readQueuedJobs(payload)[0];
-          if (!queued) {
-            patchSource(item.id, {
-              status: 'error',
-              error: '服务端未返回导入任务，请稍后在资料列表确认',
-            });
-          } else {
-            patchSource(item.id, {
-              status: 'processing',
-              jobId: queued.id,
-              documentId: queued.documentId,
-              stage: queued.stage,
-              progress: 0,
-            });
-          }
-        } catch (error) {
-          patchSource(item.id, { status: 'error', error: errInfo(error).message });
-        }
-      }
-    }
-    setUploading(false);
+    setDuplicates([]);
+    setChoices([]);
+    await processSources(sources);
   };
 
   const allFinished = sources.length > 0 && sources.every((item) => item.status === 'finish');
@@ -1598,7 +1687,10 @@ export function KnowledgeBaseImportClient({
                 type="button"
                 className="icon-btn modal-x"
                 aria-label="关闭"
-                onClick={() => setDuplicates([])}
+                onClick={() => {
+                  setDuplicates([]);
+                  setChoices([]);
+                }}
               >
                 <Icon name="x" size={16} />
               </button>
@@ -1606,15 +1698,18 @@ export function KnowledgeBaseImportClient({
             <div className="modal-body">
               <div className="v34-dup-banner">
                 检测到与知识库中已有资料重复的文件。<b>跳过</b>不导入；<b>覆盖</b>
-                用新文件替换原资料；<b>仍要导入</b>保留两份。
+                用新文件替换原资料；<b>保留</b>同时保留两份。
               </div>
               <div className="v34-dup-list">
                 {duplicates.map((duplicate, index) => (
-                  <div className="v34-dup-row" key={duplicate.sourceName}>
+                  <div className="v34-dup-row" key={duplicate.sourceId}>
                     <span className="v34-dup-name" title={duplicate.sourceName}>
                       {duplicate.sourceName}
                     </span>
-                    <span className="v34-dup-tag">同名文件 · 已有：{duplicate.existingName}</span>
+                    <span className="v34-dup-tag">
+                      {duplicateReasonLabel(duplicate.reasons)} · 已有：
+                      {duplicate.existingNames.join('、')}
+                    </span>
                     <div className="v34-dup-actions">
                       {(['skip', 'overwrite', 'keep'] as const).map((action) => (
                         <label className="v34-choice-row" key={action}>
@@ -1629,11 +1724,7 @@ export function KnowledgeBaseImportClient({
                               )
                             }
                           />{' '}
-                          {action === 'skip'
-                            ? '跳过'
-                            : action === 'overwrite'
-                              ? '覆盖'
-                              : '仍要导入'}
+                          {action === 'skip' ? '跳过' : action === 'overwrite' ? '覆盖' : '保留'}
                         </label>
                       ))}
                     </div>
@@ -1642,7 +1733,14 @@ export function KnowledgeBaseImportClient({
               </div>
             </div>
             <div className="modal-foot">
-              <button type="button" className="fg-btn-default" onClick={() => setDuplicates([])}>
+              <button
+                type="button"
+                className="fg-btn-default"
+                onClick={() => {
+                  setDuplicates([]);
+                  setChoices([]);
+                }}
+              >
                 返回上传
               </button>
               <button type="button" className="btn btn-primary" onClick={applyDuplicates}>

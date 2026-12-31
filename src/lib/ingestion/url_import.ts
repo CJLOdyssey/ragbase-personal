@@ -1,16 +1,25 @@
 import 'server-only';
 import { createHash } from 'node:crypto';
-import { and, eq, isNull, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 import { getServerConfig } from '@/lib/config/server';
 import { getDb, type Database } from '@/lib/db/client';
-import { documents, idempotencyKeys, importJobs, knowledgeBases, users } from '@/lib/db/schema';
+import {
+  chunks,
+  documents,
+  idempotencyKeys,
+  importJobs,
+  knowledgeBases,
+  users,
+} from '@/lib/db/schema';
 import { AppError } from '@/lib/errors/app_error';
 import { getLogger } from '@/lib/logger';
 import { assertKbEmbeddingConfigured } from '@/lib/model/kb_models';
 import { toImportJobDto } from './documents';
+import { duplicateError, type DuplicateEntry, type DuplicateReason } from './duplicates';
 import { enqueueQueuedImportJobs } from './queue';
+import { createPrivateObjectStorage, type PrivateObjectStorage } from './storage';
 import { deriveUrlDocumentName } from './url_policy';
-import type { ImportJobDto } from './validation';
+import type { DocumentSkippedDto, DuplicatePolicy, ImportJobDto } from './validation';
 import {
   importParamsToParseConfig,
   normalizeImportParams,
@@ -18,17 +27,49 @@ import {
 } from '@/lib/shared/import_params';
 
 type ImportUrlTx = Parameters<Parameters<Database['transaction']>[0]>[0];
+type DocumentRow = typeof documents.$inferSelect;
+type ImportJobRow = typeof importJobs.$inferSelect;
 
 export const IMPORT_URL_ENDPOINT = 'POST /api/v1/knowledge-bases/{kbId}/documents/import-url';
 const IDEMPOTENCY_TTL_MS = 24 * 60 * 60 * 1000;
 
 export interface ImportUrlResult {
   jobs: ImportJobDto[];
+  skipped: DocumentSkippedDto[];
 }
 
 interface PersistedImportUrlResult {
   response: ImportUrlResult;
   replayed: boolean;
+  cleanupKeys: string[];
+}
+
+async function cleanupReplacedObjects(
+  storage: PrivateObjectStorage,
+  keys: string[],
+  context: { requestId: string; userId: string },
+): Promise<void> {
+  if (keys.length === 0) {
+    return;
+  }
+  let failed = 0;
+  for (const key of keys) {
+    try {
+      await storage.deleteObject(key);
+    } catch {
+      failed += 1;
+    }
+  }
+  if (failed > 0) {
+    getLogger().warn({
+      event: 'document.url_import_cleanup_failed',
+      msg: 'failed to remove replaced document objects',
+      request_id: context.requestId,
+      actor_user_id: context.userId,
+      key_count: keys.length,
+      failed_count: failed,
+    });
+  }
 }
 
 function kbNotFound(): AppError {
@@ -65,6 +106,7 @@ export function buildImportUrlRequestHash(input: {
   chunkSize?: number | null;
   chunkOverlap?: number | null;
   importParams?: ImportParams | null;
+  duplicatePolicy?: DuplicatePolicy | null;
 }): string {
   return createHash('sha256')
     .update(
@@ -75,6 +117,7 @@ export function buildImportUrlRequestHash(input: {
         chunk_size: input.chunkSize ?? null,
         chunk_overlap: input.chunkOverlap ?? null,
         import_params: input.importParams ?? null,
+        duplicate_policy: input.duplicatePolicy ?? 'reject',
       }),
     )
     .digest('hex');
@@ -96,8 +139,11 @@ function normalizeStoredResponse(value: unknown): ImportUrlResult | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     return null;
   }
-  const candidate = value as { jobs?: unknown };
+  const candidate = value as { jobs?: unknown; skipped?: unknown };
   if (!Array.isArray(candidate.jobs)) {
+    return null;
+  }
+  if (candidate.skipped !== undefined && !Array.isArray(candidate.skipped)) {
     return null;
   }
   const jobs: ImportJobDto[] = [];
@@ -111,7 +157,10 @@ function normalizeStoredResponse(value: unknown): ImportUrlResult | null {
     }
     jobs.push(job as ImportJobDto);
   }
-  return { jobs };
+  return {
+    jobs,
+    skipped: Array.isArray(candidate.skipped) ? (candidate.skipped as DocumentSkippedDto[]) : [],
+  };
 }
 
 async function findIdempotentResponse(
@@ -147,10 +196,40 @@ async function findIdempotentResponse(
   throw idempotencyConflict();
 }
 
+function matchUrlReasons(row: DocumentRow, href: string, derivedName: string): DuplicateReason[] {
+  const reasons: DuplicateReason[] = [];
+  if (row.name.toLowerCase() === derivedName.toLowerCase()) {
+    reasons.push('name');
+  }
+  if (row.source === 'url' && row.sourceRef === href) {
+    reasons.push('url');
+  }
+  return reasons;
+}
+
+async function cancelActiveJobsForDocument(
+  tx: ImportUrlTx,
+  userId: string,
+  documentId: string,
+  now: Date,
+): Promise<void> {
+  await tx
+    .update(importJobs)
+    .set({ status: 'cancelled', finishedAt: now, errorMessage: '资料已被覆盖' })
+    .where(
+      and(
+        eq(importJobs.userId, userId),
+        eq(importJobs.documentId, documentId),
+        inArray(importJobs.status, ['queued', 'running']),
+        isNull(importJobs.deletedAt),
+      ),
+    );
+}
+
 /**
  * Creates one metadata document and one queued import job per URL in a single
- * transaction, then enqueues them after commit. The worker validates DNS/IP
- * rules per hop and fetches the page; nothing is fetched before the 202 commit.
+ * transaction, then enqueues them after commit. Duplicate detection runs
+ * server-side and honors reject / skip / overwrite / keep before writing.
  */
 export async function createUrlImports(input: {
   requestId: string;
@@ -162,12 +241,26 @@ export async function createUrlImports(input: {
   chunkSize?: number;
   chunkOverlap?: number;
   importParams?: ImportParams;
+  duplicatePolicy?: DuplicatePolicy;
   idempotencyKey: string | null;
   requestHash: string;
 }): Promise<ImportUrlResult> {
   const config = getServerConfig();
   const now = new Date();
+  const duplicatePolicy = input.duplicatePolicy ?? 'reject';
+  const parseConfig = {
+    ...importParamsToParseConfig(
+      input.importParams ??
+        normalizeImportParams({
+          chunk_size: input.chunkSize ?? config.rag.chunkSize,
+          chunk_overlap: input.chunkOverlap ?? config.rag.chunkOverlap,
+        }),
+    ),
+    ...(input.selector ? { web_selector: input.selector } : {}),
+  };
+
   const persisted = await getDb().transaction(async (tx): Promise<PersistedImportUrlResult> => {
+    const cleanupKeys: string[] = [];
     await lockUser(tx, input.userId);
     if (input.idempotencyKey) {
       const replayed = await findIdempotentResponse(tx, {
@@ -177,7 +270,7 @@ export async function createUrlImports(input: {
         now,
       });
       if (replayed) {
-        return { response: replayed, replayed: true };
+        return { response: replayed, replayed: true, cleanupKeys: [] };
       }
     }
 
@@ -203,24 +296,92 @@ export async function createUrlImports(input: {
       settingsJson: null,
     });
 
+    const names = input.urls.map((href) => deriveUrlDocumentName(href));
+    const uniqueNames = Array.from(new Set(names.map((name) => name.toLowerCase())));
+    const matchedRows =
+      duplicatePolicy === 'keep'
+        ? []
+        : await tx
+            .select()
+            .from(documents)
+            .where(
+              and(
+                eq(documents.userId, input.userId),
+                eq(documents.kbId, input.kbId),
+                isNull(documents.deletedAt),
+                or(
+                  sql`lower(${documents.name}) IN (${sql.join(
+                    uniqueNames.map((name) => sql`${name}`),
+                    sql`, `,
+                  )})`,
+                  sql`(${documents.source} = 'url' AND ${documents.sourceRef} IN (${sql.join(
+                    input.urls.map((href) => sql`${href}`),
+                    sql`, `,
+                  )}))`,
+                ),
+              ),
+            )
+            .orderBy(asc(documents.createdAt), asc(documents.id))
+            .for('update');
+
+    if (duplicatePolicy === 'reject') {
+      const duplicates: DuplicateEntry[] = [];
+      const previousUrls: Array<{ href: string; name: string }> = [];
+      for (let index = 0; index < input.urls.length; index += 1) {
+        const href = input.urls[index] ?? '';
+        const derivedName = names[index] ?? deriveUrlDocumentName(href);
+        for (const existing of matchedRows) {
+          const reasons = matchUrlReasons(existing, href, derivedName);
+          if (reasons.length > 0) {
+            duplicates.push({
+              file_index: index,
+              name: derivedName,
+              reasons,
+              existing_document_id: existing.id,
+              existing_name: existing.name,
+            });
+          }
+        }
+        for (const previous of previousUrls) {
+          if (previous.name.toLowerCase() === derivedName.toLowerCase()) {
+            duplicates.push({
+              file_index: index,
+              name: derivedName,
+              reasons: ['name'],
+              existing_document_id: null,
+              existing_name: previous.name,
+            });
+          }
+        }
+        previousUrls.push({ href, name: derivedName });
+      }
+      if (duplicates.length > 0) {
+        throw duplicateError(duplicates, '知识库中已存在同名或相同链接的资料');
+      }
+    }
+
     const [usage] = await tx
       .select({ count: sql<number>`count(*)::int` })
       .from(documents)
       .where(and(eq(documents.userId, input.userId), isNull(documents.deletedAt)));
-    const used = Number(usage?.count ?? 0);
-    if (used + input.urls.length > config.quota.maxDocuments) {
-      throw documentQuotaExceeded(config.quota.maxDocuments, used, input.urls.length);
-    }
+    let documentCount = Number(usage?.count ?? 0);
+    const maxDocuments = config.quota.maxDocuments;
+    const workingDocs: DocumentRow[] = [...matchedRows];
+    const jobsByDocId = new Map<string, ImportJobRow>();
+    const createdJobsByDocId = new Map<string, ImportJobDto>();
+    const skipped: DocumentSkippedDto[] = [];
 
-    const createdJobs: ImportJobDto[] = [];
-    for (const href of input.urls) {
+    async function insertUrlDocumentAndJob(href: string, derivedName: string): Promise<void> {
+      if (documentCount + 1 > maxDocuments) {
+        throw documentQuotaExceeded(maxDocuments, documentCount, 1);
+      }
       const [document] = await tx
         .insert(documents)
         .values({
           userId: input.userId,
           kbId: input.kbId,
           collectionId: null,
-          name: deriveUrlDocumentName(href),
+          name: derivedName,
           docType: 'website',
           format: 'html',
           mimeType: 'text/html',
@@ -230,16 +391,7 @@ export async function createUrlImports(input: {
           ossKey: null,
           contentHash: null,
           rawText: null,
-          parseConfigJson: {
-            ...importParamsToParseConfig(
-              input.importParams ??
-                normalizeImportParams({
-                  chunk_size: input.chunkSize ?? config.rag.chunkSize,
-                  chunk_overlap: input.chunkOverlap ?? config.rag.chunkOverlap,
-                }),
-            ),
-            ...(input.selector ? { web_selector: input.selector } : {}),
-          },
+          parseConfigJson: parseConfig,
           status: 'pending',
           errorCode: null,
           errorMessage: null,
@@ -267,10 +419,154 @@ export async function createUrlImports(input: {
       if (!job) {
         throw new Error('URL import job insert returned no row');
       }
-      createdJobs.push(toImportJobDto(job));
+      documentCount += 1;
+      workingDocs.push(document);
+      jobsByDocId.set(document.id, job);
+      createdJobsByDocId.set(document.id, toImportJobDto(job));
     }
 
-    const response: ImportUrlResult = { jobs: createdJobs };
+    for (let index = 0; index < input.urls.length; index += 1) {
+      const href = input.urls[index] ?? '';
+      const derivedName = names[index] ?? deriveUrlDocumentName(href);
+      const matches = workingDocs
+        .map((row) => ({ row, reasons: matchUrlReasons(row, href, derivedName) }))
+        .filter((entry) => entry.reasons.length > 0);
+
+      if (duplicatePolicy === 'keep' || matches.length === 0) {
+        await insertUrlDocumentAndJob(href, derivedName);
+        continue;
+      }
+
+      if (duplicatePolicy === 'skip') {
+        skipped.push({
+          file_index: index,
+          name: derivedName,
+          reasons: Array.from(new Set(matches.flatMap((entry) => entry.reasons))),
+          existing_document_ids: matches.map((entry) => entry.row.id),
+          existing_names: matches.map((entry) => entry.row.name),
+        });
+        continue;
+      }
+
+      // overwrite: prefer same-URL existing document, then same name, then oldest match.
+      const urlMatch = matches.find(
+        (entry) => entry.row.source === 'url' && entry.row.sourceRef === href,
+      );
+      const sameNameMatch = matches.find(
+        (entry) => entry.row.name.toLowerCase() === derivedName.toLowerCase(),
+      );
+      const primaryEntry = urlMatch ?? sameNameMatch ?? matches[0];
+      if (!primaryEntry) {
+        continue;
+      }
+      const primary = primaryEntry.row;
+      const secondary = matches.map((entry) => entry.row).filter((row) => row.id !== primary.id);
+
+      for (const duplicateRow of secondary) {
+        if (jobsByDocId.has(duplicateRow.id)) {
+          const batchJob = jobsByDocId.get(duplicateRow.id);
+          jobsByDocId.delete(duplicateRow.id);
+          createdJobsByDocId.delete(duplicateRow.id);
+          if (batchJob) {
+            await tx
+              .delete(importJobs)
+              .where(and(eq(importJobs.id, batchJob.id), eq(importJobs.userId, input.userId)));
+          }
+        } else {
+          await cancelActiveJobsForDocument(tx, input.userId, duplicateRow.id, now);
+        }
+        await tx
+          .delete(chunks)
+          .where(and(eq(chunks.userId, input.userId), eq(chunks.documentId, duplicateRow.id)));
+        await tx
+          .delete(documents)
+          .where(and(eq(documents.id, duplicateRow.id), eq(documents.userId, input.userId)));
+        if (duplicateRow.ossKey) {
+          cleanupKeys.push(duplicateRow.ossKey);
+        }
+        documentCount -= 1;
+        const indexInWorking = workingDocs.findIndex((row) => row.id === duplicateRow.id);
+        if (indexInWorking >= 0) {
+          workingDocs.splice(indexInWorking, 1);
+        }
+      }
+
+      const existingBatchJob = jobsByDocId.get(primary.id);
+      if (existingBatchJob) {
+        await tx
+          .delete(importJobs)
+          .where(and(eq(importJobs.id, existingBatchJob.id), eq(importJobs.userId, input.userId)));
+      } else {
+        await cancelActiveJobsForDocument(tx, input.userId, primary.id, now);
+      }
+      jobsByDocId.delete(primary.id);
+      createdJobsByDocId.delete(primary.id);
+      await tx
+        .delete(chunks)
+        .where(and(eq(chunks.userId, input.userId), eq(chunks.documentId, primary.id)));
+      if (primary.ossKey) {
+        cleanupKeys.push(primary.ossKey);
+      }
+
+      const updatedDocs = await tx
+        .update(documents)
+        .set({
+          name: derivedName,
+          docType: 'website',
+          format: 'html',
+          mimeType: 'text/html',
+          sizeBytes: 0,
+          source: 'url',
+          sourceRef: href,
+          ossKey: null,
+          contentHash: null,
+          rawText: null,
+          parseConfigJson: parseConfig,
+          status: 'pending',
+          errorCode: null,
+          errorMessage: null,
+          chunkCount: 0,
+        })
+        .where(
+          and(
+            eq(documents.id, primary.id),
+            eq(documents.userId, input.userId),
+            isNull(documents.deletedAt),
+          ),
+        )
+        .returning();
+      const updatedDoc = updatedDocs[0];
+      if (!updatedDoc) {
+        throw new Error('URL document overwrite returned no row');
+      }
+      const [job] = await tx
+        .insert(importJobs)
+        .values({
+          userId: input.userId,
+          kbId: input.kbId,
+          documentId: primary.id,
+          sourceType: 'url',
+          status: 'queued',
+          stage: 'parse',
+          progress: 0,
+          retryCount: 0,
+        })
+        .returning();
+      if (!job) {
+        throw new Error('URL import job insert returned no row');
+      }
+      const workingIndex = workingDocs.findIndex((row) => row.id === primary.id);
+      if (workingIndex >= 0) {
+        workingDocs[workingIndex] = updatedDoc;
+      }
+      jobsByDocId.set(primary.id, job);
+      createdJobsByDocId.set(primary.id, toImportJobDto(job));
+    }
+
+    const response: ImportUrlResult = {
+      jobs: Array.from(createdJobsByDocId.values()),
+      skipped,
+    };
     if (input.idempotencyKey) {
       await tx.insert(idempotencyKeys).values({
         userId: input.userId,
@@ -284,9 +580,15 @@ export async function createUrlImports(input: {
         expiresAt: new Date(now.getTime() + IDEMPOTENCY_TTL_MS),
       });
     }
-    return { response, replayed: false };
+    return { response, replayed: false, cleanupKeys: [...new Set(cleanupKeys)] };
   });
 
+  if (persisted.cleanupKeys.length > 0) {
+    await cleanupReplacedObjects(createPrivateObjectStorage(config), persisted.cleanupKeys, {
+      requestId: input.requestId,
+      userId: input.userId,
+    });
+  }
   await enqueueQueuedImportJobs(
     persisted.response.jobs.map((job) => job.id),
     input.requestId,
@@ -302,6 +604,7 @@ export async function createUrlImports(input: {
     actor_user_id: input.userId,
     kb_id: input.kbId,
     job_count: persisted.response.jobs.length,
+    skipped_count: persisted.response.skipped.length,
   });
   return persisted.response;
 }

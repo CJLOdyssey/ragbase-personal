@@ -17,11 +17,13 @@ import {
   buildKnowledgeBaseModelPatch,
   resolveKbEmbeddingModelItem,
   documentStatusMeta,
+  documentProcessingModeLabel,
   fileIconKind,
   formatByteSize,
   formatDetailDate,
   formatSearchDuration,
   hasActiveDocuments,
+  kbHasTrainingDocuments,
   normalizeSearchQuery,
   parseCollections,
   parseDocumentPage,
@@ -305,6 +307,7 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
 
   const [kb, setKb] = useState<KnowledgeBaseDetailItem | null>(null);
   const [documents, setDocuments] = useState<DocumentItem[]>([]);
+  const kbTraining = kbHasTrainingDocuments(kb, documents);
   const [collections, setCollections] = useState<CollectionItem[]>([]);
   const [models, setModels] = useState<ModelListItem[]>([]);
   const [modelServices, setModelServices] = useState<ModelServiceLike[]>([]);
@@ -485,6 +488,27 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
     };
   }, [loadDocuments]);
 
+  const refreshKbSummary = useCallback(async () => {
+    try {
+      const raw = await apiRequest<unknown>(`/api/v1/knowledge-bases/${kbId}`);
+      if (!isRecord(raw) || typeof raw.id !== 'string') return;
+      const next = raw as unknown as KnowledgeBaseDetailItem;
+      setKb((prev) =>
+        prev
+          ? {
+              ...prev,
+              document_count: next.document_count ?? prev.document_count,
+              chunk_count: next.chunk_count ?? prev.chunk_count,
+              training_document_count: next.training_document_count ?? 0,
+              updated_at: next.updated_at ?? prev.updated_at,
+            }
+          : next,
+      );
+    } catch {
+      // Summary refresh is best-effort; document polling still reports failures.
+    }
+  }, [kbId]);
+
   const bootstrap = useCallback(async () => {
     try {
       const [kbRaw, docsRaw, collectionsRaw, modelsRaw, servicesRaw, retrievalRaw] =
@@ -615,12 +639,13 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
 
   // Keep real import job statuses fresh while documents are pending/processing.
   useEffect(() => {
-    if (bootState !== 'ready' || !hasActiveDocuments(documents)) return;
+    if (bootState !== 'ready' || (!hasActiveDocuments(documents) && !kbTraining)) return;
     const timer = window.setInterval(() => {
       void loadDocuments(latestFiltersRef.current, { silent: true });
+      void refreshKbSummary();
     }, POLL_INTERVAL_MS);
     return () => window.clearInterval(timer);
-  }, [documents, bootState, loadDocuments]);
+  }, [documents, kbTraining, bootState, loadDocuments, refreshKbSummary]);
 
   // Close transient popovers on outside click / Escape.
   useEffect(() => {
@@ -712,7 +737,6 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
     () => documents.filter((doc) => doc.status === 'pending' || doc.status === 'processing'),
     [documents],
   );
-  const kbTraining = trainingDocs.length > 0;
 
   const openModelPicker = (kind: 'embedding' | 'text' | 'image') => {
     setModelPicker(kind);
@@ -735,10 +759,14 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
       if (kind === 'embedding') {
         showToast('索引模型已切换，正在后台重建全库向量', 'success');
         void loadDocuments(filtersRef.current, { silent: true });
+        void refreshKbSummary();
       } else {
         showToast(kind === 'text' ? '文本理解模型已更新' : '图片理解模型已更新', 'success');
       }
     } catch (error) {
+      if (error instanceof ApiError && error.code === 'KB_TRAINING_IN_PROGRESS') {
+        void refreshKbSummary();
+      }
       setModelError(getApiErrorMessage(error));
     } finally {
       setModelSaving(false);
@@ -758,7 +786,8 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
 
   const refreshAfterMutation = useCallback(async () => {
     await loadDocuments(filtersRef.current, { silent: false });
-  }, [loadDocuments]);
+    await refreshKbSummary();
+  }, [loadDocuments, refreshKbSummary]);
 
   const openEditModal = () => {
     if (!kb) return;
@@ -1303,10 +1332,6 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
     const tree = excludeId ? buildFolderTree(collections, excludeId) : folderTree;
     return (
       <div className="fg-folder-body">
-        <div className="fg-move-hint">
-          <Icon name="info" size={15} />
-          <span>移动后，所选知识库/文件夹将继承新文件夹的权限设置。</span>
-        </div>
         <div className="fg-move-tree" role="tree">
           <button
             type="button"
@@ -1732,7 +1757,7 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
                                     </div>
                                   </div>
                                 </td>
-                                <td>分块存储</td>
+                                <td>{documentProcessingModeLabel(doc)}</td>
                                 <td>{doc.chunk_count}</td>
                                 <td>
                                   <div className="fg-coll-time">
@@ -2704,7 +2729,10 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
               ))}
             </div>
             <div className="fg-detail-state-meta">
-              <span>处理模式：分块存储</span>
+              <span>
+                处理模式：
+                {contextDocument ? documentProcessingModeLabel(contextDocument) : '分块存储'}
+              </span>
               <span>资料 ID：{contextDocument.id}</span>
             </div>
           </>

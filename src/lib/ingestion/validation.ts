@@ -10,6 +10,7 @@ import {
   type ImportParams,
 } from '@/lib/shared/import_params';
 import { MAX_IMPORT_URLS, normalizeHttpUrl } from './url_policy';
+import type { DuplicateReason } from './duplicates';
 
 export type DocumentStatus = 'pending' | 'processing' | 'indexed' | 'failed';
 export type ImportJobStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled';
@@ -101,12 +102,13 @@ export interface ImportUrlInput {
   selector?: string;
   /** 归一化后的导入参数（参考实现 对齐）。 */
   params: ImportParams;
+  duplicatePolicy: DuplicatePolicy;
 }
 
 export interface DocumentSkippedDto {
   file_index: number;
   name: string;
-  reasons: ('name' | 'content')[];
+  reasons: DuplicateReason[];
   existing_document_ids: string[];
   existing_names: string[];
 }
@@ -721,6 +723,7 @@ const importUrlSchema = z
       .min(1, '至少需要提供一个 URL')
       .max(MAX_IMPORT_URLS, `单次最多导入 ${MAX_IMPORT_URLS} 个 URL`),
     selector: z.string().trim().min(1, '内容选择器不能为空').max(200, '内容选择器过长').optional(),
+    duplicate_policy: z.enum(['reject', 'skip', 'overwrite', 'keep']).optional(),
     ...importParamFields,
   })
   .strict();
@@ -729,12 +732,14 @@ export interface CustomTextInput {
   name: string;
   text: string;
   params: ImportParams;
+  duplicatePolicy: DuplicatePolicy;
 }
 
 const customTextSchema = z
   .object({
     name: z.string().trim().min(1, '资料名称不能为空').max(255, '资料名称最多 255 个字符'),
     text: z.string().min(1, '资料内容不能为空').max(500000, '资料内容最多 500000 个字符'),
+    duplicate_policy: z.enum(['reject', 'skip', 'overwrite', 'keep']).optional(),
     ...importParamFields,
   })
   .strict();
@@ -774,6 +779,7 @@ export function parseCustomTextInput(raw: unknown): CustomTextInput {
     name: parsed.data.name,
     text: parsed.data.text,
     params: resolveImportParams(parsed.data),
+    duplicatePolicy: parsed.data.duplicate_policy ?? 'reject',
   };
 }
 
@@ -811,5 +817,6 @@ export function parseImportUrlInput(raw: unknown): ImportUrlInput {
   }
   const selector = parsed.data.selector?.trim();
   const params = resolveImportParams(parsed.data);
-  return selector ? { urls, selector, params } : { urls, params };
+  const duplicatePolicy = parsed.data.duplicate_policy ?? 'reject';
+  return selector ? { urls, selector, params, duplicatePolicy } : { urls, params, duplicatePolicy };
 }

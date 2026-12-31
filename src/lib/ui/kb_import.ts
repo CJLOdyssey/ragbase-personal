@@ -66,18 +66,6 @@ export interface ImportPreviewChunk {
   q: string;
   a: string;
 }
-export interface DuplicateCandidate {
-  id: string;
-  name: string;
-}
-
-export interface DuplicateMatch {
-  sourceName: string;
-  existingId: string;
-  existingName: string;
-  reason: 'name' | 'content';
-}
-
 export interface ParsedPreview {
   total: number;
   chunks: ImportPreviewChunk[];
@@ -180,38 +168,105 @@ export function buildPreviewChunks(
   return { total: all.length, chunks: all.slice(0, 10) };
 }
 
-export function detectImportDuplicates(
-  names: string[],
-  existing: DuplicateCandidate[],
-): DuplicateMatch[] {
-  const byName = new Map(existing.map((item) => [item.name.toLowerCase(), item]));
-  const matches: DuplicateMatch[] = [];
-  const seen = new Set<string>();
-  for (const name of names) {
-    const key = name.toLowerCase();
-    const hit = byName.get(key);
-    if (!hit || seen.has(hit.id)) continue;
-    seen.add(hit.id);
-    matches.push({
-      sourceName: name,
-      existingId: hit.id,
-      existingName: hit.name,
-      reason: 'name',
-    });
-  }
-  return matches;
+export type ServerDuplicateReason = 'name' | 'content' | 'url';
+
+export interface ServerDuplicateEntry {
+  fileIndex: number;
+  name: string;
+  reasons: ServerDuplicateReason[];
+  existingDocumentId: string | null;
+  existingName: string;
 }
 
-/**
- * 单个文件最终提交的 `duplicate_policy`：用户明确选择优先（跳过/覆盖/保留），
- * 否则按「同名已存在 → keep、无同名 → reject」兜底。逐文件提交，所以策略可以不同。
- */
-export function duplicatePolicyForItem(
-  choice: DuplicateAction | null,
-  hasExistingSameName: boolean,
-): DuplicatePolicy {
-  if (choice) return choice;
-  return hasExistingSameName ? 'keep' : 'reject';
+export interface DuplicateDialogRow {
+  sourceId: string;
+  sourceName: string;
+  reasons: ServerDuplicateReason[];
+  existingNames: string[];
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function isDuplicateReason(value: unknown): value is ServerDuplicateReason {
+  return value === 'name' || value === 'content' || value === 'url';
+}
+
+/** 解析服务端 409 DOCUMENT_DUPLICATE 的 details.duplicates，非法项直接忽略。 */
+export function parseServerDuplicateEntries(details: unknown): ServerDuplicateEntry[] {
+  if (!isRecord(details) || !Array.isArray(details.duplicates)) return [];
+  const entries: ServerDuplicateEntry[] = [];
+  for (const raw of details.duplicates) {
+    if (!isRecord(raw)) continue;
+    const fileIndex = raw.file_index;
+    const name = raw.name;
+    if (
+      typeof fileIndex !== 'number' ||
+      !Number.isInteger(fileIndex) ||
+      fileIndex < 0 ||
+      typeof name !== 'string' ||
+      !name.trim()
+    ) {
+      continue;
+    }
+    const reasons = Array.isArray(raw.reasons)
+      ? Array.from(new Set(raw.reasons.filter(isDuplicateReason)))
+      : [];
+    if (reasons.length === 0) continue;
+    const existingDocumentId =
+      typeof raw.existing_document_id === 'string' && raw.existing_document_id
+        ? raw.existing_document_id
+        : null;
+    const existingName =
+      typeof raw.existing_name === 'string' && raw.existing_name.trim() ? raw.existing_name : name;
+    entries.push({
+      fileIndex,
+      name,
+      reasons,
+      existingDocumentId,
+      existingName,
+    });
+  }
+  return entries;
+}
+
+/** 同一来源项命中多个已有资料时合并为弹窗一行，保留原因与已有资料名去重结果。 */
+export function groupServerDuplicates(
+  entries: readonly ServerDuplicateEntry[],
+  sources: readonly { id: string; name: string }[],
+): DuplicateDialogRow[] {
+  const rows = new Map<string, DuplicateDialogRow>();
+  for (const entry of entries) {
+    const source = sources[entry.fileIndex];
+    if (!source) continue;
+    let row = rows.get(source.id);
+    if (!row) {
+      row = {
+        sourceId: source.id,
+        sourceName: entry.name || source.name,
+        reasons: [],
+        existingNames: [],
+      };
+      rows.set(source.id, row);
+    }
+    for (const reason of entry.reasons) {
+      if (!row.reasons.includes(reason)) row.reasons.push(reason);
+    }
+    if (entry.existingName && !row.existingNames.includes(entry.existingName)) {
+      row.existingNames.push(entry.existingName);
+    }
+  }
+  return Array.from(rows.values());
+}
+
+export function duplicateReasonLabel(reasons: readonly ServerDuplicateReason[]): string {
+  const labels: string[] = [];
+  for (const reason of reasons) {
+    const label = reason === 'name' ? '同名文件' : reason === 'url' ? '相同链接' : '相同内容';
+    if (!labels.includes(label)) labels.push(label);
+  }
+  return labels.length > 0 ? labels.join('、') : '重复资料';
 }
 
 const IMPORT_STAGE_LABELS: Record<string, string> = {

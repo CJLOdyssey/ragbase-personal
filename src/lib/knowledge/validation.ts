@@ -14,6 +14,7 @@ export interface KnowledgeBaseDto {
   deleted_at: string | null;
   document_count: number;
   chunk_count: number;
+  training_document_count: number;
   settings: Record<string, unknown>;
   created_at: string;
   updated_at: string;

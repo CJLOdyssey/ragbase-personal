@@ -7,6 +7,9 @@ import { Modal } from '@/components/ui/modal';
 import { useToast } from '@/components/ui/toast';
 import { apiRequest, buildQuery, getApiErrorMessage } from '@/lib/ui/api_client';
 import {
+  documentChunkCount,
+  documentProcessingModeLabel,
+  documentRawTextLength,
   documentStatusMeta,
   fileIconKind,
   formatByteSize,
@@ -155,10 +158,9 @@ export function ItemDetailClient({
     node.scrollIntoView({ block: 'center' });
   }, [status, focusChunk, chunks.length]);
 
-  const rawTextLength = useMemo(
-    () => chunks.reduce((total, chunk) => total + chunk.text.length, 0),
-    [chunks],
-  );
+  const rawTextLength = doc ? documentRawTextLength(doc) : 0;
+  const chunkCount = doc ? documentChunkCount(doc) : 0;
+  const processingModeLabel = documentProcessingModeLabel(doc);
 
   const openEdit = (chunk: ChunkItem) => {
     if (chunk.index_status === 'pending') {
@@ -471,11 +473,11 @@ export function ItemDetailClient({
         ) : null}
         <div className="fgd-meta-item">
           <div className="fgd-meta-label">分块数</div>
-          <div className="fgd-meta-value">{chunks.length}</div>
+          <div className="fgd-meta-value">{chunkCount}</div>
         </div>
         <div className="fgd-meta-item">
           <div className="fgd-meta-label">处理模式</div>
-          <div className="fgd-meta-value">分块存储</div>
+          <div className="fgd-meta-value">{processingModeLabel}</div>
         </div>
         {doc.error_message ? (
           <div className="fgd-meta-item">
