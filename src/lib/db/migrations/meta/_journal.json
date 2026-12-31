@@ -176,6 +176,13 @@
       "when": 1798560000000,
       "tag": "0024_model_service_cherry_fields",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1798600000000,
+      "tag": "0025_settings_preferences_fields",
+      "breakpoints": true
     }
   ]
 }

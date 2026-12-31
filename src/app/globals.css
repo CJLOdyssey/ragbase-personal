@@ -200,6 +200,15 @@
     --color-auth-step-active-text: #1f6feb;
     --color-auth-ring: rgba(31, 111, 235, 0.16);
     --shadow-auth-control: 0 1px 2px rgba(16, 24, 40, 0.04);
+    /* 设置中心 v7：主题预览示意块与危险实心按钮（深浅固定色，不随主题翻转） */
+    --color-preview-light-bg: #ffffff;
+    --color-preview-light-surface: #f1f3f5;
+    --color-preview-light-line: #cfd5df;
+    --color-preview-dark-bg: #0f1117;
+    --color-preview-dark-surface: #1c1e24;
+    --color-preview-dark-line: #3f4552;
+    --color-danger-solid: #b42318;
+    --color-text-on-danger: #ffffff;
   }
 
   /*
@@ -13042,6 +13051,14 @@
     --color-auth-step-active-text: #a8c4ff;
     --color-auth-ring: rgba(143, 178, 255, 0.2);
     --shadow-auth-control: 0 1px 2px rgba(0, 0, 0, 0.35);
+    --color-preview-light-bg: #ffffff;
+    --color-preview-light-surface: #f1f3f5;
+    --color-preview-light-line: #cfd5df;
+    --color-preview-dark-bg: #0f1117;
+    --color-preview-dark-surface: #1c1e24;
+    --color-preview-dark-line: #3f4552;
+    --color-danger-solid: #b42318;
+    --color-text-on-danger: #ffffff;
   }
 
   /* 深色主题：`.fg-cs-page` 二级色阶（AI 服务/用量页自带令牌族）跟随主题 */

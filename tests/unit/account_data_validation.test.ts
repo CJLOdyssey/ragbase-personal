@@ -36,6 +36,13 @@ describe('general settings validation', () => {
       reduce_motion: true,
     });
     expect(parseUpdateGeneralSettingsBody({ font_size: 20 })).toEqual({ font_size: 20 });
+    expect(
+      parseUpdateGeneralSettingsBody({
+        theme: 'system',
+        language: 'en-US',
+        timezone: 'Asia/Tokyo',
+      }),
+    ).toEqual({ theme: 'system', language: 'en-US', timezone: 'Asia/Tokyo' });
   });
 
   it('rejects empty, unknown, out-of-range and mixed invalid updates', () => {
@@ -55,6 +62,12 @@ describe('general settings validation', () => {
     );
     expect(
       captureAppError(() => parseUpdateGeneralSettingsBody({ theme: 'dark', extra: 1 })).code,
+    ).toBe('VALIDATION_FAILED');
+    expect(captureAppError(() => parseUpdateGeneralSettingsBody({ language: 'fr-FR' })).code).toBe(
+      'VALIDATION_FAILED',
+    );
+    expect(
+      captureAppError(() => parseUpdateGeneralSettingsBody({ timezone: 'Mars/Olympus' })).code,
     ).toBe('VALIDATION_FAILED');
   });
 });

@@ -161,11 +161,13 @@ const memoryRowSchema = z
 
 const userSettingsRowSchema = z
   .object({
-    theme: z.enum(['light', 'dark']),
+    theme: z.enum(['light', 'dark', 'system']),
     font_size: z.number().int().min(12).max(20),
     send_mode: z.enum(['enter', 'ctrl_enter']),
     accent: z.enum(['indigo', 'blue', 'teal', 'violet', 'rose']),
     reduce_motion: z.boolean(),
+    language: z.enum(['zh-CN', 'zh-TW', 'en-US']).optional(),
+    timezone: z.string().trim().min(1).max(64).optional(),
     updated_at: iso,
   })
   .strict();

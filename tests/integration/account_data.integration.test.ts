@@ -243,6 +243,8 @@ describe('general settings API', () => {
       send_mode: 'enter',
       accent: 'blue',
       reduce_motion: false,
+      language: 'zh-CN',
+      timezone: 'Asia/Shanghai',
     };
     expect(await defaultsResponse.json()).toEqual(defaults);
 
@@ -297,6 +299,8 @@ describe('general settings API', () => {
           send_mode: 'ctrl_enter',
           accent: 'teal',
           reduce_motion: true,
+          language: 'zh-TW',
+          timezone: 'Asia/Tokyo',
         },
       }),
     );
@@ -307,6 +311,8 @@ describe('general settings API', () => {
       send_mode: 'ctrl_enter',
       accent: 'teal',
       reduce_motion: true,
+      language: 'zh-TW',
+      timezone: 'Asia/Tokyo',
     };
     expect(await updated.json()).toEqual(saved);
 
@@ -332,6 +338,32 @@ describe('general settings API', () => {
       makeRequest('/api/v1/settings/general', { cookie: owner.cookie }),
     );
     expect(await persisted.json()).toEqual({ ...saved, accent: 'rose' });
+
+    const invalidTimezone = await patchGeneralSettingsRoute(
+      makeRequest('/api/v1/settings/general', {
+        method: 'PATCH',
+        cookie: owner.cookie,
+        body: { timezone: 'Mars/Olympus' },
+      }),
+    );
+    expect(invalidTimezone.status).toBe(400);
+    const invalidLanguage = await patchGeneralSettingsRoute(
+      makeRequest('/api/v1/settings/general', {
+        method: 'PATCH',
+        cookie: owner.cookie,
+        body: { language: 'fr-FR' },
+      }),
+    );
+    expect(invalidLanguage.status).toBe(400);
+    const systemTheme = await patchGeneralSettingsRoute(
+      makeRequest('/api/v1/settings/general', {
+        method: 'PATCH',
+        cookie: owner.cookie,
+        body: { theme: 'system' },
+      }),
+    );
+    expect(systemTheme.status).toBe(200);
+    expect(await systemTheme.json()).toEqual({ ...saved, accent: 'rose', theme: 'system' });
 
     const otherSettings = await getGeneralSettingsRoute(
       makeRequest('/api/v1/settings/general', { cookie: other.cookie }),

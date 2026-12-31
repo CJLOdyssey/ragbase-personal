@@ -4,6 +4,7 @@ import { getDb } from '@/lib/db/client';
 import { userSettings } from '@/lib/db/schema';
 import { AppError } from '@/lib/errors/app_error';
 import { getLogger } from '@/lib/logger';
+import { isSettingsTimezone } from '@/lib/settings/timezones';
 import { z } from 'zod';
 
 export const GENERAL_SETTINGS_DEFAULTS = {
@@ -12,11 +13,14 @@ export const GENERAL_SETTINGS_DEFAULTS = {
   send_mode: 'enter',
   accent: 'blue',
   reduce_motion: false,
+  language: 'zh-CN',
+  timezone: 'Asia/Shanghai',
 } as const;
 
-export type GeneralTheme = 'light' | 'dark';
+export type GeneralTheme = 'light' | 'dark' | 'system';
 export type GeneralSendMode = 'enter' | 'ctrl_enter';
 export type GeneralAccent = 'indigo' | 'blue' | 'teal' | 'violet' | 'rose';
+export type GeneralLanguage = 'zh-CN' | 'zh-TW' | 'en-US';
 
 export interface GeneralSettingsDto {
   theme: GeneralTheme;
@@ -24,13 +28,17 @@ export interface GeneralSettingsDto {
   send_mode: GeneralSendMode;
   accent: GeneralAccent;
   reduce_motion: boolean;
+  language: GeneralLanguage;
+  timezone: string;
 }
 
 export type UpdateGeneralSettingsInput = Partial<GeneralSettingsDto>;
 
-const themeSchema = z.enum(['light', 'dark']);
+const themeSchema = z.enum(['light', 'dark', 'system']);
 const sendModeSchema = z.enum(['enter', 'ctrl_enter']);
 const accentSchema = z.enum(['indigo', 'blue', 'teal', 'violet', 'rose']);
+const languageSchema = z.enum(['zh-CN', 'zh-TW', 'en-US']);
+const timezoneSchema = z.string().max(64).refine(isSettingsTimezone, { message: '不支持的时区' });
 const fontSizeSchema = z.number().int().min(12).max(20);
 
 interface ValidationIssue {
@@ -70,7 +78,15 @@ export function parseUpdateGeneralSettingsBody(raw: unknown): UpdateGeneralSetti
     throw validationError([{ field: '', message: '请求体必须为对象' }]);
   }
   const value = raw as Record<string, unknown>;
-  const allowed = ['theme', 'font_size', 'send_mode', 'accent', 'reduce_motion'];
+  const allowed = [
+    'theme',
+    'font_size',
+    'send_mode',
+    'accent',
+    'reduce_motion',
+    'language',
+    'timezone',
+  ];
   const unknownKeys = Object.keys(value).filter((key) => !allowed.includes(key));
   if (unknownKeys.length > 0) {
     throw validationError(unknownKeys.map((field) => ({ field, message: '不允许的字段' })));
@@ -110,6 +126,18 @@ export function parseUpdateGeneralSettingsBody(raw: unknown): UpdateGeneralSetti
       result.reduce_motion = parsed;
     }
   }
+  if ('language' in value) {
+    const parsed = parseField('language', value.language, languageSchema, issues);
+    if (parsed !== undefined) {
+      result.language = parsed;
+    }
+  }
+  if ('timezone' in value) {
+    const parsed = parseField('timezone', value.timezone, timezoneSchema, issues);
+    if (parsed !== undefined) {
+      result.timezone = parsed;
+    }
+  }
   if (issues.length > 0) {
     throw validationError(issues);
   }
@@ -123,6 +151,8 @@ function toGeneralSettingsDto(row: typeof userSettings.$inferSelect): GeneralSet
     send_mode: row.sendMode as GeneralSendMode,
     accent: row.accent as GeneralAccent,
     reduce_motion: row.reduceMotion,
+    language: row.language as GeneralLanguage,
+    timezone: row.timezone,
   };
 }
 
@@ -164,6 +194,8 @@ export async function updateGeneralSettings(
         ...(input.send_mode !== undefined ? { sendMode: input.send_mode } : {}),
         ...(input.accent !== undefined ? { accent: input.accent } : {}),
         ...(input.reduce_motion !== undefined ? { reduceMotion: input.reduce_motion } : {}),
+        ...(input.language !== undefined ? { language: input.language } : {}),
+        ...(input.timezone !== undefined ? { timezone: input.timezone } : {}),
         updatedAt: new Date(),
       })
       .where(eq(userSettings.userId, userId))

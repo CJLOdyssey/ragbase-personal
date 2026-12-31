@@ -4,8 +4,8 @@
   "generatedInto": "src/app/globals.css",
   "rule": "色值只允许出现在令牌定义文件与品牌位图常量中；改色只改本文件再跑 --write-css。",
   "counts": {
-    "light": 94,
-    "dark": 94
+    "light": 102,
+    "dark": 102
   },
   "tokens": {
     "color-accent": {
@@ -383,6 +383,38 @@
     "color-auth-ring": {
       "light": "rgba(31, 111, 235, 0.16)",
       "dark": "rgba(143, 178, 255, 0.2)"
+    },
+    "color-preview-light-bg": {
+      "light": "#ffffff",
+      "dark": "#ffffff"
+    },
+    "color-preview-light-surface": {
+      "light": "#f1f3f5",
+      "dark": "#f1f3f5"
+    },
+    "color-preview-light-line": {
+      "light": "#cfd5df",
+      "dark": "#cfd5df"
+    },
+    "color-preview-dark-bg": {
+      "light": "#0f1117",
+      "dark": "#0f1117"
+    },
+    "color-preview-dark-surface": {
+      "light": "#1c1e24",
+      "dark": "#1c1e24"
+    },
+    "color-preview-dark-line": {
+      "light": "#3f4552",
+      "dark": "#3f4552"
+    },
+    "color-danger-solid": {
+      "light": "#b42318",
+      "dark": "#b42318"
+    },
+    "color-text-on-danger": {
+      "light": "#ffffff",
+      "dark": "#ffffff"
     }
   }
 }

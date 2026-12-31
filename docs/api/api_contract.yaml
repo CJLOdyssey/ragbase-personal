@@ -1106,11 +1106,11 @@ components:
     UserSettings:
       type: object
       additionalProperties: false
-      required: [theme, font_size, send_mode, accent, reduce_motion]
+      required: [theme, font_size, send_mode, accent, reduce_motion, language, timezone]
       properties:
         theme:
           type: string
-          enum: [light, dark]
+          enum: [light, dark, system]
         font_size:
           type: integer
           minimum: 12
@@ -1123,6 +1123,12 @@ components:
           enum: [indigo, blue, teal, violet, rose]
         reduce_motion:
           type: boolean
+        language:
+          type: string
+          enum: [zh-CN, zh-TW, en-US]
+        timezone:
+          type: string
+          description: 锁定原型时区清单中的 IANA 时区值
     UserSettingsUpdate:
       type: object
       additionalProperties: false
@@ -1130,7 +1136,7 @@ components:
       properties:
         theme:
           type: string
-          enum: [light, dark]
+          enum: [light, dark, system]
         font_size:
           type: integer
           minimum: 12
@@ -1143,6 +1149,46 @@ components:
           enum: [indigo, blue, teal, violet, rose]
         reduce_motion:
           type: boolean
+        language:
+          type: string
+          enum: [zh-CN, zh-TW, en-US]
+        timezone:
+          type: string
+    AccountProfile:
+      type: object
+      additionalProperties: false
+      required: [display_name, email, avatar, has_password]
+      properties:
+        display_name:
+          type: string
+        email:
+          type: string
+        avatar:
+          type: string
+          nullable: true
+        has_password:
+          type: boolean
+    AccountProfileUpdate:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        display_name:
+          type: string
+          minLength: 1
+          maxLength: 40
+        avatar:
+          type: string
+          nullable: true
+    PasswordChangeRequest:
+      type: object
+      additionalProperties: false
+      required: [new_password]
+      properties:
+        current_password:
+          type: string
+        new_password:
+          type: string
     TrashOverview:
       type: object
       description: 仅包含当前用户回收站中的顶层条目；已删除知识库内的资料不单列，每个类型最多返回 100 条摘要。
@@ -1751,6 +1797,83 @@ paths:
                 $ref: '#/components/schemas/Error'
         '401':
           description: 未登录（UNAUTHENTICATED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 缺少显式同源 Origin（FORBIDDEN）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /settings/profile:
+    patch:
+      tags: [settings]
+      summary: 更新本人资料（用户名/头像）
+      description: 要求登录与显式同源 Origin；严格请求体至少包含 display_name 或 avatar 之一；display_name 去首尾空白后 1–40 字符；avatar 为 null（移除头像）或 PNG/JPEG/WebP base64 data URL 且解码后不超过 5 MB；任一字段校验失败返回 400 VALIDATION_FAILED 且不产生写入；仅更新当前用户。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AccountProfileUpdate'
+      responses:
+        '200':
+          description: 更新后的本人资料
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountProfile'
+        '400':
+          description: 请求体校验失败（VALIDATION_FAILED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: 未登录（UNAUTHENTICATED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 缺少显式同源 Origin（FORBIDDEN）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /auth/password:
+    post:
+      tags: [settings]
+      summary: 设置或修改登录密码
+      description: 要求登录与显式同源 Origin；严格请求体 {current_password?, new_password}；已设置密码的账号必须提供并校验 current_password（错误返回 401 AUTH_INVALID_CREDENTIALS）；新密码遵循共享密码策略（12–128 位、非常见、不与邮箱相同），不合规返回 400 PASSWORD_POLICY_VIOLATION；成功写入当前用户的 credential 账号。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PasswordChangeRequest'
+      responses:
+        '200':
+          description: 密码已保存
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [has_password]
+                properties:
+                  has_password:
+                    type: boolean
+        '400':
+          description: 请求体或密码策略校验失败（VALIDATION_FAILED/PASSWORD_POLICY_VIOLATION）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: 未登录或原密码不正确（UNAUTHENTICATED/AUTH_INVALID_CREDENTIALS）
           content:
             application/json:
               schema:

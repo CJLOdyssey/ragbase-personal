@@ -2,20 +2,18 @@ import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 import type { Metadata } from 'next';
 import { getSessionLookup } from '@/lib/auth/session';
-import { listMemories } from '@/lib/memory/service';
 import { getGeneralSettings } from '@/lib/settings/general';
-import { getTrashOverview } from '@/lib/trash/service';
-import { SettingsGeneralClient } from './settings_general_client';
+import { SettingsPreferencesClient } from './settings_preferences_client';
 
 export const metadata: Metadata = {
   title: '设置',
-  description: '管理界面偏好、长期记忆与本地数据。',
+  description: '调整界面主题、对话字号、语言、时区与发送方式。',
 };
 
 export const dynamic = 'force-dynamic';
 
-/** Authenticated general settings page backed by the real settings API. */
-export default async function SettingsGeneralPage() {
+/** Authenticated preferences page (settings center v7) backed by real settings APIs. */
+export default async function SettingsPreferencesPage() {
   const requestHeaders = new Headers(await headers());
   const lookup = await getSessionLookup(
     new Request('http://internal.local/', { headers: requestHeaders }),
@@ -23,16 +21,6 @@ export default async function SettingsGeneralPage() {
   if (!lookup.user) {
     redirect('/login');
   }
-  const [settings, memories, trash] = await Promise.all([
-    getGeneralSettings(lookup.user.id),
-    listMemories(lookup.user.id),
-    getTrashOverview(lookup.user.id),
-  ]);
-  return (
-    <SettingsGeneralClient
-      initialSettings={settings}
-      memoryCount={memories.length}
-      trashCount={trash.counts.total}
-    />
-  );
+  const settings = await getGeneralSettings(lookup.user.id);
+  return <SettingsPreferencesClient initialSettings={settings} />;
 }

@@ -50,16 +50,20 @@ export const userSettings = pgTable(
     sendMode: varchar('send_mode', { length: 10 }).notNull().default('enter'),
     accent: varchar('accent', { length: 20 }).notNull().default('blue'),
     reduceMotion: boolean('reduce_motion').notNull().default(false),
+    language: varchar('language', { length: 10 }).notNull().default('zh-CN'),
+    timezone: varchar('timezone', { length: 64 }).notNull().default('Asia/Shanghai'),
     updatedAt: updatedAtColumn(),
   },
   (table) => [
-    check('user_settings_theme_check', sql`${table.theme} IN ('light', 'dark')`),
+    check('user_settings_theme_check', sql`${table.theme} IN ('light', 'dark', 'system')`),
     check('user_settings_font_size_check', sql`${table.fontSize} BETWEEN 12 AND 20`),
     check('user_settings_send_mode_check', sql`${table.sendMode} IN ('enter', 'ctrl_enter')`),
     check(
       'user_settings_accent_check',
       sql`${table.accent} IN ('indigo', 'blue', 'teal', 'violet', 'rose')`,
     ),
+    check('user_settings_language_check', sql`${table.language} IN ('zh-CN', 'zh-TW', 'en-US')`),
+    check('user_settings_timezone_check', sql`char_length(btrim(${table.timezone})) > 0`),
   ],
 );
 

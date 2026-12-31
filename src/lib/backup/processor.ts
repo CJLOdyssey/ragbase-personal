@@ -301,11 +301,13 @@ export async function buildBackupPayload(input: {
       })),
       user_settings: settingsRow
         ? {
-            theme: settingsRow.theme as 'light' | 'dark',
+            theme: settingsRow.theme as 'light' | 'dark' | 'system',
             font_size: settingsRow.fontSize,
             send_mode: settingsRow.sendMode as 'enter' | 'ctrl_enter',
             accent: settingsRow.accent as 'indigo' | 'blue' | 'teal' | 'violet' | 'rose',
             reduce_motion: settingsRow.reduceMotion,
+            language: settingsRow.language as 'zh-CN' | 'zh-TW' | 'en-US',
+            timezone: settingsRow.timezone,
             updated_at: settingsRow.updatedAt.toISOString(),
           }
         : null,
@@ -643,6 +645,8 @@ export async function applyBackupImport(input: {
         sendMode: settings.send_mode,
         accent: settings.accent,
         reduceMotion: settings.reduce_motion,
+        language: settings.language ?? 'zh-CN',
+        timezone: settings.timezone ?? 'Asia/Shanghai',
         updatedAt: new Date(settings.updated_at),
       });
     }

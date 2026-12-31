@@ -41,7 +41,7 @@ export interface AppShellProps {
   user: ShellUser;
   sessions: readonly ShellSession[];
   siteConfig: ShellSiteConfig;
-  theme: 'light' | 'dark';
+  theme: 'light' | 'dark' | 'system';
   fontSize: number;
   reduceMotion: boolean;
   versionLabel: string;
@@ -158,6 +158,8 @@ export function AppShell({
   const navKey: SidebarNavKey | null = activeSidebarNav(canonicalPath);
   const isAdmin = user.role === 'admin';
   const isPersonalView = isPersonalViewPath(canonicalPath);
+  const isSettingsV7 =
+    canonicalPath === '/settings/account' || canonicalPath === '/settings/preferences';
   const accountActive = canonicalPath === '/usage';
   const personalTitle =
     canonicalPath === '/ai-services'
@@ -178,8 +180,18 @@ export function AppShell({
     if (previous !== null && previous !== canonicalPath) {
       if (isPersonalView && !isPersonalViewPath(previous)) {
         personalFromRef.current = previous;
+        try {
+          window.sessionStorage.setItem('ragbase_personal_from', previous);
+        } catch {
+          // Session storage is optional; the back fallback stays '/'.
+        }
       } else if (!isPersonalView) {
         personalFromRef.current = null;
+        try {
+          window.sessionStorage.removeItem('ragbase_personal_from');
+        } catch {
+          // ignore unavailable storage
+        }
       }
     }
     previousPathRef.current = canonicalPath;
@@ -193,10 +205,32 @@ export function AppShell({
   }, [canonicalPath, router]);
 
   useEffect(() => {
-    document.documentElement.dataset.theme = theme;
+    if (typeof window.matchMedia !== 'function') {
+      document.documentElement.dataset.theme = theme === 'dark' ? 'dark' : 'light';
+      return;
+    }
+    const media = window.matchMedia('(prefers-color-scheme: dark)');
+    const applyTheme = () => {
+      const resolved = theme === 'system' ? (media.matches ? 'dark' : 'light') : theme;
+      document.documentElement.dataset.theme = resolved;
+      try {
+        window.localStorage.setItem('ragbase.theme', resolved);
+      } catch {
+        // Theme still applies for this view when storage is unavailable.
+      }
+    };
+    applyTheme();
+    if (theme !== 'system') {
+      return;
+    }
+    media.addEventListener('change', applyTheme);
+    return () => media.removeEventListener('change', applyTheme);
+  }, [theme]);
+
+  useEffect(() => {
     document.documentElement.style.setProperty('--fs', `${fontSize}px`);
     document.body.classList.toggle('reduce-motion', reduceMotion);
-  }, [theme, fontSize, reduceMotion]);
+  }, [fontSize, reduceMotion]);
 
   useEffect(() => {
     const normalizeHash = () => {
@@ -314,7 +348,10 @@ export function AppShell({
   const avatarText = (user.display_name || user.email || '?').trim().charAt(0).toUpperCase();
 
   return (
-    <div className={`app${isPersonalView ? ' rb-personal-view' : ''}`} id="app">
+    <div
+      className={`app${isPersonalView ? ' rb-personal-view' : ''}${isSettingsV7 ? ' rb-settings-mode' : ''}`}
+      id="app"
+    >
       <aside
         ref={sidebarRef}
         tabIndex={-1}
