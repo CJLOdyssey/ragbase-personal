@@ -5,7 +5,6 @@ import { isUniqueConstraintViolation } from '@/lib/db/errors';
 import {
   auditLogs,
   knowledgeBases,
-  modelBindings,
   models,
   modelServiceKeys,
   modelServices,
@@ -20,7 +19,6 @@ import type {
   CreateModelInput,
   CreateModelServiceInput,
   CreateModelServiceKeyInput,
-  ModelBindingsDto,
   ModelCapabilities,
   ModelDto,
   ModelKind,
@@ -46,8 +44,6 @@ type ModelTx = Parameters<Parameters<Database['transaction']>[0]>[0];
 type ModelServiceRow = typeof modelServices.$inferSelect;
 type ModelRow = typeof models.$inferSelect;
 type ModelServiceKeyRow = typeof modelServiceKeys.$inferSelect;
-
-const BINDING_KEYS = ['chat', 'embedding', 'fallback_chat'] as const;
 
 const modelSelection = {
   id: models.id,
@@ -98,7 +94,7 @@ function modelConfigInvalid(message: string, details?: Record<string, unknown>):
 function modelInUse(details?: Record<string, unknown>): AppError {
   return new AppError({
     code: 'MODEL_IN_USE',
-    message: '该模型配置正被默认绑定或知识库引用，请先切换绑定或更换知识库 Embedding 模型',
+    message: '该模型配置正被知识库引用，请先更换知识库的模型配置',
     status: 409,
     details,
   });
@@ -121,13 +117,19 @@ function modelQuotaExceeded(resource: 'model_services' | 'models', limit: number
   });
 }
 
-function modelNotConfigured(bindingKey: (typeof BINDING_KEYS)[number]): AppError {
+/** Builds the 503 error returned when no enabled model of the requested type exists. */
+export function buildModelNotConfiguredError(modelType: ModelType): AppError {
   const label =
-    bindingKey === 'chat' ? '对话' : bindingKey === 'embedding' ? 'Embedding' : '备用对话';
+    modelType === 'chat'
+      ? '对话'
+      : modelType === 'embedding'
+        ? '嵌入'
+        : '图片理解';
   return new AppError({
     code: 'MODEL_NOT_CONFIGURED',
-    message: `尚未配置可用的${label}模型，请先在模型服务中完成配置`,
+    message: `尚未配置可用的${label}模型，请前往「模型服务」添加服务商并启用至少一个${label}模型`,
     status: 503,
+    details: { model_type: modelType, guide_path: '/ai-services' },
   });
 }
 
@@ -234,22 +236,6 @@ async function lockUser(tx: ModelTx, userId: string): Promise<void> {
   }
 }
 
-async function getBindingKeysForModels(
-  tx: ModelTx,
-  userId: string,
-  modelIds: string[],
-): Promise<string[]> {
-  if (modelIds.length === 0) {
-    return [];
-  }
-  const rows = await tx
-    .select({ bindingKey: modelBindings.bindingKey })
-    .from(modelBindings)
-    .where(and(eq(modelBindings.userId, userId), inArray(modelBindings.modelId, modelIds)))
-    .orderBy(asc(modelBindings.bindingKey));
-  return rows.map((row) => row.bindingKey);
-}
-
 async function getKnowledgeBaseIdsReferencingModels(
   tx: ModelTx,
   userId: string,
@@ -287,40 +273,10 @@ async function assertModelsNotInUse(
   userId: string,
   modelIds: string[],
 ): Promise<void> {
-  const bindingKeys = await getBindingKeysForModels(tx, userId, modelIds);
   const kbIds = await getKnowledgeBaseIdsReferencingModels(tx, userId, modelIds);
-  if (bindingKeys.length > 0 || kbIds.length > 0) {
-    throw modelInUse({
-      binding_keys: bindingKeys,
-      knowledge_base_ids: kbIds,
-    });
+  if (kbIds.length > 0) {
+    throw modelInUse({ knowledge_base_ids: kbIds });
   }
-}
-
-async function selectBindings(tx: ModelTx, userId: string): Promise<ModelBindingsDto> {
-  const rows = await tx
-    .select({
-      bindingKey: modelBindings.bindingKey,
-      modelId: modelBindings.modelId,
-    })
-    .from(modelBindings)
-    .where(eq(modelBindings.userId, userId))
-    .for('share');
-  const result: ModelBindingsDto = {
-    chat: null,
-    embedding: null,
-    fallback_chat: null,
-  };
-  for (const row of rows) {
-    if (
-      row.bindingKey === 'chat' ||
-      row.bindingKey === 'embedding' ||
-      row.bindingKey === 'fallback_chat'
-    ) {
-      result[row.bindingKey] = row.modelId;
-    }
-  }
-  return result;
 }
 
 /** Lists the current user's non-deleted model services in stable creation order. */
@@ -569,7 +525,7 @@ export async function updateModelService(
   }
 }
 
-/** Soft-deletes a service and all its models after checking bindings and KB references. */
+/** Soft-deletes a service and all its models after checking KB references. */
 export async function deleteModelService(userId: string, serviceId: string): Promise<void> {
   await getDb().transaction(async (tx) => {
     await lockUser(tx, userId);
@@ -686,7 +642,7 @@ export async function createModel(userId: string, input: CreateModelInput): Prom
   }
 }
 
-/** Updates a model; disabling is blocked while bindings or KB references exist. */
+/** Updates a model; disabling is blocked while KB references exist. */
 export async function updateModel(
   userId: string,
   modelId: string,
@@ -1151,11 +1107,10 @@ export async function fetchProviderModels(
 }
 
 export interface ModelReferenceDto {
-  binding_keys: string[];
   knowledge_bases: Array<{ id: string; name: string }>;
 }
 
-/** Lists what prevents deleting or disabling one model: bindings and knowledge bases. */
+/** Lists the knowledge bases that currently prevent deleting or disabling one model. */
 export async function getModelReferences(
   userId: string,
   modelId: string,
@@ -1169,11 +1124,6 @@ export async function getModelReferences(
   if (!model) {
     throw modelNotFound();
   }
-  const bindingRows = await db
-    .select({ bindingKey: modelBindings.bindingKey })
-    .from(modelBindings)
-    .where(and(eq(modelBindings.userId, userId), eq(modelBindings.modelId, modelId)))
-    .orderBy(asc(modelBindings.bindingKey));
   const kbRows = await db
     .select({ id: knowledgeBases.id, name: knowledgeBases.name })
     .from(knowledgeBases)
@@ -1190,20 +1140,17 @@ export async function getModelReferences(
     )
     .orderBy(asc(knowledgeBases.name));
   return {
-    binding_keys: bindingRows.map((row) => row.bindingKey),
     knowledge_bases: kbRows.map((row) => ({ id: row.id, name: row.name })),
   };
 }
 
 export interface ModelServiceReferenceDto {
-  binding_keys: string[];
   knowledge_bases: Array<{ id: string; name: string }>;
 }
 
 /**
- * Lists what currently prevents a service from being disabled: default bindings
- * and knowledge bases that pin one of its models. The model-服务商 page uses it to
- * explain and link to the blocker instead of letting the switch fail.
+ * Lists the knowledge bases that currently prevent a service from being disabled
+ * or deleted because they pin one of its models.
  */
 export async function getModelServiceReferences(
   userId: string,
@@ -1232,13 +1179,8 @@ export async function getModelServiceReferences(
     );
   const modelIds = serviceModels.map((row) => row.id);
   if (modelIds.length === 0) {
-    return { binding_keys: [], knowledge_bases: [] };
+    return { knowledge_bases: [] };
   }
-  const bindingRows = await db
-    .select({ bindingKey: modelBindings.bindingKey })
-    .from(modelBindings)
-    .where(and(eq(modelBindings.userId, userId), inArray(modelBindings.modelId, modelIds)))
-    .orderBy(asc(modelBindings.bindingKey));
   const kbRows = await db
     .select({ id: knowledgeBases.id, name: knowledgeBases.name })
     .from(knowledgeBases)
@@ -1246,115 +1188,20 @@ export async function getModelServiceReferences(
       and(
         eq(knowledgeBases.userId, userId),
         isNull(knowledgeBases.deletedAt),
-        inArray(knowledgeBases.embeddingModelId, modelIds),
+        or(
+          inArray(knowledgeBases.embeddingModelId, modelIds),
+          sql`${knowledgeBases.settingsJson}->>'dataset_text_model_id' IN (${sql.join(modelIds.map((id) => sql`${id}`), sql`, `)})`,
+          sql`${knowledgeBases.settingsJson}->>'dataset_image_model_id' IN (${sql.join(modelIds.map((id) => sql`${id}`), sql`, `)})`,
+        ),
       ),
     )
     .orderBy(asc(knowledgeBases.name));
   return {
-    binding_keys: bindingRows.map((row) => row.bindingKey),
     knowledge_bases: kbRows.map((row) => ({ id: row.id, name: row.name })),
   };
 }
 
-/** Returns the user's three model bindings with missing keys represented as null. */
-export async function getModelBindings(userId: string): Promise<ModelBindingsDto> {
-  return getDb().transaction((tx) => selectBindings(tx, userId));
-}
-
-/**
- * Atomically replaces all model bindings.
- *
- * Every non-null binding must reference an owned, enabled, non-deleted model
- * of the matching type under an active non-deleted service.
- */
-export async function updateModelBindings(
-  userId: string,
-  next: ModelBindingsDto,
-): Promise<ModelBindingsDto> {
-  return getDb().transaction(async (tx) => {
-    await lockUser(tx, userId);
-    const requested = BINDING_KEYS.map((key) => ({ key, modelId: next[key] }));
-    const ids = Array.from(
-      new Set(requested.map((item) => item.modelId).filter((id): id is string => Boolean(id))),
-    );
-    const rows =
-      ids.length === 0
-        ? []
-        : await tx
-            .select({
-              id: models.id,
-              name: models.name,
-              modelType: models.modelType,
-              enabled: models.enabled,
-              serviceStatus: modelServices.status,
-            })
-            .from(models)
-            .innerJoin(
-              modelServices,
-              and(eq(models.serviceId, modelServices.id), eq(models.userId, modelServices.userId)),
-            )
-            .where(
-              and(
-                eq(models.userId, userId),
-                inArray(models.id, ids),
-                isNull(models.deletedAt),
-                isNull(modelServices.deletedAt),
-              ),
-            );
-    const rowMap = new Map(rows.map((row) => [row.id, row]));
-    for (const item of requested) {
-      if (!item.modelId) {
-        continue;
-      }
-      const row = rowMap.get(item.modelId);
-      if (!row) {
-        throw modelNotFound();
-      }
-      const expectedType: ModelType = item.key === 'embedding' ? 'embedding' : 'chat';
-      if (row.modelType !== expectedType) {
-        throw modelConfigInvalid(`绑定 ${item.key} 只能指向 ${expectedType} 类型模型`, {
-          binding_key: item.key,
-          model_id: item.modelId,
-          expected_model_type: expectedType,
-          actual_model_type: row.modelType,
-        });
-      }
-      if (!row.enabled) {
-        throw modelConfigInvalid('只能绑定已启用的模型', {
-          binding_key: item.key,
-          model_id: item.modelId,
-          reason: 'model_disabled',
-        });
-      }
-      if (row.serviceStatus !== 'active') {
-        throw modelConfigInvalid('只能绑定已启用服务商下的模型', {
-          binding_key: item.key,
-          model_id: item.modelId,
-          reason: 'service_disabled',
-        });
-      }
-    }
-    for (const item of requested) {
-      if (!item.modelId) {
-        await tx
-          .delete(modelBindings)
-          .where(and(eq(modelBindings.userId, userId), eq(modelBindings.bindingKey, item.key)));
-      } else {
-        await tx
-          .insert(modelBindings)
-          .values({ userId, bindingKey: item.key, modelId: item.modelId })
-          .onConflictDoUpdate({
-            target: [modelBindings.userId, modelBindings.bindingKey],
-            set: { modelId: item.modelId },
-          });
-      }
-    }
-    return selectBindings(tx, userId);
-  });
-}
-
 export interface ResolvedModelConfig {
-  binding_key: (typeof BINDING_KEYS)[number];
   model_id: string;
   model_name: string;
   model_type: ModelType;
@@ -1368,79 +1215,6 @@ export interface ResolvedModelConfig {
   request_timeout_seconds: number | null;
   stream_enabled: boolean;
   custom_headers: Record<string, string>;
-}
-
-/**
- * Resolves and decrypts the current bound model for a new server-side request.
- *
- * Always reads the binding from PostgreSQL (no cache), so binding changes take
- * effect immediately for subsequent requests. Missing or disabled bindings
- * raise `MODEL_NOT_CONFIGURED` instead of falling back to a fake model.
- */
-export async function resolveBoundModel(
-  userId: string,
-  bindingKey: (typeof BINDING_KEYS)[number],
-): Promise<ResolvedModelConfig> {
-  const [row] = await getDb()
-    .select({
-      bindingKey: modelBindings.bindingKey,
-      modelId: models.id,
-      modelName: models.name,
-      modelType: models.modelType,
-      capabilitiesJson: models.capabilitiesJson,
-      serviceId: modelServices.id,
-      providerKey: modelServices.providerKey,
-      displayName: modelServices.displayName,
-      baseUrl: modelServices.baseUrl,
-      interfaceType: modelServices.interfaceType,
-      requestTimeoutSeconds: modelServices.requestTimeoutSeconds,
-      streamEnabled: modelServices.streamEnabled,
-      customHeaders: modelServices.customHeaders,
-      apiKeyCiphertext: modelServices.apiKeyCiphertext,
-    })
-    .from(modelBindings)
-    .innerJoin(
-      models,
-      and(eq(modelBindings.modelId, models.id), eq(modelBindings.userId, models.userId)),
-    )
-    .innerJoin(
-      modelServices,
-      and(eq(models.serviceId, modelServices.id), eq(models.userId, modelServices.userId)),
-    )
-    .where(
-      and(
-        eq(modelBindings.userId, userId),
-        eq(modelBindings.bindingKey, bindingKey),
-        isNull(models.deletedAt),
-        eq(models.enabled, true),
-        isNull(modelServices.deletedAt),
-        eq(modelServices.status, 'active'),
-      ),
-    )
-    .limit(1);
-  if (!row) {
-    throw modelNotConfigured(bindingKey);
-  }
-  const expectedType: ModelType = bindingKey === 'embedding' ? 'embedding' : 'chat';
-  if (row.modelType !== expectedType) {
-    throw modelNotConfigured(bindingKey);
-  }
-  return {
-    binding_key: row.bindingKey as (typeof BINDING_KEYS)[number],
-    model_id: row.modelId,
-    model_name: row.modelName,
-    model_type: row.modelType as ModelType,
-    capabilities: normalizeCapabilities(row.capabilitiesJson),
-    service_id: row.serviceId,
-    provider_key: row.providerKey,
-    display_name: row.displayName,
-    base_url: row.baseUrl,
-    api_key: resolveServiceKey(row.apiKeyCiphertext, row.interfaceType),
-    interface_type: (row.interfaceType ?? 'openai') as ModelServiceInterfaceType,
-    request_timeout_seconds: row.requestTimeoutSeconds ?? null,
-    stream_enabled: row.streamEnabled ?? true,
-    custom_headers: normalizeCustomHeaders(row.customHeaders),
-  };
 }
 
 /**
@@ -1488,12 +1262,11 @@ export async function resolveModelById(
   if (!row) {
     throw new AppError({
       code: 'MODEL_CONFIG_INVALID',
-      message: '知识库绑定的模型不可用，请检查模型服务配置',
+      message: '所选模型不可用，请检查模型服务配置',
       status: 503,
     });
   }
   return {
-    binding_key: expectedType === 'embedding' ? 'embedding' : 'chat',
     model_id: row.modelId,
     model_name: row.modelName,
     model_type: row.modelType as ModelType,

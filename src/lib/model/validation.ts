@@ -4,7 +4,6 @@ import { AppError } from '@/lib/errors/app_error';
 export type ModelType = 'chat' | 'embedding' | 'image';
 export type ModelServiceStatus = 'active' | 'disabled';
 export type ModelLastTestStatus = 'untested' | 'testing' | 'ok' | 'failed';
-export type ModelBindingKey = 'chat' | 'embedding' | 'fallback_chat';
 export type ModelServiceInterfaceType = 'openai' | 'anthropic' | 'custom';
 export const MODEL_KINDS = [
   'text',
@@ -85,12 +84,6 @@ export interface ModelDto {
   output_price_per_million: number;
   created_at: string;
   updated_at: string;
-}
-
-export interface ModelBindingsDto {
-  chat: string | null;
-  embedding: string | null;
-  fallback_chat: string | null;
 }
 
 export interface ConnectionTestResultDto {
@@ -336,14 +329,6 @@ const testConnectionSchema = z
   .object({
     model_id: uuidSchema.optional(),
     model_type: z.enum(['chat', 'embedding']).optional(),
-  })
-  .strict();
-
-const modelBindingsSchema = z
-  .object({
-    chat: uuidSchema.nullable().optional(),
-    embedding: uuidSchema.nullable().optional(),
-    fallback_chat: uuidSchema.nullable().optional(),
   })
   .strict();
 
@@ -629,21 +614,6 @@ export function parseTestConnectionInput(raw: unknown): TestConnectionInput {
   return {
     model_id: parsed.model_id?.toLowerCase() ?? null,
     model_type: parsed.model_type ?? null,
-  };
-}
-
-/**
- * Validates a complete default-binding replacement.
- *
- * Omitted or null properties explicitly clear that binding. The service layer
- * verifies type matching, enabled state and ownership before persisting.
- */
-export function parseModelBindings(raw: unknown): ModelBindingsDto {
-  const parsed = parseWithSchema(raw, modelBindingsSchema);
-  return {
-    chat: parsed.chat?.toLowerCase() ?? null,
-    embedding: parsed.embedding?.toLowerCase() ?? null,
-    fallback_chat: parsed.fallback_chat?.toLowerCase() ?? null,
   };
 }
 

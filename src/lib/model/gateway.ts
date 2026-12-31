@@ -5,7 +5,8 @@ import { AppError } from '@/lib/errors/app_error';
 import { streamChatCompletion, type ChatMessage, type ChatStreamEvent } from './chat_client';
 import { EmbeddingRequestTooLargeError, requestEmbeddingBatch } from './embedding_client';
 import { EMBEDDING_DIMENSION } from './provider_client';
-import { resolveBoundModel, type ResolvedModelConfig } from './service';
+import { resolveModelById, type ResolvedModelConfig } from './service';
+import { resolveAutoSelectedModel } from './auto_select';
 import { recordUsageEvent } from '@/lib/usage/record';
 
 export const DEFAULT_EMBEDDING_BATCH_SIZE = 16;
@@ -102,13 +103,8 @@ async function requestBatchWithSplit(input: {
 }
 
 /**
- * Resolves the user's current embedding binding, embeds texts in batches and
- * returns vectors in input order.
- *
- * The bound model is read from PostgreSQL on every call so binding changes take
- * effect immediately. The API key resolves and decrypts only inside the model
- * service; callers receive vectors, never credentials. If a provider rejects an
- * oversized batch with HTTP 413, the batch is split recursively.
+ * Embeds texts with the deterministically auto-selected embedding model.
+ * Knowledge-base paths must resolve the KB's pinned index model instead.
  */
 /** Embeds inputs with an explicit resolved model (used by KB-bound models). */
 export async function embedTextsWithModel(
@@ -164,7 +160,7 @@ export async function embedTexts(
   if (inputs.length === 0) {
     return [];
   }
-  const model = await resolveBoundModel(userId, 'embedding');
+  const model = await resolveAutoSelectedModel(userId, 'embedding');
   return embedTextsWithModel(userId, model, inputs, options);
 }
 
@@ -243,14 +239,6 @@ export async function completeTextWithModel(
   }
 }
 
-export interface ChatBindingInfo {
-  binding_key: 'chat' | 'fallback_chat';
-  model_id: string;
-  model_name: string;
-  provider_key: string;
-  service_id: string;
-}
-
 export interface ChatStreamOptions {
   signal?: AbortSignal;
   maxTokens?: number;
@@ -259,44 +247,41 @@ export interface ChatStreamOptions {
   reasoningEffort?: ReasoningEffort;
 }
 
-/** Resolves a chat binding's safe metadata without exposing its credential. */
-export async function resolveChatBinding(
+/** Resolves an explicit chat model or the deterministic auto-selected chat model. */
+export async function resolveChatModel(
   userId: string,
-  bindingKey: 'chat' | 'fallback_chat',
-): Promise<ChatBindingInfo> {
-  const model = await resolveBoundModel(userId, bindingKey);
+  modelId?: string | null,
+): Promise<ResolvedModelConfig> {
+  const model = modelId
+    ? await resolveModelById(userId, modelId, 'chat')
+    : await resolveAutoSelectedModel(userId, 'chat');
   if (model.model_type !== 'chat') {
     throw new AppError({
       code: 'MODEL_NOT_CONFIGURED',
-      message: '尚未配置可用的对话模型，请先在模型服务中完成配置',
+      message: '尚未配置可用的对话模型，请前往「模型服务」添加服务商并启用至少一个对话模型',
       status: 503,
+      details: { model_type: 'chat', guide_path: '/ai-services' },
     });
   }
-  return {
-    binding_key: bindingKey,
-    model_id: model.model_id,
-    model_name: model.model_name,
-    provider_key: model.provider_key,
-    service_id: model.service_id,
-  };
+  return model;
 }
 
 /**
- * Streams a chat completion using the user's current chat binding. The bound
- * model is resolved on every call so binding updates apply to new requests.
+ * Streams a chat completion using an already-resolved model. Callers resolve
+ * once per request/run so retries and fallback-free error paths reuse the same
+ * model snapshot.
  */
 export async function* streamChat(
-  userId: string,
-  bindingKey: 'chat' | 'fallback_chat',
+  model: ResolvedModelConfig,
   messages: ChatMessage[],
   options: ChatStreamOptions = {},
 ): AsyncGenerator<ChatStreamEvent, void, void> {
-  const model = await resolveBoundModel(userId, bindingKey);
   if (model.model_type !== 'chat') {
     throw new AppError({
       code: 'MODEL_NOT_CONFIGURED',
-      message: '尚未配置可用的对话模型，请先在模型服务中完成配置',
+      message: '尚未配置可用的对话模型，请前往「模型服务」添加服务商并启用至少一个对话模型',
       status: 503,
+      details: { model_type: 'chat', guide_path: '/ai-services' },
     });
   }
   yield* streamChatCompletion(
@@ -327,10 +312,6 @@ export interface DescribeImageOptions {
   prompt: string;
 }
 
-/**
- * Calls an OpenAI-compatible vision chat completion with an inline image and
- * returns the model's text description (used by image indexing / image QA).
- */
 export async function describeImageWithModel(
   userId: string,
   model: ResolvedModelConfig,
@@ -420,6 +401,6 @@ export const ModelGateway = {
   embedTextsWithModel,
   completeTextWithModel,
   describeImageWithModel,
-  resolveChatBinding,
+  resolveChatModel,
   streamChat,
 } as const;

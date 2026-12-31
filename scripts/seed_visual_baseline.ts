@@ -91,7 +91,6 @@ async function main(): Promise<void> {
     for (const table of [
       'memory_settings',
       'memories',
-      'model_bindings',
       'models',
       'model_services',
       'retrieval_logs',
@@ -187,17 +186,6 @@ async function main(): Promise<void> {
         ],
       );
     }
-    for (const [key, modelId] of [
-      ['chat', VISUAL_IDS.modelChat],
-      ['embedding', VISUAL_IDS.modelEmbedding],
-    ] as const) {
-      await client.query(
-        `INSERT INTO model_bindings (id, user_id, binding_key, model_id, created_at, updated_at)
-         VALUES (gen_random_uuid(), $1, $2, $3, $4, $5)`,
-        [userId, key, modelId, iso(hoursBefore(anchor, 72)), anchorIso],
-      );
-    }
-
     // 4) 知识库（2 个有内容 + 1 个空库）。
     const kbs: Array<[string, string, string, string]> = [
       [
@@ -475,7 +463,7 @@ async function main(): Promise<void> {
     ];
     await client.query(
       `INSERT INTO chat_runs (id, user_id, session_id, question, answer, answer_type, kb_ids, attachment_document_ids, model_id, model_source, reasoning_effort, provider_fallback, status, citations_json, memory_refs_json, latency_ms, prompt_tokens, completion_tokens, reasoning_tokens, created_at, updated_at)
-       VALUES ($1, $2, $3, '知识库怎么导入资料？', $4, 'rag', ARRAY[$5]::uuid[], '{}'::uuid[], $6, 'binding', 'medium', false, 'completed', $7::jsonb, $8::jsonb, 1240, 820, 96, 0, $9, $10)`,
+       VALUES ($1, $2, $3, '知识库怎么导入资料？', $4, 'rag', ARRAY[$5]::uuid[], '{}'::uuid[], $6, 'auto', 'medium', false, 'completed', $7::jsonb, $8::jsonb, 1240, 820, 96, 0, $9, $10)`,
       [
         VISUAL_IDS.runRag,
         userId,
@@ -491,7 +479,7 @@ async function main(): Promise<void> {
     );
     await client.query(
       `INSERT INTO chat_runs (id, user_id, session_id, question, answer, answer_type, kb_ids, attachment_document_ids, model_id, model_source, provider_fallback, status, citations_json, memory_refs_json, latency_ms, prompt_tokens, completion_tokens, reasoning_tokens, created_at, updated_at)
-       VALUES ($1, $2, $3, '这份资料支持哪些文件格式？', $4, 'no_hit', ARRAY[$5]::uuid[], '{}'::uuid[], $6, 'binding', false, 'completed', '[]'::jsonb, '[]'::jsonb, 860, 410, 38, 0, $7, $8)`,
+       VALUES ($1, $2, $3, '这份资料支持哪些文件格式？', $4, 'no_hit', ARRAY[$5]::uuid[], '{}'::uuid[], $6, 'auto', false, 'completed', '[]'::jsonb, '[]'::jsonb, 860, 410, 38, 0, $7, $8)`,
       [
         VISUAL_IDS.runNoHit,
         userId,

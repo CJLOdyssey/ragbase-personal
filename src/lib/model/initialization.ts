@@ -2,15 +2,12 @@ import 'server-only';
 import { eq } from 'drizzle-orm';
 import { getServerConfig } from '@/lib/config/server';
 import { getDb } from '@/lib/db/client';
-import { auditLogs, modelBindings, models, modelServices, users } from '@/lib/db/schema';
+import { auditLogs, models, modelServices, users } from '@/lib/db/schema';
 import { encryptApiKey, getApiKeyLast4 } from './encryption';
 import type { ModelType } from './validation';
 import { normalizeBaseUrl } from './validation';
 
-type BindingKey = 'chat' | 'embedding' | 'fallback_chat';
-
 interface PresetSpec {
-  role: BindingKey;
   providerKey: string;
   baseUrl: string;
   apiKey: string;
@@ -51,7 +48,6 @@ function collectPresetSpecs(): PresetSpec[] {
   const specs: PresetSpec[] = [];
 
   const pushPreset = (input: {
-    role: BindingKey;
     provider?: string;
     baseUrl?: string;
     apiKey?: string;
@@ -68,7 +64,6 @@ function collectPresetSpecs(): PresetSpec[] {
       return;
     }
     specs.push({
-      role: input.role,
       providerKey,
       baseUrl,
       apiKey: input.apiKey,
@@ -78,7 +73,6 @@ function collectPresetSpecs(): PresetSpec[] {
   };
 
   pushPreset({
-    role: 'chat',
     provider: config.ai.primary.provider,
     baseUrl: config.ai.primary.baseUrl,
     apiKey: config.ai.primary.apiKey,
@@ -86,28 +80,17 @@ function collectPresetSpecs(): PresetSpec[] {
     modelType: 'chat',
   });
   pushPreset({
-    role: 'embedding',
     provider: config.ai.embedding.provider,
     baseUrl: config.ai.embedding.baseUrl,
     apiKey: config.ai.embedding.apiKey,
     modelName: config.ai.embedding.model,
     modelType: 'embedding',
   });
-  if (config.ai.fallback.enabled) {
-    pushPreset({
-      role: 'fallback_chat',
-      provider: config.ai.fallback.provider,
-      baseUrl: config.ai.fallback.baseUrl,
-      apiKey: config.ai.fallback.apiKey,
-      modelName: config.ai.fallback.chatModel,
-      modelType: 'chat',
-    });
-  }
   return specs;
 }
 
 /**
- * Initializes preset provider/model/binding rows for a new user's first login.
+ * Initializes preset provider/model rows for script-driven evaluation accounts.
  *
  * Runs only when the user has no `model_services` rows at all (including
  * soft-deleted rows), so deleting every provider never resurrects presets and
@@ -217,18 +200,7 @@ export async function initializeDefaultModelsForNewUser(
         modelMap.set(modelKey, modelId);
       }
 
-      const insertedBinding = await tx
-        .insert(modelBindings)
-        .values({
-          userId,
-          bindingKey: spec.role,
-          modelId,
-        })
-        .onConflictDoNothing()
-        .returning({ id: modelBindings.id });
-      if (insertedBinding.length > 0) {
-        initialized = true;
-      }
+      initialized = true;
     }
 
     return { initialized };

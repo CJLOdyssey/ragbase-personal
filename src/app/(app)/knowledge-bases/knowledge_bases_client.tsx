@@ -15,6 +15,7 @@ import {
   type KnowledgeBaseSortKey,
   canConfirmKnowledgeBaseDelete,
   formatKnowledgeBaseRelativeTime,
+  kbEmbeddingModelError,
   knowledgeBaseSortLabel,
   parseKnowledgeBasePage,
   pruneKnowledgeBaseSelection,
@@ -299,6 +300,10 @@ export function KnowledgeBasesClient() {
   const formValidation = formModal
     ? validateKnowledgeBaseForm({ name: formModal.name, description: formModal.description })
     : null;
+  const embeddingOptions = kbModelOptionsByType(modelOptions, 'embedding');
+  const embeddingFormError = formModal
+    ? kbEmbeddingModelError(formModal.indexModelId, embeddingOptions.length > 0)
+    : null;
 
   const loadModelOptions = useCallback(async () => {
     const fetchPage = async (url: string): Promise<unknown[]> => {
@@ -381,14 +386,17 @@ export function KnowledgeBasesClient() {
   const openEditModal = (kb: KnowledgeBaseListItem) => {
     setSortMenu(null);
     setContextMenu(null);
+    const settings = kb.settings ?? {};
     setFormModal({
       mode: 'edit',
       kbId: kb.id,
       name: kb.name,
       description: kb.description ?? '',
-      indexModelId: '',
-      textModelId: '',
-      imageModelId: '',
+      indexModelId: kb.embedding_model_id ?? '',
+      textModelId:
+        typeof settings.dataset_text_model_id === 'string' ? settings.dataset_text_model_id : '',
+      imageModelId:
+        typeof settings.dataset_image_model_id === 'string' ? settings.dataset_image_model_id : '',
       touched: false,
       submitting: false,
       error: null,
@@ -405,7 +413,16 @@ export function KnowledgeBasesClient() {
   };
 
   const submitForm = async () => {
-    if (!formModal || !formValidation || !formValidation.valid || formModal.submitting) return;
+    if (
+      !formModal ||
+      !formValidation ||
+      !formValidation.valid ||
+      embeddingFormError ||
+      formModal.submitting
+    ) {
+      setFormModal((current) => (current ? { ...current, touched: true } : current));
+      return;
+    }
     setFormModal((current) =>
       current ? { ...current, touched: true, submitting: true, error: null } : current,
     );
@@ -416,7 +433,7 @@ export function KnowledgeBasesClient() {
           body: {
             name: formValidation.name,
             description: formValidation.description || null,
-            embedding_model_id: formModal.indexModelId || null,
+            embedding_model_id: formModal.indexModelId,
             settings: {
               ...(formAvatar ? { avatar: formAvatar } : {}),
               ...(formModal.textModelId ? { dataset_text_model_id: formModal.textModelId } : {}),
@@ -440,6 +457,16 @@ export function KnowledgeBasesClient() {
         };
         if (formAvatar) existingSettings.avatar = formAvatar;
         else delete existingSettings.avatar;
+        if (formModal.textModelId) {
+          existingSettings.dataset_text_model_id = formModal.textModelId;
+        } else {
+          delete existingSettings.dataset_text_model_id;
+        }
+        if (formModal.imageModelId) {
+          existingSettings.dataset_image_model_id = formModal.imageModelId;
+        } else {
+          delete existingSettings.dataset_image_model_id;
+        }
         const updated = await apiRequest<KnowledgeBaseListItem>(
           `/api/v1/knowledge-bases/${encodeURIComponent(kbId)}`,
           {
@@ -447,6 +474,7 @@ export function KnowledgeBasesClient() {
             body: {
               name: formValidation.name,
               description: formValidation.description || null,
+              embedding_model_id: formModal.indexModelId,
               settings: existingSettings,
             },
           },
@@ -794,6 +822,11 @@ export function KnowledgeBasesClient() {
                     </span>
                   </div>
                   <div className="fg-kb-intro">{kb.description || '暂无介绍'}</div>
+                  {!kb.embedding_model_id ? (
+                    <div className="kb-field-error" role="status">
+                      索引模型未配置，请编辑知识库选择已启用的索引模型
+                    </div>
+                  ) : null}
                   <div className="fg-kb-foot">
                     <div className="fg-kb-foot-left">
                       <span className="fg-mini-user">
@@ -1050,7 +1083,7 @@ export function KnowledgeBasesClient() {
                 type="button"
                 className="fg-btn-primary"
                 onClick={() => void submitForm()}
-                disabled={!formValidation?.valid || formModal.submitting}
+                disabled={!formValidation?.valid || Boolean(embeddingFormError) || formModal.submitting}
               >
                 {formModal.submitting
                   ? formModal.mode === 'edit'
@@ -1158,9 +1191,8 @@ export function KnowledgeBasesClient() {
                   </span>
                 ) : null}
               </div>
-            ) : (
-              <>
-                {(
+            ) : null}
+            {(
                   [
                     {
                       field: 'embedding' as FormModelField,
@@ -1168,14 +1200,14 @@ export function KnowledgeBasesClient() {
                       required: true,
                       tip: '索引模型可以将知识库内容转成向量，用于进行语义检索，不同索引模型的知识库支持联合检索。切换索引模型需重建全量向量索引，请根据检索效果与成本慎重选择。',
                       value: formModal.indexModelId,
-                      options: kbModelOptionsByType(modelOptions, 'embedding'),
+                      options: embeddingOptions,
                       inputId: 'kbIndexModelPicker',
                     },
                     {
                       field: 'text' as FormModelField,
                       label: '文本理解模型',
-                      required: true,
-                      tip: '用于增强索引和 QA 生成',
+                      required: false,
+                      tip: '仅用于导入 QA 抽取与自动索引增强；未选择时自动选择可用对话模型。问答对话模型请在对话页单独选择。',
                       value: formModal.textModelId,
                       options: kbModelOptionsByType(modelOptions, 'chat'),
                       inputId: 'kbTextModelPicker',
@@ -1201,6 +1233,13 @@ export function KnowledgeBasesClient() {
                 ).map((config) => {
                   const cur = config.options.find((option) => option.id === config.value);
                   const open = formModelMenu === config.field;
+                  const placeholder =
+                    config.field === 'embedding'
+                      ? '请选择索引模型'
+                      : config.field === 'text'
+                        ? '自动选择'
+                        : '不设置';
+                  const emptyOptionLabel = config.field === 'text' ? '自动选择' : '不设置';
                   return (
                     <div className="fg-kb-modelrow" key={config.field}>
                       <div className="fg-field-label">
@@ -1245,7 +1284,7 @@ export function KnowledgeBasesClient() {
                               )}
                             </span>
                             <span className={`v13-mpick-txt${cur ? '' : ' ph'}`}>
-                              {cur ? cur.name : '未配置'}
+                              {cur ? cur.name : placeholder}
                             </span>
                             <span className="v13-mpick-chev">
                               <Icon name="chevron-down" size={14} />
@@ -1256,38 +1295,38 @@ export function KnowledgeBasesClient() {
                               className="v13-mpick-menu"
                               onClick={(event) => event.stopPropagation()}
                             >
-                              <button
-                                type="button"
-                                className={`v13-mpick-item${config.value ? '' : ' sel'}`}
-                                onClick={() => {
-                                  setFormModal((current) =>
-                                    current
-                                      ? {
-                                          ...current,
-                                          ...(config.field === 'embedding'
-                                            ? { indexModelId: '' }
-                                            : config.field === 'text'
+                              {config.field !== 'embedding' ? (
+                                <button
+                                  type="button"
+                                  className={`v13-mpick-item${config.value ? '' : ' sel'}`}
+                                  onClick={() => {
+                                    setFormModal((current) =>
+                                      current
+                                        ? {
+                                            ...current,
+                                            ...(config.field === 'text'
                                               ? { textModelId: '' }
                                               : { imageModelId: '' }),
-                                          error: null,
-                                        }
-                                      : current,
-                                  );
-                                  setFormModelMenu(null);
-                                }}
-                              >
-                                <span className="v13-mpick-ico">
-                                  <KbModelBadge brandKey="" size={20} />
-                                </span>
-                                <span className={`v13-mpick-name${config.value ? ' ph' : ''}`}>
-                                  未配置
-                                </span>
-                                {!config.value ? (
-                                  <span className="v13-mpick-check">
-                                    <Icon name="check" size={14} />
+                                            error: null,
+                                          }
+                                        : current,
+                                    );
+                                    setFormModelMenu(null);
+                                  }}
+                                >
+                                  <span className="v13-mpick-ico">
+                                    <KbModelBadge brandKey="" size={20} />
                                   </span>
-                                ) : null}
-                              </button>
+                                  <span className={`v13-mpick-name${config.value ? ' ph' : ''}`}>
+                                    {emptyOptionLabel}
+                                  </span>
+                                  {!config.value ? (
+                                    <span className="v13-mpick-check">
+                                      <Icon name="check" size={14} />
+                                    </span>
+                                  ) : null}
+                                </button>
+                              ) : null}
                               {config.options.map((option) => {
                                 const on = config.value === option.id;
                                 return (
@@ -1329,18 +1368,23 @@ export function KnowledgeBasesClient() {
                               })}
                               {config.options.length === 0 ? (
                                 <div className="v13-mpick-empty">
-                                  暂无可选模型，请先在「模型服务」中添加
+                                  {config.field === 'embedding'
+                                    ? '暂无可用的嵌入模型，请先前往「模型服务」配置索引模型'
+                                    : '暂无可选模型，请先前往「模型服务」添加'}
                                 </div>
                               ) : null}
                             </div>
                           ) : null}
                         </div>
                       </div>
+                      {config.field === 'embedding' && embeddingFormError ? (
+                        <span className="kb-field-error" role="alert">
+                          {embeddingFormError}
+                        </span>
+                      ) : null}
                     </div>
                   );
                 })}
-              </>
-            )}
             {formModal.mode === 'create' ? (
               <p className="fg-compliance">
                 请确保您的内容严格遵守相关法律法规，避免包含任何违法或侵权的内容。请谨慎上传可能涉及敏感信息的资料。

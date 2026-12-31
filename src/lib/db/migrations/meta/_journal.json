@@ -183,6 +183,13 @@
       "when": 1798600000000,
       "tag": "0025_settings_preferences_fields",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1798640000000,
+      "tag": "0026_remove_model_bindings_and_auto_model",
+      "breakpoints": true
     }
   ]
 }

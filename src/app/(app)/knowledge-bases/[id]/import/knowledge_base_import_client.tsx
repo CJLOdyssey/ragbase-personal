@@ -160,7 +160,7 @@ export function KnowledgeBaseImportClient({
 }) {
   const router = useRouter();
   const { showToast } = useToast();
-  const [kb, setKb] = useState<{ id: string; name: string } | null>(null);
+  const [kb, setKb] = useState<{ id: string; name: string; embedding_model_id: string | null } | null>(null);
   const [boot, setBoot] = useState<'loading' | 'ready' | 'missing' | 'error'>('loading');
   const [bootMessage, setBootMessage] = useState('');
   const [source] = useState<ImportSource>(initialSource);
@@ -191,13 +191,15 @@ export function KnowledgeBaseImportClient({
       if (!active) return;
       try {
         const [kbRaw, docsRaw] = await Promise.all([
-          apiRequest<{ id: string; name: string }>(`/api/v1/knowledge-bases/${kbId}`),
+          apiRequest<{ id: string; name: string; embedding_model_id?: string | null }>(
+            `/api/v1/knowledge-bases/${kbId}`,
+          ),
           apiRequest<{ items?: ExistingDocument[] }>(
             `/api/v1/knowledge-bases/${kbId}/documents?page=1&page_size=100`,
           ),
         ]);
         if (!active) return;
-        setKb({ id: kbRaw.id, name: kbRaw.name });
+        setKb({ id: kbRaw.id, name: kbRaw.name, embedding_model_id: kbRaw.embedding_model_id ?? null });
         setExisting((docsRaw.items ?? []).map((item) => ({ id: item.id, name: item.name })));
         setBoot('ready');
       } catch (error) {
@@ -407,6 +409,10 @@ export function KnowledgeBaseImportClient({
 
   const startUpload = async () => {
     if (uploading) return;
+    if (!kb?.embedding_model_id) {
+      setLocalError('当前知识库尚未配置索引模型，请先前往知识库设置选择已启用的嵌入模型；若暂无可用模型，请先前往「模型服务」配置索引模型');
+      return;
+    }
     if (sources.length && sources.every((item) => item.status === 'finish')) {
       router.push(`/knowledge-bases/${kbId}`);
       return;
@@ -690,6 +696,19 @@ export function KnowledgeBaseImportClient({
             </button>
           )}
         </div>
+
+        {kb && !kb.embedding_model_id ? (
+          <div className="kb-action-error" role="alert">
+            <Icon name="alert-triangle" size={15} />
+            <span>
+              当前知识库尚未配置索引模型，请先前往
+              <Link href={`/knowledge-bases/${kbId}`}>知识库设置</Link>
+              选择已启用的嵌入模型；若暂无可用模型，请先前往
+              <Link href="/ai-services">「模型服务」</Link>
+              配置索引模型。
+            </span>
+          </div>
+        ) : null}
 
         <div className="fgi-steps">
           <div className="fgi-steps-inner">

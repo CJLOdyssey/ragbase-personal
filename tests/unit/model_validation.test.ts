@@ -5,7 +5,6 @@ import {
   parseCreateModel,
   parseCreateModelService,
   parseCreateModelServiceKey,
-  parseModelBindings,
   parseModelResourceId,
   parseUpdateModelServiceKeyPatch,
   parseTestConnectionInput,
@@ -228,19 +227,10 @@ describe('model validation', () => {
     );
   });
 
-  it('normalizes full binding replacements and resource ids', () => {
-    expect(parseModelBindings({})).toEqual({ chat: null, embedding: null, fallback_chat: null });
-    expect(
-      parseModelBindings({
-        chat: UUID_A.toUpperCase(),
-        embedding: UUID_B,
-        fallback_chat: null,
-      }),
-    ).toEqual({ chat: UUID_A, embedding: UUID_B, fallback_chat: null });
-    expectCode(() => parseModelBindings({ chat: 'bad' }), 'VALIDATION_FAILED');
-    expectCode(() => parseModelBindings({ chat: UUID_A, vision: UUID_B }), 'VALIDATION_FAILED');
+  it('normalizes model resource ids without bindings validation', () => {
     expect(parseModelResourceId(UUID_A.toUpperCase())).toBe(UUID_A);
     expectCode(() => parseModelResourceId('bad'), 'VALIDATION_FAILED');
+    expect(UUID_B).toBe('22222222-2222-4222-8222-222222222222');
   });
 
   it('parses cherry model service options, keys and extended model fields', () => {

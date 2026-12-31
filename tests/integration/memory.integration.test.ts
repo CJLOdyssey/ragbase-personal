@@ -17,7 +17,6 @@ import { POST as createSessionRoute } from '@/app/api/v1/chat/sessions/route';
 import { POST as createRunRoute } from '@/app/api/v1/chat/sessions/[id]/runs/route';
 import { POST as createServiceRoute } from '@/app/api/v1/model-services/route';
 import { POST as createModelRoute } from '@/app/api/v1/models/route';
-import { PUT as putBindingsRoute } from '@/app/api/v1/model-bindings/route';
 import { resetAuthForTests } from '@/lib/auth/auth';
 import { CHAT_SYSTEM_PROMPT } from '@/lib/chat/prompts';
 import { resetServerConfigCacheForTests } from '@/lib/config/server';
@@ -121,15 +120,11 @@ async function login(email: string): Promise<UserSession> {
   return { cookie: sessionCookiePair(verifyResponse), user: body.user };
 }
 
-async function createKb(cookie: string, name: string): Promise<string> {
-  const response = await createKbRoute(
-    makeRequest('/api/v1/knowledge-bases', { method: 'POST', cookie, body: { name } }),
-  );
-  expect(response.status).toBe(201);
-  return ((await response.json()) as { id: string }).id;
-}
+const testEmbeddingModels = new Map<string, string>();
 
-async function configureModels(cookie: string): Promise<void> {
+async function ensureEmbeddingModel(cookie: string): Promise<string> {
+  const cached = testEmbeddingModels.get(cookie);
+  if (cached) return cached;
   const embeddingService = await createServiceRoute(
     makeRequest('/api/v1/model-services', {
       method: 'POST',
@@ -155,7 +150,26 @@ async function configureModels(cookie: string): Promise<void> {
     }),
   );
   expect(embeddingModel.status).toBe(201);
+  const id = ((await embeddingModel.json()) as { id: string }).id;
+  testEmbeddingModels.set(cookie, id);
+  return id;
+}
 
+async function createKb(cookie: string, name: string): Promise<string> {
+  const embedding_model_id = await ensureEmbeddingModel(cookie);
+  const response = await createKbRoute(
+    makeRequest('/api/v1/knowledge-bases', {
+      method: 'POST',
+      cookie,
+      body: { name, embedding_model_id },
+    }),
+  );
+  expect(response.status).toBe(201);
+  return ((await response.json()) as { id: string }).id;
+}
+
+async function configureModels(cookie: string): Promise<void> {
+  await ensureEmbeddingModel(cookie);
   const chatService = await createServiceRoute(
     makeRequest('/api/v1/model-services', {
       method: 'POST',
@@ -181,18 +195,6 @@ async function configureModels(cookie: string): Promise<void> {
     }),
   );
   expect(chatModel.status).toBe(201);
-
-  const bindingResponse = await putBindingsRoute(
-    makeRequest('/api/v1/model-bindings', {
-      method: 'PUT',
-      cookie,
-      body: {
-        embedding: ((await embeddingModel.json()) as { id: string }).id,
-        chat: ((await chatModel.json()) as { id: string }).id,
-      },
-    }),
-  );
-  expect(bindingResponse.status).toBe(200);
 }
 
 function queryVector(): number[] {

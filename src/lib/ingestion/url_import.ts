@@ -6,6 +6,7 @@ import { getDb, type Database } from '@/lib/db/client';
 import { documents, idempotencyKeys, importJobs, knowledgeBases, users } from '@/lib/db/schema';
 import { AppError } from '@/lib/errors/app_error';
 import { getLogger } from '@/lib/logger';
+import { assertKbEmbeddingConfigured } from '@/lib/model/kb_models';
 import { toImportJobDto } from './documents';
 import { enqueueQueuedImportJobs } from './queue';
 import { deriveUrlDocumentName } from './url_policy';
@@ -181,7 +182,7 @@ export async function createUrlImports(input: {
     }
 
     const [kb] = await tx
-      .select({ id: knowledgeBases.id })
+      .select({ id: knowledgeBases.id, embeddingModelId: knowledgeBases.embeddingModelId })
       .from(knowledgeBases)
       .where(
         and(
@@ -196,6 +197,11 @@ export async function createUrlImports(input: {
     if (!kb) {
       throw kbNotFound();
     }
+    assertKbEmbeddingConfigured({
+      id: kb.id,
+      embeddingModelId: kb.embeddingModelId,
+      settingsJson: null,
+    });
 
     const [usage] = await tx
       .select({ count: sql<number>`count(*)::int` })

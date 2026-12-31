@@ -6,6 +6,7 @@ import { getDb, type Database } from '@/lib/db/client';
 import { documents, idempotencyKeys, importJobs, knowledgeBases, users } from '@/lib/db/schema';
 import { AppError } from '@/lib/errors/app_error';
 import { getLogger } from '@/lib/logger';
+import { assertKbEmbeddingConfigured } from '@/lib/model/kb_models';
 import { toImportJobDto } from './documents';
 import { enqueueQueuedImportJobs } from './queue';
 import type { ImportJobDto } from './validation';
@@ -188,7 +189,7 @@ export async function createCustomTextImport(input: {
     }
 
     const [kb] = await tx
-      .select({ id: knowledgeBases.id })
+      .select({ id: knowledgeBases.id, embeddingModelId: knowledgeBases.embeddingModelId })
       .from(knowledgeBases)
       .where(
         and(
@@ -203,6 +204,11 @@ export async function createCustomTextImport(input: {
     if (!kb) {
       throw kbNotFound();
     }
+    assertKbEmbeddingConfigured({
+      id: kb.id,
+      embeddingModelId: kb.embeddingModelId,
+      settingsJson: null,
+    });
 
     const [duplicate] = await tx
       .select({ id: documents.id, name: documents.name, contentHash: documents.contentHash })

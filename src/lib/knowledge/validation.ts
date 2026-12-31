@@ -59,14 +59,14 @@ export interface KnowledgeBaseListQuery {
 export interface CreateKnowledgeBaseInput {
   name: string;
   description: string | null;
-  embedding_model_id: string | null;
+  embedding_model_id: string;
   settings: Record<string, unknown>;
 }
 
 export interface UpdateKnowledgeBasePatch {
   name?: string;
   description?: string | null;
-  embedding_model_id?: string | null;
+  embedding_model_id?: string;
   settings?: Record<string, unknown>;
 }
 
@@ -119,15 +119,13 @@ const kbDescriptionSchema = nullableTrimmedString(
   `知识库描述不能超过 ${MAX_KB_DESCRIPTION_LENGTH} 个字符`,
 );
 
-const embeddingModelIdSchema = z
-  .union([uuidSchema, z.null()])
-  .transform((value) => (value === null ? null : value.toLowerCase()));
+const embeddingModelIdSchema = uuidSchema.transform((value) => value.toLowerCase());
 
 const createKnowledgeBaseSchema = z
   .object({
     name: kbNameSchema,
     description: kbDescriptionSchema.optional(),
-    embedding_model_id: embeddingModelIdSchema.optional(),
+    embedding_model_id: embeddingModelIdSchema,
     settings: settingsSchema.optional(),
   })
   .strict();
@@ -256,7 +254,7 @@ export function parseCreateKnowledgeBase(raw: unknown): CreateKnowledgeBaseInput
   return {
     name: result.data.name,
     description: result.data.description ?? null,
-    embedding_model_id: result.data.embedding_model_id ?? null,
+    embedding_model_id: result.data.embedding_model_id,
     settings: result.data.settings ?? {},
   };
 }

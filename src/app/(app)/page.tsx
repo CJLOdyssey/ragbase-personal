@@ -3,7 +3,8 @@ import { redirect } from 'next/navigation';
 import { HomeClient } from './home_client';
 import { getSessionLookup } from '@/lib/auth/session';
 import { listKnowledgeBases } from '@/lib/knowledge/service';
-import { getModelBindings, listModels } from '@/lib/model/service';
+import { listModels } from '@/lib/model/service';
+import { findAutoSelectedModelId } from '@/lib/model/auto_select';
 import { getGeneralSettings } from '@/lib/settings/general';
 import { getPublicSiteConfig } from '@/lib/site_config/service';
 import type { HomeKnowledgeBase, HomeModelOption, HomeSendMode } from '@/lib/ui/chat_home';
@@ -20,14 +21,14 @@ export default async function HomePage() {
     redirect('/login');
   }
 
-  const [kbPage, bindings, models, settings, siteConfig] = await Promise.all([
+  const [kbPage, defaultChatModelId, models, settings, siteConfig] = await Promise.all([
     listKnowledgeBases(lookup.user.id, {
       page: 1,
       page_size: 100,
       q: null,
       sort: 'updated_desc',
     }),
-    getModelBindings(lookup.user.id),
+    findAutoSelectedModelId(lookup.user.id, 'chat'),
     listModels(lookup.user.id),
     getGeneralSettings(lookup.user.id),
     getPublicSiteConfig(),
@@ -40,7 +41,7 @@ export default async function HomePage() {
   const chatModels: HomeModelOption[] = models
     .filter((model) => model.enabled && model.model_type === 'chat')
     .map((model) => ({ id: model.id, name: model.name }));
-  const boundChatModel = chatModels.find((model) => model.id === bindings.chat);
+  const boundChatModel = chatModels.find((model) => model.id === defaultChatModelId);
 
   return (
     <HomeClient

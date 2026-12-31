@@ -28,7 +28,8 @@ import {
   type ChatMessage,
   type ChatUsage,
 } from '@/lib/model/chat_client';
-import { ModelGateway, type ChatBindingInfo } from '@/lib/model/gateway';
+import { ModelGateway } from '@/lib/model/gateway';
+import { resolveModelById, type ResolvedModelConfig } from '@/lib/model/service';
 import type { ReasoningEffort } from '@/lib/model/validation';
 import { recordUsageEvent } from '@/lib/usage/record';
 import { rewriteRetrievalQuery } from '@/lib/retrieval/query_rewrite';
@@ -845,11 +846,11 @@ export async function createChatRun(
   });
   const db = getDb();
   const activeSession = await getActiveSessionRow(db, userId, sessionId);
-  // 选择链：本次请求 > 会话偏好 > 账户绑定。绑定只做兜底，不再覆盖用户选择。
+  // 选择链：本次请求 > 会话偏好 > 自动选模（首个启用服务商下首个启用对话模型）。
   const requestedModelId = input.model_id ?? null;
   const sessionModelId = (activeSession as { modelId?: string | null }).modelId ?? null;
   const resolvedModelId = requestedModelId ?? sessionModelId;
-  const modelSource = requestedModelId ? 'request' : sessionModelId ? 'session' : 'binding';
+  const modelSource = requestedModelId ? 'request' : sessionModelId ? 'session' : 'auto';
   if (idempotencyKey) {
     const replay = await lookupIdempotentRun({
       executor: db,
@@ -1024,23 +1025,26 @@ async function loadAttachmentExcerpts(
   }));
 }
 
+interface ChatModelSummary {
+  model_id: string;
+  model_name: string;
+  provider_key: string;
+}
+
 function buildMetaPayload(input: {
   runId: string;
   sessionId: string;
-  binding: ChatBindingInfo | null;
-  fallbackAvailable: boolean;
+  model: ChatModelSummary | null;
   providerFallback: boolean;
   replay?: boolean;
 }): Record<string, unknown> {
   return {
     run_id: input.runId,
     session_id: input.sessionId,
-    model_id: input.binding?.model_id ?? null,
-    model_name: input.binding?.model_name ?? null,
-    provider_key: input.binding?.provider_key ?? null,
-    binding_key: input.binding?.binding_key ?? null,
+    model_id: input.model?.model_id ?? null,
+    model_name: input.model?.model_name ?? null,
+    provider_key: input.model?.provider_key ?? null,
     provider_fallback: input.providerFallback,
-    fallback_available: input.fallbackAvailable,
     ...(input.replay ? { replay: true } : {}),
   };
 }
@@ -1141,10 +1145,10 @@ function terminalSseStream(
   });
 }
 
-async function loadReplayBinding(
+async function loadReplayModel(
   userId: string,
   modelId: string | null,
-): Promise<ChatBindingInfo | null> {
+): Promise<ChatModelSummary | null> {
   if (!modelId) {
     return null;
   }
@@ -1153,27 +1157,18 @@ async function loadReplayBinding(
       modelId: models.id,
       modelName: models.name,
       providerKey: modelServices.providerKey,
-      serviceId: modelServices.id,
     })
     .from(models)
     .innerJoin(modelServices, eq(models.serviceId, modelServices.id))
     .where(and(eq(models.id, modelId), eq(models.userId, userId)))
     .limit(1);
   if (!row) {
-    return {
-      binding_key: 'chat',
-      model_id: modelId,
-      model_name: '',
-      provider_key: '',
-      service_id: '',
-    };
+    return { model_id: modelId, model_name: '', provider_key: '' };
   }
   return {
-    binding_key: 'chat',
     model_id: row.modelId,
     model_name: row.modelName,
     provider_key: row.providerKey,
-    service_id: row.serviceId,
   };
 }
 
@@ -1184,14 +1179,9 @@ async function loadReplayBinding(
 async function resolveRequestedChatModel(
   userId: string,
   modelId: string,
-): Promise<ChatBindingInfo> {
+): Promise<ResolvedModelConfig> {
   const [row] = await getDb()
-    .select({
-      modelId: models.id,
-      modelName: models.name,
-      providerKey: modelServices.providerKey,
-      serviceId: modelServices.id,
-    })
+    .select({ id: models.id })
     .from(models)
     .innerJoin(
       modelServices,
@@ -1204,6 +1194,7 @@ async function resolveRequestedChatModel(
         eq(models.modelType, 'chat'),
         eq(models.enabled, true),
         isNull(models.deletedAt),
+        eq(modelServices.status, 'active'),
         isNull(modelServices.deletedAt),
       ),
     )
@@ -1216,13 +1207,7 @@ async function resolveRequestedChatModel(
       details: { model_id: modelId },
     });
   }
-  return {
-    binding_key: 'chat',
-    model_id: row.modelId,
-    model_name: row.modelName,
-    provider_key: row.providerKey,
-    service_id: row.serviceId,
-  };
+  return resolveModelById(userId, row.id, 'chat');
 }
 
 async function buildReplaySseResponse(userId: string, run: ChatRunRow): Promise<Response> {
@@ -1245,7 +1230,7 @@ async function buildReplaySseResponse(userId: string, run: ChatRunRow): Promise<
     latency_ms: log?.latencyMs ?? 0,
     citations,
   };
-  const metaBinding = await loadReplayBinding(userId, run.modelId);
+  const metaModel = await loadReplayModel(userId, run.modelId);
   const frames: Array<{
     event: 'meta' | 'retrieval' | 'delta' | 'done' | 'error';
     data: unknown;
@@ -1255,8 +1240,7 @@ async function buildReplaySseResponse(userId: string, run: ChatRunRow): Promise<
       data: buildMetaPayload({
         runId: run.id,
         sessionId: run.sessionId,
-        binding: metaBinding,
-        fallbackAvailable: false,
+        model: metaModel,
         providerFallback: run.providerFallback,
         replay: true,
       }),
@@ -1595,8 +1579,7 @@ export async function startPreparedRun(input: {
             data: buildMetaPayload({
               runId: run.id,
               sessionId: run.sessionId,
-              binding: null,
-              fallbackAvailable: false,
+              model: null,
               providerFallback: false,
             }),
           },
@@ -1699,8 +1682,7 @@ export async function startPreparedRun(input: {
         data: buildMetaPayload({
           runId: run.id,
           sessionId: run.sessionId,
-          binding: null,
-          fallbackAvailable: false,
+          model: null,
           providerFallback: false,
         }),
       },
@@ -1723,19 +1705,19 @@ export async function startPreparedRun(input: {
     return createSseResponse(terminalSseStream(frames));
   }
 
-  let primaryBinding: ChatBindingInfo;
+  let primaryModel: ResolvedModelConfig;
   try {
-    // 提问时选了模型就只认那个模型，不再回落到账户默认绑定。
-    primaryBinding = run.modelId
+    // 请求/会话指定了模型就严格使用；否则自动选模，不做静默换模。
+    primaryModel = run.modelId
       ? await resolveRequestedChatModel(input.userId, run.modelId)
-      : await ModelGateway.resolveChatBinding(input.userId, 'chat');
+      : await ModelGateway.resolveChatModel(input.userId);
   } catch (error) {
     const latencyMs = Math.max(0, Math.round(performance.now() - startedAt));
     const code: ErrorCode = error instanceof AppError ? error.code : 'MODEL_NOT_CONFIGURED';
     await failRunBeforeStream({ runId: run.id, code, latencyMs });
     getLogger().warn({
       event: 'chat.model_not_configured',
-      msg: 'chat model binding unavailable',
+      msg: 'chat model unavailable',
       run_id: run.id,
       session_id: run.sessionId,
       error_code: code,
@@ -1745,24 +1727,9 @@ export async function startPreparedRun(input: {
     }
     throw new AppError({
       code: 'MODEL_NOT_CONFIGURED',
-      message: '尚未配置可用的对话模型，请先在模型服务中完成配置',
+      message: '尚未配置可用的对话模型，请前往「模型服务」添加服务商并启用至少一个对话模型',
       status: 503,
     });
-  }
-
-  let fallbackBinding: ChatBindingInfo | null = null;
-  try {
-    fallbackBinding = await ModelGateway.resolveChatBinding(input.userId, 'fallback_chat');
-  } catch (error) {
-    if (error instanceof AppError && error.code === 'MODEL_CONFIG_INVALID') {
-      getLogger().warn({
-        event: 'chat.fallback_config_invalid',
-        msg: 'fallback chat binding invalid',
-        run_id: run.id,
-        error_code: error.code,
-      });
-    }
-    fallbackBinding = null;
   }
 
   const memories = await loadPromptMemories(input.userId);
@@ -1770,7 +1737,7 @@ export async function startPreparedRun(input: {
     .update(chatRuns)
     .set({
       status: 'generating',
-      modelId: primaryBinding.model_id,
+      modelId: primaryModel.model_id,
       memoryRefsJson: memories,
       updatedAt: new Date(),
     })
@@ -1819,8 +1786,7 @@ export async function startPreparedRun(input: {
         buildMetaPayload({
           runId: run.id,
           sessionId: run.sessionId,
-          binding: primaryBinding,
-          fallbackAvailable: Boolean(fallbackBinding),
+          model: primaryModel,
           providerFallback: false,
         }),
       );
@@ -1855,8 +1821,7 @@ export async function startPreparedRun(input: {
       // 模型阶段起点（首个 delta 之前的预算是相对它计算的）
       let modelPhaseStartedAt = 0;
       let attemptFirstChunkTimeoutMs = CHAT_FIRST_CHUNK_TIMEOUT_MS;
-      let usedFallback = false;
-      let activeBinding: ChatBindingInfo = primaryBinding;
+      let activeModel: ResolvedModelConfig = primaryModel;
       let lastError: AppError | null = null;
 
       const cleanup = () => {
@@ -1907,11 +1872,10 @@ export async function startPreparedRun(input: {
       };
 
       const runAttempt = async (
-        bindingKey: 'chat' | 'fallback_chat',
-        binding: ChatBindingInfo,
+        model: ResolvedModelConfig,
         messages: ChatMessage[],
       ): Promise<'success' | 'retry' | 'partial' | 'failed' | 'cancelled'> => {
-        activeBinding = binding;
+        activeModel = model;
         for (let attempt = 0; attempt < CHAT_PROVIDER_MAX_ATTEMPTS; attempt += 1) {
           if (clientCancelled || input.signal.aborted) {
             return 'cancelled';
@@ -1951,7 +1915,7 @@ export async function startPreparedRun(input: {
           };
           let attemptFailed = false;
           try {
-            const generator = ModelGateway.streamChat(input.userId, bindingKey, messages, {
+            const generator = ModelGateway.streamChat(model, messages, {
               signal: phaseController.signal,
               maxTokens: CHAT_MAX_OUTPUT_TOKENS,
               firstChunkTimeoutMs: attemptFirstChunkTimeoutMs,
@@ -1992,8 +1956,8 @@ export async function startPreparedRun(input: {
           usageTotal(totalUsage, attemptUsage);
           await recordChatUsage({
             userId: input.userId,
-            providerKey: binding.provider_key,
-            modelName: binding.model_name,
+            providerKey: model.provider_key,
+            modelName: model.model_name,
             status: attemptFailed ? 'failed' : 'success',
             usage: attemptUsage,
             latencyMs: attemptLatency,
@@ -2014,7 +1978,7 @@ export async function startPreparedRun(input: {
             });
           lastError = failure;
           if (failure.code === OUTPUT_COMPLIANCE_ERROR_CODE) {
-            // 拦截后不得把已输出的前缀当作 partial 保留，也不交给重试或备用模型。
+            // 拦截后不得把已输出的前缀当作 partial 保留，也不交给重试。
             thinking += attemptReasoning;
             return 'failed';
           }
@@ -2044,7 +2008,7 @@ export async function startPreparedRun(input: {
               msg: 'retrying chat model request',
               run_id: run.id,
               session_id: run.sessionId,
-              binding_key: bindingKey,
+              model_id: model.model_id,
               attempt: attempt + 1,
               delay_ms: delay,
               error_code: failure.code,
@@ -2087,8 +2051,8 @@ export async function startPreparedRun(input: {
               thinking: thinking.length > 0 ? thinking : null,
               answerType,
               citations: finalCitations,
-              modelId: activeBinding.model_id,
-              providerFallback: usedFallback,
+              modelId: activeModel.model_id,
+              providerFallback: false,
               errorCode: null,
               latencyMs,
               usage: totalUsage,
@@ -2102,8 +2066,8 @@ export async function startPreparedRun(input: {
                 runId: run.id,
                 status: 'cancelled',
                 answerType,
-                modelId: activeBinding.model_id,
-                providerFallback: usedFallback,
+                modelId: activeModel.model_id,
+                providerFallback: false,
                 citations: finalCitations,
                 usage: totalUsage,
                 latencyMs,
@@ -2114,26 +2078,7 @@ export async function startPreparedRun(input: {
           }
 
           modelPhaseStartedAt = performance.now();
-          let outcome = await runAttempt('chat', primaryBinding, prompt.messages);
-          if (outcome === 'failed' && fallbackBinding && !deadlineExceeded) {
-            const shouldFallback = lastError ? isRetryableModelError(lastError) : false;
-            if (shouldFallback) {
-              usedFallback = true;
-              activeBinding = fallbackBinding;
-              // 换到 backup 线路是新的尝试基线：重置首个 delta 前的预算，避免刚切过去就被判超时
-              modelPhaseStartedAt = performance.now();
-              getLogger().warn({
-                event: 'chat.provider_fallback',
-                msg: 'switching to fallback chat binding',
-                run_id: run.id,
-                session_id: run.sessionId,
-                primary_model_id: primaryBinding.model_id,
-                fallback_model_id: fallbackBinding.model_id,
-                error_code: lastError?.code ?? 'MODEL_UNAVAILABLE',
-              });
-              outcome = await runAttempt('fallback_chat', fallbackBinding, prompt.messages);
-            }
-          }
+          const outcome = await runAttempt(primaryModel, prompt.messages);
 
           if (outcome === 'success') {
             const finalLatency = Math.max(0, Math.round(performance.now() - startedAt));
@@ -2163,8 +2108,8 @@ export async function startPreparedRun(input: {
                 thinking: thinking.length > 0 ? thinking : null,
                 answerType,
                 citations: [],
-                modelId: activeBinding.model_id,
-                providerFallback: usedFallback,
+                modelId: activeModel.model_id,
+                providerFallback: false,
                 errorCode: failure.code,
                 latencyMs: finalLatency,
                 usage: totalUsage,
@@ -2177,7 +2122,7 @@ export async function startPreparedRun(input: {
                   message: failure.message,
                   status: 'failed',
                   requestId: input.requestId,
-                  providerFallback: usedFallback,
+                  providerFallback: false,
                   answerType,
                 }),
               );
@@ -2210,8 +2155,8 @@ export async function startPreparedRun(input: {
               thinking: thinking.length > 0 ? thinking : null,
               answerType,
               citations: finalCitations,
-              modelId: activeBinding.model_id,
-              providerFallback: usedFallback,
+              modelId: activeModel.model_id,
+              providerFallback: false,
               errorCode: null,
               latencyMs: finalLatency,
               usage: totalUsage,
@@ -2232,8 +2177,8 @@ export async function startPreparedRun(input: {
                 runId: run.id,
                 status: 'completed',
                 answerType,
-                modelId: activeBinding.model_id,
-                providerFallback: usedFallback,
+                modelId: activeModel.model_id,
+                providerFallback: false,
                 citations: finalCitations,
                 usage: totalUsage,
                 latencyMs: finalLatency,
@@ -2265,8 +2210,8 @@ export async function startPreparedRun(input: {
               thinking: thinking.length > 0 ? thinking : null,
               answerType,
               citations: finalCitations,
-              modelId: activeBinding.model_id,
-              providerFallback: usedFallback,
+              modelId: activeModel.model_id,
+              providerFallback: false,
               errorCode: null,
               latencyMs: finalLatency,
               usage: totalUsage,
@@ -2280,8 +2225,8 @@ export async function startPreparedRun(input: {
                 runId: run.id,
                 status: 'cancelled',
                 answerType,
-                modelId: activeBinding.model_id,
-                providerFallback: usedFallback,
+                modelId: activeModel.model_id,
+                providerFallback: false,
                 citations: finalCitations,
                 usage: totalUsage,
                 latencyMs: finalLatency,
@@ -2317,8 +2262,8 @@ export async function startPreparedRun(input: {
             thinking: thinking.length > 0 ? thinking : null,
             answerType,
             citations: finalCitations,
-            modelId: activeBinding.model_id,
-            providerFallback: usedFallback,
+            modelId: activeModel.model_id,
+            providerFallback: false,
             errorCode: failure.code,
             latencyMs: finalLatency,
             usage: totalUsage,
@@ -2334,7 +2279,7 @@ export async function startPreparedRun(input: {
               message: partial ? '模型生成中断，已保留部分回答' : failure.message,
               status: partial ? 'partial' : 'failed',
               requestId: input.requestId,
-              providerFallback: usedFallback,
+              providerFallback: false,
               answerType,
             }),
           );
@@ -2364,8 +2309,8 @@ export async function startPreparedRun(input: {
                     document_deleted: false,
                   }))
                 : [],
-              modelId: activeBinding.model_id,
-              providerFallback: usedFallback,
+              modelId: activeModel.model_id,
+              providerFallback: false,
               errorCode: failure.code,
               latencyMs: Math.max(0, Math.round(performance.now() - startedAt)),
               usage: totalUsage,
@@ -2384,7 +2329,7 @@ export async function startPreparedRun(input: {
               message: hasEmittedContent ? '模型生成中断，已保留部分回答' : failure.message,
               status: hasEmittedContent ? 'partial' : 'failed',
               requestId: input.requestId,
-              providerFallback: usedFallback,
+              providerFallback: false,
               answerType,
             }),
           );

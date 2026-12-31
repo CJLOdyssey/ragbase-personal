@@ -15,7 +15,6 @@ import {
   knowledgeBases,
   memories,
   memorySettings,
-  modelBindings,
   modelServices,
   retrievalLogs,
   sessions,
@@ -165,7 +164,6 @@ export async function deleteAccountPermanently(input: {
     await tx.delete(memorySettings).where(eq(memorySettings.userId, input.userId));
     await tx.delete(usageEvents).where(eq(usageEvents.userId, input.userId));
     await tx.delete(idempotencyKeys).where(eq(idempotencyKeys.userId, input.userId));
-    await tx.delete(modelBindings).where(eq(modelBindings.userId, input.userId));
     await tx.delete(modelServices).where(eq(modelServices.userId, input.userId));
 
     await tx

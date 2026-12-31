@@ -942,6 +942,7 @@ export async function processImportJob(
         signal: input.signal,
       });
       const embeddingModel = await resolveKbEmbeddingModel(job.userId, {
+        id: job.kbId,
         embeddingModelId: job.kbEmbeddingModelId,
         settingsJson: job.kbSettings,
       });
@@ -1037,6 +1038,7 @@ export async function processImportJob(
         });
       }
       const imageModel = await resolveKbImageModel(job.userId, {
+        id: job.kbId,
         embeddingModelId: job.kbEmbeddingModelId,
         settingsJson: job.kbSettings,
       });
@@ -1076,6 +1078,7 @@ export async function processImportJob(
         },
       ];
       const embeddingModel = await resolveKbEmbeddingModel(job.userId, {
+        id: job.kbId,
         embeddingModelId: job.kbEmbeddingModelId,
         settingsJson: job.kbSettings,
       });
@@ -1238,6 +1241,7 @@ export async function processImportJob(
     // F01: QA extraction replaces raw chunks; failures fall back to raw chunks.
     if (importParams.training_type === 'qa') {
       const textModel = await resolveKbTextModel(job.userId, {
+        id: job.kbId,
         embeddingModelId: job.kbEmbeddingModelId,
         settingsJson: job.kbSettings,
       });
@@ -1281,6 +1285,7 @@ export async function processImportJob(
       signal: input.signal,
     });
     const embeddingModel = await resolveKbEmbeddingModel(job.userId, {
+      id: job.kbId,
       embeddingModelId: job.kbEmbeddingModelId,
       settingsJson: job.kbSettings,
     });
@@ -1298,6 +1303,7 @@ export async function processImportJob(
     if (enrichmentEnabled && importParams.auto_indexes && importParams.training_type === 'chunk') {
       try {
         const textModel = await resolveKbTextModel(job.userId, {
+          id: job.kbId,
           embeddingModelId: job.kbEmbeddingModelId,
           settingsJson: job.kbSettings,
         });

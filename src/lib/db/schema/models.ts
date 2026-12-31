@@ -167,27 +167,3 @@ export const models = pgTable(
     ),
   ],
 );
-
-/** User-scoped binding from a fixed role key to one model. */
-export const modelBindings = pgTable(
-  'model_bindings',
-  {
-    id: uuid('id').primaryKey().defaultRandom(),
-    userId: uuid('user_id')
-      .notNull()
-      .references(() => users.id, { onDelete: 'restrict' }),
-    bindingKey: varchar('binding_key', { length: 30 }).notNull(),
-    modelId: uuid('model_id')
-      .notNull()
-      .references(() => models.id, { onDelete: 'restrict' }),
-    createdAt: createdAtColumn(),
-    updatedAt: updatedAtColumn(),
-  },
-  (table) => [
-    uniqueIndex('model_bindings_user_binding_unique').on(table.userId, table.bindingKey),
-    check(
-      'model_bindings_binding_key_check',
-      sql`${table.bindingKey} IN ('chat', 'embedding', 'fallback_chat')`,
-    ),
-  ],
-);

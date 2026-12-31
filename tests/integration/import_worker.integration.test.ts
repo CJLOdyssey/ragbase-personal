@@ -15,7 +15,6 @@ import { POST as retryImportJobRoute } from '@/app/api/v1/import-jobs/[id]/retry
 import { POST as cancelImportJobRoute } from '@/app/api/v1/import-jobs/[id]/cancel/route';
 import { POST as createServiceRoute } from '@/app/api/v1/model-services/route';
 import { POST as createModelRoute } from '@/app/api/v1/models/route';
-import { PUT as putBindingsRoute } from '@/app/api/v1/model-bindings/route';
 import { resetAuthForTests } from '@/lib/auth/auth';
 import { resetServerConfigCacheForTests } from '@/lib/config/server';
 import { closeDb, getDb } from '@/lib/db/client';
@@ -165,15 +164,11 @@ async function login(email: string): Promise<UserSession> {
   return { cookie: sessionCookiePair(verifyResponse), user: body.user };
 }
 
-async function createKb(cookie: string, name: string): Promise<string> {
-  const response = await createKbRoute(
-    makeRequest('/api/v1/knowledge-bases', { method: 'POST', cookie, body: { name } }),
-  );
-  expect(response.status).toBe(201);
-  return ((await response.json()) as { id: string }).id;
-}
+const testEmbeddingModels = new Map<string, string>();
 
-async function configureEmbeddingModel(cookie: string): Promise<void> {
+async function ensureEmbeddingModel(cookie: string): Promise<string> {
+  const cached = testEmbeddingModels.get(cookie);
+  if (cached) return cached;
   const serviceResponse = await createServiceRoute(
     makeRequest('/api/v1/model-services', {
       method: 'POST',
@@ -192,23 +187,30 @@ async function configureEmbeddingModel(cookie: string): Promise<void> {
     makeRequest('/api/v1/models', {
       method: 'POST',
       cookie,
-      body: {
-        service_id: service.id,
-        name: 'embed-local',
-        model_type: 'embedding',
-      },
+      body: { service_id: service.id, name: 'embed-local', model_type: 'embedding' },
     }),
   );
   expect(modelResponse.status).toBe(201);
-  const model = (await modelResponse.json()) as { id: string };
-  const bindingResponse = await putBindingsRoute(
-    makeRequest('/api/v1/model-bindings', {
-      method: 'PUT',
+  const id = ((await modelResponse.json()) as { id: string }).id;
+  testEmbeddingModels.set(cookie, id);
+  return id;
+}
+
+async function createKb(cookie: string, name: string): Promise<string> {
+  const embedding_model_id = await ensureEmbeddingModel(cookie);
+  const response = await createKbRoute(
+    makeRequest('/api/v1/knowledge-bases', {
+      method: 'POST',
       cookie,
-      body: { embedding: model.id },
+      body: { name, embedding_model_id },
     }),
   );
-  expect(bindingResponse.status).toBe(200);
+  expect(response.status).toBe(201);
+  return ((await response.json()) as { id: string }).id;
+}
+
+async function configureEmbeddingModel(cookie: string): Promise<void> {
+  await ensureEmbeddingModel(cookie);
 }
 
 function buildUploadForm(

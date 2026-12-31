@@ -50,6 +50,7 @@
 |---|---|
 | `archive/history.md` | 七卷：逐任务/逐轮验收流水、颜色令牌台账、移动端 IA 取证、线上测试报告、体系性问题复盘、T38 合规清单与生成式 AI 自评估底稿 |
 | `releases/release_log.md` | 发布记录（按时间追加：基准 commit、迁移、门禁证据、执行步骤、事故与纠正） |
+| `data/model_bindings_drop_backup.md` | 删除 `model_bindings` 前的备份 SQL、回填迁移、前滚与回滚说明 |
 
 ## 六、原型（每模块一份基准）
 

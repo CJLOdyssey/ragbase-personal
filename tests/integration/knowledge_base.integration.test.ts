@@ -108,6 +108,8 @@ function makeRequest(
   });
 }
 
+const sessionUserByCookie = new Map<string, string>();
+
 async function flushRedis(): Promise<void> {
   const redis = await getRedis();
   await redis.flushdb();
@@ -135,7 +137,9 @@ async function login(email: string): Promise<UserSession> {
   );
   expect(verifyResponse.status).toBe(200);
   const body = (await verifyResponse.json()) as UserSession['user'] & { user: UserSession['user'] };
-  return { cookie: sessionCookiePair(verifyResponse), user: body.user };
+  const cookie = sessionCookiePair(verifyResponse);
+  sessionUserByCookie.set(cookie, body.user.id);
+  return { cookie, user: body.user };
 }
 
 function listKbs(cookie?: string, query = ''): Promise<Response> {
@@ -244,8 +248,25 @@ async function expectError(
   return body.error;
 }
 
+const kbEmbeddingByCookie = new Map<string, string>();
+
+async function ensureKbEmbedding(cookie: string): Promise<string> {
+  const cached = kbEmbeddingByCookie.get(cookie);
+  if (cached) return cached;
+  const userId = sessionUserByCookie.get(cookie);
+  if (!userId) throw new Error('session not found for KB test cookie');
+  const id = await seedModel(userId, { modelType: 'embedding' });
+  kbEmbeddingByCookie.set(cookie, id);
+  return id;
+}
+
 async function createKbOk(cookie: string, body: unknown): Promise<KbBody> {
-  const response = await createKb(cookie, body);
+  const embedding_model_id = await ensureKbEmbedding(cookie);
+  const payload =
+    body && typeof body === 'object' && !Array.isArray(body)
+      ? { embedding_model_id, ...(body as Record<string, unknown>) }
+      : body;
+  const response = await createKb(cookie, payload);
   expect(response.status).toBe(201);
   return (await response.json()) as KbBody;
 }
@@ -437,6 +458,8 @@ describe('knowledge base and collection APIs', () => {
     await expectError(unknownField, 400, 'VALIDATION_FAILED');
     const blankName = await createKb(user.cookie, { name: '   ' });
     await expectError(blankName, 400, 'VALIDATION_FAILED');
+    const missingEmbedding = await createKb(user.cookie, { name: 'No Index Model' });
+    await expectError(missingEmbedding, 400, 'VALIDATION_FAILED');
 
     const rows = await pool.query<{ count: number }>(
       'SELECT count(*)::int AS count FROM knowledge_bases',
@@ -462,10 +485,11 @@ describe('knowledge base and collection APIs', () => {
       description: '  核心产品资料  ',
       settings: { top_k: 5 },
     });
+    const initialEmbedding = await ensureKbEmbedding(user.cookie);
     expect(created).toMatchObject({
       name: 'Product Docs',
       description: '核心产品资料',
-      embedding_model_id: null,
+      embedding_model_id: initialEmbedding,
       status: 'active',
       deleted_at: null,
       document_count: 0,
@@ -485,7 +509,10 @@ describe('knowledge base and collection APIs', () => {
     });
 
     await expectError(
-      await createKb(user.cookie, { name: 'product docs' }),
+      await createKb(user.cookie, {
+        name: 'product docs',
+        embedding_model_id: initialEmbedding,
+      }),
       409,
       'KB_NAME_CONFLICT',
     );
@@ -631,8 +658,7 @@ describe('knowledge base and collection APIs', () => {
     );
 
     const clearModel = await patchKb(user.cookie, created.id, { embedding_model_id: null });
-    expect(clearModel.status).toBe(200);
-    expect(((await clearModel.json()) as KbBody).embedding_model_id).toBeNull();
+    await expectError(clearModel, 400, 'VALIDATION_FAILED');
   });
 
   it('soft deletes knowledge base children atomically and restores only cascade-deleted rows', async () => {
@@ -1048,7 +1074,10 @@ describe('knowledge base and collection APIs', () => {
       const user = await login('kb-quota@example.test');
       const first = await createKbOk(user.cookie, { name: 'Quota One' });
       const second = await createKbOk(user.cookie, { name: 'Quota Two' });
-      const blocked = await createKb(user.cookie, { name: 'Quota Three' });
+      const blocked = await createKb(user.cookie, {
+        name: 'Quota Three',
+        embedding_model_id: await ensureKbEmbedding(user.cookie),
+      });
       const error = await expectError(blocked, 409, 'KB_LIMIT_EXCEEDED');
       expect(error.details).toEqual({ resource: 'knowledge_bases', limit: 2, used: 2 });
       expect(

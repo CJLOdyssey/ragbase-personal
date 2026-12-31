@@ -651,24 +651,22 @@ function settingsModelId(
 }
 
 /**
- * Resolves the effective model names for the info column:
- * index = KB 绑定 > 全局默认；文本/图片理解 = 库内设置 > 全局默认（图片无默认）。
+ * Resolves the model names shown in the KB info column without any global fallback:
+ * embedding must come from knowledge_bases.embedding_model_id; text understanding
+ * comes from settings.dataset_text_model_id and shows 「自动选择」 when unset.
  */
 export function resolveModelNames(
   kb: KnowledgeBaseDetailItem,
   models: readonly ModelListItem[],
-  bindings: { chat: string | null; embedding: string | null },
 ): { embedding: string; text: string; image: string } {
   const byId = new Map(models.map((model) => [model.id, model]));
   const kbEmbedding = kb.embedding_model_id ? byId.get(kb.embedding_model_id) : null;
-  const globalEmbedding = bindings.embedding ? byId.get(bindings.embedding) : null;
   const kbTextId = settingsModelId(kb.settings, 'dataset_text_model_id');
   const kbImageId = settingsModelId(kb.settings, 'dataset_image_model_id');
   const kbText = kbTextId ? byId.get(kbTextId) : null;
-  const globalChat = bindings.chat ? byId.get(bindings.chat) : null;
   return {
-    embedding: (kbEmbedding ?? globalEmbedding)?.name ?? '',
-    text: (kbText ?? globalChat)?.name ?? '',
+    embedding: kbEmbedding?.name ?? '',
+    text: kbText?.name ?? '自动选择',
     image: (kbImageId ? byId.get(kbImageId) : null)?.name ?? '',
   };
 }
@@ -703,14 +701,9 @@ export function resolveEmbeddingChunkLimit(
 export function resolveKbEmbeddingModelItem(
   kb: KnowledgeBaseDetailItem,
   models: readonly ModelListItem[],
-  bindings: { chat: string | null; embedding: string | null },
 ): ModelListItem | null {
   const byId = new Map(models.map((model) => [model.id, model]));
-  return (
-    (kb.embedding_model_id ? byId.get(kb.embedding_model_id) : null) ??
-    (bindings.embedding ? byId.get(bindings.embedding) : null) ??
-    null
-  );
+  return kb.embedding_model_id ? (byId.get(kb.embedding_model_id) ?? null) : null;
 }
 
 export function buildKnowledgeBaseModelPatch(
@@ -719,7 +712,8 @@ export function buildKnowledgeBaseModelPatch(
   settings: Record<string, unknown>,
 ): Record<string, unknown> {
   if (kind === 'embedding') {
-    return { embedding_model_id: modelId || null };
+    if (!modelId.trim()) throw new Error('请选择索引模型');
+    return { embedding_model_id: modelId };
   }
   const next = { ...settings };
   const key = kind === 'text' ? 'dataset_text_model_id' : 'dataset_image_model_id';

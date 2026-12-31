@@ -10,6 +10,7 @@ export interface ModelServiceLike {
   display_name?: string | null;
   provider_key?: string | null;
   base_url?: string | null;
+  status?: string | null;
 }
 
 export interface ModelLike {
@@ -17,6 +18,7 @@ export interface ModelLike {
   service_id?: string | null;
   name: string;
   model_type?: string | null;
+  enabled?: boolean | null;
 }
 
 export interface KbModelOption {
@@ -76,12 +78,24 @@ export function modelServiceLabel(
   return (service?.display_name ?? '').trim();
 }
 
+export function isKbModelUsable(
+  model: ModelLike,
+  services: readonly ModelServiceLike[] = [],
+): boolean {
+  if (model.enabled === false) return false;
+  if (model.service_id) {
+    const service = services.find((item) => item.id === model.service_id);
+    if (service?.status && service.status !== 'active') return false;
+  }
+  return true;
+}
+
 export function buildKbModelOptions(
   models: readonly ModelLike[],
   services: readonly ModelServiceLike[] = [],
 ): KbModelOption[] {
   return models
-    .filter((model) => model && model.id && model.name)
+    .filter((model) => model && model.id && model.name && isKbModelUsable(model, services))
     .map((model) => ({
       id: model.id,
       name: model.name,

@@ -4,6 +4,7 @@ import { getDb, type Database } from '@/lib/db/client';
 import { chunks, documents, importJobs, knowledgeBases } from '@/lib/db/schema';
 import { AppError } from '@/lib/errors/app_error';
 import { getLogger } from '@/lib/logger';
+import { assertKbEmbeddingConfigured } from '@/lib/model/kb_models';
 import type { PaginationDto } from '@/lib/knowledge/validation';
 import { hashChunkText } from './chunking';
 import { enqueueQueuedImportJobs } from './queue';
@@ -163,7 +164,7 @@ export async function updateChunk(
       throw chunkNotFound();
     }
     const [kb] = await tx
-      .select({ id: knowledgeBases.id })
+      .select({ id: knowledgeBases.id, embeddingModelId: knowledgeBases.embeddingModelId })
       .from(knowledgeBases)
       .where(
         and(
@@ -178,6 +179,11 @@ export async function updateChunk(
     if (!kb) {
       throw chunkNotFound();
     }
+    assertKbEmbeddingConfigured({
+      id: kb.id,
+      embeddingModelId: kb.embeddingModelId,
+      settingsJson: null,
+    });
     if (doc.status !== 'indexed') {
       throw documentNotReady();
     }

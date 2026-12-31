@@ -13,6 +13,7 @@ import { parseDocument } from '../src/lib/ingestion/document_parser';
 import { classifyRetrievalQuery } from '../src/lib/retrieval/query_plan';
 import { ModelGateway } from '../src/lib/model/gateway';
 import { resolveKbTextModel } from '../src/lib/model/kb_models';
+import { resolveAutoSelectedModel } from '../src/lib/model/auto_select';
 import {
   autoIndexesToSpecs,
   buildAutoIndexPrompt,
@@ -748,7 +749,6 @@ async function cleanupUser(userId: string): Promise<void> {
     await tx.delete(schema.collections).where(eq(schema.collections.userId, userId));
     await tx.delete(schema.knowledgeBases).where(eq(schema.knowledgeBases.userId, userId));
     await tx.delete(schema.cleanupJobs).where(eq(schema.cleanupJobs.userId, userId));
-    await tx.delete(schema.modelBindings).where(eq(schema.modelBindings.userId, userId));
     await tx.delete(schema.models).where(eq(schema.models.userId, userId));
     await tx.delete(schema.modelServices).where(eq(schema.modelServices.userId, userId));
     await tx.delete(schema.backupJobs).where(eq(schema.backupJobs.userId, userId));
@@ -821,18 +821,9 @@ async function main(): Promise<void> {
     if (!initialized.initialized) {
       throw new Error('默认模型预设未初始化，请检查 config/.env.local 中 AI 配置');
     }
-    const primaryBinding = await ModelGateway.resolveChatBinding(userId, 'chat');
-    primaryMeta = { provider: primaryBinding.provider_key, model: primaryBinding.model_name };
-    let fallbackBinding: Awaited<ReturnType<typeof ModelGateway.resolveChatBinding>> | null = null;
-    try {
-      fallbackBinding = await ModelGateway.resolveChatBinding(userId, 'fallback_chat');
-      fallbackMeta = {
-        provider: fallbackBinding.provider_key,
-        model: fallbackBinding.model_name,
-      };
-    } catch {
-      fallbackMeta = null;
-    }
+    const primaryModel = await ModelGateway.resolveChatModel(userId);
+    primaryMeta = { provider: primaryModel.provider_key, model: primaryModel.model_name };
+    const kbEmbeddingModel = await resolveAutoSelectedModel(userId, 'embedding');
     embeddingMeta = {
       provider: process.env.AI_EMBEDDING_PROVIDER ?? 'unknown',
       model: process.env.AI_EMBEDDING_MODEL ?? 'unknown',
@@ -844,6 +835,7 @@ async function main(): Promise<void> {
         userId,
         name: `AI 评测语料 ${runToken}`,
         description: `来自 ${dataset.version} 的脱敏评测语料`,
+        embeddingModelId: kbEmbeddingModel.model_id,
         kbType: 'dataset',
         status: 'active',
       })
@@ -879,7 +871,7 @@ async function main(): Promise<void> {
     if (indexEnrichmentEnabled) {
       const evalUserId: string = userId;
       const textModel = await resolveKbTextModel(evalUserId, {
-        embeddingModelId: null,
+        embeddingModelId: kbEmbeddingModel.model_id,
         settingsJson: {},
       });
       const jobs: Array<{ docId: string; sourceChunkIndex: number; text: string }> = [];
@@ -1453,10 +1445,11 @@ async function main(): Promise<void> {
     const primaryCalls = upstreamCalls.filter(
       (call) => call.provider === (primaryMeta?.provider ?? 'amd') && call.first_chunk_ms !== null,
     );
+    const fallbackInfo = fallbackMeta as { provider: string; model: string } | null;
     const fallbackCalls = upstreamCalls.filter(
       (call) =>
-        fallbackMeta !== null &&
-        call.provider === fallbackMeta.provider &&
+        fallbackInfo !== null &&
+        call.provider === fallbackInfo.provider &&
         call.first_chunk_ms !== null,
     );
     const allChatCalls = upstreamCalls.filter((call) => call.first_chunk_ms !== null);
@@ -1505,8 +1498,8 @@ async function main(): Promise<void> {
           p95: primaryP95,
         },
         fallback: {
-          provider: fallbackMeta?.provider ?? null,
-          model: fallbackMeta?.model ?? null,
+          provider: fallbackInfo?.provider ?? null,
+          model: fallbackInfo?.model ?? null,
           request_count: fallbackCalls.length,
           p50: percentile(fallbackFirstChunks, 50),
           p95: percentile(fallbackFirstChunks, 95),
@@ -1530,7 +1523,7 @@ async function main(): Promise<void> {
         (call) => call.provider === (primaryMeta?.provider ?? 'amd'),
       ).length,
       fallback_attempt_count_total: upstreamCalls.filter(
-        (call) => fallbackMeta !== null && call.provider === fallbackMeta.provider,
+        (call) => fallbackInfo !== null && call.provider === fallbackInfo.provider,
       ).length,
       failed_request_count: upstreamCalls.filter(
         (call) => call.http_status === null || call.http_status >= 400 || call.error !== null,

@@ -319,13 +319,11 @@ describe('knowledge-base model and folder helpers', () => {
     expect(buildFolderTree(cols, 'a1x').map((item) => item.id)).toEqual(['a', 'a1', 'b']);
   });
 
-  it('builds KB model patches: embedding null clears binding, text/image keys are removed when empty', () => {
+  it('builds KB model patches: embedding is required, text/image keys are removed when empty', () => {
     expect(buildKnowledgeBaseModelPatch('embedding', 'm-1', {})).toEqual({
       embedding_model_id: 'm-1',
     });
-    expect(buildKnowledgeBaseModelPatch('embedding', '', {})).toEqual({
-      embedding_model_id: null,
-    });
+    expect(() => buildKnowledgeBaseModelPatch('embedding', '', {})).toThrow('请选择索引模型');
     expect(
       buildKnowledgeBaseModelPatch('text', 'chat-1', { dataset_image_model_id: 'img-1' }),
     ).toEqual({
@@ -515,27 +513,32 @@ describe('filter, tree and selection helpers', () => {
 });
 
 describe('model names, history and settings', () => {
-  it('resolves embedding, text and image names using KB, global binding, then empty fallback', () => {
+  it('resolves model names strictly from KB fields and shows 自动选择 for empty text model', () => {
     const models = [
       model({ id: 'embed-kb', name: 'KB-Embed' }),
-      model({ id: 'embed-global', name: 'Global-Embed' }),
       model({ id: 'chat', name: 'Qwen', model_type: 'chat' }),
+      model({ id: 'img', name: 'Vision', model_type: 'image' }),
     ];
     expect(
-      resolveModelNames(kb({ embedding_model_id: 'embed-kb' }), models, {
-        chat: 'chat',
-        embedding: 'embed-global',
-      }),
-    ).toEqual({ embedding: 'KB-Embed', text: 'Qwen', image: '' });
-    expect(
-      resolveModelNames(kb({ embedding_model_id: 'missing' }), models, {
-        chat: null,
-        embedding: 'embed-global',
-      }),
-    ).toEqual({ embedding: 'Global-Embed', text: '', image: '' });
-    expect(resolveModelNames(kb({}), models, { chat: null, embedding: null })).toEqual({
+      resolveModelNames(
+        kb({
+          embedding_model_id: 'embed-kb',
+          settings: {
+            dataset_text_model_id: 'chat',
+            dataset_image_model_id: 'img',
+          },
+        }),
+        models,
+      ),
+    ).toEqual({ embedding: 'KB-Embed', text: 'Qwen', image: 'Vision' });
+    expect(resolveModelNames(kb({ embedding_model_id: 'missing' }), models)).toEqual({
       embedding: '',
-      text: '',
+      text: '自动选择',
+      image: '',
+    });
+    expect(resolveModelNames(kb({}), models)).toEqual({
+      embedding: '',
+      text: '自动选择',
       image: '',
     });
   });
@@ -585,28 +588,19 @@ describe('model names, history and settings', () => {
     ).toBe(2048);
   });
 
-  it('resolves the KB embedding model item: KB pin first, then global binding', () => {
+  it('resolves the KB embedding model item strictly from embedding_model_id without global fallback', () => {
     const models = [
       model({ id: 'embed-kb', name: 'KB-Embed' }),
       model({ id: 'embed-global', name: 'Global-Embed' }),
     ];
     expect(
-      resolveKbEmbeddingModelItem(kb({ embedding_model_id: 'embed-kb' }), models, {
-        chat: null,
-        embedding: 'embed-global',
-      })?.id,
+      resolveKbEmbeddingModelItem(kb({ embedding_model_id: 'embed-kb' }), models)?.id,
     ).toBe('embed-kb');
     expect(
-      resolveKbEmbeddingModelItem(kb({ embedding_model_id: null }), models, {
-        chat: null,
-        embedding: 'embed-global',
-      })?.id,
-    ).toBe('embed-global');
+      resolveKbEmbeddingModelItem(kb({ embedding_model_id: null }), models),
+    ).toBeNull();
     expect(
-      resolveKbEmbeddingModelItem(kb({ embedding_model_id: null }), models, {
-        chat: null,
-        embedding: null,
-      }),
+      resolveKbEmbeddingModelItem(kb({ embedding_model_id: 'missing' }), models),
     ).toBeNull();
   });
 });

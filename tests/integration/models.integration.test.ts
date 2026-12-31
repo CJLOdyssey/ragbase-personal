@@ -14,7 +14,7 @@ import { resetServerConfigCacheForTests } from '@/lib/config/server';
 import { closeDb } from '@/lib/db/client';
 import { runMigrations } from '@/lib/db/migrate';
 import { decryptApiKey } from '@/lib/model/encryption';
-import { resolveBoundModel } from '@/lib/model/service';
+import { resolveAutoSelectedModel } from '@/lib/model/auto_select';
 import { createLogger, resetLoggerForTests, setLoggerForTests } from '@/lib/logger';
 import { closeRedis, getRedis } from '@/lib/redis/client';
 import {
@@ -40,10 +40,8 @@ import {
   DELETE as deleteModelRoute,
   PATCH as patchModelRoute,
 } from '@/app/api/v1/models/[id]/route';
-import {
-  GET as getBindingsRoute,
-  PUT as putBindingsRoute,
-} from '@/app/api/v1/model-bindings/route';
+import { GET as getModelReferencesRoute } from '@/app/api/v1/models/[id]/references/route';
+import { GET as getModelServiceReferencesRoute } from '@/app/api/v1/model-services/[id]/references/route';
 import { SmtpSink } from '../support/smtp_sink';
 import { ensureRegisteredTestUser } from '../support/auth_login';
 import { resetTestDatabase } from '../support/test_db_reset';
@@ -113,12 +111,6 @@ interface ModelBody {
   capabilities: Record<string, unknown>;
   created_at: string;
   updated_at: string;
-}
-
-interface BindingsBody {
-  chat: string | null;
-  embedding: string | null;
-  fallback_chat: string | null;
 }
 
 interface ConnectionResultBody {
@@ -348,14 +340,6 @@ function deleteModel(cookie: string | undefined, id: string): Promise<Response> 
   });
 }
 
-function getBindings(cookie?: string): Promise<Response> {
-  return getBindingsRoute(makeRequest('/api/v1/model-bindings', { cookie }));
-}
-
-function putBindings(cookie: string | undefined, body: unknown): Promise<Response> {
-  return putBindingsRoute(makeRequest('/api/v1/model-bindings', { method: 'PUT', cookie, body }));
-}
-
 function createKb(cookie: string, body: unknown): Promise<Response> {
   return createKbRoute(makeRequest('/api/v1/knowledge-bases', { method: 'POST', cookie, body }));
 }
@@ -548,7 +532,7 @@ beforeEach(async () => {
   sink.clear();
 });
 
-describe('model services, models and bindings APIs', () => {
+describe('model services, models and reference protection APIs', () => {
   it('requires authentication and origin, validates services and masks keys in responses, DB and logs', async () => {
     const logs = captureLogs();
     try {
@@ -563,8 +547,6 @@ describe('model services, models and bindings APIs', () => {
         401,
         'UNAUTHENTICATED',
       );
-      await expectError(await getBindings(), 401, 'UNAUTHENTICATED');
-      await expectError(await putBindings(undefined, {}), 401, 'UNAUTHENTICATED');
 
       const user = await login('model-crud@example.test');
       await expectError(
@@ -929,8 +911,8 @@ describe('model services, models and bindings APIs', () => {
     expect(modelCount.rows[0]?.count).toBe(100);
   });
 
-  it('applies bindings immediately and blocks disabling or deleting referenced models and services', async () => {
-    const user = await login('model-bindings@example.test');
+  it('auto-selects models deterministically and blocks disabling or deleting KB-referenced models and services', async () => {
+    const user = await login('model-references@example.test');
     const chatService = await createServiceOk(user.cookie, {
       provider_key: 'amd',
       display_name: 'Chat Service',
@@ -942,6 +924,10 @@ describe('model services, models and bindings APIs', () => {
       display_name: 'Embedding Service',
       base_url: 'https://embed.example.test/v1',
       api_key: 'synthetic_embed_key_5678',
+    });
+    await expect(resolveAutoSelectedModel(user.user.id, 'chat')).rejects.toMatchObject({
+      code: 'MODEL_NOT_CONFIGURED',
+      status: 503,
     });
     const chatOne = await createModelOk(user.cookie, {
       service_id: chatService.id,
@@ -960,80 +946,37 @@ describe('model services, models and bindings APIs', () => {
       model_type: 'embedding',
     });
 
-    const initial = (await (await getBindings(user.cookie)).json()) as BindingsBody;
-    expect(initial).toEqual({ chat: null, embedding: null, fallback_chat: null });
-    await expect(resolveBoundModel(user.user.id, 'chat')).rejects.toMatchObject({
-      code: 'MODEL_NOT_CONFIGURED',
-      status: 503,
-    });
-
-    const firstPut = await putBindings(user.cookie, {
-      chat: chatOne.id,
-      embedding: embedding.id,
-    });
-    expect(firstPut.status).toBe(200);
-    expect((await firstPut.json()) as BindingsBody).toEqual({
-      chat: chatOne.id,
-      embedding: embedding.id,
-      fallback_chat: null,
-    });
-    await expect(resolveBoundModel(user.user.id, 'chat')).resolves.toMatchObject({
+    await expect(resolveAutoSelectedModel(user.user.id, 'chat')).resolves.toMatchObject({
       model_id: chatOne.id,
       model_name: 'chat-one',
       provider_key: 'amd',
-      api_key: 'synthetic_chat_key_1234',
+    });
+    await expect(resolveAutoSelectedModel(user.user.id, 'embedding')).resolves.toMatchObject({
+      model_id: embedding.id,
+      model_name: 'embed-one',
     });
 
-    const secondPut = await putBindings(user.cookie, { chat: chatTwo.id });
-    expect(secondPut.status).toBe(200);
-    expect((await secondPut.json()) as BindingsBody).toEqual({
-      chat: chatTwo.id,
-      embedding: null,
-      fallback_chat: null,
-    });
-    await expect(resolveBoundModel(user.user.id, 'chat')).resolves.toMatchObject({
+    expect((await patchModel(user.cookie, chatOne.id, { enabled: false })).status).toBe(200);
+    await expect(resolveAutoSelectedModel(user.user.id, 'chat')).resolves.toMatchObject({
       model_id: chatTwo.id,
       model_name: 'chat-two',
-      capabilities: { streaming: true },
-    });
-    await expect(resolveBoundModel(user.user.id, 'embedding')).rejects.toMatchObject({
-      code: 'MODEL_NOT_CONFIGURED',
     });
 
-    await expectError(
-      await putBindings(user.cookie, { chat: embedding.id }),
-      400,
-      'MODEL_CONFIG_INVALID',
-    );
-    const afterMismatch = (await (await getBindings(user.cookie)).json()) as BindingsBody;
-    expect(afterMismatch).toEqual({ chat: chatTwo.id, embedding: null, fallback_chat: null });
-    await expectError(
-      await putBindings(user.cookie, { chat: chatTwo.id, embedding: chatOne.id }),
-      400,
-      'MODEL_CONFIG_INVALID',
-    );
-    expect((await (await getBindings(user.cookie)).json()) as BindingsBody).toEqual({
-      chat: chatTwo.id,
-      embedding: null,
-      fallback_chat: null,
+    const kbResponse = await createKb(user.cookie, {
+      name: 'Model Reference KB',
+      embedding_model_id: embedding.id,
     });
-    await expectError(
-      await putBindings(user.cookie, { chat: randomUUID() }),
-      404,
-      'MODEL_NOT_FOUND',
-    );
-
-    const disableUnbound = await patchModel(user.cookie, chatOne.id, { enabled: false });
-    expect(disableUnbound.status).toBe(200);
-    await expectError(
-      await putBindings(user.cookie, { chat: chatOne.id }),
-      400,
-      'MODEL_CONFIG_INVALID',
-    );
+    expect(kbResponse.status).toBe(201);
+    const kb = (await kbResponse.json()) as { id: string; embedding_model_id: string };
+    expect(kb.embedding_model_id).toBe(embedding.id);
+    const patchKbText = await patchKb(user.cookie, kb.id, {
+      settings: { dataset_text_model_id: chatTwo.id },
+    });
+    expect(patchKbText.status).toBe(200);
 
     const boundDisableModel = await patchModel(user.cookie, chatTwo.id, { enabled: false });
     const boundModelError = await expectError(boundDisableModel, 409, 'MODEL_IN_USE');
-    expect(boundModelError.details).toMatchObject({ binding_keys: ['chat'] });
+    expect(boundModelError.details).toMatchObject({ knowledge_base_ids: [kb.id] });
     await expectError(await deleteModel(user.cookie, chatTwo.id), 409, 'MODEL_IN_USE');
     const renameBound = await patchModel(user.cookie, chatTwo.id, {
       name: 'chat-two-renamed',
@@ -1045,23 +988,8 @@ describe('model services, models and bindings APIs', () => {
       status: 'disabled',
     });
     const boundServiceError = await expectError(disableBoundService, 409, 'MODEL_IN_USE');
-    expect(boundServiceError.details).toMatchObject({ binding_keys: ['chat'] });
+    expect(boundServiceError.details).toMatchObject({ knowledge_base_ids: [kb.id] });
     await expectError(await deleteService(user.cookie, chatService.id), 409, 'MODEL_IN_USE');
-    expect(
-      (
-        await pool.query<{ status: string }>('SELECT status FROM model_services WHERE id = $1', [
-          chatService.id,
-        ])
-      ).rows[0]?.status,
-    ).toBe('active');
-
-    const kbResponse = await createKb(user.cookie, {
-      name: 'Model Reference KB',
-      embedding_model_id: embedding.id,
-    });
-    expect(kbResponse.status).toBe(201);
-    const kb = (await kbResponse.json()) as { id: string; embedding_model_id: string };
-    expect(kb.embedding_model_id).toBe(embedding.id);
 
     const disableEmbedding = await patchModel(user.cookie, embedding.id, { enabled: false });
     const embeddingModelError = await expectError(disableEmbedding, 409, 'MODEL_IN_USE');
@@ -1074,17 +1002,49 @@ describe('model services, models and bindings APIs', () => {
     expect(embeddingServiceError.details).toMatchObject({ knowledge_base_ids: [kb.id] });
     await expectError(await deleteService(user.cookie, embeddingService.id), 409, 'MODEL_IN_USE');
 
-    const clearBindings = await putBindings(user.cookie, {});
-    expect(clearBindings.status).toBe(200);
-    await expect(resolveBoundModel(user.user.id, 'chat')).rejects.toMatchObject({
-      code: 'MODEL_NOT_CONFIGURED',
+    const modelRefs = await getModelReferencesRoute(
+      makeRequest(`/api/v1/models/${embedding.id}/references`, { cookie: user.cookie }),
+      { params: Promise.resolve({ id: embedding.id }) },
+    );
+    expect(modelRefs.status).toBe(200);
+    const modelRefsBody = (await modelRefs.json()) as Record<string, unknown>;
+    expect(modelRefsBody).toEqual({ knowledge_bases: [{ id: kb.id, name: 'Model Reference KB' }] });
+    expect(modelRefsBody).not.toHaveProperty('binding_keys');
+    const serviceRefs = await getModelServiceReferencesRoute(
+      makeRequest(`/api/v1/model-services/${embeddingService.id}/references`, {
+        cookie: user.cookie,
+      }),
+      { params: Promise.resolve({ id: embeddingService.id }) },
+    );
+    expect(serviceRefs.status).toBe(200);
+    expect(await serviceRefs.json()).toEqual({
+      knowledge_bases: [{ id: kb.id, name: 'Model Reference KB' }],
     });
+
+    expect((await patchKb(user.cookie, kb.id, { settings: {} })).status).toBe(200);
+    expect((await deleteModel(user.cookie, chatTwo.id)).status).toBe(204);
     expect((await deleteService(user.cookie, chatService.id)).status).toBe(204);
 
-    const clearKbModel = await patchKb(user.cookie, kb.id, { embedding_model_id: null });
-    expect(clearKbModel.status).toBe(200);
+    await expectError(
+      await patchKb(user.cookie, kb.id, { embedding_model_id: null }),
+      400,
+      'VALIDATION_FAILED',
+    );
+    const embeddingTwo = await createModelOk(user.cookie, {
+      service_id: embeddingService.id,
+      name: 'embed-two',
+      model_type: 'embedding',
+    });
+    expect((await patchKb(user.cookie, kb.id, { embedding_model_id: embeddingTwo.id })).status).toBe(
+      200,
+    );
     expect((await deleteModel(user.cookie, embedding.id)).status).toBe(204);
-    expect((await deleteService(user.cookie, embeddingService.id)).status).toBe(204);
+    await expectError(
+      await patchModel(user.cookie, embeddingTwo.id, { enabled: false }),
+      409,
+      'MODEL_IN_USE',
+    );
+    await expectError(await deleteService(user.cookie, embeddingService.id), 409, 'MODEL_IN_USE');
   });
 
   it('runs connection tests against a real local provider server and persists sanitized results', async () => {
@@ -1268,11 +1228,6 @@ describe('model services, models and bindings APIs', () => {
     const servicesText = await servicesResponse.text();
     expect(JSON.parse(servicesText) as ServiceBody[]).toEqual([]);
     expect(servicesText).not.toContain('synthetic_preset_shared_key_1111');
-    expect((await (await getBindings(firstUser.cookie)).json()) as BindingsBody).toEqual({
-      chat: null,
-      embedding: null,
-      fallback_chat: null,
-    });
     expect((await (await listModels(firstUser.cookie)).json()) as ModelBody[]).toEqual([]);
 
     const created = await createServiceOk(firstUser.cookie, {
@@ -1309,11 +1264,6 @@ describe('model services, models and bindings APIs', () => {
     resetServerConfigCacheForTests();
     const partialUser = await login('preset-partial@example.test', { firstLogin: true });
     expect((await (await listServices(partialUser.cookie)).json()) as ServiceBody[]).toEqual([]);
-    expect((await (await getBindings(partialUser.cookie)).json()) as BindingsBody).toEqual({
-      chat: null,
-      embedding: null,
-      fallback_chat: null,
-    });
   });
 
   it('does not create preset services when a registered user completes auto-login', async () => {
@@ -1328,11 +1278,6 @@ describe('model services, models and bindings APIs', () => {
         [userId],
       );
       expect(services.rows).toEqual([]);
-      const bindings = await pool.query<{ count: number }>(
-        'SELECT count(*)::int AS count FROM model_bindings WHERE user_id = $1',
-        [userId],
-      );
-      expect(bindings.rows[0]?.count).toBe(0);
     } finally {
       clearAiPresetEnv();
       resetServerConfigCacheForTests();

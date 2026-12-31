@@ -4,6 +4,7 @@ import { getDb, type Database } from '@/lib/db/client';
 import { chunks, documents, importJobs, knowledgeBases } from '@/lib/db/schema';
 import { AppError } from '@/lib/errors/app_error';
 import { getLogger } from '@/lib/logger';
+import { assertKbEmbeddingConfigured } from '@/lib/model/kb_models';
 import { toImportJobDto } from './documents';
 import type { ImportJobDto } from './validation';
 import { enqueueImportJob, publishImportCancellation, removeImportJob } from './queue';
@@ -82,7 +83,7 @@ export async function retryImportJob(userId: string, jobId: string): Promise<Imp
       throw importNotRetryable();
     }
     const [kb] = await tx
-      .select({ id: knowledgeBases.id })
+      .select({ id: knowledgeBases.id, embeddingModelId: knowledgeBases.embeddingModelId })
       .from(knowledgeBases)
       .where(
         and(
@@ -101,6 +102,11 @@ export async function retryImportJob(userId: string, jobId: string): Promise<Imp
         status: 404,
       });
     }
+    assertKbEmbeddingConfigured({
+      id: kb.id,
+      embeddingModelId: kb.embeddingModelId,
+      settingsJson: null,
+    });
 
     let resetStage: 'upload' | 'parse' | 'embed' = 'upload';
     if (

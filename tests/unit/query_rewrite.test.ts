@@ -14,14 +14,14 @@ import {
 
 const mocks = vi.hoisted(() => ({
   streamChat: vi.fn(),
-  resolveChatBinding: vi.fn(),
+  resolveChatModel: vi.fn(),
   recordUsageEvent: vi.fn(),
 }));
 
 vi.mock('@/lib/model/gateway', () => ({
   ModelGateway: {
     streamChat: (...args: unknown[]) => mocks.streamChat(...args),
-    resolveChatBinding: (...args: unknown[]) => mocks.resolveChatBinding(...args),
+    resolveChatModel: (...args: unknown[]) => mocks.resolveChatModel(...args),
   },
 }));
 
@@ -46,7 +46,7 @@ function streaming(contentChunks: string[]) {
 }
 
 function mockBinding() {
-  mocks.resolveChatBinding.mockResolvedValue({
+  mocks.resolveChatModel.mockResolvedValue({
     binding_key: 'chat',
     model_id: 'model-1',
     model_name: 'synthetic-chat',
@@ -94,7 +94,7 @@ describe('rewriteRetrievalQuery 超时与失败回落', () => {
   afterEach(() => {
     vi.useRealTimers();
     mocks.streamChat.mockReset();
-    mocks.resolveChatBinding.mockReset();
+    mocks.resolveChatModel.mockReset();
     mocks.recordUsageEvent.mockReset();
   });
 
@@ -135,7 +135,7 @@ describe('rewriteRetrievalQuery 超时与失败回落', () => {
     expect(mocks.recordUsageEvent).toHaveBeenCalledWith(
       expect.objectContaining({ status: 'success', operation: 'chat' }),
     );
-    const options = mocks.streamChat.mock.calls[0]?.[3] as {
+    const options = mocks.streamChat.mock.calls[0]?.[2] as {
       maxTokens: number;
       signal: AbortSignal;
     };
@@ -178,7 +178,7 @@ describe('rewriteRetrievalQuery 超时与失败回落', () => {
     vi.useFakeTimers();
     mockBinding();
     mocks.streamChat.mockImplementation(
-      (_userId: string, _key: string, _messages: unknown, options: { signal: AbortSignal }) =>
+      (_model: unknown, _messages: unknown, options: { signal: AbortSignal }) =>
         (async function* (): AsyncGenerator<ChatStreamEvent, void, void> {
           await new Promise<void>((_resolve, reject) => {
             options.signal.addEventListener('abort', () => {

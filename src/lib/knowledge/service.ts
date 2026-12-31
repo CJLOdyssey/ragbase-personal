@@ -424,9 +424,7 @@ export async function createKnowledgeBase(
       if (used >= maxKbs) {
         throw kbLimitExceeded(maxKbs, used);
       }
-      if (input.embedding_model_id) {
-        await assertEmbeddingModelAssignable(tx, userId, input.embedding_model_id);
-      }
+      await assertEmbeddingModelAssignable(tx, userId, input.embedding_model_id);
       await assertKbUnderstandingModels(tx, userId, input.settings);
       const [duplicate] = await tx
         .select({ id: knowledgeBases.id })
@@ -487,9 +485,8 @@ export async function updateKnowledgeBase(
       }
       const switchingEmbeddingModel =
         patch.embedding_model_id !== undefined &&
-        patch.embedding_model_id !== null &&
         patch.embedding_model_id !== existing.embeddingModelId;
-      if (patch.embedding_model_id) {
+      if (patch.embedding_model_id !== undefined) {
         await assertEmbeddingModelAssignable(tx, userId, patch.embedding_model_id);
       }
       if (patch.settings !== undefined) {

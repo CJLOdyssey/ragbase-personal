@@ -14,6 +14,7 @@ import {
 } from '@/lib/db/schema';
 import { AppError } from '@/lib/errors/app_error';
 import { getLogger } from '@/lib/logger';
+import { assertKbEmbeddingConfigured } from '@/lib/model/kb_models';
 import type { ValidatedUploadFile } from './file_validation';
 import {
   buildUserDocumentObjectKey,
@@ -316,7 +317,7 @@ async function persistUploads(input: {
     }
 
     const [kb] = await tx
-      .select({ id: knowledgeBases.id })
+      .select({ id: knowledgeBases.id, embeddingModelId: knowledgeBases.embeddingModelId })
       .from(knowledgeBases)
       .where(
         and(
@@ -331,6 +332,11 @@ async function persistUploads(input: {
     if (!kb) {
       throw kbNotFound();
     }
+    assertKbEmbeddingConfigured({
+      id: kb.id,
+      embeddingModelId: kb.embeddingModelId,
+      settingsJson: null,
+    });
     if (input.collectionId) {
       await assertCollectionExists(tx, input.userId, input.kbId, input.collectionId);
     }

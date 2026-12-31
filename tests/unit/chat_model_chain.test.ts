@@ -1,9 +1,9 @@
 import { readFile } from 'node:fs/promises';
 import { describe, expect, it } from 'vitest';
 
-/** 企业 2.0 选择链：本次请求 > 会话偏好 > 账户绑定，且绑定只做兜底。 */
+/** 选模链：本次请求 > 会话偏好 > 确定性自动选模，不再使用账户绑定。 */
 describe('模型选择链', () => {
-  it('service 按 request/session/binding 顺序推导并记录来源', async () => {
+  it('service 按 request/session/auto 顺序推导并记录来源', async () => {
     const source = await readFile('src/lib/chat/service.ts', 'utf8');
     expect(source).toContain('const requestedModelId = input.model_id ?? null');
     expect(source).toContain(
@@ -11,8 +11,9 @@ describe('模型选择链', () => {
     );
     expect(source).toContain('const resolvedModelId = requestedModelId ?? sessionModelId');
     expect(source).toContain(
-      "const modelSource = requestedModelId ? 'request' : sessionModelId ? 'session' : 'binding';",
+      "const modelSource = requestedModelId ? 'request' : sessionModelId ? 'session' : 'auto';",
     );
+    expect(source).not.toContain('fallback_chat');
     expect(source).toContain('modelSource: input.modelSource ?? null');
   });
 
@@ -22,6 +23,7 @@ describe('模型选择链', () => {
     const route = await readFile('src/app/api/v1/chat/sessions/[id]/route.ts', 'utf8');
     expect(route).toContain('updateChatSessionModel');
     expect(route).not.toContain('/api/v1/model-bindings');
+    expect(source).toContain('ModelGateway.resolveChatModel');
   });
 
   it('迁移覆盖两列与来源枚举约束', async () => {

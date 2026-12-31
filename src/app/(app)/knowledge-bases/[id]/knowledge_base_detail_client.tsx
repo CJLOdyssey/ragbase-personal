@@ -61,12 +61,6 @@ interface KnowledgeBaseDetailClientProps {
   kbId: string;
 }
 
-interface BindingsState {
-  chat: string | null;
-  embedding: string | null;
-  fallback_chat?: string | null;
-}
-
 interface FiltersState {
   query: string;
   folderId: string | null;
@@ -315,7 +309,6 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
   const [collections, setCollections] = useState<CollectionItem[]>([]);
   const [models, setModels] = useState<ModelListItem[]>([]);
   const [modelServices, setModelServices] = useState<ModelServiceLike[]>([]);
-  const [bindings, setBindings] = useState<BindingsState>({ chat: null, embedding: null });
   const [bootState, setBootState] = useState<'loading' | 'ready' | 'missing' | 'error'>('loading');
   const [bootError, setBootError] = useState<string | null>(null);
   const [docsError, setDocsError] = useState<string | null>(null);
@@ -495,7 +488,7 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
 
   const bootstrap = useCallback(async () => {
     try {
-      const [kbRaw, docsRaw, collectionsRaw, modelsRaw, bindingsRaw, servicesRaw] =
+      const [kbRaw, docsRaw, collectionsRaw, modelsRaw, servicesRaw] =
         await Promise.all([
           apiRequest<unknown>(`/api/v1/knowledge-bases/${kbId}`),
           apiRequest<unknown>(
@@ -507,7 +500,6 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
           ),
           apiRequest<unknown>(`/api/v1/knowledge-bases/${kbId}/collections`),
           apiRequest<unknown>('/api/v1/models'),
-          apiRequest<unknown>('/api/v1/model-bindings'),
           apiRequest<unknown>('/api/v1/model-services').catch(() => []),
         ]);
       if (!isRecord(kbRaw) || typeof kbRaw.id !== 'string') {
@@ -521,10 +513,6 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
         : isRecord(modelsRaw) && Array.isArray(modelsRaw.items)
           ? (modelsRaw.items as ModelListItem[])
           : [];
-      const bindingsValue: BindingsState =
-        isRecord(bindingsRaw) && typeof bindingsRaw.chat !== 'undefined'
-          ? (bindingsRaw as unknown as BindingsState)
-          : { chat: null, embedding: null };
       const serviceItems = Array.isArray(servicesRaw)
         ? (servicesRaw as ModelServiceLike[])
         : isRecord(servicesRaw) && Array.isArray(servicesRaw.items)
@@ -540,7 +528,6 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
       setCollections(cols);
       setModels(modelItems);
       setModelServices(serviceItems);
-      setBindings({ chat: bindingsValue.chat ?? null, embedding: bindingsValue.embedding ?? null });
       setSearchConfig(effectiveSearchConfig(kbItem.settings));
       setConfigDraft(effectiveSearchConfig(kbItem.settings));
       setFilters({ query: '', folderId: null });
@@ -681,12 +668,12 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
     void loadDocuments(latestFiltersRef.current, { page: target });
   };
   const modelNames = useMemo(
-    () => (kb ? resolveModelNames(kb, models, bindings) : { embedding: '', text: '', image: '' }),
-    [kb, models, bindings],
+    () => (kb ? resolveModelNames(kb, models) : { embedding: '', text: '自动选择', image: '' }),
+    [kb, models],
   );
   const embeddingModelItem = useMemo(
-    () => (kb ? resolveKbEmbeddingModelItem(kb, models, bindings) : null),
-    [kb, models, bindings],
+    () => (kb ? resolveKbEmbeddingModelItem(kb, models) : null),
+    [kb, models],
   );
   const modelOptions = useMemo(
     () => buildKbModelOptions(models, modelServices),
@@ -702,7 +689,7 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
   const textModelId = kb
     ? typeof kb.settings?.dataset_text_model_id === 'string'
       ? (kb.settings.dataset_text_model_id as string)
-      : bindings.chat
+      : null
     : null;
   const imageModelId = kb
     ? typeof kb.settings?.dataset_image_model_id === 'string'
@@ -2190,9 +2177,11 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
             title={
               kbTraining
                 ? '知识库有训练中或正在重建的索引'
-                : `当前使用：${(embeddingOption?.name ?? modelNames.embedding) || '未配置'}${
-                    embeddingOption?.providerLabel ? `（${embeddingOption.providerLabel}）` : ''
-                  }；点击修改`
+                : embeddingOption
+                  ? `当前使用：${embeddingOption.name}${
+                      embeddingOption.providerLabel ? `（${embeddingOption.providerLabel}）` : ''
+                    }；点击修改`
+                  : '请选择索引模型；若暂无可用嵌入模型，请先前往「模型服务」配置'
             }
             aria-disabled={kbTraining}
             onClick={() => {
@@ -2206,17 +2195,17 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
             <span className="fg-brand-glyph" aria-hidden="true">
               <KbModelBadge brandKey={embeddingOption?.brandKey} size={16} />
             </span>
-            <span className={`m-name${embeddingOption || modelNames.embedding ? '' : ' unset'}`}>
-              {(embeddingOption?.name ?? modelNames.embedding) || '未配置'}
+            <span className={`m-name${embeddingOption ? '' : ' unset'}`}>
+              {embeddingOption?.name ?? '请选择索引模型'}
             </span>
             <span className="chev">
               <Icon name="chevron-down" size={12} />
             </span>
           </button>
-          {embeddingOption &&
-          modelNames.embedding &&
-          embeddingOption.name !== modelNames.embedding ? (
-            <div className="fg-kb-info-sub">全局默认：{modelNames.embedding}</div>
+          {!embeddingOption ? (
+            <div className="fg-kb-info-sub" role="status">
+              当前知识库尚未配置索引模型，请点击选择已启用的嵌入模型
+            </div>
           ) : null}
         </div>
         <div className="fg-kb-info-field">
@@ -2224,37 +2213,36 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
           <button
             type="button"
             className="fg-model-select kbd-model-select"
-            title={`当前使用：${(textOption?.name ?? modelNames.text) || '未配置'}${
-              textOption?.providerLabel ? `（${textOption.providerLabel}）` : ''
-            }；点击修改`}
+            title={`当前使用：${textOption?.name ?? modelNames.text}；仅用于导入 QA 抽取与自动索引增强；点击修改`}
             onClick={() => openModelPicker('text')}
           >
             <span className="fg-brand-glyph" aria-hidden="true">
               <KbModelBadge brandKey={textOption?.brandKey} size={16} />
             </span>
-            <span className={`m-name${textOption || modelNames.text ? '' : ' unset'}`}>
-              {(textOption?.name ?? modelNames.text) || '未配置'}
+            <span className={`m-name${textOption ? '' : ' unset'}`}>
+              {textOption?.name ?? modelNames.text}
             </span>
             <span className="chev">
               <Icon name="chevron-down" size={12} />
             </span>
           </button>
+          <div className="fg-kb-info-sub">
+            仅用于导入 QA 抽取与自动索引增强；问答对话模型请在对话页单独选择
+          </div>
         </div>
         <div className="fg-kb-info-field">
           <div className="fg-kb-info-label">图片理解模型</div>
           <button
             type="button"
             className="fg-model-select kbd-model-select"
-            title={`当前使用：${(imageOption?.name ?? modelNames.image) || '未配置'}${
-              imageOption?.providerLabel ? `（${imageOption.providerLabel}）` : ''
-            }；点击修改`}
+            title={`当前使用：${imageOption?.name ?? '不设置'}；点击修改`}
             onClick={() => openModelPicker('image')}
           >
             <span className="fg-brand-glyph" aria-hidden="true">
               <KbModelBadge brandKey={imageOption?.brandKey} size={16} />
             </span>
-            <span className={`m-name${imageOption || modelNames.image ? '' : ' unset'}`}>
-              {(imageOption?.name ?? modelNames.image) || '未配置'}
+            <span className={`m-name${imageOption ? '' : ' unset'}`}>
+              {imageOption?.name ?? '不设置'}
             </span>
             <span className="chev">
               <Icon name="chevron-down" size={12} />
@@ -3562,7 +3550,7 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
           {(() => {
             const current =
               modelPicker === 'embedding'
-                ? (embeddingOption?.id ?? '')
+                ? (embeddingOption?.id ?? kb?.embedding_model_id ?? '')
                 : modelPicker === 'text'
                   ? typeof kb?.settings?.dataset_text_model_id === 'string'
                     ? (kb.settings.dataset_text_model_id as string)
@@ -3578,35 +3566,28 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
                   : kbModelOptionsByType(modelOptions, 'image');
             return (
               <>
-                <button
-                  type="button"
-                  role="option"
-                  aria-selected={!current}
-                  className={`fg-pick-item${!current ? ' sel' : ''}`}
-                  disabled={modelSaving}
-                  onClick={() => {
-                    if (modelPicker === 'embedding') {
-                      setModelPicker(null);
-                      if (kbTraining) {
-                        showToast('知识库有训练中或正在重建的索引', 'error');
-                        return;
-                      }
-                      setModal({ type: 'embed_confirm', modelId: '' });
-                    } else {
-                      void applyModelSelection(modelPicker!, '');
-                    }
-                  }}
-                >
-                  <span className="fg-brand-glyph">
-                    <KbModelBadge brandKey="" size={18} />
-                  </span>
-                  <span className={current ? 'ph' : ''}>未配置</span>
-                  {!current ? (
-                    <span className="meta fg-pick-check">
-                      <Icon name="check" size={15} />
+                {modelPicker !== 'embedding' ? (
+                  <button
+                    type="button"
+                    role="option"
+                    aria-selected={!current}
+                    className={`fg-pick-item${!current ? ' sel' : ''}`}
+                    disabled={modelSaving}
+                    onClick={() => void applyModelSelection(modelPicker!, '')}
+                  >
+                    <span className="fg-brand-glyph">
+                      <KbModelBadge brandKey="" size={18} />
                     </span>
-                  ) : null}
-                </button>
+                    <span className={current ? 'ph' : ''}>
+                      {modelPicker === 'text' ? '自动选择' : '不设置'}
+                    </span>
+                    {!current ? (
+                      <span className="meta fg-pick-check">
+                        <Icon name="check" size={15} />
+                      </span>
+                    ) : null}
+                  </button>
+                ) : null}
                 {items.map((model) => {
                   const on = current === model.id;
                   return (
@@ -3650,7 +3631,11 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
                   );
                 })}
                 {items.length === 0 ? (
-                  <p className="fg-pick-empty">暂无可选模型，请先到「模型服务」添加。</p>
+                  <p className="fg-pick-empty">
+                    {modelPicker === 'embedding'
+                      ? '暂无可用的嵌入模型，请先前往「模型服务」配置索引模型。'
+                      : '暂无可选模型，请先到「模型服务」添加。'}
+                  </p>
                 ) : null}
               </>
             );
@@ -3699,12 +3684,12 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
             此外，若关联应用包含其他索引模型的知识库，请确保系统已配置默认重排模型或已手动开启结果重排。
           </p>
           <div className="fg-embed-confirm-meta">
-            当前模型：{(embeddingOption?.name ?? modelNames.embedding) || '未配置'}
+            当前模型：{embeddingOption?.name ?? modelNames.embedding ?? '请选择索引模型'}
             <br />
             切换为：
             {modal.type === 'embed_confirm' && modal.modelId
-              ? (modelOptionMap.get(modal.modelId)?.name ?? '未配置')
-              : '未配置'}
+              ? (modelOptionMap.get(modal.modelId)?.name ?? '')
+              : ''}
           </div>
           {modelError ? <p className="kb-form-error">{modelError}</p> : null}
         </div>

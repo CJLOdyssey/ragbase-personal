@@ -2,6 +2,7 @@ import 'server-only';
 import { AppError } from '@/lib/errors/app_error';
 import type { ChatMessage, ChatUsage } from '@/lib/model/chat_client';
 import { ModelGateway } from '@/lib/model/gateway';
+import type { ResolvedModelConfig } from '@/lib/model/service';
 import { recordUsageEvent } from '@/lib/usage/record';
 
 /**
@@ -143,17 +144,18 @@ function cancelledRewriteError(): AppError {
 
 async function recordRewriteUsage(input: {
   userId: string;
+  model?: ResolvedModelConfig | null;
   status: 'success' | 'failed';
   usage: ChatUsage | null;
   latencyMs: number;
   requestId?: string;
 }): Promise<void> {
   try {
-    const binding = await ModelGateway.resolveChatBinding(input.userId, 'chat');
+    const model = input.model ?? (await ModelGateway.resolveChatModel(input.userId));
     await recordUsageEvent({
       userId: input.userId,
-      providerKey: binding.provider_key,
-      modelName: binding.model_name,
+      providerKey: model.provider_key,
+      modelName: model.model_name,
       operation: 'chat',
       status: input.status,
       promptTokens: input.usage?.prompt_tokens ?? 0,
@@ -208,9 +210,13 @@ export async function rewriteRetrievalQuery(input: {
   let content = '';
   let usage: ChatUsage | null = null;
   let failure: unknown = null;
+  let resolvedModel: ResolvedModelConfig | null = null;
   try {
     const messages = buildQueryRewriteMessages(question, turns);
-    const stream = ModelGateway.streamChat(input.userId, 'chat', messages, {
+    const model = await ModelGateway.resolveChatModel(input.userId);
+    resolvedModel = model;
+    if (input.signal?.aborted) throw cancelledRewriteError();
+    const stream = ModelGateway.streamChat(model, messages, {
       signal: controller.signal,
       maxTokens: QUERY_REWRITE_MAX_OUTPUT_TOKENS,
       firstChunkTimeoutMs: timeoutMs,
@@ -258,6 +264,7 @@ export async function rewriteRetrievalQuery(input: {
 
   await recordRewriteUsage({
     userId: input.userId,
+    model: resolvedModel,
     status: rewritten ? 'success' : 'failed',
     usage,
     latencyMs: latency(),

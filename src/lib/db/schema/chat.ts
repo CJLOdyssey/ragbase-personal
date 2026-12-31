@@ -28,7 +28,7 @@ export const chatSessions = pgTable(
       .array()
       .notNull()
       .default(sql`'{}'::uuid[]`),
-    /** 会话级模型偏好；NULL 表示沿用账户默认绑定。 */
+    /** 会话级模型偏好；NULL 表示自动选模。 */
     modelId: uuid('model_id'),
     createdAt: createdAtColumn(),
     updatedAt: updatedAtColumn(),
@@ -67,10 +67,11 @@ export const chatRuns = pgTable(
       .notNull()
       .default(sql`'{}'::uuid[]`),
     modelId: uuid('model_id'),
-    /** 该次运行所用模型的选择来源：request/session/binding/fallback。 */
+    /** 该次运行所用模型的选择来源：request/session/auto。 */
     modelSource: varchar('model_source', { length: 16 }),
     /** 用户在该次提问时选择的推理强度；NULL 表示沿用服务商默认。 */
     reasoningEffort: varchar('reasoning_effort', { length: 12 }),
+    /** 历史兼容字段：已删除备用模型链路，新运行固定为 false。 */
     providerFallback: boolean('provider_fallback').notNull().default(false),
     status: varchar('status', { length: 20 }).notNull().default('pending'),
     citationsJson: jsonb('citations_json')
@@ -104,6 +105,10 @@ export const chatRuns = pgTable(
     check(
       'chat_runs_reasoning_effort_check',
       sql`${table.reasoningEffort} IS NULL OR ${table.reasoningEffort} IN ('low', 'medium', 'high', 'xhigh', 'max')`,
+    ),
+    check(
+      'chat_runs_model_source_check',
+      sql`${table.modelSource} IS NULL OR ${table.modelSource} IN ('request', 'session', 'auto')`,
     ),
     check('chat_runs_latency_ms_check', sql`${table.latencyMs} IS NULL OR ${table.latencyMs} >= 0`),
     check('chat_runs_prompt_tokens_check', sql`${table.promptTokens} >= 0`),

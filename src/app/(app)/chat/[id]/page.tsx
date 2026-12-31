@@ -5,7 +5,8 @@ import { getSessionLookup } from '@/lib/auth/session';
 import { getChatSessionDetail } from '@/lib/chat/service';
 import { listKnowledgeBases } from '@/lib/knowledge/service';
 import { getMemorySettings, listMemories } from '@/lib/memory/service';
-import { getModelBindings, listModels } from '@/lib/model/service';
+import { listModels } from '@/lib/model/service';
+import { findAutoSelectedModelId } from '@/lib/model/auto_select';
 import { getGeneralSettings } from '@/lib/settings/general';
 import { AppError } from '@/lib/errors/app_error';
 import type { ChatRunItem, ChatSessionItem } from '@/lib/ui/chat_page';
@@ -46,14 +47,14 @@ export default async function ChatPage({ params, searchParams }: ChatPageProps) 
     throw error;
   }
 
-  const [kbPage, bindings, models, settings, memories, memorySettings, query] = await Promise.all([
+  const [kbPage, defaultChatModelId, models, settings, memories, memorySettings, query] = await Promise.all([
     listKnowledgeBases(lookup.user.id, {
       page: 1,
       page_size: 100,
       q: null,
       sort: 'updated_desc',
     }),
-    getModelBindings(lookup.user.id),
+    findAutoSelectedModelId(lookup.user.id, 'chat'),
     listModels(lookup.user.id),
     getGeneralSettings(lookup.user.id),
     listMemories(lookup.user.id),
@@ -65,7 +66,7 @@ export default async function ChatPage({ params, searchParams }: ChatPageProps) 
   const chatModels: HomeModelOption[] = models
     .filter((model) => model.enabled && model.model_type === 'chat')
     .map((model) => ({ id: model.id, name: model.name }));
-  const boundChatModel = chatModels.find((model) => model.id === bindings.chat);
+  const boundChatModel = chatModels.find((model) => model.id === defaultChatModelId);
   const enabledMemories = memorySettings.enabled
     ? memories.filter((memory) => memory.enabled).map((memory) => memory.content)
     : [];

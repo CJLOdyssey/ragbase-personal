@@ -35,13 +35,11 @@ describe('knowledge base and collection validation', () => {
       embedding_model_id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
       settings: { top_k: 5 },
     });
-    expect(parseCreateKnowledgeBase({ name: 'Only Name', description: '   ' })).toEqual({
-      name: 'Only Name',
-      description: null,
-      embedding_model_id: null,
-      settings: {},
-    });
-    expect(parseCreateKnowledgeBase({ name: 'x'.repeat(80) }).name).toHaveLength(80);
+    expectValidationFailed(() => parseCreateKnowledgeBase({ name: 'Only Name', description: '   ' }));
+    expectValidationFailed(() => parseCreateKnowledgeBase({ name: 'x'.repeat(80) }));
+    expect(
+      parseCreateKnowledgeBase({ name: 'x'.repeat(80), embedding_model_id: VALID_UUID }).name,
+    ).toHaveLength(80);
     expectValidationFailed(() => parseCreateKnowledgeBase({ name: '   ' }));
     expectValidationFailed(() => parseCreateKnowledgeBase({ name: 'x'.repeat(81) }));
     expectValidationFailed(() =>
@@ -66,18 +64,19 @@ describe('knowledge base and collection validation', () => {
       parseUpdateKnowledgeBasePatch({
         name: ' Renamed ',
         description: '',
-        embedding_model_id: null,
+        embedding_model_id: VALID_UUID.toUpperCase(),
         settings: { top_k: 8 },
       }),
     ).toEqual({
       name: 'Renamed',
       description: null,
-      embedding_model_id: null,
+      embedding_model_id: VALID_UUID,
       settings: { top_k: 8 },
     });
     expect(parseUpdateKnowledgeBasePatch({ description: 'changed' })).toEqual({
       description: 'changed',
     });
+    expectValidationFailed(() => parseUpdateKnowledgeBasePatch({ embedding_model_id: null }));
     expectValidationFailed(() => parseUpdateKnowledgeBasePatch({}));
     expectValidationFailed(() => parseUpdateKnowledgeBasePatch({ user_id: VALID_UUID }));
     expectValidationFailed(() => parseUpdateKnowledgeBasePatch({ name: '' }));

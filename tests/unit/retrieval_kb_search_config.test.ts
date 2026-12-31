@@ -8,14 +8,14 @@ import {
 
 const mocks = vi.hoisted(() => ({
   streamChat: vi.fn(),
-  resolveChatBinding: vi.fn(),
+  resolveChatModel: vi.fn(),
   recordUsageEvent: vi.fn(),
 }));
 
 vi.mock('@/lib/model/gateway', () => ({
   ModelGateway: {
     streamChat: (...args: unknown[]) => mocks.streamChat(...args),
-    resolveChatBinding: (...args: unknown[]) => mocks.resolveChatBinding(...args),
+    resolveChatModel: (...args: unknown[]) => mocks.resolveChatModel(...args),
   },
 }));
 
@@ -121,7 +121,7 @@ describe('搜索问题优化', () => {
       yield { type: 'content', delta: '知识库支持哪些文档格式' };
       yield { type: 'usage', usage: { prompt_tokens: 10, completion_tokens: 8 } };
     });
-    mocks.resolveChatBinding.mockResolvedValue({
+    mocks.resolveChatModel.mockResolvedValue({
       provider_key: 'deepseek',
       model_name: 'deepseek-chat',
     });

@@ -7,6 +7,7 @@ import * as schema from '../src/lib/db/schema';
 import { chunkDocument } from '../src/lib/ingestion/chunking';
 import { ModelGateway } from '../src/lib/model/gateway';
 import { initializeDefaultModelsForNewUser } from '../src/lib/model/initialization';
+import { resolveAutoSelectedModel } from '../src/lib/model/auto_select';
 import { closeRedis } from '../src/lib/redis/client';
 import { EMBEDDING_DIMENSION } from '../src/lib/model/provider_client';
 import { AppError } from '../src/lib/errors/app_error';
@@ -203,7 +204,6 @@ async function cleanupUser(userId: string): Promise<void> {
     await tx.delete(schema.chunks).where(eq(schema.chunks.userId, userId));
     await tx.delete(schema.documents).where(eq(schema.documents.userId, userId));
     await tx.delete(schema.knowledgeBases).where(eq(schema.knowledgeBases.userId, userId));
-    await tx.delete(schema.modelBindings).where(eq(schema.modelBindings.userId, userId));
     await tx.delete(schema.models).where(eq(schema.models.userId, userId));
     await tx.delete(schema.modelServices).where(eq(schema.modelServices.userId, userId));
     await tx.delete(schema.idempotencyKeys).where(eq(schema.idempotencyKeys.userId, userId));
@@ -327,12 +327,14 @@ async function main(): Promise<void> {
     if (!initialized.initialized) {
       throw new Error('默认模型预设未初始化，请检查 config/.env.local 中 AI 配置');
     }
+    const kbEmbeddingModel = await resolveAutoSelectedModel(userId, 'embedding');
     const [kb] = await db
       .insert(schema.knowledgeBases)
       .values({
         userId,
         name: `多轮评测语料 ${runToken}`,
         description: `来自 ${sourceDataset.version} 的脱敏评测语料`,
+        embeddingModelId: kbEmbeddingModel.model_id,
         kbType: 'dataset',
         status: 'active',
       })

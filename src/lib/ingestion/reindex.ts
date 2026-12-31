@@ -12,6 +12,7 @@ import {
 } from '@/lib/db/schema';
 import { AppError } from '@/lib/errors/app_error';
 import { getLogger } from '@/lib/logger';
+import { assertKbEmbeddingConfigured } from '@/lib/model/kb_models';
 import { toImportJobDto } from './documents';
 import { enqueueQueuedImportJobs } from './queue';
 import type { ChunkIndexStatus, ImportJobDto } from './validation';
@@ -319,6 +320,27 @@ export async function createDocumentReindex(input: {
     }
 
     const doc = await lockOwnedDocument(tx, input.userId, input.documentId);
+    const [kb] = await tx
+      .select({ id: knowledgeBases.id, embeddingModelId: knowledgeBases.embeddingModelId })
+      .from(knowledgeBases)
+      .where(
+        and(
+          eq(knowledgeBases.id, doc.kbId),
+          eq(knowledgeBases.userId, input.userId),
+          eq(knowledgeBases.status, 'active'),
+          isNull(knowledgeBases.deletedAt),
+        ),
+      )
+      .limit(1)
+      .for('share');
+    if (!kb) {
+      throw documentNotFound();
+    }
+    assertKbEmbeddingConfigured({
+      id: kb.id,
+      embeddingModelId: kb.embeddingModelId,
+      settingsJson: null,
+    });
     if (await findActiveJobForDocument(tx, input.userId, doc.id)) {
       throw conflict('资料已有进行中的导入或重建任务');
     }

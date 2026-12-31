@@ -383,6 +383,7 @@ function isFallbackableEmbeddingError(error: unknown): boolean {
 interface KbEmbeddingGroup {
   key: string;
   kbIds: string[];
+  kbId: string;
   embeddingModelId: string | null;
   settingsJson: unknown;
 }
@@ -407,7 +408,9 @@ async function loadKbEmbeddingGroups(
     );
   const groups = new Map<string, KbEmbeddingGroup>();
   for (const row of rows) {
-    const key = row.embeddingModelId ?? '__default__';
+    // Knowledge bases without an embedding model are isolated into their own
+    // group so the repair error can name the exact KB that needs configuration.
+    const key = row.embeddingModelId ?? `missing:${row.id}`;
     const existing = groups.get(key);
     if (existing) {
       existing.kbIds.push(row.id);
@@ -415,6 +418,7 @@ async function loadKbEmbeddingGroups(
       groups.set(key, {
         key,
         kbIds: [row.id],
+        kbId: row.id,
         embeddingModelId: row.embeddingModelId ?? null,
         settingsJson: row.settingsJson ?? {},
       });
@@ -426,17 +430,15 @@ async function loadKbEmbeddingGroups(
 async function embedQueries(
   userId: string,
   queries: readonly string[],
+  embeddingModel: Awaited<ReturnType<typeof resolveKbEmbeddingModel>>,
   signal?: AbortSignal,
-  embeddingModel?: Awaited<ReturnType<typeof resolveKbEmbeddingModel>>,
 ): Promise<number[][]> {
-  const vectors = embeddingModel
-    ? await ModelGateway.embedTextsWithModel(
-        userId,
-        embeddingModel,
-        queries,
-        signal ? { signal } : {},
-      )
-    : await ModelGateway.embedTexts(userId, queries, signal ? { signal } : {});
+  const vectors = await ModelGateway.embedTextsWithModel(
+    userId,
+    embeddingModel,
+    queries,
+    signal ? { signal } : {},
+  );
   if (
     vectors.length !== queries.length ||
     vectors.some((vector) => !Array.isArray(vector) || vector.length === 0)
@@ -571,14 +573,15 @@ export async function searchKnowledgeChunks(
       embeddingGroups = await loadKbEmbeddingGroups(input.userId, kbIds);
       for (const group of embeddingGroups) {
         const embeddingModel = await resolveKbEmbeddingModel(input.userId, {
+          id: group.kbId,
           embeddingModelId: group.embeddingModelId,
           settingsJson: group.settingsJson,
         });
         const vectors = await embedQueries(
           input.userId,
           retrievalQueries,
-          input.signal,
           embeddingModel,
+          input.signal,
         );
         groupQueryVectors.set(group.key, vectors);
         if (queryVectors.length === 0) queryVectors = vectors;

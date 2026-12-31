@@ -18,7 +18,6 @@ import { POST as createRunRoute } from '@/app/api/v1/chat/sessions/[id]/runs/rou
 import { POST as retryRunRoute } from '@/app/api/v1/chat/runs/[id]/retry/route';
 import { POST as createServiceRoute } from '@/app/api/v1/model-services/route';
 import { POST as createModelRoute } from '@/app/api/v1/models/route';
-import { PUT as putBindingsRoute } from '@/app/api/v1/model-bindings/route';
 import { resetAuthForTests } from '@/lib/auth/auth';
 import { CHAT_SYSTEM_PROMPT } from '@/lib/chat/prompts';
 import { resetServerConfigCacheForTests } from '@/lib/config/server';
@@ -138,9 +137,46 @@ async function login(email: string): Promise<UserSession> {
   return { cookie: sessionCookiePair(verifyResponse), user: body.user };
 }
 
+const testEmbeddingModels = new Map<string, string>();
+
+async function ensureEmbeddingModel(cookie: string): Promise<string> {
+  const cached = testEmbeddingModels.get(cookie);
+  if (cached) return cached;
+  const embeddingService = await createServiceRoute(
+    makeRequest('/api/v1/model-services', {
+      method: 'POST',
+      cookie,
+      body: {
+        provider_key: 'local',
+        display_name: 'Local Embedding',
+        base_url: embeddingServer.baseUrl,
+        api_key: EMBEDDING_API_KEY,
+      },
+    }),
+  );
+  expect(embeddingService.status).toBe(201);
+  const service = (await embeddingService.json()) as { id: string };
+  const modelResponse = await createModelRoute(
+    makeRequest('/api/v1/models', {
+      method: 'POST',
+      cookie,
+      body: { service_id: service.id, name: 'test-embedding', model_type: 'embedding' },
+    }),
+  );
+  expect(modelResponse.status).toBe(201);
+  const id = ((await modelResponse.json()) as { id: string }).id;
+  testEmbeddingModels.set(cookie, id);
+  return id;
+}
+
 async function createKb(cookie: string, name: string): Promise<string> {
+  const embedding_model_id = await ensureEmbeddingModel(cookie);
   const response = await createKbRoute(
-    makeRequest('/api/v1/knowledge-bases', { method: 'POST', cookie, body: { name } }),
+    makeRequest('/api/v1/knowledge-bases', {
+      method: 'POST',
+      cookie,
+      body: { name, embedding_model_id },
+    }),
   );
   expect(response.status).toBe(201);
   return ((await response.json()) as { id: string }).id;
@@ -165,39 +201,16 @@ async function configureModels(
   fallbackModelId: string | null;
   embeddingModelId: string | null;
 }> {
-  const body: Record<string, string> = {};
   let chatModelId: string | null = null;
   let fallbackModelId: string | null = null;
   let embeddingModelId: string | null = null;
 
   if (options.embedding !== false || options.chat) {
-    const embeddingService = await createServiceRoute(
-      makeRequest('/api/v1/model-services', {
-        method: 'POST',
-        cookie,
-        body: {
-          provider_key: 'local',
-          display_name: 'Local Embedding',
-          base_url: embeddingServer.baseUrl,
-          api_key: EMBEDDING_API_KEY,
-        },
-      }),
-    );
-    expect(embeddingService.status).toBe(201);
-    const service = (await embeddingService.json()) as { id: string };
-    const modelResponse = await createModelRoute(
-      makeRequest('/api/v1/models', {
-        method: 'POST',
-        cookie,
-        body: { service_id: service.id, name: 'test-embedding', model_type: 'embedding' },
-      }),
-    );
-    expect(modelResponse.status).toBe(201);
-    embeddingModelId = ((await modelResponse.json()) as { id: string }).id;
-    body.embedding = embeddingModelId;
+    embeddingModelId = await ensureEmbeddingModel(cookie);
   }
 
   if (options.chat) {
+    const existingEmbeddingId = embeddingModelId;
     const chatService = await createServiceRoute(
       makeRequest('/api/v1/model-services', {
         method: 'POST',
@@ -221,7 +234,6 @@ async function configureModels(
     );
     expect(chatModel.status).toBe(201);
     chatModelId = ((await chatModel.json()) as { id: string }).id;
-    body.chat = chatModelId;
     if (options.fallbackChat) {
       const fallbackModel = await createModelRoute(
         makeRequest('/api/v1/models', {
@@ -232,14 +244,10 @@ async function configureModels(
       );
       expect(fallbackModel.status).toBe(201);
       fallbackModelId = ((await fallbackModel.json()) as { id: string }).id;
-      body.fallback_chat = fallbackModelId;
     }
+    embeddingModelId = existingEmbeddingId;
   }
 
-  const bindingResponse = await putBindingsRoute(
-    makeRequest('/api/v1/model-bindings', { method: 'PUT', cookie, body }),
-  );
-  expect(bindingResponse.status).toBe(200);
   return { chatModelId, fallbackModelId, embeddingModelId };
 }
 
@@ -781,9 +789,12 @@ describe('chat sessions and streaming runs', () => {
     ]);
     expect(firstSse.events[0]?.data).toMatchObject({
       model_id: chatModelId,
+      model_name: 'primary-chat',
+      provider_key: 'local',
       provider_fallback: false,
-      fallback_available: false,
     });
+    expect(firstSse.events[0]?.data).not.toHaveProperty('binding_key');
+    expect(firstSse.events[0]?.data).not.toHaveProperty('fallback_available');
     const done = firstSse.events[firstSse.events.length - 1]?.data as {
       status: string;
       citations: Array<Record<string, unknown>>;
@@ -1148,7 +1159,7 @@ describe('chat sessions and streaming runs', () => {
     expect(cancelledDetail.runs[0]?.status).toBe('cancelled');
   });
 
-  it('retries primary 503 responses, then falls back and records usage per attempt', async () => {
+  it('retries primary 503 responses without falling back and records failed usage per attempt', async () => {
     const user = await login('chat-fallback@example.test');
     const kbId = await createKb(user.cookie, 'Fallback KB');
     await seedDocumentChunk({
@@ -1158,47 +1169,46 @@ describe('chat sessions and streaming runs', () => {
       text: '备用资料内容',
       embedding: queryVector(),
     });
-    const { fallbackModelId } = await configureModels(user.cookie, {
+    const { chatModelId } = await configureModels(user.cookie, {
       chat: 'primary-chat',
       fallbackChat: 'fallback-chat',
     });
-    chatServer.setHandler(({ body, signal }) => {
-      if (body.model === 'primary-chat') {
-        return { status: 503 };
-      }
-      expect(signal.aborted).toBe(false);
-      return { deltas: ['备用模型回答 [1]'] };
+    chatServer.setHandler(({ body }) => {
+      expect(body.model).toBe('primary-chat');
+      return { status: 503 };
     });
     const session = await createSession(user.cookie, { kb_ids: [kbId] });
-    const response = await postRun(user.cookie, session.id, { question: '需要降级的问题' });
+    const response = await postRun(user.cookie, session.id, { question: '需要重试的问题' });
     const sse = await readSse(response);
     expect(sse.doneSeen).toBe(true);
-    expect(sse.events.map((item) => item.event)).toEqual(['meta', 'retrieval', 'delta', 'done']);
+    expect(sse.events.map((item) => item.event)).toEqual(['meta', 'retrieval', 'error']);
     expect(sse.events.at(-1)?.data).toMatchObject({
-      status: 'completed',
-      provider_fallback: true,
-      model_id: fallbackModelId,
+      status: 'failed',
+      code: 'MODEL_UNAVAILABLE',
+      provider_fallback: false,
     });
     const requestModels = chatServer.requests.map((item) => item.body.model);
-    const firstFallback = requestModels.indexOf('fallback-chat');
-    expect(firstFallback).toBeGreaterThan(0);
-    expect(requestModels.slice(0, firstFallback).every((name) => name === 'primary-chat')).toBe(
-      true,
-    );
-    expect(requestModels.slice(firstFallback).every((name) => name === 'fallback-chat')).toBe(true);
+    expect(requestModels.length).toBeGreaterThanOrEqual(3);
     expect(requestModels.length).toBeLessThanOrEqual(7);
+    expect(requestModels.every((name) => name === 'primary-chat')).toBe(true);
+    expect(requestModels).not.toContain('fallback-chat');
     const retries = capturedLogs.filter((entry) => entry.event === 'chat.model_retry');
-    expect(retries.map((entry) => entry.delay_ms).slice(0, 2)).toEqual([500, 1500]);
-    const fallbackLogs = capturedLogs.filter((entry) => entry.event === 'chat.provider_fallback');
-    expect(fallbackLogs).toHaveLength(1);
-    const run = await pool.query<{ status: string; provider_fallback: boolean; model_id: string }>(
-      'SELECT status, provider_fallback, model_id FROM chat_runs WHERE session_id = $1',
+    expect(retries.map((entry) => entry.delay_ms)).toEqual([500, 1500]);
+    expect(capturedLogs.filter((entry) => entry.event === 'chat.provider_fallback')).toHaveLength(0);
+    const run = await pool.query<{
+      status: string;
+      provider_fallback: boolean;
+      model_id: string;
+      error_code: string;
+    }>(
+      'SELECT status, provider_fallback, model_id, error_code FROM chat_runs WHERE session_id = $1',
       [session.id],
     );
     expect(run.rows[0]).toMatchObject({
-      status: 'completed',
-      provider_fallback: true,
-      model_id: fallbackModelId,
+      status: 'failed',
+      provider_fallback: false,
+      model_id: chatModelId,
+      error_code: 'MODEL_UNAVAILABLE',
     });
     const usage = await pool.query<{
       status: string;
@@ -1208,19 +1218,10 @@ describe('chat sessions and streaming runs', () => {
     }>(
       'SELECT status, provider_key, model_name, operation FROM usage_events ORDER BY created_at ASC',
     );
-    // 检索阶段的查询向量走嵌入模型，也会计入用量；对话侧仍是 3 次失败重试 + 1 次成功降级。
     const chatUsage = usage.rows.filter((item) => item.operation === 'chat');
-    // 主模型全部失败后切到备用模型并成功；这里只锁语义与上限，
-    // 不锁具体条数——重试预算调整会让条数变化，锁死数字会让用例成为噪音。
-    const firstSuccess = chatUsage.findIndex((item) => item.status === 'success');
-    expect(firstSuccess).toBeGreaterThan(0);
-    expect(chatUsage.slice(0, firstSuccess).every((item) => item.status === 'failed')).toBe(true);
-    expect(chatUsage[firstSuccess]).toMatchObject({
-      status: 'success',
-      model_name: 'fallback-chat',
-    });
-    expect(chatUsage).toHaveLength(firstSuccess + 1);
-    expect(chatUsage.length).toBeLessThanOrEqual(7);
+    expect(chatUsage).toHaveLength(3);
+    expect(chatUsage.every((item) => item.status === 'failed')).toBe(true);
+    expect(chatUsage.every((item) => item.model_name === 'primary-chat')).toBe(true);
     const embeddingUsage = usage.rows.filter((item) => item.operation === 'embedding');
     expect(embeddingUsage).toHaveLength(1);
     expect(embeddingUsage[0]).toMatchObject({ status: 'success' });
