@@ -61,7 +61,8 @@ const origin = `http://127.0.0.1:${port}`;
 const env = {
   ...process.env,
   PORT: String(port),
-  NODE_ENV: process.env.WAVE_QA_NODE_ENV || 'development',
+  // next start always serves the production build; keep the server in production mode unless explicitly overridden.
+  NODE_ENV: process.env.WAVE_QA_NODE_ENV || 'production',
   NEXT_TELEMETRY_DISABLED: '1',
   PUBLIC_BASE_URL: origin,
   BASE_URL: origin,
