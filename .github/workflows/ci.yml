@@ -192,7 +192,7 @@ jobs:
           fi
           mapfile -t files < <(node scripts/ci_shard.mjs \
             --type integration \
-            --count "${{ fromJSON(needs.preflight.outputs.integration_shards) | length }}" \
+            --count "${{ length(fromJSON(needs.preflight.outputs.integration_shards)) }}" \
             --shard ${{ matrix.shard }} \
             --history output/ci/durations/test_durations.json \
             --format lines \
@@ -207,7 +207,7 @@ jobs:
           fi
           mapfile -t files < <(node scripts/ci_shard.mjs \
             --type integration \
-            --count "${{ fromJSON(needs.preflight.outputs.integration_shards) | length }}" \
+            --count "${{ length(fromJSON(needs.preflight.outputs.integration_shards)) }}" \
             --shard ${{ matrix.shard }} \
             --history output/ci/durations/test_durations.json \
             --format lines \
@@ -407,7 +407,7 @@ jobs:
           fi
           mapfile -t files < <(node scripts/ci_shard.mjs \
             --type e2e \
-            --count "${{ fromJSON(needs.preflight.outputs.e2e_shards) | length }}" \
+            --count "${{ length(fromJSON(needs.preflight.outputs.e2e_shards)) }}" \
             --shard ${{ matrix.shard }} \
             --history output/ci/durations/test_durations.json \
             --format lines \
@@ -422,7 +422,7 @@ jobs:
           fi
           mapfile -t files < <(node scripts/ci_shard.mjs \
             --type e2e \
-            --count "${{ fromJSON(needs.preflight.outputs.e2e_shards) | length }}" \
+            --count "${{ length(fromJSON(needs.preflight.outputs.e2e_shards)) }}" \
             --shard ${{ matrix.shard }} \
             --history output/ci/durations/test_durations.json \
             --format lines \
