@@ -143,7 +143,7 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 | 05 模型服务 > 前后端 > 全视图 > v44 原型全量对照与 Cherry Studio 功能收口 | T124 | pending | B25–B28 完成后按 B19 v44 原型与 Cherry Studio 源码逐抽屉/浮层/状态对照，补齐视觉/交互/接口/真实消费，不留假控件 | T49,T54,T88–T103,T106–T110,T112–T119 |
 | 05 模型服务 > 前后端 > 用量统计 > v8 Cherry UsageSettings 全栈实现 | T125 | pending | B19 v8 用量页未全量回流；按原型与 Cherry UsageSettings 实现全部控件/状态/导出并接 T115 费用折算与真实接口 | T98,T115,T124 |
 | 00 工程环境 > 对话 > 对话首页与对话页 > T56 原型全量回流 | T126 | pending | B19 T56 对话原型未回流；实现首页/对话全部视觉状态、思考流、引用、附件、SSE/反馈并真实联调 | T56,T120 |
-| 00 工程环境 > 认证 > 登录/注册/找回密码 > T59 auth-v2 全量回流 | T127 | pending | B19 auth-v2 三套（桌面/手机/深色）未回流；实现全部表单/状态/交互并接真实认证 API | T59 |
+| 00 工程环境 > 认证 > 登录/注册/找回密码 > T59 auth-v2 全量回流 | T127 | awaiting_human | 已实现并验证，待人类拍板三视口/深色截图；证据 `output/b32a/`（`prototype/`、`after/`、`diff/`、`diff_report.json`） | T59 |
 | 00 工程环境 > 站点配置 > 站点配置页 > T60 v2 全量回流 | T128 | awaiting_human | 已实现并验证，待人类拍板三视口/深色截图；证据 `output/b32b/`（`before/`、`prototype/`、`after/`、`diff/`、`diff_report.json`） | T60 |
 | 00 工程环境 > 关于与协议 > 关于/隐私政策/用户协议 > T61 v2 全量回流 | T129 | awaiting_human | 已实现并验证，待人类拍板三视口/深色截图；证据 `output/b32b/`（`before/`、`prototype/`、`after/`、`diff/`、`diff_report.json`） | T61 |
 | 00 工程环境 > 全项目 > 全原型视觉与功能一致性验收 | T130 | pending | 全部实现批次 + 设计/功能体系落地后逐路由三视口/深色截图与原型比对，输出控件/体系对照验收表；残留未清零不进 T55 | T49–T54,T56–T63,T65–T87,T119–T121,T122–T129,T131–T136 |
@@ -1202,3 +1202,10 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 - 验证：定向 vitest 9 文件 53 用例通过（含契约、设计令牌、反馈契约、路由守卫）；`site_config.integration.test.ts` 5/5 通过；`npx tsc --noEmit`、改动文件 ESLint 通过；隔离生产构建通过；真实浏览器端到端验证 `ALL_CHECKS_PASSED`（Logo/Favicon 真实上传与校验、保存失败内联、403 权限拒绝、配置实时反映、目录/滚动/移动折叠、无 pageerror/横向溢出）；三视口截图差异 site_config 0.303%/0.425%/0.203%、about 0.499%/0.765%/0.656%、privacy 0.444%/0.755%/0.735%、terms 0.382%/0.651%/0.657%（残差来自原型演示版本/ICP/账号邮箱与真实数据差异）。
 - 证据：`output/b32b/`（`before/`、`prototype/`、`after/`、`diff/`、`diff_report.json`）；锁定原型只读 sha256 `43e392188eaa2ea9a89baba06b0605f52113d934df077e01f319adde64d9ad4a`。
 - 人类动作：查看三视口改前/原型/改后对比与深色截图拍板；下一步：通过后将 T128/T129 改 `done`。
+
+
+### 2026-12-31 B32A（T127 认证 auth-v2 全量回流，待拍板）
+- 结果：awaiting_human（代码/自动验证/三视口+深色截图对照自检完成，按截图拍板口径待人类确认）；改动：`/login`、`/register`、`/forgot` 按 B19 auth-v2 回流（单按钮 `.methodTab` 切换、字段错误下沉并聚焦首个错误、通用错误块无图标位于协议行与主按钮之间、注册字段顺序 邮箱→验证码→密码→确认密码 与密码提示、找回步骤条/身份条/`primarySpaced`/动态标题与返回/`fromSettings` 回 `/settings/account`、成功回登录区分 `reset=1` / `reset=settings`、统一 `AUTH_LOGIN_RATE_LIMITED` 倒计时锁定、保留停用块/未注册提示/SMTP 失败/`RESET_TICKET_INVALID` 回退邮箱步骤）；新增认证页脚（备案号 · support@odopen.top，不复用 PublicFooter）与 `AuthThemeSync`（`localStorage['ragbase.theme']` → `html[data-theme]`）；`globals.css` 新增 20 个 `--color-auth-*` 浅/深令牌与 `--shadow-auth-control`，`--auth-*` 仅别名映射，清理旧认证弹窗/旧认证页脚样式与孤立 `--color-success-strong`，`design_tokens.json` 重新生成（94/94）；`auth.module.css` 追加 auth-v2 覆盖规则且 0 个十六进制色值；未上调 HEX_BASELINE（globals hex 240/264）。
+- 验证：`node scripts/generate_tokens.mjs --check` 幂等一致；定向 vitest 5 文件 62 用例通过（设计令牌守卫、主题令牌守卫、认证表单、认证表单结构合同含 auth-v2 断言、反馈契约）；`tests/integration/auth.integration.test.ts` 14/14 通过（隔离测试库）；`npx tsc --noEmit`、改动文件 ESLint、改动文件 Prettier 检查、生产构建通过；`tests/e2e/auth.spec.ts` 10/10 通过（含新增「5 次错误后 429 倒计时锁定」「清除 reset_ticket 后提交回到邮箱步骤提示会话失效」）；三视口（1440×900 / 1000×760 / 390×844）× 浅/深 共 18 组截图对照锁定原型：P0/P1=0，最大差量 0.314%（残差仅剩原型未内嵌 `Outfit` 品牌字体回退系统字形的品牌字标字宽约 4px，属 P2），无 pageerror、无横向溢出。
+- 证据：`output/b32a/`（`prototype/`、`after/`、`diff/`、`diff_report.json`）；锁定原型只读 sha256 `43e392188eaa2ea9a89baba06b0605f52113d934df077e01f319adde64d9ad4a`。
+- 人类动作：查看三视口浅/深对比截图拍板；下一步：通过后将 T127 改 `done`，继续 B32C（T130 收口链路前）。

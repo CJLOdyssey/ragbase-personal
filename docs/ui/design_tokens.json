@@ -4,8 +4,8 @@
   "generatedInto": "src/app/globals.css",
   "rule": "色值只允许出现在令牌定义文件与品牌位图常量中；改色只改本文件再跑 --write-css。",
   "counts": {
-    "light": 74,
-    "dark": 74
+    "light": 94,
+    "dark": 94
   },
   "tokens": {
     "color-accent": {
@@ -127,10 +127,6 @@
     "color-success-border": {
       "light": "#a7dfc6",
       "dark": "#265741"
-    },
-    "color-success-strong": {
-      "light": "#0a5636",
-      "dark": "#6ed3a1"
     },
     "color-success-tint": {
       "light": "#e9f7f0",
@@ -307,6 +303,86 @@
     "color-auth-border-muted": {
       "light": "rgba(102, 112, 133, 0.32)",
       "dark": "rgba(102, 112, 133, 0.32)"
+    },
+    "color-auth-page-bg": {
+      "light": "#ffffff",
+      "dark": "#15171c"
+    },
+    "color-auth-field": {
+      "light": "#f7f8fa",
+      "dark": "#1e2027"
+    },
+    "color-auth-field-focus": {
+      "light": "#ffffff",
+      "dark": "#23262f"
+    },
+    "color-auth-line": {
+      "light": "#d5dbe5",
+      "dark": "#343845"
+    },
+    "color-auth-line-strong": {
+      "light": "#98a2b3",
+      "dark": "#5a6273"
+    },
+    "color-auth-ink": {
+      "light": "#182132",
+      "dark": "#f1f3f7"
+    },
+    "color-auth-ink-2": {
+      "light": "#475467",
+      "dark": "#c7ccd6"
+    },
+    "color-auth-ink-3": {
+      "light": "#667085",
+      "dark": "#9aa1ad"
+    },
+    "color-auth-placeholder": {
+      "light": "#667085",
+      "dark": "#7f8796"
+    },
+    "color-auth-accent": {
+      "light": "#1f6feb",
+      "dark": "#8fb2ff"
+    },
+    "color-auth-accent-hover": {
+      "light": "#1758c4",
+      "dark": "#a8c4ff"
+    },
+    "color-auth-primary-bg": {
+      "light": "#1f6feb",
+      "dark": "#2f62e8"
+    },
+    "color-auth-primary-bg-hover": {
+      "light": "#1758c4",
+      "dark": "#3b6ef5"
+    },
+    "color-auth-brand": {
+      "light": "#1f6feb",
+      "dark": "#7aa7ff"
+    },
+    "color-auth-error-tint": {
+      "light": "#fff5f4",
+      "dark": "#2c1c1d"
+    },
+    "color-auth-error-line": {
+      "light": "#e39b95",
+      "dark": "#7a3d3a"
+    },
+    "color-auth-step-bg": {
+      "light": "#f2f4f7",
+      "dark": "#22252d"
+    },
+    "color-auth-step-active-bg": {
+      "light": "#edf4ff",
+      "dark": "#25324d"
+    },
+    "color-auth-step-active-text": {
+      "light": "#1f6feb",
+      "dark": "#a8c4ff"
+    },
+    "color-auth-ring": {
+      "light": "rgba(31, 111, 235, 0.16)",
+      "dark": "rgba(143, 178, 255, 0.2)"
     }
   }
 }

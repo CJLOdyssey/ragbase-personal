@@ -3,15 +3,25 @@ import { ApiError } from '@/lib/ui/api_client';
 import {
   AUTH_EMAIL_MAX_LENGTH,
   AUTH_RESEND_SECONDS,
+  CONFIRM_PASSWORD_ERROR,
+  LOGIN_EMAIL_ERROR,
+  LOGIN_PASSWORD_ERROR,
+  PASSWORD_HINT,
+  PASSWORD_LENGTH_ERROR,
+  VERIFICATION_CODE_ERROR,
   computeCountdownSeconds,
   createResendCountdown,
+  describeAuthSubmitError,
   describePasswordLoginError,
   describeSendCodeError,
   describeVerifyError,
+  formatRateLimitMessage,
   isValidLoginEmail,
   isValidVerificationCode,
   normalizeLoginEmail,
   resolvePolicyHref,
+  validateNewPassword,
+  validatePasswordConfirm,
 } from '@/lib/ui/auth_form';
 
 describe('login form contract', () => {
@@ -176,6 +186,106 @@ describe('login form contract', () => {
       message: '邮箱或密码不正确',
       kind: 'error',
       retryAfterSeconds: null,
+    });
+  });
+
+  it('uses the locked prototype validation copy', () => {
+    expect(LOGIN_EMAIL_ERROR).toBe('请输入正确的邮箱地址');
+    expect(LOGIN_PASSWORD_ERROR).toBe('请输入密码');
+    expect(VERIFICATION_CODE_ERROR).toBe('请输入 6 位数字验证码');
+    expect(PASSWORD_LENGTH_ERROR).toBe('密码长度需为 12–128 位');
+    expect(CONFIRM_PASSWORD_ERROR).toBe('请再次输入新密码');
+    expect(PASSWORD_HINT).toBe('需 12–128 位，建议混合使用字母、数字和符号');
+  });
+
+  it('validates new password length before the shared policy and compares confirm only when valid', () => {
+    expect(validateNewPassword('', 'user@example.test')).toBe(PASSWORD_LENGTH_ERROR);
+    expect(validateNewPassword('a'.repeat(11), 'user@example.test')).toBe(PASSWORD_LENGTH_ERROR);
+    expect(validateNewPassword('a'.repeat(129), 'user@example.test')).toBe(PASSWORD_LENGTH_ERROR);
+    expect(validateNewPassword('user@example.test', 'user@example.test')).toBe(
+      '密码不能与邮箱地址或其前缀相同',
+    );
+    expect(validateNewPassword('correct-horse-battery', 'user@example.test')).toBeNull();
+
+    expect(
+      validatePasswordConfirm('correct-horse-battery', 'correct-horse-battery', null),
+    ).toBeNull();
+    expect(validatePasswordConfirm('correct-horse-battery', '', null)).toBe(CONFIRM_PASSWORD_ERROR);
+    expect(validatePasswordConfirm('correct-horse-battery', 'other-password-123', null)).toBe(
+      CONFIRM_PASSWORD_ERROR,
+    );
+    expect(validatePasswordConfirm('', '', PASSWORD_LENGTH_ERROR)).toBeNull();
+  });
+
+  it('maps verify and submit rate limits into a shared countdown lock', () => {
+    expect(formatRateLimitMessage(42)).toBe('尝试过于频繁，请在 42 秒后重试');
+    expect(formatRateLimitMessage(0)).toBe('尝试过于频繁，请在 0 秒后重试');
+
+    const verifyLimited = describeVerifyError(
+      new ApiError({
+        code: 'AUTH_LOGIN_RATE_LIMITED',
+        message: '尝试过于频繁，请在 120 秒后重试',
+        status: 429,
+        details: { retry_after_seconds: 120 },
+      }),
+    );
+    expect(verifyLimited).toEqual({
+      code: 'AUTH_LOGIN_RATE_LIMITED',
+      message: '尝试过于频繁，请在 120 秒后重试',
+      kind: 'rate_limit',
+      retryAfterSeconds: 120,
+    });
+    const verifyLimitedNoDetail = describeVerifyError(
+      new ApiError({ code: 'AUTH_LOGIN_RATE_LIMITED', message: '', status: 429 }),
+    );
+    expect(verifyLimitedNoDetail.kind).toBe('rate_limit');
+    expect(verifyLimitedNoDetail.retryAfterSeconds).toBe(60);
+
+    const submitLimited = describeAuthSubmitError(
+      new ApiError({
+        code: 'AUTH_LOGIN_RATE_LIMITED',
+        message: '',
+        status: 429,
+        details: { retry_after_seconds: 30 },
+      }),
+      '提交失败',
+    );
+    expect(submitLimited).toMatchObject({
+      kind: 'rate_limit',
+      retryAfterSeconds: 30,
+      message: '尝试过于频繁，请在 30 秒后重试',
+    });
+    const submitInvalid = describeAuthSubmitError(
+      new ApiError({
+        code: 'AUTH_CODE_INVALID',
+        message: '验证码不正确或已失效，请重新获取',
+        status: 400,
+      }),
+      '提交失败',
+    );
+    expect(submitInvalid).toMatchObject({
+      kind: 'error',
+      retryAfterSeconds: null,
+      message: '验证码不正确或已失效，请重新获取',
+    });
+    expect(
+      describeAuthSubmitError(
+        new ApiError({ code: 'NETWORK_ERROR', message: 'raw', status: 0 }),
+        '提交失败',
+      ),
+    ).toMatchObject({ code: 'NETWORK_ERROR', message: '网络连接失败，请检查网络后重试' });
+    expect(
+      describeAuthSubmitError(
+        new ApiError({ code: 'EMAIL_ALREADY_REGISTERED', message: '', status: 409 }),
+        '注册失败，请稍后重试',
+      ),
+    ).toMatchObject({
+      kind: 'error',
+      message: '注册失败，请稍后重试',
+    });
+    expect(describeAuthSubmitError(new Error('boom'), '注册失败，请稍后重试')).toMatchObject({
+      code: 'UNEXPECTED_ERROR',
+      kind: 'error',
     });
   });
 

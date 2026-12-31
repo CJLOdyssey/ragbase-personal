@@ -131,7 +131,7 @@ async function openLogin(page: Page, path = '/login'): Promise<void> {
 }
 
 async function switchToCodeLogin(page: Page): Promise<void> {
-  await page.getByRole('tab', { name: '验证码登录' }).click();
+  await page.getByRole('button', { name: '验证码登录' }).click();
   await page.waitForSelector('#loginCode');
 }
 
@@ -240,12 +240,19 @@ test('validates password-mode fields and shows inline agreement links without a 
 
   await page.fill('#loginEmail', 'not-an-email');
   await page.getByRole('button', { name: '登录', exact: true }).click();
-  await expect(page.locator('form [role="alert"]')).toHaveText('请输入有效的邮箱地址');
+  // 双字段错误同时展示，并聚焦首个错误字段（邮箱）。
+  await expect(page.locator('#loginEmailError')).toHaveText('请输入正确的邮箱地址');
+  await expect(page.locator('#loginPasswordError')).toHaveText('请输入密码');
+  await expect(page.locator('#loginEmail')).toBeFocused();
+  await expect(page.locator('#loginEmail')).toHaveAttribute('aria-invalid', 'true');
+  await expect(page.locator('#loginPassword')).toHaveAttribute('aria-invalid', 'true');
   expect(loginRequests).toBe(0);
 
   await page.fill('#loginEmail', 'valid@example.test');
   await page.getByRole('button', { name: '登录', exact: true }).click();
-  await expect(page.locator('form [role="alert"]')).toHaveText('请输入登录密码');
+  await expect(page.locator('#loginEmailError')).toHaveCount(0);
+  await expect(page.locator('#loginPasswordError')).toHaveText('请输入密码');
+  await expect(page.locator('#loginPassword')).toBeFocused();
   expect(loginRequests).toBe(0);
 
   await page.getByRole('link', { name: '立即注册' }).click();
@@ -410,6 +417,80 @@ test('resets a forgotten password through the two-step flow without auto login',
   expect(await hasSessionCookie(page.context())).toBe(true);
 });
 
+test('locks password login with a countdown after five failed attempts', async ({ page }) => {
+  const email = makeEmail('e2e.lock');
+  await flushRedis();
+  await apiRegister(email);
+  await flushRedis();
+  await page.clock.install({ time: new Date() });
+  await openLogin(page);
+
+  await page.fill('#loginEmail', email);
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    await page.fill('#loginPassword', `wrong-password-${attempt}-000`);
+    const [response] = await Promise.all([
+      page.waitForResponse((res) => res.url().endsWith('/api/v1/auth/login/password')),
+      page.getByRole('button', { name: '登录', exact: true }).click(),
+    ]);
+    expect(response.status()).toBe(401);
+    await expect(page.locator('#loginPasswordError')).toHaveCount(0);
+    await expect(page.locator('form [role="alert"]')).toContainText('邮箱或密码不正确');
+  }
+
+  await page.fill('#loginPassword', PASSWORD);
+  const [limited] = await Promise.all([
+    page.waitForResponse((res) => res.url().endsWith('/api/v1/auth/login/password')),
+    page.getByRole('button', { name: '登录', exact: true }).click(),
+  ]);
+  expect(limited.status()).toBe(429);
+  await expect(page.locator('form [role="alert"]')).toHaveText(/尝试过于频繁，请在 \d+ 秒后重试/);
+  await expect(page.getByRole('button', { name: '登录', exact: true })).toBeDisabled();
+  await assertNoSessionCookie(page.context());
+
+  // 倒计时到期后自动解除锁定并收起告警。
+  await page.clock.fastForward(16 * 60_000);
+  await expect(page.locator('form [role="alert"]')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '登录', exact: true })).toBeEnabled();
+});
+
+test('returns to the email step with an expired-session notice when reset_ticket is gone', async ({
+  page,
+  context,
+}) => {
+  const email = makeEmail('e2e.ticket');
+  await flushRedis();
+  await apiRegister(email);
+  await flushRedis();
+  sink.clear();
+
+  await page.goto(`${ORIGIN}/forgot`, { waitUntil: 'networkidle' });
+  await page.waitForSelector('#forgotEmail');
+  await expect(page.locator('ol[aria-label="重置密码步骤"]')).toBeVisible();
+  await page.fill('#forgotEmail', email);
+  await page.getByRole('button', { name: '发送验证码' }).click();
+  await expect.poll(() => sink.messages.length).toBe(1);
+  await page.fill('#forgotCode', sink.lastCode());
+  await page.getByRole('button', { name: '下一步' }).click();
+  await page.waitForSelector('#forgotPassword');
+  expect(page.url()).toContain('step=password');
+  await expect(page.getByText('正在重置')).toBeVisible();
+
+  await context.clearCookies({ name: 'reset_ticket' });
+  await page.fill('#forgotPassword', NEW_PASSWORD);
+  await page.fill('#forgotConfirm', NEW_PASSWORD);
+  const [reset] = await Promise.all([
+    page.waitForResponse((res) => res.url().endsWith('/api/v1/auth/password-reset')),
+    page.getByRole('button', { name: '确认重置' }).click(),
+  ]);
+  expect(reset.status()).toBeGreaterThanOrEqual(400);
+  await page.waitForSelector('#forgotEmail');
+  expect(page.url()).not.toContain('step=password');
+  await expect(page.locator('#forgotEmail')).toBeFocused();
+  await expect(page.locator('form [role="alert"]')).toContainText('重置会话已失效，请重新验证邮箱');
+  await expect(page.getByRole('button', { name: '下一步' })).toBeVisible();
+  await assertNoSessionCookie(page.context());
+});
+
 test('shows SMTP failure state and enforces resend lock in code login', async ({ page }) => {
   const email = makeEmail('e2e.smtp');
   await flushRedis();
@@ -464,7 +545,8 @@ test('public policy pages scroll on mobile and reach the final section and foote
     await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
     await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
     await expect(page.getByRole('heading', { name: lastHeading })).toBeInViewport();
-    await expect(page.locator('.public-footer')).toBeInViewport();
+    // 协议页在 T128/T129 已改用 v2 页脚（rb-legal-footer），按统一 aria-label 定位。
+    await expect(page.locator('footer[aria-label="公开站点页脚"]')).toBeInViewport();
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
     ).toBe(true);

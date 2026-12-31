@@ -108,13 +108,7 @@ describe('提示与反馈实现契约', () => {
     // 禁用底令牌只服务 :disabled，选中态不得复用
     expect(css).not.toMatch(/\.fg-cs-workspace \.fg-cs-navitem\.active \{[^}]*--color-disabled-bg/);
     // 无状态规则不得拿页面底色或半透明灰当背景（页面外壳与深色覆盖除外）
-    const shellAllowed = new Set([
-      'body',
-      '.public-page',
-      '.auth-page',
-      '.auth-gate',
-      '.public-doc-page',
-    ]);
+    const shellAllowed = new Set(['body', '.public-page', '.public-doc-page']);
     const offenders: string[] = [];
     const cssNoComment = css.replace(/\/\*[\s\S]*?\*\//g, '');
     for (const m of cssNoComment.matchAll(/([^{}]*)\{([^{}]*)\}/g)) {
@@ -295,12 +289,26 @@ describe('第二轮反馈整改：单一载体与字段关联', () => {
 
   it('认证错误红统一为 --auth-danger，且不再引用不存在的设计令牌', async () => {
     const css = await read('src/app/globals.css');
-    expect(css).toContain('--auth-danger: #b42318');
+    // 认证页错误红复用语义 --color-danger（浅深主题各自生效），--auth-danger 只做别名映射。
+    expect(css).toMatch(/--color-danger: #b42318;/);
+    expect(css).toMatch(/--color-danger: #ff9d99;/);
+    expect(css).toMatch(/--auth-danger: var\(--color-danger\);/);
     expect(css).not.toContain('--color-surface-muted');
     expect(css).not.toContain('--color-text-secondary');
 
     const authCss = await read('src/app/(auth)/auth.module.css');
     expect(authCss).toContain('var(--auth-danger)');
+    // auth-v2 认证页令牌：浅/深值登记为 --color-auth-*，--auth-* 只做别名，组件样式零字面色值。
+    expect(css).toMatch(/--color-auth-page-bg: #ffffff;/);
+    expect(css).toMatch(/--color-auth-page-bg: #15171c;/);
+    expect(css).toMatch(/--color-auth-ink: #182132;/);
+    expect(css).toMatch(/--color-auth-ink: #f1f3f7;/);
+    expect(css).toMatch(/--auth-page-bg: var\(--color-auth-page-bg\);/);
+    expect(css).toMatch(/--auth-primary-text: var\(--color-text-on-accent\);/);
+    expect(authCss).toContain('var(--auth-page-bg)');
+    expect(authCss).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
+    // 旧登录弹窗样式已从 globals 清理，只保留认证页模块样式。
+    expect(css).not.toMatch(/\.auth-gate\b|\.auth-modal\b|\.auth-submit\b|\.auth-agreement\b/);
 
     const kbList = await read('src/app/(app)/knowledge-bases/knowledge_bases_client.tsx');
     expect(kbList).not.toContain('--color-surface-muted');

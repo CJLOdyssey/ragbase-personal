@@ -8,11 +8,13 @@ export interface BrandLockupProps {
   siteName: string;
 }
 
-/** Default RagBase gradient ribbon icon + lowercase wordmark, or configured site logo. */
+/** Default RagBase gradient ribbon icon + wordmark, or configured site logo. */
 export function BrandLockup({ customLogoUrl, siteName }: BrandLockupProps) {
-  if (customLogoUrl) {
-    return (
-      <div className={styles.brandTop} aria-label={siteName}>
+  // 默认站点保留小写 ragbase 字标；站点改名后品牌名跟随站点配置展示。
+  const shownName = siteName === 'RagBase' ? 'ragbase' : siteName;
+  return (
+    <div className={styles.brandTop} aria-label={siteName}>
+      {customLogoUrl ? (
         <Image
           className={styles.customLogo}
           src={customLogoUrl}
@@ -21,14 +23,10 @@ export function BrandLockup({ customLogoUrl, siteName }: BrandLockupProps) {
           height={46}
           unoptimized
         />
-        <span className={styles.brandName}>{siteName}</span>
-      </div>
-    );
-  }
-  return (
-    <div className={styles.brandTop} aria-label="RagBase">
-      <BrandLogo size={46} className={styles.brandLogo} />
-      <span className={styles.brandName}>ragbase</span>
+      ) : (
+        <BrandLogo size={46} className={styles.brandLogo} />
+      )}
+      <span className={styles.brandName}>{shownName}</span>
     </div>
   );
 }

@@ -37,14 +37,17 @@ export default async function LoginPage({ searchParams }: LoginPageProps) {
 
   const siteConfig = await getPublicSiteConfigSafe();
   const logoUrl = siteConfig.logo_url || DEFAULT_LOGO_URL;
+  const resetParam = first(query.reset);
   const statusMessage =
-    first(query.reset) === '1'
-      ? '密码已重置，请使用新密码登录'
-      : first(query.logout) === '1'
-        ? '已安全退出登录'
-        : first(query.deleted) === '1'
-          ? '账号已注销，所有登录会话已失效'
-          : null;
+    resetParam === 'settings'
+      ? '登录密码已修改，请使用新密码重新登录'
+      : resetParam === '1'
+        ? '密码已重置，请使用新密码登录'
+        : first(query.logout) === '1'
+          ? '已安全退出登录'
+          : first(query.deleted) === '1'
+            ? '账号已注销，所有登录会话已失效'
+            : null;
 
   return (
     <LoginForm

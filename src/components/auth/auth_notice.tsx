@@ -11,6 +11,8 @@ export interface AuthNoticeProps {
   action?: ReactNode;
   /** inline：无边框文字行（字段级）；block：带底色与边框的表单级提示块。 */
   variant?: 'inline' | 'block';
+  /** 表单级通用错误块按原型不带图标；字段级提示默认保留图标。 */
+  showIcon?: boolean;
 }
 
 function NoticeIcon({ kind }: { kind: AuthNoticeKind }) {
@@ -25,6 +27,7 @@ export function AuthNotice({
   id,
   action,
   variant = 'inline',
+  showIcon = true,
 }: AuthNoticeProps) {
   const tone =
     kind === 'success'
@@ -45,7 +48,7 @@ export function AuthNotice({
       className={className}
       role={kind === 'error' || kind === 'warning' || kind === 'suspended' ? 'alert' : 'status'}
     >
-      <NoticeIcon kind={kind} />
+      {showIcon ? <NoticeIcon kind={kind} /> : null}
       <span className={styles.formNoticeMessage}>{children}</span>
       {action ? <span className={styles.formNoticeAction}>{action}</span> : null}
     </div>

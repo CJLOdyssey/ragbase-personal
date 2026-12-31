@@ -7,19 +7,26 @@ import { AuthNotice } from '@/components/auth/auth_notice';
 import { AuthShell } from '@/components/auth/auth_shell';
 import { EmailCodeField } from '@/components/auth/email_code_field';
 import { PasswordField } from '@/components/auth/password_field';
+import { useRateLimitLock } from '@/components/auth/use_rate_limit_lock';
 import styles from '@/app/(auth)/auth.module.css';
-import { validatePasswordPolicy } from '@/lib/auth/password_policy';
 import { ApiError, apiRequest, getApiErrorMessage } from '@/lib/ui/api_client';
 import {
   AUTH_EMAIL_MAX_LENGTH,
   AUTH_RESEND_SECONDS,
   type AuthFeedback,
+  LOGIN_EMAIL_ERROR,
+  PASSWORD_HINT,
+  VERIFICATION_CODE_ERROR,
   computeCountdownSeconds,
   createResendCountdown,
+  describeAuthSubmitError,
   describeSendCodeError,
+  formatRateLimitMessage,
   isValidLoginEmail,
   isValidVerificationCode,
   normalizeLoginEmail,
+  validateNewPassword,
+  validatePasswordConfirm,
 } from '@/lib/ui/auth_form';
 
 function buildHref(path: string, params: Record<string, string | undefined>): string {
@@ -40,7 +47,14 @@ export interface RegisterFormProps {
   initialEmail: string;
 }
 
-/** Open registration: email + password + register-purpose email code. */
+interface RegisterFieldErrors {
+  email?: string;
+  code?: string;
+  password?: string;
+  confirm?: string;
+}
+
+/** Open registration: email + register-purpose code + password + confirm password. */
 export function RegisterForm({
   siteName,
   customLogoUrl,
@@ -54,11 +68,8 @@ export function RegisterForm({
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
   const [code, setCode] = useState('');
-  const [emailError, setEmailError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<RegisterFieldErrors>({});
   const [emailRegistered, setEmailRegistered] = useState(false);
-  const [passwordError, setPasswordError] = useState<string | null>(null);
-  const [confirmError, setConfirmError] = useState<string | null>(null);
-  const [codeError, setCodeError] = useState<string | null>(null);
   const [general, setGeneral] = useState<AuthFeedback | null>(null);
   const [showLoginLink, setShowLoginLink] = useState(false);
   const [codeSent, setCodeSent] = useState(false);
@@ -67,6 +78,11 @@ export function RegisterForm({
   const [submitting, setSubmitting] = useState(false);
   const [countdown, setCountdown] = useState(0);
   const [resendDeadline, setResendDeadline] = useState<number | null>(null);
+  const {
+    remaining: rateLimitRemaining,
+    locked: rateLimited,
+    start: startRateLimit,
+  } = useRateLimitLock();
 
   const emailRef = useRef<HTMLInputElement>(null);
   const passwordRef = useRef<HTMLInputElement>(null);
@@ -116,9 +132,13 @@ export function RegisterForm({
     setCountdown(0);
   };
 
+  const focusField = (target: HTMLInputElement | null) => {
+    window.requestAnimationFrame(() => target?.focus());
+  };
+
   const handleEmailChange = (value: string) => {
     setEmail(value);
-    setEmailError(null);
+    setFieldErrors((current) => ({ ...current, email: undefined }));
     setEmailRegistered(false);
     setGeneral(null);
     const normalized = normalizeLoginEmail(value);
@@ -129,25 +149,25 @@ export function RegisterForm({
       setCodeSent(false);
       setSentEmail('');
       setCode('');
-      setCodeError(null);
+      setFieldErrors((current) => ({ ...current, code: undefined }));
       clearResendLock();
     }
   };
 
   const handleSendCode = async () => {
-    if (sendingRef.current || submittingRef.current) return;
+    if (sendingRef.current || submittingRef.current || rateLimited) return;
     if (computeCountdownSeconds(deadlineRef.current, Date.now()) > 0) return;
     const normalized = normalizeLoginEmail(email);
     if (!isValidLoginEmail(normalized)) {
-      setEmailError('请输入有效的邮箱地址');
+      setFieldErrors((current) => ({ ...current, email: LOGIN_EMAIL_ERROR }));
       setEmailRegistered(false);
-      emailRef.current?.focus();
+      focusField(emailRef.current);
       return;
     }
     sendingRef.current = true;
     setSending(true);
     setGeneral(null);
-    setEmailError(null);
+    setFieldErrors((current) => ({ ...current, email: undefined }));
     setEmailRegistered(false);
     const controller = new AbortController();
     controllerRef.current = controller;
@@ -165,12 +185,15 @@ export function RegisterForm({
     } catch (error) {
       if (controller.signal.aborted) return;
       if (error instanceof ApiError && error.code === 'EMAIL_ALREADY_REGISTERED') {
-        setEmailError('该邮箱已注册，请直接登录或找回密码');
+        setFieldErrors((current) => ({
+          ...current,
+          email: '该邮箱已注册，请直接登录或找回密码',
+        }));
         setEmailRegistered(true);
         return;
       }
       const next = describeSendCodeError(error);
-      setGeneral(next);
+      setGeneral({ ...next, kind: next.kind === 'smtp' ? 'smtp' : 'error' });
       if (next.retryAfterSeconds) applyResendLock(next.retryAfterSeconds);
     } finally {
       if (controllerRef.current === controller) controllerRef.current = null;
@@ -181,41 +204,35 @@ export function RegisterForm({
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (submittingRef.current || sendingRef.current) return;
+    if (submittingRef.current || sendingRef.current || rateLimited) return;
     const normalized = normalizeLoginEmail(email);
-    let firstInvalid: HTMLInputElement | null = null;
-    setEmailError(null);
+    const nextErrors: RegisterFieldErrors = {};
     setEmailRegistered(false);
-    setPasswordError(null);
-    setConfirmError(null);
-    setCodeError(null);
     setGeneral(null);
     setShowLoginLink(false);
 
-    if (!isValidLoginEmail(normalized)) {
-      setEmailError('请输入有效的邮箱地址');
-      firstInvalid = emailRef.current;
-    }
-    const policy = validatePasswordPolicy(password, normalized);
-    if (!policy.ok) {
-      setPasswordError(policy.message);
-      firstInvalid ??= passwordRef.current;
-    }
-    if (!confirm) {
-      setConfirmError('请再次输入密码');
-      firstInvalid ??= confirmRef.current;
-    } else if (password !== confirm) {
-      setConfirmError('两次输入的密码不一致');
-      firstInvalid ??= confirmRef.current;
-    }
-    if (!isValidVerificationCode(code)) {
-      setCodeError('请输入 6 位数字验证码');
-      firstInvalid ??= codeRef.current;
-    }
+    if (!isValidLoginEmail(normalized)) nextErrors.email = LOGIN_EMAIL_ERROR;
+    if (!isValidVerificationCode(code)) nextErrors.code = VERIFICATION_CODE_ERROR;
+    const passwordError = validateNewPassword(password, normalized);
+    if (passwordError) nextErrors.password = passwordError;
+    const confirmError = validatePasswordConfirm(password, confirm, passwordError);
+    if (confirmError) nextErrors.confirm = confirmError;
+
+    const firstInvalid = nextErrors.email
+      ? emailRef.current
+      : nextErrors.code
+        ? codeRef.current
+        : nextErrors.password
+          ? passwordRef.current
+          : nextErrors.confirm
+            ? confirmRef.current
+            : null;
     if (firstInvalid) {
-      firstInvalid.focus();
+      setFieldErrors(nextErrors);
+      focusField(firstInvalid);
       return;
     }
+    setFieldErrors({});
 
     submittingRef.current = true;
     setSubmitting(true);
@@ -236,16 +253,25 @@ export function RegisterForm({
       if (controller.signal.aborted) return;
       if (error instanceof ApiError) {
         if (error.code === 'PASSWORD_POLICY_VIOLATION') {
-          setPasswordError(getApiErrorMessage(error, '密码不符合要求'));
-          window.requestAnimationFrame(() => passwordRef.current?.focus());
+          setFieldErrors((current) => ({
+            ...current,
+            password: getApiErrorMessage(error, '密码不符合要求'),
+          }));
+          focusField(passwordRef.current);
         } else if (error.code === 'EMAIL_ALREADY_REGISTERED') {
-          setEmailError('该邮箱已注册，请直接登录或找回密码');
+          setFieldErrors((current) => ({
+            ...current,
+            email: '该邮箱已注册，请直接登录或找回密码',
+          }));
           setEmailRegistered(true);
-          window.requestAnimationFrame(() => emailRef.current?.focus());
+          focusField(emailRef.current);
         } else if (error.code === 'AUTH_CODE_INVALID' || error.code === 'AUTH_CODE_EXPIRED') {
-          setCodeError(getApiErrorMessage(error, '验证码不正确或已失效，请重新获取'));
+          setFieldErrors((current) => ({
+            ...current,
+            code: getApiErrorMessage(error, '验证码不正确或已失效，请重新获取'),
+          }));
           setCode('');
-          window.requestAnimationFrame(() => codeRef.current?.focus());
+          focusField(codeRef.current);
         } else if (error.code === 'SERVICE_UNAVAILABLE') {
           setGeneral({
             code: error.code,
@@ -254,28 +280,15 @@ export function RegisterForm({
             retryAfterSeconds: null,
           });
           setShowLoginLink(true);
-        } else if (error.code === 'NETWORK_ERROR') {
-          setGeneral({
-            code: error.code,
-            message: '网络连接失败，请检查网络后重试',
-            kind: 'error',
-            retryAfterSeconds: null,
-          });
         } else {
-          setGeneral({
-            code: error.code,
-            message: getApiErrorMessage(error, '注册失败，请稍后重试'),
-            kind: 'error',
-            retryAfterSeconds: null,
-          });
+          const next = describeAuthSubmitError(error, '注册失败，请稍后重试');
+          setGeneral(next);
+          if (next.kind === 'rate_limit' && next.retryAfterSeconds) {
+            startRateLimit(next.retryAfterSeconds);
+          }
         }
       } else {
-        setGeneral({
-          code: 'UNEXPECTED_ERROR',
-          message: '注册失败，请稍后重试',
-          kind: 'error',
-          retryAfterSeconds: null,
-        });
+        setGeneral(describeAuthSubmitError(error, '注册失败，请稍后重试'));
       }
     } finally {
       if (controllerRef.current === controller) controllerRef.current = null;
@@ -292,12 +305,30 @@ export function RegisterForm({
     email: normalizeLoginEmail(email) || undefined,
     next: nextParam,
   });
+  const showRateLimitNotice = general?.kind === 'rate_limit' && rateLimited;
+  const generalNode =
+    general && (general.kind !== 'rate_limit' || showRateLimitNotice) ? (
+      <AuthNotice variant="block" showIcon={false} kind={showRateLimitNotice ? 'warning' : 'error'}>
+        {showRateLimitNotice ? formatRateLimitMessage(rateLimitRemaining) : general.message}
+        {showLoginLink ? (
+          <>
+            {' '}
+            <Link className={styles.noticeLink} href={loginHref}>
+              前往登录
+            </Link>
+          </>
+        ) : null}
+      </AuthNotice>
+    ) : null;
+  const emailError = fieldErrors.email;
+  const codeError = fieldErrors.code;
+  const passwordError = fieldErrors.password;
+  const confirmError = fieldErrors.confirm;
 
   return (
     <AuthShell
       title="注册账号"
-      description="使用邮箱创建你的 RagBase 账号"
-      hideHeading
+      description={`使用邮箱创建你的 ${siteName} 账号`}
       pageKind="register"
       customLogoUrl={customLogoUrl}
       siteName={siteName}
@@ -309,19 +340,7 @@ export function RegisterForm({
         aria-busy={submitting}
         onSubmit={handleSubmit}
       >
-        {general ? (
-          <AuthNotice variant="block" kind={general.kind === 'rate_limit' ? 'warning' : 'error'}>
-            {general.message}
-            {showLoginLink ? (
-              <>
-                {' '}
-                <Link className={styles.noticeLink} href={loginHref}>
-                  前往登录
-                </Link>
-              </>
-            ) : null}
-          </AuthNotice>
-        ) : null}
+        {generalNode}
 
         <div className={styles.field}>
           <label className={styles.fieldLabel} htmlFor="regEmail">
@@ -358,27 +377,48 @@ export function RegisterForm({
           ) : null}
         </div>
 
+        <EmailCodeField
+          id="regCode"
+          value={code}
+          onChange={(value) => {
+            setCode(value);
+            if (codeError) setFieldErrors((current) => ({ ...current, code: undefined }));
+          }}
+          onSend={() => void handleSendCode()}
+          sending={sending}
+          codeSent={codeSent}
+          sentHint={codeSent ? `验证码已发送至 ${email}` : undefined}
+          sentHintId="regCodeHint"
+          countdown={countdown}
+          disabled={submitting}
+          invalid={Boolean(codeError)}
+          error={codeError}
+          errorId="regCodeError"
+          inputRef={codeRef}
+        />
+
         <PasswordField
           id="regPassword"
           label="设置密码，至少 12 位"
           value={password}
           onChange={(value) => {
             setPassword(value);
-            setPasswordError(null);
-            setConfirmError(null);
+            setFieldErrors((current) => ({
+              ...current,
+              password: undefined,
+              confirm: undefined,
+            }));
           }}
           placeholder="请设置密码（12–128 位）"
           autoComplete="new-password"
           disabled={busy}
           invalid={Boolean(passwordError)}
-          errorId={passwordError ? 'regPasswordError' : undefined}
+          error={passwordError}
+          errorId="regPasswordError"
+          hint={PASSWORD_HINT}
+          hintId="regPasswordHint"
           inputRef={passwordRef}
         />
-        {passwordError ? (
-          <div id="regPasswordError" className={styles.fieldError} role="alert">
-            {passwordError}
-          </div>
-        ) : null}
 
         <PasswordField
           id="regConfirm"
@@ -386,43 +426,16 @@ export function RegisterForm({
           value={confirm}
           onChange={(value) => {
             setConfirm(value);
-            setConfirmError(null);
+            if (confirmError) setFieldErrors((current) => ({ ...current, confirm: undefined }));
           }}
           placeholder="请再次输入密码"
           autoComplete="new-password"
           disabled={busy}
           invalid={Boolean(confirmError)}
-          errorId={confirmError ? 'regConfirmError' : undefined}
+          error={confirmError}
+          errorId="regConfirmError"
           inputRef={confirmRef}
         />
-        {confirmError ? (
-          <div id="regConfirmError" className={styles.fieldError} role="alert">
-            {confirmError}
-          </div>
-        ) : null}
-
-        <EmailCodeField
-          id="regCode"
-          value={code}
-          onChange={(value) => {
-            setCode(value);
-            setCodeError(null);
-          }}
-          onSend={() => void handleSendCode()}
-          sending={sending}
-          codeSent={codeSent}
-          sentHint={codeSent ? `验证码已发送至 ${email}` : undefined}
-          countdown={countdown}
-          disabled={submitting}
-          invalid={Boolean(codeError)}
-          errorId={codeError ? 'regCodeError' : undefined}
-          inputRef={codeRef}
-        />
-        {codeError ? (
-          <div id="regCodeError" className={styles.fieldError} role="alert">
-            {codeError}
-          </div>
-        ) : null}
 
         <p className={styles.legal}>
           注册即代表已阅读并同意我们的 <Link href={termsHref}>用户协议</Link> 与{' '}
@@ -432,7 +445,7 @@ export function RegisterForm({
         <button
           className={`${styles.primary} ${submitting ? styles.loading : ''}`}
           type="submit"
-          disabled={busy}
+          disabled={busy || rateLimited}
         >
           <span className={styles.spinner} aria-hidden="true" />
           <span>{submitting ? '注册中…' : '注册'}</span>

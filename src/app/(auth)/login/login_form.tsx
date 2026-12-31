@@ -8,17 +8,22 @@ import { AuthShell } from '@/components/auth/auth_shell';
 import { useToast } from '@/components/ui/toast';
 import { EmailCodeField } from '@/components/auth/email_code_field';
 import { PasswordField } from '@/components/auth/password_field';
+import { useRateLimitLock } from '@/components/auth/use_rate_limit_lock';
 import styles from '@/app/(auth)/auth.module.css';
 import { ApiError, apiRequest } from '@/lib/ui/api_client';
 import {
   AUTH_EMAIL_MAX_LENGTH,
   AUTH_RESEND_SECONDS,
   type AuthFeedback,
+  LOGIN_EMAIL_ERROR,
+  LOGIN_PASSWORD_ERROR,
+  VERIFICATION_CODE_ERROR,
   computeCountdownSeconds,
   createResendCountdown,
   describePasswordLoginError,
   describeSendCodeError,
   describeVerifyError,
+  formatRateLimitMessage,
   isValidLoginEmail,
   isValidVerificationCode,
   normalizeLoginEmail,
@@ -75,8 +80,11 @@ export function LoginForm({
   }>({});
   const [suspended, setSuspended] = useState(false);
   const [accountNotFound, setAccountNotFound] = useState(false);
-  const [rateLimitDeadline, setRateLimitDeadline] = useState(0);
-  const [rateLimitRemaining, setRateLimitRemaining] = useState(0);
+  const {
+    remaining: rateLimitRemaining,
+    locked: rateLimited,
+    start: startRateLimit,
+  } = useRateLimitLock();
 
   const emailRef = useRef<HTMLInputElement>(null);
   const passwordRef = useRef<HTMLInputElement>(null);
@@ -108,26 +116,6 @@ export function LoginForm({
     router.replace(`${window.location.pathname}${query ? `?${query}` : ''}`, { scroll: false });
     showToast(statusMessage, tone);
   }, [router, statusMessage, showToast]);
-
-  useEffect(() => {
-    if (!rateLimitDeadline) return;
-    let active = true;
-    const update = () => {
-      if (!active) return;
-      const remaining = Math.max(0, Math.ceil((rateLimitDeadline - Date.now()) / 1000));
-      setRateLimitRemaining(remaining);
-      if (remaining <= 0) {
-        setRateLimitDeadline(0);
-        setFeedback((current) => (current?.kind === 'rate_limit' ? null : current));
-      }
-    };
-    update();
-    const timer = window.setInterval(update, 250);
-    return () => {
-      active = false;
-      window.clearInterval(timer);
-    };
-  }, [rateLimitDeadline]);
 
   useEffect(() => {
     if (!resendDeadline) return;
@@ -170,6 +158,10 @@ export function LoginForm({
     setAccountNotFound(false);
   };
 
+  const focusField = (target: HTMLInputElement | null) => {
+    window.requestAnimationFrame(() => target?.focus());
+  };
+
   const handleEmailChange = (value: string) => {
     setEmail(value);
     const normalized = normalizeLoginEmail(value);
@@ -191,6 +183,7 @@ export function LoginForm({
     setFeedback(null);
     setSuspended(false);
     setAccountNotFound(false);
+    setFieldErrors({});
     if (next === 'code') {
       window.requestAnimationFrame(() => (codeSent ? codeRef.current : emailRef.current)?.focus());
     } else {
@@ -216,12 +209,12 @@ export function LoginForm({
   };
 
   const handleSendCode = async () => {
-    if (sendingRef.current || submittingRef.current || suspended) return;
+    if (sendingRef.current || submittingRef.current || suspended || rateLimited) return;
     if (computeCountdownSeconds(deadlineRef.current, Date.now()) > 0) return;
     const normalized = normalizeLoginEmail(email);
     if (!isValidLoginEmail(normalized)) {
-      setFieldErrors({ email: '请输入有效的邮箱地址' });
-      emailRef.current?.focus();
+      setFieldErrors({ email: LOGIN_EMAIL_ERROR });
+      focusField(emailRef.current);
       return;
     }
     setFieldErrors({});
@@ -250,7 +243,8 @@ export function LoginForm({
         return;
       }
       const next = describeSendCodeError(error);
-      setFeedback(next);
+      // 发送验证码的限流走重新发送锁定与消息文案，不进入登录提交的限流倒计时。
+      setFeedback({ ...next, kind: next.kind === 'smtp' ? 'smtp' : 'error' });
       if (next.retryAfterSeconds) applyResendLock(next.retryAfterSeconds);
     } finally {
       if (controllerRef.current === controller) controllerRef.current = null;
@@ -264,25 +258,30 @@ export function LoginForm({
     router.refresh();
   };
 
-  const handlePasswordSubmit = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (submittingRef.current || sendingRef.current || suspended) return;
-    if (rateLimitRemaining > 0) return;
-    const normalized = normalizeLoginEmail(email);
-    if (!isValidLoginEmail(normalized)) {
-      setFieldErrors({ email: '请输入有效的邮箱地址' });
-      emailRef.current?.focus();
-      return;
+  const applyLoginFailure = (next: AuthFeedback) => {
+    setFeedback(next);
+    if (next.kind === 'suspended') {
+      setSuspended(true);
+    } else if (next.kind === 'rate_limit' && next.retryAfterSeconds) {
+      startRateLimit(next.retryAfterSeconds);
     }
-    if (!password) {
-      setFieldErrors({ password: '请输入登录密码' });
-      passwordRef.current?.focus();
+  };
+
+  const handlePasswordSubmit = async () => {
+    if (submittingRef.current || sendingRef.current || suspended || rateLimited) return;
+    const normalized = normalizeLoginEmail(email);
+    const nextErrors: { email?: string; password?: string } = {};
+    if (!isValidLoginEmail(normalized)) nextErrors.email = LOGIN_EMAIL_ERROR;
+    if (!password) nextErrors.password = LOGIN_PASSWORD_ERROR;
+    if (nextErrors.email || nextErrors.password) {
+      setFieldErrors(nextErrors);
+      focusField(nextErrors.email ? emailRef.current : passwordRef.current);
       return;
     }
     setFieldErrors({});
+    setFeedback(null);
     submittingRef.current = true;
     setSubmitting(true);
-    setFeedback(null);
     let completed = false;
     const controller = new AbortController();
     controllerRef.current = controller;
@@ -298,15 +297,10 @@ export function LoginForm({
     } catch (error) {
       if (controller.signal.aborted) return;
       const next = describePasswordLoginError(error);
-      setFeedback(next);
-      if (next.kind === 'suspended') setSuspended(true);
-      if (next.kind === 'rate_limit' && next.retryAfterSeconds) {
-        setRateLimitDeadline(Date.now() + next.retryAfterSeconds * 1000);
-        setRateLimitRemaining(next.retryAfterSeconds);
-      }
+      applyLoginFailure(next);
       if (next.code === 'AUTH_INVALID_CREDENTIALS') {
         setPassword('');
-        window.requestAnimationFrame(() => passwordRef.current?.focus());
+        focusField(passwordRef.current);
       }
     } finally {
       if (controllerRef.current === controller) controllerRef.current = null;
@@ -317,23 +311,22 @@ export function LoginForm({
     }
   };
 
-  const handleCodeSubmit = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (submittingRef.current || sendingRef.current || suspended) return;
+  const handleCodeSubmit = async () => {
+    if (submittingRef.current || sendingRef.current || suspended || rateLimited) return;
     const normalized = normalizeLoginEmail(email);
     const trimmedCode = code.trim();
     const nextErrors: { email?: string; code?: string } = {};
-    if (!isValidLoginEmail(normalized)) nextErrors.email = '请输入有效的邮箱地址';
-    if (!isValidVerificationCode(trimmedCode)) nextErrors.code = '请输入 6 位数字验证码';
+    if (!isValidLoginEmail(normalized)) nextErrors.email = LOGIN_EMAIL_ERROR;
+    if (!isValidVerificationCode(trimmedCode)) nextErrors.code = VERIFICATION_CODE_ERROR;
     if (nextErrors.email || nextErrors.code) {
       setFieldErrors(nextErrors);
-      (nextErrors.email ? emailRef : codeRef).current?.focus();
+      focusField(nextErrors.email ? emailRef.current : codeRef.current);
       return;
     }
     setFieldErrors({});
+    setFeedback(null);
     submittingRef.current = true;
     setSubmitting(true);
-    setFeedback(null);
     let completed = false;
     const controller = new AbortController();
     controllerRef.current = controller;
@@ -354,12 +347,10 @@ export function LoginForm({
         return;
       }
       const next = describeVerifyError(error);
-      setFeedback(next);
-      if (next.kind === 'suspended') {
-        setSuspended(true);
-      } else if (next.code === 'AUTH_CODE_INVALID' || next.code === 'AUTH_CODE_EXPIRED') {
+      applyLoginFailure(next);
+      if (next.code === 'AUTH_CODE_INVALID' || next.code === 'AUTH_CODE_EXPIRED') {
         setCode('');
-        window.requestAnimationFrame(() => codeRef.current?.focus());
+        focusField(codeRef.current);
       }
     } finally {
       if (controllerRef.current === controller) controllerRef.current = null;
@@ -367,6 +358,15 @@ export function LoginForm({
         submittingRef.current = false;
         if (!controller.signal.aborted) setSubmitting(false);
       }
+    }
+  };
+
+  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (method === 'password') {
+      void handlePasswordSubmit();
+    } else {
+      void handleCodeSubmit();
     }
   };
 
@@ -378,88 +378,77 @@ export function LoginForm({
     next: nextParam,
   });
   const registerLinkHref = buildHref('/register', { next: nextParam });
-  const emailInvalid = Boolean(fieldErrors.email);
+  const emailError = fieldErrors.email;
+  const emailInvalid = Boolean(emailError);
   const codeInvalid = Boolean(fieldErrors.code);
   const passwordInvalid = Boolean(fieldErrors.password);
-  const rateLimited = rateLimitRemaining > 0;
-  const rateLimitMessage = `尝试过于频繁，请在 ${rateLimitRemaining} 秒后重试`;
-  const feedbackNode = feedback ? (
-    <AuthNotice
-      variant="block"
-      kind={
-        feedback.kind === 'rate_limit'
-          ? 'warning'
-          : feedback.kind === 'suspended'
-            ? 'suspended'
-            : 'error'
-      }
-    >
-      {feedback.kind === 'rate_limit' ? rateLimitMessage : feedback.message}
-    </AuthNotice>
-  ) : null;
+  const showRateLimitNotice = feedback?.kind === 'rate_limit' && rateLimited;
+  const feedbackNode =
+    feedback && (feedback.kind !== 'rate_limit' || showRateLimitNotice) ? (
+      <AuthNotice variant="block" showIcon={false} kind={showRateLimitNotice ? 'warning' : 'error'}>
+        {showRateLimitNotice ? formatRateLimitMessage(rateLimitRemaining) : feedback.message}
+      </AuthNotice>
+    ) : null;
 
   return (
     <AuthShell
-      title="登录 RagBase"
+      title={`登录 ${siteName}`}
       customLogoUrl={customLogoUrl}
       siteName={siteName}
       hideHeading
       pageKind="login"
     >
-      {method === 'password' ? (
-        <form
-          className={styles.form}
-          method="post"
-          noValidate
-          aria-busy={submitting}
-          onSubmit={handlePasswordSubmit}
-          key="password"
-        >
-          {suspended ? (
-            <div className={styles.suspended} role="alert" data-error-code="ACCOUNT_SUSPENDED">
-              <div className={styles.suspendedTitle}>账号已停用</div>
-              <p>账号已被暂停，无法登录。请联系管理员恢复后再试。</p>
-              <button type="button" className={styles.switchEmail} onClick={resetForAnotherEmail}>
-                使用其他邮箱
-              </button>
-            </div>
-          ) : feedbackNode ? (
-            feedbackNode
-          ) : null}
-
-          <div className={styles.field}>
-            <label className={styles.fieldLabel} htmlFor="loginEmail">
-              邮箱
-            </label>
-            <div className={`${styles.control} ${emailInvalid ? styles.invalid : ''}`}>
-              <input
-                ref={emailRef}
-                id="loginEmail"
-                name="email"
-                className={styles.input}
-                type="email"
-                inputMode="email"
-                autoComplete="email"
-                maxLength={AUTH_EMAIL_MAX_LENGTH}
-                placeholder="请输入邮箱地址"
-                value={email}
-                disabled={busy}
-                aria-invalid={emailInvalid || undefined}
-                aria-describedby={emailInvalid ? 'loginEmailError' : undefined}
-                onChange={(event) => {
-                  handleEmailChange(event.target.value);
-                  if (fieldErrors.email)
-                    setFieldErrors((current) => ({ ...current, email: undefined }));
-                }}
-              />
-            </div>
-            {fieldErrors.email ? (
-              <div id="loginEmailError" className={styles.fieldError} role="alert">
-                {fieldErrors.email}
-              </div>
-            ) : null}
+      <form
+        className={styles.form}
+        method="post"
+        noValidate
+        aria-busy={submitting}
+        onSubmit={handleSubmit}
+      >
+        {suspended ? (
+          <div className={styles.suspended} role="alert" data-error-code="ACCOUNT_SUSPENDED">
+            <div className={styles.suspendedTitle}>账号已停用</div>
+            <p>账号已被暂停，无法登录。请联系管理员恢复后再试。</p>
+            <button type="button" className={styles.switchEmail} onClick={resetForAnotherEmail}>
+              使用其他邮箱
+            </button>
           </div>
+        ) : null}
 
+        <div className={styles.field}>
+          <label className={styles.fieldLabel} htmlFor="loginEmail">
+            邮箱
+          </label>
+          <div className={`${styles.control} ${emailInvalid ? styles.invalid : ''}`}>
+            <input
+              ref={emailRef}
+              id="loginEmail"
+              name="email"
+              className={styles.input}
+              type="email"
+              inputMode="email"
+              autoComplete="email"
+              maxLength={AUTH_EMAIL_MAX_LENGTH}
+              placeholder="请输入邮箱地址"
+              value={email}
+              disabled={busy}
+              aria-invalid={emailInvalid || undefined}
+              aria-describedby={emailInvalid ? 'loginEmailError' : undefined}
+              onChange={(event) => {
+                handleEmailChange(event.target.value);
+                if (fieldErrors.email)
+                  setFieldErrors((current) => ({ ...current, email: undefined }));
+              }}
+            />
+          </div>
+          {emailError ? (
+            <div id="loginEmailError" className={styles.fieldError} role="alert">
+              {emailError}
+            </div>
+          ) : null}
+        </div>
+
+        {method === 'password' ? (
           <PasswordField
             id="loginPassword"
             label="密码"
@@ -473,113 +462,11 @@ export function LoginForm({
             autoComplete="current-password"
             disabled={busy}
             invalid={passwordInvalid}
-            errorId={passwordInvalid ? 'loginPasswordError' : undefined}
+            error={fieldErrors.password}
+            errorId="loginPasswordError"
             inputRef={passwordRef}
           />
-          {fieldErrors.password ? (
-            <div id="loginPasswordError" className={styles.fieldError} role="alert">
-              {fieldErrors.password}
-            </div>
-          ) : null}
-
-          <p className={styles.legal}>
-            注册登录即代表已阅读并同意我们的 <Link href={termsHref}>用户协议</Link> 与{' '}
-            <Link href={privacyHref}>隐私政策</Link>
-          </p>
-
-          <div className={styles.formLinks}>
-            <Link href={forgotHref}>忘记密码</Link>
-            <Link href={registerLinkHref}>立即注册</Link>
-          </div>
-
-          <button
-            className={`${styles.primary} ${submitting ? styles.loading : ''}`}
-            type="submit"
-            disabled={busy || suspended || rateLimited}
-          >
-            <span className={styles.spinner} aria-hidden="true" />
-            <span>
-              {submitting ? '登录中…' : rateLimited ? `请等待 ${rateLimitRemaining}s` : '登录'}
-            </span>
-          </button>
-
-          <div className={styles.methodSwitch} role="tablist" aria-label="切换登录方式">
-            <button
-              className={styles.methodTab}
-              type="button"
-              role="tab"
-              aria-selected={true}
-              disabled={busy}
-              onClick={() => switchMethod('password')}
-            >
-              密码登录
-            </button>
-            <button
-              className={styles.methodTab}
-              type="button"
-              role="tab"
-              aria-selected={false}
-              disabled={busy}
-              onClick={() => switchMethod('code')}
-            >
-              验证码登录
-            </button>
-          </div>
-        </form>
-      ) : (
-        <form
-          className={styles.form}
-          method="post"
-          noValidate
-          aria-busy={submitting}
-          onSubmit={handleCodeSubmit}
-          key="code"
-        >
-          {suspended ? (
-            <div className={styles.suspended} role="alert" data-error-code="ACCOUNT_SUSPENDED">
-              <div className={styles.suspendedTitle}>账号已停用</div>
-              <p>账号已被暂停，无法登录。请联系管理员恢复后再试。</p>
-              <button type="button" className={styles.switchEmail} onClick={resetForAnotherEmail}>
-                使用其他邮箱
-              </button>
-            </div>
-          ) : feedbackNode ? (
-            feedbackNode
-          ) : null}
-
-          <div className={styles.field}>
-            <label className={styles.fieldLabel} htmlFor="loginEmail">
-              邮箱
-            </label>
-            <div className={`${styles.control} ${emailInvalid ? styles.invalid : ''}`}>
-              <input
-                ref={emailRef}
-                id="loginEmail"
-                name="email"
-                className={styles.input}
-                type="email"
-                inputMode="email"
-                autoComplete="email"
-                maxLength={AUTH_EMAIL_MAX_LENGTH}
-                placeholder="请输入邮箱地址"
-                value={email}
-                disabled={busy}
-                aria-invalid={emailInvalid || undefined}
-                aria-describedby={emailInvalid ? 'loginEmailError' : undefined}
-                onChange={(event) => {
-                  handleEmailChange(event.target.value);
-                  if (fieldErrors.email)
-                    setFieldErrors((current) => ({ ...current, email: undefined }));
-                }}
-              />
-            </div>
-            {fieldErrors.email ? (
-              <div id="loginEmailError" className={styles.fieldError} role="alert">
-                {fieldErrors.email}
-              </div>
-            ) : null}
-          </div>
-
+        ) : (
           <EmailCodeField
             id="loginCode"
             value={code}
@@ -592,10 +479,12 @@ export function LoginForm({
             sending={sending}
             codeSent={codeSent}
             sentHint={codeSent && !accountNotFound ? `验证码已发送至 ${email}` : undefined}
+            sentHintId="loginCodeHint"
             countdown={countdown}
             disabled={busy && !sending}
             invalid={codeInvalid}
-            errorId={codeInvalid ? 'loginCodeError' : undefined}
+            error={fieldErrors.code}
+            errorId="loginCodeError"
             inputRef={codeRef}
           >
             {accountNotFound ? (
@@ -605,50 +494,40 @@ export function LoginForm({
               </div>
             ) : null}
           </EmailCodeField>
-          {fieldErrors.code ? (
-            <div id="loginCodeError" className={styles.fieldError} role="alert">
-              {fieldErrors.code}
-            </div>
-          ) : null}
+        )}
 
-          <p className={styles.legal}>
-            注册登录即代表已阅读并同意我们的 <Link href={termsHref}>用户协议</Link> 与{' '}
-            <Link href={privacyHref}>隐私政策</Link>
-          </p>
+        <p className={styles.legal}>
+          注册登录即代表已阅读并同意我们的 <Link href={termsHref}>用户协议</Link> 与{' '}
+          <Link href={privacyHref}>隐私政策</Link>
+        </p>
 
+        <div className={styles.formLinks}>
+          <Link href={forgotHref}>忘记密码</Link>
+          <Link href={registerLinkHref}>立即注册</Link>
+        </div>
+
+        {feedbackNode}
+
+        <button
+          className={`${styles.primary} ${submitting ? styles.loading : ''}`}
+          type="submit"
+          disabled={busy || suspended || rateLimited}
+        >
+          <span className={styles.spinner} aria-hidden="true" />
+          <span>{submitting ? '登录中…' : '登录'}</span>
+        </button>
+
+        <div className={styles.methodSwitch}>
           <button
-            className={`${styles.primary} ${submitting ? styles.loading : ''}`}
-            type="submit"
-            disabled={busy || suspended}
+            className={styles.methodTab}
+            type="button"
+            disabled={busy}
+            onClick={() => switchMethod(method === 'password' ? 'code' : 'password')}
           >
-            <span className={styles.spinner} aria-hidden="true" />
-            <span>{submitting ? '登录中…' : '登录'}</span>
+            {method === 'password' ? '验证码登录' : '密码登录'}
           </button>
-
-          <div className={styles.methodSwitch} role="tablist" aria-label="切换登录方式">
-            <button
-              className={styles.methodTab}
-              type="button"
-              role="tab"
-              aria-selected={false}
-              disabled={busy}
-              onClick={() => switchMethod('password')}
-            >
-              密码登录
-            </button>
-            <button
-              className={styles.methodTab}
-              type="button"
-              role="tab"
-              aria-selected={true}
-              disabled={busy}
-              onClick={() => switchMethod('code')}
-            >
-              验证码登录
-            </button>
-          </div>
-        </form>
-      )}
+        </div>
+      </form>
     </AuthShell>
   );
 }

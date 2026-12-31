@@ -1,8 +1,19 @@
+import { validatePasswordPolicy } from '@/lib/auth/password_policy';
 import { ApiError } from './api_client';
 import { isAllowedPolicyUrl } from './site_config';
 
 export const AUTH_RESEND_SECONDS = 60;
 export const AUTH_EMAIL_MAX_LENGTH = 320;
+export const AUTH_PASSWORD_MIN_LENGTH = 12;
+export const AUTH_PASSWORD_MAX_LENGTH = 128;
+
+/** 登录/注册/找回密码三类认证表单的字段校验文案（与锁定原型一致）。 */
+export const LOGIN_EMAIL_ERROR = '请输入正确的邮箱地址';
+export const LOGIN_PASSWORD_ERROR = '请输入密码';
+export const VERIFICATION_CODE_ERROR = '请输入 6 位数字验证码';
+export const PASSWORD_LENGTH_ERROR = '密码长度需为 12–128 位';
+export const CONFIRM_PASSWORD_ERROR = '请再次输入新密码';
+export const PASSWORD_HINT = '需 12–128 位，建议混合使用字母、数字和符号';
 const VERIFICATION_CODE_PATTERN = /^\d{6}$/;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -38,6 +49,30 @@ export function isValidLoginEmail(value: string): boolean {
 /** Validates the 6 digit email verification code. */
 export function isValidVerificationCode(value: string): boolean {
   return VERIFICATION_CODE_PATTERN.test(value.trim());
+}
+
+/** 统一限流倒计时文案：N 为当前剩余秒数。 */
+export function formatRateLimitMessage(seconds: number): string {
+  return `尝试过于频繁，请在 ${Math.max(0, Math.ceil(seconds))} 秒后重试`;
+}
+
+/** 校验新密码：先按原型输出长度提示，其余策略沿用服务端共享密码策略文案。 */
+export function validateNewPassword(password: string, email: string): string | null {
+  if (password.length < AUTH_PASSWORD_MIN_LENGTH || password.length > AUTH_PASSWORD_MAX_LENGTH) {
+    return PASSWORD_LENGTH_ERROR;
+  }
+  const policy = validatePasswordPolicy(password, email);
+  return policy.ok ? null : policy.message;
+}
+
+/** 校验确认密码：仅当新密码本身通过校验时才比较两次输入。 */
+export function validatePasswordConfirm(
+  password: string,
+  confirm: string,
+  passwordError: string | null,
+): string | null {
+  if (passwordError) return null;
+  return confirm === password ? null : CONFIRM_PASSWORD_ERROR;
 }
 
 /** Returns whole seconds remaining until a resend deadline, never negative. */
@@ -151,7 +186,7 @@ export function describePasswordLoginError(error: unknown): AuthFeedback {
   };
 }
 
-/** Maps verification failures, including suspended-account denial. */
+/** Maps verification failures, including suspended-account denial and login rate limits. */
 export function describeVerifyError(error: unknown): AuthFeedback {
   if (error instanceof ApiError) {
     if (error.code === 'ACCOUNT_SUSPENDED') {
@@ -160,6 +195,15 @@ export function describeVerifyError(error: unknown): AuthFeedback {
         message: '账号已被暂停，无法登录。请联系管理员恢复后再试。',
         kind: 'suspended',
         retryAfterSeconds: null,
+      };
+    }
+    if (error.code === 'AUTH_LOGIN_RATE_LIMITED') {
+      const seconds = retryAfterFromError(error) ?? 60;
+      return {
+        code: error.code,
+        message: formatRateLimitMessage(seconds),
+        kind: 'rate_limit',
+        retryAfterSeconds: seconds,
       };
     }
     if (error.code === 'NETWORK_ERROR') {
@@ -180,6 +224,47 @@ export function describeVerifyError(error: unknown): AuthFeedback {
   return {
     code: 'UNEXPECTED_ERROR',
     message: '登录失败，请稍后重试',
+    kind: 'error',
+    retryAfterSeconds: null,
+  };
+}
+
+/**
+ * Maps register / password-reset submit failures into the shared feedback shape.
+ *
+ * `AUTH_LOGIN_RATE_LIMITED` becomes a rate-limit lock with the server retry
+ * window (60 seconds when the response omits it); everything else keeps the
+ * server message or the caller-provided fallback.
+ */
+export function describeAuthSubmitError(error: unknown, fallbackMessage: string): AuthFeedback {
+  if (error instanceof ApiError) {
+    if (error.code === 'AUTH_LOGIN_RATE_LIMITED') {
+      const seconds = retryAfterFromError(error) ?? 60;
+      return {
+        code: error.code,
+        message: formatRateLimitMessage(seconds),
+        kind: 'rate_limit',
+        retryAfterSeconds: seconds,
+      };
+    }
+    if (error.code === 'NETWORK_ERROR') {
+      return {
+        code: error.code,
+        message: '网络连接失败，请检查网络后重试',
+        kind: 'error',
+        retryAfterSeconds: null,
+      };
+    }
+    return {
+      code: error.code,
+      message: error.message || fallbackMessage,
+      kind: 'error',
+      retryAfterSeconds: null,
+    };
+  }
+  return {
+    code: 'UNEXPECTED_ERROR',
+    message: fallbackMessage,
     kind: 'error',
     retryAfterSeconds: null,
   };

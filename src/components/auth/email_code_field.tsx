@@ -15,8 +15,12 @@ export interface EmailCodeFieldProps {
   disabled?: boolean;
   invalid?: boolean;
   errorId?: string;
+  /** 字段级错误文案，渲染在提示之后、字段容器内。 */
+  error?: string | null;
   /** 验证码发送成功后的字段级确认文案（企业规范：成功后必须有明确载体）。 */
   sentHint?: string;
+  /** 发送成功提示的 id；未提供时不进入 aria-describedby（找回密码页按原型不关联）。 */
+  sentHintId?: string;
   inputRef?: RefObject<HTMLInputElement | null>;
   /** Optional extra content directly under the code row (e.g. not-registered CTA). */
   children?: React.ReactNode;
@@ -35,7 +39,9 @@ export function EmailCodeField({
   disabled,
   invalid,
   errorId,
+  error,
   sentHint,
+  sentHintId,
   inputRef,
   children,
 }: EmailCodeFieldProps) {
@@ -47,6 +53,9 @@ export function EmailCodeField({
       : codeSent
         ? '重新发送'
         : '发送验证码';
+  const showHint = Boolean(sentHint) && !error;
+  const resolvedErrorId = error ? (errorId ?? `${id}Error`) : null;
+  const describedBy = [showHint ? sentHintId : null, resolvedErrorId].filter(Boolean).join(' ');
   return (
     <div className={styles.field}>
       <label className={styles.fieldLabel} htmlFor={id}>
@@ -67,12 +76,13 @@ export function EmailCodeField({
             value={value}
             disabled={disabled}
             aria-invalid={invalid || undefined}
-            aria-describedby={errorId || undefined}
+            aria-describedby={describedBy || undefined}
             onChange={(event) => onChange(event.target.value.replace(/[^\d]/g, '').slice(0, 6))}
           />
         </div>
         <button
           type="button"
+          id={`${id}SendBtn`}
           className={styles.sendBtn}
           disabled={disabled || sending || resendLocked}
           aria-label={resendLocked ? `${countdown} 秒后可重新发送验证码` : sendLabel}
@@ -81,9 +91,14 @@ export function EmailCodeField({
           {sendLabel}
         </button>
       </div>
-      {sentHint && !errorId ? (
-        <div className={styles.fieldHint} role="status">
+      {showHint ? (
+        <div id={sentHintId} className={styles.fieldHint} role="status">
           {sentHint}
+        </div>
+      ) : null}
+      {error ? (
+        <div id={resolvedErrorId ?? undefined} className={styles.fieldError} role="alert">
+          {error}
         </div>
       ) : null}
       {children}

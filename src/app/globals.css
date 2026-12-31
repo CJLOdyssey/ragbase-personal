@@ -40,7 +40,6 @@
     --color-overlay: rgba(15, 20, 30, 0.45);
     --color-success: #0f6b45;
     --color-success-border: #a7dfc6;
-    --color-success-strong: #0a5636;
     --color-success-tint: #e9f7f0;
     --color-surface: #ffffff;
     --color-surface-card: #ffffff;
@@ -95,10 +94,10 @@
     --z-modal: 140;
     --z-toast: 200;
 
-    /* Public auth prototype tokens (white-only scope; values locked from UI-14 reference) */
-    --auth-accent: #1f6feb;
-    --auth-accent-deep: #1758c4;
-    --auth-danger: #b42318;
+    /* Public auth prototype tokens: colors map to semantic --color-auth-* tokens. */
+    --auth-accent: var(--color-auth-accent);
+    --auth-accent-deep: var(--color-auth-accent-hover);
+    --auth-danger: var(--color-danger);
     --auth-ok: #067647;
     --auth-font-body:
       'Inter', 'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui,
@@ -138,6 +137,30 @@
     --auth-action-gap-coarse: 18px;
     --auth-action-font-coarse: 16px;
     --auth-footer-size-coarse: 15px;
+    /* auth-v2 aliases (B19 locked prototype): only alias names, colors resolve to --color-auth-* */
+    --auth-page-bg: var(--color-auth-page-bg);
+    --auth-field: var(--color-auth-field);
+    --auth-field-focus: var(--color-auth-field-focus);
+    --auth-line: var(--color-auth-line);
+    --auth-line-strong: var(--color-auth-line-strong);
+    --auth-ink: var(--color-auth-ink);
+    --auth-ink-2: var(--color-auth-ink-2);
+    --auth-ink-3: var(--color-auth-ink-3);
+    --auth-placeholder: var(--color-auth-placeholder);
+    --auth-accent-hover: var(--color-auth-accent-hover);
+    --auth-primary-bg: var(--color-auth-primary-bg);
+    --auth-primary-bg-hover: var(--color-auth-primary-bg-hover);
+    --auth-primary-text: var(--color-text-on-accent);
+    --auth-brand: var(--color-auth-brand);
+    --auth-danger-tint: var(--color-auth-error-tint);
+    --auth-danger-line: var(--color-auth-error-line);
+    --auth-step-bg: var(--color-auth-step-bg);
+    --auth-step-active-bg: var(--color-auth-step-active-bg);
+    --auth-step-active-text: var(--color-auth-step-active-text);
+    --auth-focus-ring: var(--color-auth-ring);
+    --auth-control-shadow: var(--shadow-auth-control);
+    --auth-btn-gap: 28px;
+    --auth-card-width: 400px;
     /* 认证页固定浅色视觉（值与原型一致，深浅主题同值，禁改色只改令牌） */
     --color-auth-surface: #ffffff;
     --color-auth-surface-muted: #eef1f6;
@@ -155,6 +178,28 @@
     --color-auth-focus-ring-strong: rgba(31, 111, 235, 0.22);
     --color-auth-on-accent-ring: rgba(255, 255, 255, 0.4);
     --color-auth-border-muted: rgba(102, 112, 133, 0.32);
+    /* auth-v2 认证页（登录/注册/找回密码）配色：浅色值锁定自 B19 原型 */
+    --color-auth-page-bg: #ffffff;
+    --color-auth-field: #f7f8fa;
+    --color-auth-field-focus: #ffffff;
+    --color-auth-line: #d5dbe5;
+    --color-auth-line-strong: #98a2b3;
+    --color-auth-ink: #182132;
+    --color-auth-ink-2: #475467;
+    --color-auth-ink-3: #667085;
+    --color-auth-placeholder: #667085;
+    --color-auth-accent: #1f6feb;
+    --color-auth-accent-hover: #1758c4;
+    --color-auth-primary-bg: #1f6feb;
+    --color-auth-primary-bg-hover: #1758c4;
+    --color-auth-brand: #1f6feb;
+    --color-auth-error-tint: #fff5f4;
+    --color-auth-error-line: #e39b95;
+    --color-auth-step-bg: #f2f4f7;
+    --color-auth-step-active-bg: #edf4ff;
+    --color-auth-step-active-text: #1f6feb;
+    --color-auth-ring: rgba(31, 111, 235, 0.16);
+    --shadow-auth-control: 0 1px 2px rgba(16, 24, 40, 0.04);
   }
 
   /*
@@ -1620,218 +1665,6 @@
     }
   }
 
-  /* ---------- Login (prototype auth card skeleton + real email code flow) ---------- */
-  .auth-page {
-    height: 100dvh;
-    width: 100%;
-    overflow: hidden;
-    background: var(--color-bg);
-  }
-  .auth-app {
-    height: 100dvh;
-  }
-  .auth-gate {
-    width: 420px;
-    flex: 0 0 420px;
-    height: 100vh;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    background: var(--color-bg);
-  }
-  .auth-modal {
-    width: 420px;
-    background: var(--color-surface);
-    border-color: var(--color-border-strong);
-    border-radius: 16px;
-    box-shadow: 0 24px 70px rgba(15, 28, 52, 0.22);
-  }
-  .auth-modal .modal-body {
-    padding: 10px 22px 18px;
-    overflow: visible;
-  }
-  .auth-modal .auth-logo {
-    display: flex;
-    justify-content: center;
-    margin-bottom: 12px;
-  }
-  .auth-modal .auth-logo svg,
-  .auth-modal .auth-logo img {
-    width: 54px;
-    height: 54px;
-  }
-  .auth-modal .modal-title {
-    margin: 0;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    font-size: 18px;
-    font-weight: 650;
-    line-height: 1.45;
-    letter-spacing: -0.01em;
-    color: var(--color-text);
-    text-align: center;
-  }
-  .auth-modal .modal-desc {
-    margin: 6px 0 16px;
-    font-size: 13px;
-    color: var(--color-text-variant);
-    line-height: 1.6;
-    text-align: center;
-  }
-  .auth-form {
-    margin: 0;
-  }
-  .auth-modal .form-field {
-    margin-bottom: 14px;
-  }
-  .auth-modal .form-label {
-    display: flex;
-    align-items: center;
-    gap: 5px;
-    margin-bottom: 6px;
-    font-size: 13px;
-    font-weight: 600;
-    line-height: 1.45;
-    color: var(--color-text);
-  }
-  .auth-modal .form-control {
-    width: 100%;
-    height: 38px;
-    padding: 0 12px;
-    border-radius: 8px;
-    border: 1px solid var(--color-border-strong);
-    background: var(--color-surface);
-    color: var(--color-text);
-    font-size: 13.5px;
-    outline: none;
-    transition:
-      border-color 0.15s,
-      box-shadow 0.15s;
-  }
-  .auth-modal .form-control::placeholder {
-    color: var(--color-text-muted);
-  }
-  .auth-modal .form-control:hover {
-    border-color: #bfcbdd;
-  }
-  .auth-modal .form-control:focus {
-    border-color: var(--color-accent);
-    box-shadow: 0 0 0 3px rgba(43, 95, 217, 0.14);
-  }
-  .auth-code-wrap {
-    position: relative;
-  }
-  .auth-modal .auth-code-input {
-    padding-right: 106px;
-  }
-  .auth-send-btn {
-    position: absolute;
-    top: 1px;
-    right: 1px;
-    height: 36px;
-    padding: 0 12px;
-    border: 0;
-    border-radius: 7px;
-    background: var(--color-surface);
-    color: var(--color-accent);
-    font-size: 12px;
-    font-weight: 500;
-    white-space: nowrap;
-    cursor: pointer;
-  }
-  .auth-send-btn:hover:not(:disabled) {
-    color: var(--color-accent-hover);
-  }
-  .auth-send-btn:disabled {
-    color: var(--color-text-muted);
-    opacity: 1;
-  }
-  .auth-notice {
-    margin-top: 8px;
-    padding: 7px 10px;
-    border: 1px solid var(--color-success-border);
-    border-radius: 8px;
-    background: var(--color-success-tint);
-    color: var(--color-success-strong);
-    font-size: 11.5px;
-    line-height: 1.5;
-  }
-  .auth-error {
-    margin-top: 8px;
-    font-size: 11.5px;
-    line-height: 1.45;
-    color: var(--color-danger);
-  }
-  .auth-suspended {
-    margin-top: 8px;
-    padding: 9px 10px;
-    border: 1px solid var(--color-danger-border);
-    border-radius: 8px;
-    background: var(--color-danger-tint);
-    color: var(--color-danger-strong);
-    font-size: 11.5px;
-    line-height: 1.55;
-  }
-  .auth-suspended-title {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 12.5px;
-    font-weight: 600;
-  }
-  .auth-suspended p {
-    margin: 4px 0 0;
-  }
-  .auth-switch-email {
-    margin-top: 6px;
-    padding: 0;
-    border: 0;
-    background: transparent;
-    color: var(--color-accent);
-    font-size: 11.5px;
-    font-weight: 500;
-    cursor: pointer;
-  }
-  .auth-switch-email:hover {
-    text-decoration: underline;
-  }
-  .auth-submit {
-    width: 100%;
-    height: 38px;
-    margin-top: 8px;
-    border-radius: 8px;
-    border-color: var(--color-accent);
-    font-size: 13.5px;
-    font-weight: 550;
-    box-shadow: 0 1px 2px rgba(43, 95, 217, 0.22);
-  }
-  .auth-submit:hover:not(:disabled) {
-    border-color: var(--color-accent-hover);
-  }
-  .auth-agreement {
-    display: flex;
-    align-items: center;
-    margin-top: 6px;
-    font-size: 11.5px;
-    line-height: 1.45;
-    color: var(--color-text-variant);
-    white-space: nowrap;
-  }
-  .auth-agreement input {
-    width: 14px;
-    height: 14px;
-    margin: 0 6px 0 0;
-    accent-color: var(--color-accent);
-    flex-shrink: 0;
-  }
-  .auth-agreement a {
-    color: var(--color-accent-soft);
-  }
-  .auth-agreement a:hover {
-    text-decoration: underline;
-  }
-
   /* Site announcement (session-scoped dismissal, no user config write) */
   .announcement-bar {
     position: fixed;
@@ -1876,25 +1709,6 @@
     background: rgba(29, 78, 216, 0.1);
   }
 
-  @media (max-width: 980px) {
-    .auth-gate {
-      width: 259px;
-      flex-basis: 259px;
-    }
-    .auth-modal {
-      width: 100% !important;
-      max-width: 100% !important;
-      border-radius: 18px 18px 12px 12px !important;
-      max-height: 92vh !important;
-    }
-    .auth-modal .modal-body {
-      padding: 8px 18px 16px;
-    }
-    .auth-agreement {
-      font-size: 11px;
-      line-height: 16.67px;
-    }
-  }
 
   /* ---------- Home / new chat (UI-01: prototype final light geometry + dark tokens) ---------- */
   :root:not([data-theme='dark']) .main.chat-main {
@@ -12533,32 +12347,6 @@
     flex-direction: column;
     background: var(--color-surface);
   }
-  .public-footer.auth-public-footer {
-    padding: 8px 12px calc(24px + env(safe-area-inset-bottom, 0px));
-    background: transparent;
-    font-size: 13px;
-    line-height: 20px;
-  }
-  /* Auth pages keep a single, centered ICP line like DeepSeek; agreement links
- * remain inline next to the form and on the standalone policy pages. */
-  .public-footer.auth-public-footer .public-footer-brand,
-  .public-footer.auth-public-footer .public-footer-links {
-    display: none;
-  }
-  .public-footer.auth-public-footer .public-footer-link {
-    color: var(--color-text-variant);
-    position: relative;
-  }
-  .public-footer.auth-public-footer .public-footer-link::after {
-    content: '';
-    position: absolute;
-    left: 0;
-    right: 0;
-    top: 50%;
-    height: 40px;
-    transform: translateY(-50%);
-  }
-
   /* Phone "desktop site" mode reports a tall ~980px virtual viewport with a
  * coarse pointer. Center the auth group vertically and enlarge controls in
  * auth.module.css so the scaled page stays balanced and readable; fine-pointer
@@ -12566,14 +12354,6 @@
   @media (hover: none) and (pointer: coarse) and (orientation: portrait) and (min-width: 721px) and (min-height: 1100px) and (max-aspect-ratio: 2/3) {
     .auth-public-shell {
       justify-content: flex-start;
-    }
-    .public-footer.auth-public-footer {
-      padding-top: 12px;
-      padding-bottom: calc(24px + env(safe-area-inset-bottom, 0px));
-      font-size: var(--auth-footer-size-coarse);
-    }
-    .public-footer.auth-public-footer .public-footer-link::after {
-      height: var(--auth-touch-target-coarse);
     }
   }
 
@@ -13178,7 +12958,6 @@
     --color-overlay: rgba(0, 0, 0, 0.65);
     --color-success: #4cc38a;
     --color-success-border: #265741;
-    --color-success-strong: #6ed3a1;
     --color-success-tint: #172e21;
     --color-surface: #24252d;
     --color-surface-card: #1c1e24;
@@ -13241,6 +13020,28 @@
     --color-auth-focus-ring-strong: rgba(31, 111, 235, 0.22);
     --color-auth-on-accent-ring: rgba(255, 255, 255, 0.4);
     --color-auth-border-muted: rgba(102, 112, 133, 0.32);
+    /* auth-v2 认证页（登录/注册/找回密码）配色：深色值锁定自 B19 原型 */
+    --color-auth-page-bg: #15171c;
+    --color-auth-field: #1e2027;
+    --color-auth-field-focus: #23262f;
+    --color-auth-line: #343845;
+    --color-auth-line-strong: #5a6273;
+    --color-auth-ink: #f1f3f7;
+    --color-auth-ink-2: #c7ccd6;
+    --color-auth-ink-3: #9aa1ad;
+    --color-auth-placeholder: #7f8796;
+    --color-auth-accent: #8fb2ff;
+    --color-auth-accent-hover: #a8c4ff;
+    --color-auth-primary-bg: #2f62e8;
+    --color-auth-primary-bg-hover: #3b6ef5;
+    --color-auth-brand: #7aa7ff;
+    --color-auth-error-tint: #2c1c1d;
+    --color-auth-error-line: #7a3d3a;
+    --color-auth-step-bg: #22252d;
+    --color-auth-step-active-bg: #25324d;
+    --color-auth-step-active-text: #a8c4ff;
+    --color-auth-ring: rgba(143, 178, 255, 0.2);
+    --shadow-auth-control: 0 1px 2px rgba(0, 0, 0, 0.35);
   }
 
   /* 深色主题：`.fg-cs-page` 二级色阶（AI 服务/用量页自带令牌族）跟随主题 */
