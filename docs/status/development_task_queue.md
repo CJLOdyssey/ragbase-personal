@@ -96,9 +96,6 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 | 05 模型服务 > 前后端 > 模型服务页 > 基础页面核对与真实接口收口 | T49 | pending | `a995cef` 基础模型服务页已落地，待按 B19 原型核对收口并对齐 B28/T119 后的服务商单页/独立 `/usage` 布局；`src/` 只做基础页与接口核对，不重复实现 B25–B27 所属 Cherry 专有增量 | T54,T63,T119 |
 | 00 工程环境 > 前端 > 视觉基线 > 组件层 Showcase | T50 | pending | 需新增 `@vitest/browser` + playwright provider，属新依赖，须人类同意 | 批次 1 |
 | 00 工程环境 > 前端 > 视觉 triage > L4 AI 差异描述与排序 | T51 | pending（可选） | 需本地 LLM 端点；只做描述与排序，不接回归判定 | T50 |
-| 00 工程环境 > 后端 > 测试库 > `TEST_DATABASE_URL` | T52 | pending | 未配测试库，本地 `test:integration` 跑不了；人类已拍板 A（同实例单建 `ragbase_test`），待执行建库、写 `config/.env.local` 与本地分片 integration 跑通（禁止整套全跑） | 无 |
-| 00 工程环境 > 文档 > 原型切片 > 入仓体积口径 | T53 | pending | 人类已拍板 A 长期接受入仓（切片实测 1,175,425 字节约 1.12 MiB，守卫已锁 sha 同步）；原型 README 冻结中，显式口径注记待解锁后收口 | 无 |
-| 05 模型服务 > 前后端 > 模型服务页 > 三项扩展定案 | T54 | pending | 人类已拍板三项均 A（保留后端 `enabled`/前端不显示原型外开关；单价按原型与 T98/T107 扩展；保留服务商级「未检测」）；口径已落台账与功能体系，实现归后续批次 | T63 |
 | 00 工程环境 > 全项目 > 完工审计 > 全量门禁与范围外声明复核 | T55 | pending | 依赖功能批次 14–17、19、22–28 全部完成 | T49–T54,T56–T63,T65–T87,T119–T121 |
 | 05 模型服务 > 前后端 > 模型类型 > rerank 模型类型与检索选择 | T67 | pending | 模型类型仅 chat/embedding/image；补 rerank 类型、模型服务 UI、引用保护；不设默认重排模型绑定点，重排模型由检索配置（T65）选择，未选时取首个启用 rerank 模型 | 无 |
 | 01 知识库 > 前后端 > 检索配置 > 应用级检索参数与后端接口 | T65 | pending | 新增用户级检索配置存储/API 与默认回落；锁定原型无检索页入口，不新增页面；契约/集成/守卫绿，原型 sha256 不变 | T67 |
@@ -160,8 +157,8 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 |---|---|---|---|
 | 已闭环历史批次 | 0 项 | 批次 1–13、19–21 与 T39–T47、T56–T64 | 均已完成并推送，证据见 §8 与 `output/`；不再展开 |
 | 批次 19 已闭环 | 0 项 | T56–T63 | 2026-12-31 八视图拍板通过，随 `91ced96` 推送；以唯一主原型 `docs/prototype/ragbase_personal.html` 为基线 |
-| 口径已拍板（待执行） | 3 项 | B17：T52、T53、T54 | 2026-12-31 人类拍板 T52=A、T53=A、T54 三项=A（见 §5 B17 决策表）；T54 已解锁 B14/B25/B26/B27，T52/T53 按拍板结论执行；B28A 不依赖 T54，可并行先行 |
-| 当前立即并行组 | 4 批 | B17、B28A（T119）、B32A（T127）、B32B（T128→T129） | 四项依赖均已满足；全部窗口均只读锁定原型、禁止编辑原型或生成副本；B17 只做决策拍板，B28A 只改模型服务/用量前端源码并按原型重建，B32A/B 只改认证/站点配置/关于协议前端源码，互不改同一文件 |
+| B17 已闭环 | 0 项 | B17：T52、T53、T54 | 2026-12-31 三项按拍板 A 全部完成并推送（证据见 §8 与 `output/b17/integration_summary.txt`）；T54 已解锁 B14/B25/B26/B27 |
+| 当前立即并行组 | 3 批 | B28A（T119）、B32A（T127）、B32B（T128→T129） | B17 已闭环移出；其余窗口均只读锁定原型、禁止编辑原型或生成副本；B28A 只改模型服务/用量前端源码并按原型重建，B32A/B 只改认证/站点配置/关于协议前端源码，互不改同一文件 |
 | 默认模型删除串行链 | 3 项 | B28A：T119 → B28B：T120→T121 | T119 先清前端/原型旧层；T120 删表迁移前备份并人类确认；T121 同步 KB 嵌入必选；B28B 完成后才解锁 B32C、B23、B22B |
 | 原型冻结只读 | 1 规则 | `docs/prototype/ragbase_personal.html`（sha256 `43e392188eaa2ea9a89baba06b0605f52113d934df077e01f319adde64d9ad4a`） | 用户已锁定：任何批次/窗口禁止编辑、补写、重排、复制或修改切片/README 预览参数；所有视觉/交互/文案/状态/功能范围以锁定原型为唯一基准；不符只能改 `src/` 与真实接口；原型未包含页面/控件/功能登记为原型外缺口待人类确认 |
 | 上下文/测试/内存门禁 | 1 规则 | 所有批次 | 单窗目标 ≤60%；大型单任务用同批接力窗口不拆提交：B29（2 窗）、B30（3 窗）、B33（3 个只读并行分片 + 1 汇总窗）；其余批次按 §4.3.3 拆分。云主机内存有限：禁止全量 `test:unit` / `test:integration` / `test:e2e` / 重型 `build`（交 CI）；只跑改动相关的定向单测（`npx vitest run tests/unit/<目标>.test.ts --maxWorkers=1`）；集成测试按文件/业务域分片串行，单次 1 片（默认 1 个文件、最多 2 个小文件，命令 `node --env-file-if-exists=config/.env.local node_modules/vitest/vitest.mjs run --config vitest.config.ts tests/integration/<目标>.integration.test.ts --maxWorkers=1`），不得整套/多窗同时跑；测试证据写明分片文件与命令，遇 OOM/卡死/超时立即停并拆更小片，禁止重试全量 |
@@ -382,11 +379,11 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 ### M9 收口与审计（2026-12-29 立项；批次 17、18 引用）
 | ID | 路径 | 任务/交付 | 验收标准 | 人类操作 | 依赖 | 状态 |
 |---|---|---|---|---|---|---|
-| T52 | 00 工程环境 > 后端 > 测试库 > `TEST_DATABASE_URL` 与本地 integration 可跑 | 定测试库方案（单建 `ragbase_test` 或复用临时 PG 实例），连接串写进 `config/.env.local`（不入库），让定向 integration 分片命令本地可跑（不要求全量整套） | 按文件分片串行跑通目标 integration 并留日志（单次 1 个文件、`--maxWorkers=1`，不跑全量）；凭据不入库；文档写清建库、迁移与清理步骤 | 是（确认测试库归属与磁盘占用） | 无 | pending |
-| T53 | 00 工程环境 > 文档 > 原型切片 > 入仓体积口径 | 对入仓切片 `docs/prototype/slices/model_service_provider.html`（974KB）定口径：长期接受 / 改按需生成 / 移出仓库，三选一并写回 `docs/prototype/README.md` 与守卫 | 口径写进 README「导出切片」一节；守卫断言与口径一致；仓库无悬空引用 | 是（选口径） | 无 | pending |
-| T54 | 05 模型服务 > 前后端 > 模型服务页 > 三项扩展定案 | 逐项定「模型级启停状态 / 单价字段 / 「未检测」状态文案」去留：锁定原型已有控件按原型保留并评估真实接口实现，删除项只改 `src/`，不修改锁定原型；若原型与最终功能取舍冲突先报告人类，不擅自改原型，不留原型有、实现无的幽灵配置 | 三项口径逐项拍板并落文档/契约；锁定原型 sha256 不变；若需改原型则挂起待人类确认 | 是（决策拍板） | T63 | pending |
+| T52 | 00 工程环境 > 后端 > 测试库 > `TEST_DATABASE_URL` 与本地 integration 可跑 | 定测试库方案（单建 `ragbase_test` 或复用临时 PG 实例），连接串写进 `config/.env.local`（不入库），让定向 integration 分片命令本地可跑（不要求全量整套） | 按文件分片串行跑通目标 integration 并留日志（单次 1 个文件、`--maxWorkers=1`，不跑全量）；凭据不入库；文档写清建库、迁移与清理步骤 | 是（确认测试库归属与磁盘占用） | 无 | done（2026-12-31 本地完成：PG19 55432+pgvector 1.0.0 与 Redis 6379 已启动，`ragbase_test` 就绪，`TEST_DATABASE_URL` 写入 `config/.env.local` 600 不入库；`package.json` 的 `test:integration` 用 `--env-file-if-exists=config/.env.local` 自动加载；16 个 integration 文件分 4 片串行共 108 用例全过，日志 `output/b17/integration_summary.txt`；README 补建库/迁移/清理步骤） |
+| T53 | 00 工程环境 > 文档 > 原型切片 > 入仓体积口径 | 对入仓切片 `docs/prototype/slices/model_service_provider.html`（974KB）定口径：长期接受 / 改按需生成 / 移出仓库，三选一并写回 `docs/prototype/README.md` 与守卫 | 口径写进 README「导出切片」一节；守卫断言与口径一致；仓库无悬空引用 | 是（选口径） | 无 | done（2026-12-31 拍板 A：`docs/prototype/README.md`「导出切片」已补入仓口径；`prototype_preview_param`+`docs_structure_guard` 17/17 通过；主原型 sha256 未变） |
+| T54 | 05 模型服务 > 前后端 > 模型服务页 > 三项扩展定案 | 逐项定「模型级启停状态 / 单价字段 / 「未检测」状态文案」去留：锁定原型已有控件按原型保留并评估真实接口实现，删除项只改 `src/`，不修改锁定原型；若原型与最终功能取舍冲突先报告人类，不擅自改原型，不留原型有、实现无的幽灵配置 | 三项口径逐项拍板并落文档/契约；锁定原型 sha256 不变；若需改原型则挂起待人类确认 | 是（决策拍板） | T63 | done（2026-12-31 拍板三项均 A 并落台账与 `docs/product/functional_system.md` §4.5；契约现有 `enabled`/单价字段与口径一致；锁定原型 sha256 未变；实现归 B14/B25、T98/T107/T115/T125） |
 | T55 | 00 工程环境 > 全项目 > 完工审计 > 全量门禁与范围外声明复核 | 复核 CI 全绿、`test:visual` 签署、契约双向、文档守卫、许可证报告；逐条核对范围外声明（多模态、图片生成通道等）与生产现状一致；输出审计结论与残留清单 | 审计清单逐项有证据；残留项全部转人工决策并写清下一步；不与「已完成」混写 | 是（接受审计结论） | T49–T54,T56–T63,T65–T87,T119–T121,T122–T130 | pending |
-#### B17 三项口径决策表（2026-12-31 输出；人类已拍板：T52=A、T53=A、T54 三项均 A）
+#### B17 三项口径决策表（2026-12-31 输出；人类拍板：T52=A、T53=A、T54 三项均 A；已全部完成闭环）
 > 只读取证，未改 `src/`/数据库/契约/锁定原型（sha256=`43e392188eaa2ea9a89baba06b0605f52113d934df077e01f319adde64d9ad4a` 未变）；取证：`config/.env.local` 的 `DATABASE_URL` 指向 `127.0.0.1:55432/ragbase`、`TEST_DATABASE_URL` 未设，本机有 PG19/pgvector/Redis 二进制但 55432/6379 未监听，集成测试要求库名含 `test`、`vector` 扩展与 Redis `/15`（2 vCPU/3GB/磁盘余 9.7GB）；切片实测 1,175,425 字节（约 1.12 MiB，原文 974KB 为旧值），`prototype_preview_param.test.ts` 无条件校验 `source-sha256`/`data-pv`，`build_model_service_slice.mjs` 依赖 Playwright/Chromium；原型模型数据有 `on` 但无可见开关，模型编辑抽屉有定价卡（输入/输出/缓存读写、币种、阶梯、按张、`priceConfigured`），服务商级 `checkInfo` 默认「未检测」而模型行无结果不显示徽标；实现有 `models.enabled`（契约/接口/自动选模过滤+src 开关）、人民币输入/输出单价（T98/T107 登记扩展）、服务商待测态「未检测」。
 | 决策项 | 选项 | 影响 | 推荐/拍板结果 | 等待/下一步 |
 |---|---|---|---|---|
@@ -1178,8 +1175,9 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 ### 2026-12-31 批次 19 模型服务入口统一（待拍板）
 - 桌面+移动侧栏均移除模型服务；桌面与移动端统一为账号菜单网页浮层（6 项，移动端不再用底部抽屉或独立「我的」页）；随后修复个人菜单功能页顶栏：设置（手机壳内）/用量统计/模型服务/关于/站点配置的折叠按钮改为返回，桌面独立设置窗口保留右上角关闭，桌面功能页保留原侧栏布局、个人菜单浮层不含折叠按钮；专项 86 项、设置 101 项、五套回归全绿、切片+守卫 17 项通过；看板 output/ia_v2/personal_nav_fix/ 四张待拍板；未提交未推送。 另：关于页底部重复「返回对话」按钮已移除（仅留顶栏返回，相关样式清理），`test_about_legal_v2` 105 项通过，看板 `output/ia_v2/about_back_removal/` 四张待拍板；未提交未推送。 另：站点配置页功能取舍改版——仅保留「品牌标识」（站点名称 / Logo 上传 / 浏览器图标上传）与「备案信息」（ICP 备案号）两张卡片；移除 Logo 地址、Favicon 地址、隐私政策地址、用户协议地址、全站公告与账号安全卡片（协议地址回退站内页面）；`test_site_config_v2` 84 项、`test_about_legal_v2`/认证回归与文档守卫全绿，看板 `output/ia_v2/site_config_tradeoff/` 四张待拍板；未提交未推送。；最后轮审计：修移动模型名/时区截断与知识库深色主题，设置兼容 ragbase.theme；新增 final_round_audit 158 项，七套回归与守卫 17 项全绿，看板 output/ia_v2/final_round/ 六张待拍板，未提交未推送。
 
-### 2026-12-31 批次 B17（T52→T53→T54 口径决策，已拍板 A/A/A）
-- 人类拍板 T52=A、T53=A、T54 三项均 A，结论落台账 §5/§4.1/§4.2 与 `docs/product/functional_system.md` §4.5；未改代码/契约/数据库/锁定原型/切片/原型 README，原型 sha256 仍 `43e392188eaa2ea9a89baba06b0605f52113d934df077e01f319adde64d9ad4a`；下一步执行 T52 建库/配置/本地 integration，T54 解锁 B14/B25/B26/B27，T53 显式 README 注记待解锁原型 README 后收口。
+### 2026-12-31 批次 B17（T52→T53→T54 已拍板 A/A/A 并完成闭环）
+- T52：启动本地 PG19（55432）+pgvector 1.0.0 与 Redis（6379），`ragbase_test` 就绪；`TEST_DATABASE_URL` 写入 `config/.env.local`（600、不入库）；`package.json` 的 `test:integration` 改为 `node --env-file-if-exists=config/.env.local node_modules/vitest/vitest.mjs run ...` 自动加载本地配置（修复迁移测试顶层读取失败），README 补建库/迁移/清理步骤；16 个 integration 文件分 4 片串行共 108 用例全过，日志 `output/b17/integration_summary.txt`。
+- T53：`docs/prototype/README.md`「导出切片」补入仓口径（A 长期接受），守卫 17/17 通过。T54：三项均 A 口径落台账与 `docs/product/functional_system.md` §4.5，实现归下游批次。验证：prettier --check 通过；主原型 sha256 仍 `43e392188eaa2ea9a89baba06b0605f52113d934df077e01f319adde64d9ad4a` 未变；未改业务源码/契约/迁移/锁定原型；下一步 B14/B25/B26/B27 依赖已解锁。
 
 ### 2026-12-31 15:55 T119（B28A 前端清理，已验收）
 - 结果：done（2026-12-31 人类拍板通过）；改动：模型服务单页去默认模型与绑定、`/usage` 独立页选中态/返回、设置旧入口/旧路由清理、legacy 样式与测试同步、台账；锁定原型只读 sha256 `43e392188eaa2ea9a89baba06b0605f52113d934df077e01f319adde64d9ad4a`；验证：typecheck、改动文件 eslint、unit 85 文件 594 用例、build 全绿；证据：`output/ia_v2/b28a_cleanup/`（`review.md`、`board_{1440x900,1000x760,390x844}.png`、`impl_*.png`、`proto_*.png`、`interaction_check.json`）；人类动作：已完成拍板（2026-12-31，确认通过）；下一步：B28B(T120→T121)。

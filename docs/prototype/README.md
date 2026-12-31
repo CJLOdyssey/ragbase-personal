@@ -25,6 +25,8 @@
 
 `docs/prototype/slices/` 放的是从基准原型派生出的**单模块静态导出物**，用于单独打开某一模块查看，不参与任何视觉基线判据，也不算第二份原型。
 
+**入仓口径（2026-12-31 拍板：长期接受入仓）**：本切片作为 L2 只读参照物长期保留在仓库内（实测约 1.12 MiB），不因体积移出或改为纯按需生成；主原型冻结期间守卫持续比对 `source-sha256`，主原型若改动须重跑导出脚本并提交同步后的切片。
+
 | 切片 | 文件 | 来源与再生成 |
 |---|---|---|
 | 仅「模型服务」模块（历史静态切片：服务商视图；默认模型已移除，用量统计归 `/usage`，约 1.0MB，双击即开） | `slices/model_service_provider.html` | 由 `ragbase_personal.html` 导出：`node scripts/build_model_service_slice.mjs`（入口直开主原型 `?pv=model-service`） |

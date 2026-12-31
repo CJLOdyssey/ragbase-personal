@@ -225,6 +225,18 @@ export TEST_DATABASE_URL="$(node -e "process.loadEnvFile('config/.env.local'); c
 npm run test:integration
 ```
 
+也可将同一 `TEST_DATABASE_URL` 持久写入 `config/.env.local`（权限 600、已被 `.gitignore` 忽略、不入库）；`npm run test:integration` 通过 `node --env-file-if-exists=config/.env.local` 自动加载该文件，文件不存在时使用进程环境（CI 场景）。建库、迁移与清理步骤（库名必须含 `test`，禁止复用开发库）：
+
+```bash
+# 建库（首次，使用 config/.env.local 中的账号连接同实例 postgres 库）
+psql "$DATABASE_URL" -c 'CREATE DATABASE ragbase_test'
+psql "${TEST_DATABASE_URL}" -c 'CREATE EXTENSION IF NOT EXISTS vector'
+
+# 迁移：集成测试启动时自动对 TEST_DATABASE_URL 执行幂等 runMigrations；不要对测试库跑 npm run db:migrate（默认指向开发库）
+# 清理：各用例自行 TRUNCATE；需要彻底重置时重建测试库
+psql "$DATABASE_URL" -c 'DROP DATABASE IF EXISTS ragbase_test WITH (FORCE)'
+```
+
 迁移回滚/前滚与验证说明见 `docs/data/data.md` 第 9 节；已落地索引、约束与外键行为见 `docs/data/data.md` 第 9 节。
 
 `config:check` 与本地 `next dev` 读取 `config/.env.local`（仅非生产环境）；生产环境只从进程环境读取，缺少必填配置或跨字段校验失败时在 `next start` 阶段拒绝启动且不打印配置值。
