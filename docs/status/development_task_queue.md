@@ -132,9 +132,9 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 | 05 模型服务 > 前后端 > 首次配置 > 新服务商配置向导缺失 | T117 | pending | B19 v44 已有 3 步向导（添加模型→检测模型→启用服务商，密钥首步录入），与任务 4 步冲突；先按 Cherry `ProviderApiSetupDialog` 源码统一步数，再补密钥编辑/拉取/逐测/失败兜底差异与后端 | T90,T93,T94,T95,T112 |
 | 05 模型服务 > 后端 > 本地模型 > 本地模型后端能力（原型未包含 UI） | T118 | pending | 锁定原型无本地模型页，禁止新增 `/settings/local-models`、路由/导航/原型外 UI；仅按人类确认实现后端能力并在现有 Ollama 配置呈现；承载方式待人类确认 | T90,T109,T121,T122 |
 | 05 模型服务 > 前端与原型 > 默认模型功能删除 > 删除页签、卡片、温度与死代码 | T119 | done | 2026-12-31 人类拍板通过；证据 `output/ia_v2/b28a_cleanup/`；删除默认模型 view/三卡/回答温度假控件/legacy 弹窗/常量/样式与 `/model-bindings` 前端调用；对齐 B19：模型服务只留服务商单页、`/usage` 独立页并修选中态/返回；不修改锁定原型；清理前端旧默认模型层、设置旧入口与旧路由残留 | T58,T63 |
-| 05 模型服务 > 后端 > 默认模型功能删除 > 删除 model_bindings 与默认绑定 API，改自动选模 | T120 | pending | 删 `/api/v1/model-bindings`、绑定 service/validation/初始化/备份注销引用与 `model_bindings` 表（DROP 前先回填知识库 `embedding_model_id`）；会话改「请求 > 会话 > 自动选模」，删 `fallback_chat` 与静默换模，无模型 503 | T119 |
-| 01 知识库 > 前后端 > 模型绑定 > 嵌入模型必选与全局回退删除 | T121 | pending | `resolveKbEmbeddingModel` 只读库内 `embedding_model_id`；创建/编辑必选启用嵌入模型；验证 T120 回填结果，无旧绑定保留 null 并提示；`resolveKbTextModel` 缺省自动选模（仅导入解析）；同步 B19 v43 原型创建/编辑/详情/选择器，移除索引模型「未配置/跟随默认」与默认回退文案，文本理解模型空值文案改「自动选择」 | T120 |
-| 00 工程环境 > 原型 > 设置中心 > v7 三页全量实现与旧设置清理 | T122 | pending | B19 v7 三页原型未全量回流 `src/`；需实现三页+移动端+真实接口并清理旧设置/长期记忆路由；T65/T118 依赖本任务 | T119 |
+| 05 模型服务 > 后端 > 默认模型功能删除 > 删除 model_bindings 与默认绑定 API，改自动选模 | T120 | done（2026-12-31 人类拍板通过） | 删 `/api/v1/model-bindings`、绑定 service/validation/初始化/备份注销引用与 `model_bindings` 表（DROP 前先回填知识库 `embedding_model_id`）；会话改「请求 > 会话 > 自动选模」，删 `fallback_chat` 与静默换模，无模型 503 | T119 |
+| 01 知识库 > 前后端 > 模型绑定 > 嵌入模型必选与全局回退删除 | T121 | done（2026-12-31 人类拍板通过） | `resolveKbEmbeddingModel` 只读库内 `embedding_model_id`；创建/编辑必选启用嵌入模型；验证 T120 回填结果，无旧绑定保留 null 并提示；`resolveKbTextModel` 缺省自动选模（仅导入解析）；同步 B19 v43 原型创建/编辑/详情/选择器，移除索引模型「未配置/跟随默认」与默认回退文案，文本理解模型空值文案改「自动选择」 | T120 |
+| 00 工程环境 > 原型 > 设置中心 > v7 三页全量实现与旧设置清理 | T122 | done（2026-12-31 人类拍板通过） | B19 v7 三页原型未全量回流 `src/`；需实现三页+移动端+真实接口并清理旧设置/长期记忆路由；T65/T118 依赖本任务 | T119 |
 | 01 知识库 > 前后端 > 全视图 > v43 原型全量对照与 FastGPT 功能收口 | T123 | pending | T65–T87、T121 完成后按 B19 v43 原型与 FastGPT 源码逐控件核对，补齐视觉/交互/状态/接口；视觉三视口与原型一致、功能不缺失 | T65–T87,T121 |
 | 05 模型服务 > 前后端 > 全视图 > v44 原型全量对照与 Cherry Studio 功能收口 | T124 | pending | B25–B28 完成后按 B19 v44 原型与 Cherry Studio 源码逐抽屉/浮层/状态对照，补齐视觉/交互/接口/真实消费，不留假控件 | T49,T54,T88–T103,T106–T110,T112–T119 |
 | 05 模型服务 > 前后端 > 用量统计 > v8 Cherry UsageSettings 全栈实现 | T125 | pending | B19 v8 用量页未全量回流；按原型与 Cherry UsageSettings 实现全部控件/状态/导出并接 T115 费用折算与真实接口 | T98,T115,T124 |
@@ -420,7 +420,7 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 | T68 | 01 知识库 > 前后端 > 搜索测试 > 请求参数化、删库级搜索配置、测试历史来源 | 基于锁定原型 v43 知识库搜索测试「搜索配置」弹窗（`DatasetParamsModal`，三页签：搜索方式 / 引用上限 / 问题优化，11 项参数）改 `src/` 行为：删除保存到 `kb.settings.search` 的持久化读写、旧入口与重复保存处理器；确认后只回填本次测试表单并随 `/search` 请求带参、不落库；测试历史只取 `session_id IS NULL`；不改原型/README/预览参数，按锁定原型现有视觉与文案呈现 | 刷新/重进后配置不落库且测试请求携带表单参数；测试历史不混问答日志；三视口改前/改后截图拍板；定向单测与守卫绿；锁定原型 sha256 不变 | 是（截图拍板后才验收） | T65,T67 | pending |
 | T69 | 01 知识库 > 前端 > 资料展示 > 处理模式与原文/分块计数 | 资料列表「处理模式」按真实契约字段 `parse_config.training_type` 显示（分块存储/问答对提取），并同步修正 B19 原型样例中不一致的 `parseConfig.processing_mode`、统一前后端字段映射；资料详情原文长度用 `raw_text_length`、分块数用 `chunk_count` | 字段映射定向单测绿；截图拍板；不再用已加载分块求和 | 是（截图拍板后才验收） | 无 | pending |
 | T70 | 01 知识库 > 前后端 > 资料导入 > 服务端重复判定 | 重复判定改服务端（导入时判定并回传结果），前端按结果出「跳过/覆盖/保留」；覆盖本地与 URL/自定义文本 | 重复判定单测与集成绿；截图拍板；不再依赖前端拉前 100 条 | 是（截图拍板后才验收） | 无 | pending |
-| 01 知识库 > 前后端 > 模型绑定 > 嵌入模型必选与全局回退删除 | T121 | pending | `resolveKbEmbeddingModel` 只读库内 `embedding_model_id`；创建/编辑必选启用嵌入模型；验证 T120 回填结果并提示；`resolveKbTextModel` 缺省自动选模；**不改锁定原型**，src 与原型文案/星号冲突登记待人类确认；单测/截图对照锁定原型拍板 | T120 |
+| 01 知识库 > 前后端 > 模型绑定 > 嵌入模型必选与全局回退删除 | T121 | done（2026-12-31 人类拍板通过） | `resolveKbEmbeddingModel` 只读库内 `embedding_model_id`；创建/编辑必选启用嵌入模型；验证 T120 回填结果并提示；`resolveKbTextModel` 缺省自动选模；**不改锁定原型**，src 与原型文案/星号冲突登记待人类确认；单测/截图对照锁定原型拍板 | T120 |
 
 ### M13 知识库模块复扫 FastGPT 对齐（2026-12-30 立项；批次 B24A–E 引用；不做权限配置、标签、协作、定时任务等团队功能）
 
@@ -529,7 +529,7 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 | ID | 路径 | 任务/交付 | 验收标准 | 人类操作 | 依赖 | 状态 |
 |---|---|---|---|---|---|---|
 | T119 | 05 模型服务 > 前端 > 默认模型功能删除 > 删除页签、卡片、温度与死代码 | 删除 `ai_services_client.tsx` 中默认模型 view/default panel/三卡/回答温度假控件与绑定请求，`lib/ui/ai_services` 中 `DEFAULT_MODEL_CARDS`/`BINDING_ROLE_META` 等默认模型常量，legacy 模型弹窗与 `buildCreateServicePayload` 死代码及相关样式（`fg-ai-default*`/`fg-cs-default*`/`fg-ai-temp*` 等）；对齐锁定原型布局：模型服务只保留服务商单页，不新增/恢复双页签，用量统计保持独立 `/usage` 页并修选中态与返回路径；清理测试/文案中默认模型引用；**禁止修改主原型、README、预览构建或删除原型死代码**，原型文件保持原样 sha256 不变 | `src/` 活动页面（模型服务服务商页、`/usage`、设置中心 v7 三页）无默认模型/回答温度/默认绑定入口与文案；源码检索无默认模型页面/文案/绑定回退残留；三视口改前/改后截图对照锁定原型拍板；锁定原型 sha256 不变；文档/预览参数守卫绿 | 是（截图拍板） | T58,T63 | done（2026-12-31 人类拍板通过） |
-| T121 | 01 知识库 > 前后端 > 模型绑定 > 嵌入模型必选与全局回退删除 | `resolveKbEmbeddingModel` 只读知识库 `embedding_model_id`，缺失抛出带修复指引错误；知识库创建/编辑表单必选已启用嵌入模型（未选阻止保存）；T121 验证 T120 回填结果，无旧绑定保留 null 并在列表/详情/导入前提示配置索引模型；`resolveKbTextModel` 改为 KB `dataset_text_model_id` 优先、缺省自动选模，仅用于导入 QA 抽取/自动索引增强；知识库详情文案区分「文本理解模型」与「问答对话模型」；**禁止修改锁定原型**；`src/` 按锁定原型当前视觉呈现，若原型仍有「未配置/跟随默认」等文案与实现规则冲突，登记原型差异待人类确认，不自行改原型；同步 `retrieval/service.ts`、`ingestion/import_processor.ts`、`model/kb_models.ts`、备份/引用保护与测试 | 回填校验/无旧绑定/缺失阻断/检索与导入解析/引用保护单测与集成；三视口截图对照锁定原型拍板；锁定原型 sha256 不变；差异清单已登记 | 是（截图拍板） | T120 | pending |
+| T121 | 01 知识库 > 前后端 > 模型绑定 > 嵌入模型必选与全局回退删除 | `resolveKbEmbeddingModel` 只读知识库 `embedding_model_id`，缺失抛出带修复指引错误；知识库创建/编辑表单必选已启用嵌入模型（未选阻止保存）；T121 验证 T120 回填结果，无旧绑定保留 null 并在列表/详情/导入前提示配置索引模型；`resolveKbTextModel` 改为 KB `dataset_text_model_id` 优先、缺省自动选模，仅用于导入 QA 抽取/自动索引增强；知识库详情文案区分「文本理解模型」与「问答对话模型」；**禁止修改锁定原型**；`src/` 按锁定原型当前视觉呈现，若原型仍有「未配置/跟随默认」等文案与实现规则冲突，登记原型差异待人类确认，不自行改原型；同步 `retrieval/service.ts`、`ingestion/import_processor.ts`、`model/kb_models.ts`、备份/引用保护与测试 | 回填校验/无旧绑定/缺失阻断/检索与导入解析/引用保护单测与集成；三视口截图对照锁定原型拍板；锁定原型 sha256 不变；差异清单已登记 | 是（截图拍板） | T120 | done（2026-12-31 人类拍板通过） |
 
 ### M18 B19 回流后全原型实现收口（2026-12-31 立项；批次 B29、B30、B31A/B、B32A–C、B33 引用）
 
@@ -565,7 +565,6 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 |---|---|---|---|---|---|---|
 | T135 | 00 工程环境 > 文档 > 功能体系 > 旧实现文档与功能体系同步、零旧术语守卫 | 在 T119/T120/T121/T122/T128/T129 完成后，同步 `docs/api/api.md`、`docs/api/api_contract.yaml` 说明、`docs/data/data.md`、`docs/platform/architecture.md`、`docs/platform/delivery.md`：删除/标记已移除的长期记忆、默认模型/绑定/备用、旧设置页、旧站点配置字段、全量备份、旧全局资料页；在 `docs/engineering/decisions.md` 顶部/相关 ADR 标注“历史决策，已被功能体系取代”而不篡改历史正文；新增文档守卫扫描活跃文档禁用旧功能词（允许标记为已移除/历史） | 活跃文档不再把旧功能写成当前能力；API/数据/架构/交付与 functional_system 一致；文档守卫绿；无编造接口/表；原型 sha256 不变 | 否 | T119,T120,T121,T122,T128,T129 | pending |
 | T136 | 00 工程环境 > 文档 > 功能体系 > 全模块权限/状态机/接口映射与已移除功能审计 | 按 `functional_system.md` §2 角色权限、§4 模块功能、§6 接口映射、§7 状态机、§9 已移除功能逐模块只读核对实际实现与文档：认证、对话/RAG、知识库、导入、模型服务、用量、设置三页、站点配置、关于协议、跨用户隔离/权限/状态/备份范围/旧功能残留；输出缺口表（路径|ID|状态|真实卡点|依赖） | 交付《功能体系验收/缺口表》；每项有源码/接口/测试/截图证据；已移除功能零入口/零调用/零旧文案；权限与状态机无越权/假状态；缺口进入台账或 T55 人工决策，不改业务代码 | 是（缺口表确认，涉及人类决策项） | T122–T129,T119–T121,T135 | pending |
-
 
 ## 6. 人类必须介入的节点汇总
 
@@ -1181,13 +1180,11 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 ### 2026-12-31 15:55 T119（B28A 前端清理，已验收）
 - 结果：done（2026-12-31 人类拍板通过）；改动：模型服务单页去默认模型与绑定、`/usage` 独立页选中态/返回、设置旧入口/旧路由清理、legacy 样式与测试同步、台账；锁定原型只读 sha256 `43e392188eaa2ea9a89baba06b0605f52113d934df077e01f319adde64d9ad4a`；验证：typecheck、改动文件 eslint、unit 85 文件 594 用例、build 全绿；证据：`output/ia_v2/b28a_cleanup/`（`review.md`、`board_{1440x900,1000x760,390x844}.png`、`impl_*.png`、`proto_*.png`、`interaction_check.json`）；人类动作：已完成拍板（2026-12-31，确认通过）；下一步：B28B(T120→T121)。
 
-
 ### 2026-12-31 B32B（T128 站点配置 v2 → T129 关于/隐私/协议 v2，已验收）
 - 结果：done（2026-12-31 人类拍板通过，三视口/深色截图对照通过）；改动：T128 站点配置页仅留「品牌标识」（站点名称/Logo/浏览器图标）与「备案信息」（ICP 备案号）两卡，接入真实 `/site-config`、`/admin/site-config` 与上传接口；上传后端向后兼容扩展 `kind=logo|favicon`（校验类型/大小/尺寸/SVG 消毒、审计与对应字段写回），普通用户无入口；T129 关于/隐私政策/用户协议按锁定原型回流（真实站点配置与 `APP_VERSION`，无硬编码假版本/假备案；吸顶返回、目录与滚动高亮、移动折叠目录、回到顶部、页脚备案/协议切换）。
 - 验证：定向 vitest 9 文件 53 用例通过（含契约、设计令牌、反馈契约、路由守卫）；`site_config.integration.test.ts` 5/5 通过；`npx tsc --noEmit`、改动文件 ESLint 通过；隔离生产构建通过；真实浏览器端到端验证 `ALL_CHECKS_PASSED`（Logo/Favicon 真实上传与校验、保存失败内联、403 权限拒绝、配置实时反映、目录/滚动/移动折叠、无 pageerror/横向溢出）；三视口截图差异 site_config 0.303%/0.425%/0.203%、about 0.499%/0.765%/0.656%、privacy 0.444%/0.755%/0.735%、terms 0.382%/0.651%/0.657%（残差来自原型演示版本/ICP/账号邮箱与真实数据差异）。
 - 证据：`output/b32b/`（`before/`、`prototype/`、`after/`、`diff/`、`diff_report.json`）；锁定原型只读 sha256 `43e392188eaa2ea9a89baba06b0605f52113d934df077e01f319adde64d9ad4a`。
 - 人类动作：已完成拍板（2026-12-31，确认通过）；下一步：等待后续批次（T130 总验收前）。
-
 
 ### 2026-12-31 B32A（T127 认证 auth-v2 全量回流，已验收）
 - 结果：done（2026-12-31 人类拍板通过，三视口浅/深截图对照通过）；改动：`/login`、`/register`、`/forgot` 按 B19 auth-v2 回流（单按钮 `.methodTab` 切换、字段错误下沉并聚焦首个错误、通用错误块无图标位于协议行与主按钮之间、注册字段顺序 邮箱→验证码→密码→确认密码 与密码提示、找回步骤条/身份条/`primarySpaced`/动态标题与返回/`fromSettings` 回 `/settings/account`、成功回登录区分 `reset=1` / `reset=settings`、统一 `AUTH_LOGIN_RATE_LIMITED` 倒计时锁定、保留停用块/未注册提示/SMTP 失败/`RESET_TICKET_INVALID` 回退邮箱步骤）；新增认证页脚（备案号 · support@odopen.top，不复用 PublicFooter）与 `AuthThemeSync`（`localStorage['ragbase.theme']` → `html[data-theme]`）；`globals.css` 新增 20 个 `--color-auth-*` 浅/深令牌与 `--shadow-auth-control`，`--auth-*` 仅别名映射，清理旧认证弹窗/旧认证页脚样式与孤立 `--color-success-strong`，`design_tokens.json` 重新生成（94/94）；`auth.module.css` 追加 auth-v2 覆盖规则且 0 个十六进制色值；未上调 HEX_BASELINE（globals hex 240/264）。
@@ -1197,3 +1194,6 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 
 ### 2026-12-31 B14（T49 模型服务基础页核对与真实接口收口，已验收）
 - 结果：done（2026-12-31 用户回复「通过」拍板）；按锁定原型 v44 重写 `src/app/(app)/ai-services/`（服务商分组/搜索筛选/启停、密钥与地址动作、模型分组/能力标签/增删改、基础浮层，全部真实 `/api/v1/model-services*` 与 `/api/v1/models*` 接口；删除旧 `model_service_cherry.module.css`；`icons.tsx` +10 图标、`lib/ui/ai_services.ts` 增 `validateBaseUrlInput`、单测 +9 例），未改锁定原型（sha256 `43e39218…` 未变）；B25–B27 Cherry 增量留后续批次。验证：tsc/ESLint/Prettier、定向单测 7 文件 72 例、`models.integration.test.ts` 10/10、生产构建、三视口×浅/深截图（0.33%–0.65%，无溢出/pageerror/console error）、真实接口交互 22/22 通过；证据 `output/b14/`（`review.md`、`diff_report.json`、`api_flow_report.json` 及 `before/`、`prototype/`、`after/`、`diff/`、`states/`、`boards/`）。下一步：本批提交推送完成；后续 B22A/B25 等依赖已解锁。
+
+### 2026-12-31 B28B/B29B 收口（T120/T121/T122，已验收）
+- 结果：T120/T121/T122 done（2026-12-31 人类回复「通过」拍板）；B28B 删除 model-bindings、迁移 0026 回填 KB embedding 并 DROP 表、会话自动选模无 fallback_chat、KB 嵌入必选与文本理解自动选模；B29B 设置中心 v7 三页与旧设置清理、备份后端口径补齐为 `ragbase-backup` v2（仅 `user_settings` + 可选可恢复 `data.trash`，旧 v1 全包拒绝，导入不触碰活跃数据）。验证：tsc/ESLint/Prettier 通过；定向单测 20 文件 197 用例、backup 3/3、security_regression 6/6、account_data 4/4 及 B28B 12 个集成分片通过；B28B 27 张 after 与 B29B 18 组浅/深对照全 PASS（`output/b29b/diff_report.json`、证据看板 `output/b28b_kb/review_board.png`、`output/b29b/review_board_*.png`）；锁定原型 sha256 未变。

@@ -72,10 +72,6 @@ import {
 } from '@/app/api/v1/model-services/[id]/route';
 import { POST as testModelServiceRoute } from '@/app/api/v1/model-services/[id]/test/route';
 import { POST as createModelRoute } from '@/app/api/v1/models/route';
-import {
-  GET as getModelBindingsRoute,
-  PUT as putModelBindingsRoute,
-} from '@/app/api/v1/model-bindings/route';
 import { GET as listBackupsRoute, POST as createBackupRoute } from '@/app/api/v1/backups/route';
 import { GET as getBackupRoute } from '@/app/api/v1/backups/[id]/route';
 import { GET as downloadBackupRoute } from '@/app/api/v1/backups/[id]/download/route';
@@ -145,6 +141,38 @@ function sessionCookiePair(response: Response): string {
     throw new Error('Response did not set a session cookie');
   }
   return cookie.split(';')[0] as string;
+}
+
+const securityEmbeddingModels = new Map<string, string>();
+
+async function ensureSecurityEmbedding(cookie: string): Promise<string> {
+  const cached = securityEmbeddingModels.get(cookie);
+  if (cached) return cached;
+  const serviceResponse = await createModelServiceRoute(
+    makeRequest('/api/v1/model-services', {
+      method: 'POST',
+      cookie,
+      body: {
+        provider_key: 'local',
+        display_name: 'Security Embedding',
+        base_url: 'https://provider.example.test/v1',
+        api_key: SYNTHETIC_MODEL_KEY,
+      },
+    }),
+  );
+  expect(serviceResponse.status).toBe(201);
+  const service = (await serviceResponse.json()) as { id: string };
+  const modelResponse = await createModelRoute(
+    makeRequest('/api/v1/models', {
+      method: 'POST',
+      cookie,
+      body: { service_id: service.id, name: 'security-embedding', model_type: 'embedding' },
+    }),
+  );
+  expect(modelResponse.status).toBe(201);
+  const id = ((await modelResponse.json()) as { id: string }).id;
+  securityEmbeddingModels.set(cookie, id);
+  return id;
 }
 
 function makeRequest(
@@ -390,7 +418,6 @@ beforeAll(async () => {
       'knowledge_bases',
       'memories',
       'memory_settings',
-      'model_bindings',
       'model_services',
       'models',
       'retrieval_logs',
@@ -467,7 +494,6 @@ describe('security and API regression boundaries', () => {
       () => listMemoriesRoute(makeRequest('/api/v1/memories')),
       () => listChatSessionsRoute(makeRequest('/api/v1/chat/sessions')),
       () => listModelServicesRoute(makeRequest('/api/v1/model-services')),
-      () => getModelBindingsRoute(makeRequest('/api/v1/model-bindings')),
       () => listBackupsRoute(makeRequest('/api/v1/backups')),
       () => listTrashRoute(makeRequest('/api/v1/trash')),
       () => listFeedbacksRoute(makeRequest('/api/v1/feedbacks')),
@@ -594,7 +620,11 @@ describe('security and API regression boundaries', () => {
       makeRequest('/api/v1/knowledge-bases', {
         method: 'POST',
         cookie: owner.cookie,
-        body: { name: 'Owner Private KB', description: 'owner only' },
+        body: {
+          name: 'Owner Private KB',
+          description: 'owner only',
+          embedding_model_id: await ensureSecurityEmbedding(owner.cookie),
+        },
       }),
     );
     expect(kbResponse.status).toBe(201);
@@ -650,15 +680,6 @@ describe('security and API regression boundaries', () => {
     expect(modelResponse.status).toBe(201);
     const model = (await modelResponse.json()) as { id: string };
 
-    const bindingResponse = await putModelBindingsRoute(
-      makeRequest('/api/v1/model-bindings', {
-        method: 'PUT',
-        cookie: owner.cookie,
-        body: { chat: model.id, embedding: null, fallback_chat: null },
-      }),
-    );
-    expect(bindingResponse.status).toBe(200);
-
     const backupResponse = await createBackupRoute(
       makeRequest('/api/v1/backups', {
         method: 'POST',
@@ -686,9 +707,6 @@ describe('security and API regression boundaries', () => {
     const serviceBefore = await rowSnapshot('model_services', service.id);
     const documentBefore = await rowSnapshot('documents', documentId);
     const backupBefore = await rowSnapshot('backup_jobs', backup.id);
-    const bindingBefore = await pool.query(
-      'SELECT user_id, binding_key, model_id FROM model_bindings ORDER BY binding_key',
-    );
     const countsBefore = (
       await pool.query<Record<string, number>>(`
         SELECT
@@ -697,8 +715,7 @@ describe('security and API regression boundaries', () => {
           (SELECT count(*)::int FROM import_jobs) AS import_jobs,
           (SELECT count(*)::int FROM chat_runs) AS chat_runs,
           (SELECT count(*)::int FROM retrieval_logs) AS retrieval_logs,
-          (SELECT count(*)::int FROM backup_jobs) AS backup_jobs,
-          (SELECT count(*)::int FROM model_bindings) AS model_bindings
+          (SELECT count(*)::int FROM backup_jobs) AS backup_jobs
       `)
     ).rows[0];
 
@@ -937,18 +954,6 @@ describe('security and API regression boundaries', () => {
       'MODEL_SERVICE_NOT_FOUND',
     );
     await expectError(
-      await putModelBindingsRoute(
-        makeRequest('/api/v1/model-bindings', {
-          method: 'PUT',
-          cookie: intruder.cookie,
-          body: { chat: model.id, embedding: null, fallback_chat: null },
-        }),
-      ),
-      404,
-      'MODEL_NOT_FOUND',
-    );
-
-    await expectError(
       await getBackupRoute(
         makeRequest(`/api/v1/backups/${backup.id}`, { cookie: intruder.cookie }),
         { params: Promise.resolve({ id: backup.id }) },
@@ -984,22 +989,12 @@ describe('security and API regression boundaries', () => {
       expect(body).not.toContain(backup.id);
       expect(body).not.toContain(documentId);
     }
-    const intruderBindings = await (
-      await getModelBindingsRoute(
-        makeRequest('/api/v1/model-bindings', { cookie: intruder.cookie }),
-      )
-    ).json();
-    expect(intruderBindings).toEqual({ chat: null, embedding: null, fallback_chat: null });
-
     const kbAfter = await rowSnapshot('knowledge_bases', kb.id);
     const memoryAfter = await rowSnapshot('memories', memory.id);
     const sessionAfter = await rowSnapshot('chat_sessions', chatSession.id);
     const serviceAfter = await rowSnapshot('model_services', service.id);
     const documentAfter = await rowSnapshot('documents', documentId);
     const backupAfter = await rowSnapshot('backup_jobs', backup.id);
-    const bindingAfter = await pool.query(
-      'SELECT user_id, binding_key, model_id FROM model_bindings ORDER BY binding_key',
-    );
     const countsAfter = (
       await pool.query<Record<string, number>>(`
         SELECT
@@ -1008,8 +1003,7 @@ describe('security and API regression boundaries', () => {
           (SELECT count(*)::int FROM import_jobs) AS import_jobs,
           (SELECT count(*)::int FROM chat_runs) AS chat_runs,
           (SELECT count(*)::int FROM retrieval_logs) AS retrieval_logs,
-          (SELECT count(*)::int FROM backup_jobs) AS backup_jobs,
-          (SELECT count(*)::int FROM model_bindings) AS model_bindings
+          (SELECT count(*)::int FROM backup_jobs) AS backup_jobs
       `)
     ).rows[0];
 
@@ -1019,7 +1013,6 @@ describe('security and API regression boundaries', () => {
     expect(serviceAfter).toEqual(serviceBefore);
     expect(documentAfter).toEqual(documentBefore);
     expect(backupAfter).toEqual(backupBefore);
-    expect(bindingAfter.rows).toEqual(bindingBefore.rows);
     expect(countsAfter).toEqual(countsBefore);
 
     const ownerDelete = await deleteKbRoute(
@@ -1066,7 +1059,10 @@ describe('security and API regression boundaries', () => {
       makeRequest('/api/v1/knowledge-bases', {
         method: 'POST',
         cookie: owner.cookie,
-        body: { name: 'Owner Nested KB' },
+        body: {
+          name: 'Owner Nested KB',
+          embedding_model_id: await ensureSecurityEmbedding(owner.cookie),
+        },
       }),
     );
     expect(ownerKbResponse.status).toBe(201);
@@ -1075,7 +1071,10 @@ describe('security and API regression boundaries', () => {
       makeRequest('/api/v1/knowledge-bases', {
         method: 'POST',
         cookie: intruder.cookie,
-        body: { name: 'Intruder Nested KB' },
+        body: {
+          name: 'Intruder Nested KB',
+          embedding_model_id: await ensureSecurityEmbedding(intruder.cookie),
+        },
       }),
     );
     expect(intruderKbResponse.status).toBe(201);
@@ -1561,7 +1560,10 @@ describe('security and API regression boundaries', () => {
       makeRequest('/api/v1/knowledge-bases', {
         method: 'POST',
         cookie: user.cookie,
-        body: { name: 'Input Security KB' },
+        body: {
+          name: 'Input Security KB',
+          embedding_model_id: await ensureSecurityEmbedding(user.cookie),
+        },
       }),
     );
     const kb = (await kbResponse.json()) as { id: string };
@@ -1745,7 +1747,10 @@ describe('security and API regression boundaries', () => {
       makeRequest('/api/v1/knowledge-bases', {
         method: 'POST',
         cookie,
-        body: { name: 'Backup Security KB' },
+        body: {
+          name: 'Backup Security KB',
+          embedding_model_id: await ensureSecurityEmbedding(cookie),
+        },
       }),
     );
     expect(kbResponse.status).toBe(201);
@@ -1793,13 +1798,17 @@ describe('security and API regression boundaries', () => {
     expect(backupText).not.toContain('password_ciphertext');
     const backupPayload = JSON.parse(backupText) as {
       format?: string;
+      version?: number;
       include_trash?: boolean;
       data?: Record<string, unknown>;
     };
     expect(backupPayload.format).toBe('ragbase-backup');
+    expect(backupPayload.version).toBe(2);
     expect(backupPayload.include_trash).toBe(false);
-    expect(Array.isArray(backupPayload.data?.knowledge_bases)).toBe(true);
-    expect(Array.isArray(backupPayload.data?.memories)).toBe(true);
+    expect(backupPayload.data?.user_settings).toBeTruthy();
+    expect(backupPayload.data?.trash).toBeNull();
+    expect(backupPayload.data?.knowledge_bases).toBeUndefined();
+    expect(backupPayload.data?.memories).toBeUndefined();
     expect(backupPayload.data?.model_services).toBeUndefined();
     expect(backupPayload.data?.model_bindings).toBeUndefined();
     expect(backupPayload.data?.verifications).toBeUndefined();
@@ -1838,7 +1847,11 @@ describe('security and API regression boundaries', () => {
       makeRequest('/api/v1/knowledge-bases', {
         method: 'POST',
         cookie: user.cookie,
-        body: { name: 'Existing Rollback KB', description: 'keep me' },
+        body: {
+          name: 'Existing Rollback KB',
+          description: 'keep me',
+          embedding_model_id: await ensureSecurityEmbedding(user.cookie),
+        },
       }),
     );
     const kb = (await kbResponse.json()) as { id: string };
@@ -1861,45 +1874,58 @@ describe('security and API regression boundaries', () => {
       `)
     ).rows[0];
 
+    const beforeSettings = (
+      await pool.query<{ theme: string; font_size: number }>(
+        'SELECT theme, font_size FROM user_settings WHERE user_id = $1',
+        [user.user.id],
+      )
+    ).rows[0];
     const duplicateBackup = {
       format: 'ragbase-backup',
-      version: 1,
+      version: 2,
       exported_at: '2026-12-22T12:00:00.000Z',
-      include_trash: false,
+      include_trash: true,
       data: {
-        knowledge_bases: [
-          {
-            id: randomUUID(),
-            name: 'Conflicting Rollback KB',
-            description: null,
-            avatar: null,
-            kb_type: 'dataset',
-            status: 'active',
-            settings_json: {},
-            created_at: '2026-12-22T12:00:00.000Z',
-            updated_at: '2026-12-22T12:00:00.000Z',
-            deleted_at: null,
-          },
-          {
-            id: randomUUID(),
-            name: 'Conflicting Rollback KB',
-            description: null,
-            avatar: null,
-            kb_type: 'dataset',
-            status: 'active',
-            settings_json: {},
-            created_at: '2026-12-22T12:00:00.000Z',
-            updated_at: '2026-12-22T12:00:00.000Z',
-            deleted_at: null,
-          },
-        ],
-        collections: [],
-        documents: [],
-        chunks: [],
-        chat_sessions: [],
-        chat_runs: [],
-        memories: [],
-        user_settings: null,
+        user_settings: {
+          theme: 'dark',
+          font_size: 20,
+          send_mode: 'enter',
+          accent: 'teal',
+          reduce_motion: false,
+          updated_at: '2026-12-22T12:00:00.000Z',
+        },
+        trash: {
+          knowledge_bases: [],
+          collections: [],
+          documents: [
+            {
+              id: randomUUID(),
+              kb_id: randomUUID(),
+              collection_id: null,
+              name: 'Dangling Rollback Doc',
+              doc_type: 'document',
+              format: 'txt',
+              mime_type: null,
+              size_bytes: 1,
+              source: 'custom_text',
+              source_ref: null,
+              raw_text: 'rollback',
+              parse_config_json: {},
+              status: 'indexed',
+              error_code: null,
+              error_message: null,
+              chunk_count: 0,
+              tags: [],
+              is_disabled: false,
+              created_at: '2026-12-22T12:00:00.000Z',
+              updated_at: '2026-12-22T12:00:00.000Z',
+              deleted_at: '2026-12-22T12:00:00.000Z',
+            },
+          ],
+          chunks: [],
+          chat_sessions: [],
+          chat_runs: [],
+        },
       },
     };
 
@@ -1945,6 +1971,13 @@ describe('security and API regression boundaries', () => {
     expect(failedJob.status).toBe('failed');
     expect(failedJob.error_code).toBe('BACKUP_IMPORT_FAILED');
     expect(await rowSnapshot('knowledge_bases', kb.id)).toEqual(kbBefore);
+    const afterSettings = (
+      await pool.query<{ theme: string; font_size: number }>(
+        'SELECT theme, font_size FROM user_settings WHERE user_id = $1',
+        [user.user.id],
+      )
+    ).rows[0];
+    expect(afterSettings).toEqual(beforeSettings);
     expect(
       (
         await pool.query<Record<string, number>>(`

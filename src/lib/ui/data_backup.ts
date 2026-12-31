@@ -238,7 +238,7 @@ export function describeBackupJob(job: BackupJobLike): BackupStatusView {
     return {
       tone: 'success',
       title: '备份导入完成',
-      detail: '资料分块已标记为待重建，系统已按当前嵌入模型排队重建索引。',
+      detail: '个人设置已按备份恢复。',
     };
   }
   if (job.status === 'cancelled') {
@@ -274,6 +274,126 @@ export function maskAccountEmail(email: string): string {
 /** Returns true when a job is still being processed by the server worker. */
 export function isActiveBackupJob(job: BackupJobLike | null | undefined): boolean {
   return job?.status === 'queued' || job?.status === 'running';
+}
+
+/** One recycle-bin row rendered by the settings data page (v7). */
+export interface TrashEntryView {
+  key: string;
+  type: 'kb' | 'doc' | 'chat';
+  resourceType: 'knowledge_base' | 'document' | 'chat_session';
+  id: string;
+  name: string;
+  deletedAt: string;
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return null;
+  }
+  return value as Record<string, unknown>;
+}
+
+/**
+ * Projects the `/api/v1/trash` overview onto the three v7 recycle-bin
+ * categories. Long-term memory entries are intentionally dropped: the v7 data
+ * page only lists knowledge bases, documents and conversations.
+ */
+export function extractTrashEntries(overview: unknown): TrashEntryView[] {
+  const record = asRecord(overview);
+  if (!record) {
+    return [];
+  }
+  const entries: TrashEntryView[] = [];
+  const pushRows = (
+    list: unknown,
+    type: TrashEntryView['type'],
+    resourceType: TrashEntryView['resourceType'],
+    nameField: 'name' | 'title',
+  ) => {
+    if (!Array.isArray(list)) {
+      return;
+    }
+    for (const item of list) {
+      const row = asRecord(item);
+      if (!row) continue;
+      const id = typeof row.id === 'string' ? row.id : '';
+      const deletedAt = typeof row.deleted_at === 'string' ? row.deleted_at : '';
+      if (!id || !deletedAt) continue;
+      const name =
+        typeof row[nameField] === 'string' && row[nameField] ? String(row[nameField]) : id;
+      entries.push({ key: `${resourceType}:${id}`, type, resourceType, id, name, deletedAt });
+    }
+  };
+  pushRows(record.knowledge_bases, 'kb', 'knowledge_base', 'name');
+  pushRows(record.documents, 'doc', 'document', 'name');
+  pushRows(record.sessions, 'chat', 'chat_session', 'title');
+  return entries;
+}
+
+/** Summary shown in the import confirmation modal before overwriting data. */
+export interface BackupImportSummary {
+  fileName: string;
+  exportedAt: string | null;
+  hasTrash: boolean;
+  trashCount: number;
+}
+
+/**
+ * Validates a picked backup file's JSON against the shared backup envelope and
+ * derives the import summary. Supports the current settings-level export
+ * (`data.trash` + optional `include_trash`) as well as the locked prototype
+ * sample (`exportedAt` + `data.trashItems`) and legacy table rows for display.
+ */
+export function parseBackupImportSummary(
+  raw: unknown,
+  fileName: string,
+): BackupImportSummary | null {
+  const payload = asRecord(raw);
+  if (!payload || payload.format !== 'ragbase-backup') {
+    return null;
+  }
+  const data = asRecord(payload.data);
+  if (!data) {
+    return null;
+  }
+  const exportedAtRaw =
+    typeof payload.exported_at === 'string'
+      ? payload.exported_at
+      : typeof payload.exportedAt === 'string'
+        ? payload.exportedAt
+        : null;
+  const exportedAt =
+    exportedAtRaw && !Number.isNaN(new Date(exportedAtRaw).getTime()) ? exportedAtRaw : null;
+  let trashCount = 0;
+  let legacyTrashList = false;
+  let structuredTrash = false;
+  if (Array.isArray(data.trashItems)) {
+    legacyTrashList = true;
+    trashCount = data.trashItems.length;
+  } else if (asRecord(data.trash)) {
+    structuredTrash = true;
+    const trash = asRecord(data.trash)!;
+    for (const key of ['knowledge_bases', 'documents', 'chat_sessions']) {
+      const list = trash[key];
+      if (Array.isArray(list)) {
+        trashCount += list.length;
+      }
+    }
+  } else {
+    for (const key of ['knowledge_bases', 'documents', 'chat_sessions', 'memories']) {
+      const list = data[key];
+      if (!Array.isArray(list)) continue;
+      for (const item of list) {
+        const row = asRecord(item);
+        if (!row) continue;
+        if (typeof row.deleted_at === 'string' || row.status === 'deleted') {
+          trashCount += 1;
+        }
+      }
+    }
+  }
+  const hasTrash = legacyTrashList || structuredTrash || payload.include_trash === true;
+  return { fileName, exportedAt, hasTrash, trashCount };
 }
 
 /** Only http(s) or same-origin relative download URLs are followed by the UI. */

@@ -59,11 +59,8 @@ export const APP_ROUTES: readonly AppRouteDefinition[] = [
 export const ROUTE_ALIASES: Readonly<Record<string, string>> = {
   '/models': '/ai-services',
   '/settings': '/settings/account',
-  '/settings/general': '/settings/preferences',
-  '/settings/memory': '/settings/account',
   '/settings/trash': '/settings/data',
   '/settings/ai': '/ai-services',
-  '/memories': '/settings/account',
   '/trash': '/settings/data',
 };
 

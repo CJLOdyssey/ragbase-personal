@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
   SETTINGS_DISPLAY_NAME_MAX,
@@ -197,6 +197,8 @@ describe('settings v7 static contract', () => {
     'src/app/(app)/settings/preferences/settings_preferences_client.tsx',
     'utf8',
   );
+  const dataPage = readFileSync('src/app/(app)/settings/data/page.tsx', 'utf8');
+  const dataClient = readFileSync('src/app/(app)/settings/data/settings_data_client.tsx', 'utf8');
   const css = readFileSync('src/components/settings/settings_v7.css', 'utf8');
 
   it('wires account and preferences pages to real APIs without localStorage business state', () => {
@@ -211,5 +213,65 @@ describe('settings v7 static contract', () => {
     expect(css).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
     expect(css).toContain('.rb-settings-save-bar');
     expect(css).toContain('env(safe-area-inset-bottom');
+  });
+
+  it('ports the v7 data page styles with semantic tokens only', () => {
+    for (const selector of [
+      '.rb-settings-v7 .switch',
+      '.rb-settings-v7 .backup-actions',
+      '.rb-settings-v7 .backup-note',
+      '.rb-settings-v7 .backup-file-box',
+      '.rb-settings-v7 .trash-toolbar',
+      '.rb-settings-v7 .filter-chip',
+      '.rb-settings-v7 .trash-item',
+      '.rb-settings-v7 .trash-actions',
+      '.rb-settings-v7 .empty-state',
+      '.rb-settings-v7 .danger-card',
+      '.rb-settings-v7 .warning-list',
+      '.rb-settings-v7 .check-row',
+      '.rb-settings-v7 .code-row',
+      '.rb-settings-v7 .deleted-state',
+      '.rb-settings-v7 .deleted-icon',
+    ]) {
+      expect(css, `缺少数据页样式: ${selector}`).toContain(selector);
+    }
+    expect(css).toContain('.rb-settings-v7 .settings-row.settings-row--inline-control');
+  });
+
+  it('renders the data page through SettingsV7Shell with real APIs only', () => {
+    expect(dataPage).toContain('language={settings.language}');
+    expect(dataClient).toContain('<SettingsV7Shell section="data"');
+    for (const endpoint of [
+      "'/api/v1/backups'",
+      "'/api/v1/backups/import'",
+      "'/api/v1/trash'",
+      "'/api/v1/trash/restore'",
+      "'/api/v1/trash/purge'",
+      "'/api/v1/trash/empty'",
+      "'/api/v1/auth/email-code'",
+      "'/api/v1/account/delete'",
+    ]) {
+      expect(dataClient, `数据页未接真实接口: ${endpoint}`).toContain(endpoint);
+    }
+    // 演示数据/假保存不得回流，删除成功态必须来自真实注销结果。
+    expect(dataClient).not.toContain('客服话术知识库');
+    expect(dataClient).not.toContain('setTimeout(() => setModal(null)');
+    expect(dataClient).toContain("setModal({ type: 'deleteAccount' })");
+    expect(dataClient).toContain('setDeleted(true)');
+  });
+
+  it('removes legacy settings routes, memory remnants and old page styles', () => {
+    expect(existsSync('src/app/(app)/settings/general/page.tsx')).toBe(false);
+    expect(existsSync('src/app/(app)/settings/memory/page.tsx')).toBe(false);
+    expect(readFileSync('src/lib/ui/routes.ts', 'utf8')).not.toContain("'/settings/memory'");
+    expect(readFileSync('src/lib/ui/routes.ts', 'utf8')).not.toContain("'/settings/general'");
+    expect(readFileSync('src/lib/ui/routes.ts', 'utf8')).not.toContain("'/memories'");
+    const globals = readFileSync('src/app/globals.css', 'utf8');
+    expect(globals).not.toContain('.rag-settings-');
+    expect(globals).not.toContain('.rag-data-');
+    expect(globals).not.toContain('.rag-memory-');
+    // 数据页不展示长期记忆回收站条目。
+    expect(dataClient).not.toContain('memories');
+    expect(dataClient).not.toContain('长期记忆');
   });
 });

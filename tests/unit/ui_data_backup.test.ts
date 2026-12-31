@@ -2,12 +2,14 @@ import { describe, expect, it } from 'vitest';
 import {
   backupReminderText,
   describeBackupJob,
+  extractTrashEntries,
   formatBytes,
   formatDateOnly,
   formatDateTime,
   isActiveBackupJob,
   isSafeDownloadUrl,
   maskAccountEmail,
+  parseBackupImportSummary,
   readableBackupError,
   trashDaysLeft,
   trashExpiresAt,
@@ -130,7 +132,7 @@ describe('backup job status and error copy', () => {
     expect(readableBackupError({ code: 'UNKNOWN' })).toBe('备份操作失败，请稍后重试');
   });
 
-  it('describes each job state truthfully and reminds users to rebuild the index after import', () => {
+  it('describes each job state truthfully after settings-level import', () => {
     expect(describeBackupJob(job({ status: 'queued' })).title).toBe('备份导出任务已排队');
     expect(describeBackupJob(job({ status: 'running', kind: 'import' })).title).toBe(
       '正在导入备份…',
@@ -146,7 +148,7 @@ describe('backup job status and error copy', () => {
     expect(exported.detail).toContain('408 B');
     const imported = describeBackupJob(job({ status: 'succeeded', kind: 'import' }));
     expect(imported.title).toBe('备份导入完成');
-    expect(imported.detail).toContain('重建索引');
+    expect(imported.detail).toContain('个人设置');
     const failed = describeBackupJob(
       job({ status: 'failed', kind: 'import', error_code: 'BACKUP_DECRYPT_FAILED' }),
     );
@@ -172,5 +174,146 @@ describe('backup job status and error copy', () => {
     expect(maskAccountEmail('admin@acme.com')).toBe('ad***@acme.com');
     expect(maskAccountEmail('a@acme.com')).toBe('a***@acme.com');
     expect(maskAccountEmail('not-an-email')).toBe('not-an-email');
+  });
+});
+
+describe('v7 data page projections', () => {
+  it('projects trash overview onto kb, doc and chat entries only', () => {
+    const entries = extractTrashEntries({
+      counts: { knowledge_bases: 1, documents: 1, sessions: 1, memories: 1, total: 4 },
+      knowledge_bases: [
+        { id: 'kb-1', name: '客服话术知识库', deleted_at: '2026-12-28T06:20:00.000Z' },
+        { id: 'kb-active', name: '未删除库', deleted_at: null },
+      ],
+      documents: [
+        { id: 'doc-1', name: '产品需求文档.pdf', deleted_at: '2026-12-29T02:00:00.000Z' },
+        { id: 'doc-live', name: '在线资料', deleted_at: null },
+      ],
+      sessions: [
+        { id: 'chat-1', title: '电力交易规则问答', deleted_at: '2026-12-30T04:00:00.000Z' },
+      ],
+      memories: [{ id: 'mem-1', content: '旧长期记忆', deleted_at: '2026-12-30T04:00:00.000Z' }],
+    });
+    expect(entries).toEqual([
+      {
+        key: 'knowledge_base:kb-1',
+        type: 'kb',
+        resourceType: 'knowledge_base',
+        id: 'kb-1',
+        name: '客服话术知识库',
+        deletedAt: '2026-12-28T06:20:00.000Z',
+      },
+      {
+        key: 'document:doc-1',
+        type: 'doc',
+        resourceType: 'document',
+        id: 'doc-1',
+        name: '产品需求文档.pdf',
+        deletedAt: '2026-12-29T02:00:00.000Z',
+      },
+      {
+        key: 'chat_session:chat-1',
+        type: 'chat',
+        resourceType: 'chat_session',
+        id: 'chat-1',
+        name: '电力交易规则问答',
+        deletedAt: '2026-12-30T04:00:00.000Z',
+      },
+    ]);
+    expect(extractTrashEntries(null)).toEqual([]);
+    expect(extractTrashEntries({ knowledge_bases: [{ id: 'no-date', name: 'x' }] })).toEqual([]);
+  });
+
+  it('summarizes current, legacy table-row and prototype sample backups for import confirmation', () => {
+    const real = parseBackupImportSummary(
+      {
+        format: 'ragbase-backup',
+        version: 2,
+        exported_at: '2026-12-31T01:30:00.000Z',
+        include_trash: true,
+        data: {
+          user_settings: { theme: 'dark' },
+          trash: {
+            knowledge_bases: [{ id: 'k1', status: 'deleted', deleted_at: '2026-12-30T00:00:00Z' }],
+            collections: [],
+            documents: [{ id: 'd2', deleted_at: '2026-12-29T00:00:00Z' }],
+            chunks: [],
+            chat_sessions: [{ id: 'c1', status: 'deleted', deleted_at: '2026-12-29T00:00:00Z' }],
+            chat_runs: [],
+          },
+        },
+      },
+      'ragbase-backup-20261231.json',
+    );
+    expect(real).toEqual({
+      fileName: 'ragbase-backup-20261231.json',
+      exportedAt: '2026-12-31T01:30:00.000Z',
+      hasTrash: true,
+      trashCount: 3,
+    });
+
+    const legacyRows = parseBackupImportSummary(
+      {
+        format: 'ragbase-backup',
+        version: 1,
+        exported_at: '2026-12-31T01:30:00.000Z',
+        include_trash: true,
+        data: {
+          knowledge_bases: [{ id: 'k1', status: 'deleted', deleted_at: '2026-12-30T00:00:00Z' }],
+          documents: [
+            { id: 'd1', deleted_at: null },
+            { id: 'd2', deleted_at: '2026-12-29T00:00:00Z' },
+          ],
+          chat_sessions: [{ id: 'c1', deleted_at: null }],
+          memories: [{ id: 'm1', deleted_at: '2026-12-28T00:00:00Z' }],
+        },
+      },
+      'legacy-v1.json',
+    );
+    expect(legacyRows).toEqual({
+      fileName: 'legacy-v1.json',
+      exportedAt: '2026-12-31T01:30:00.000Z',
+      hasTrash: true,
+      trashCount: 3,
+    });
+
+    const withoutTrash = parseBackupImportSummary(
+      {
+        format: 'ragbase-backup',
+        version: 2,
+        exported_at: '2026-12-31T01:30:00.000Z',
+        include_trash: false,
+        data: { user_settings: {}, trash: null },
+      },
+      'no-trash.json',
+    );
+    expect(withoutTrash).toEqual({
+      fileName: 'no-trash.json',
+      exportedAt: '2026-12-31T01:30:00.000Z',
+      hasTrash: false,
+      trashCount: 0,
+    });
+
+    const legacy = parseBackupImportSummary(
+      {
+        format: 'ragbase-backup',
+        version: 1,
+        exportedAt: '2026-12-30T08:00:00.000Z',
+        data: { prefs: {}, trashItems: [{ id: 't1' }, { id: 't2' }] },
+      },
+      'legacy.json',
+    );
+    expect(legacy).toEqual({
+      fileName: 'legacy.json',
+      exportedAt: '2026-12-30T08:00:00.000Z',
+      hasTrash: true,
+      trashCount: 2,
+    });
+
+    expect(parseBackupImportSummary({ format: 'other', data: {} }, 'bad.json')).toBeNull();
+    expect(
+      parseBackupImportSummary({ format: 'ragbase-backup', data: null }, 'bad.json'),
+    ).toBeNull();
+    expect(parseBackupImportSummary('not json', 'bad.json')).toBeNull();
   });
 });

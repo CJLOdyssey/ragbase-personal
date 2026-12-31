@@ -773,12 +773,10 @@ test('runs the full product flow through the real UI and backing services', asyn
     expect(deleted.rows[0]?.deleted_at).not.toBeNull();
 
     await page.goto(`${ORIGIN}/settings/data`, { waitUntil: 'networkidle' });
-    const trashRow = page.locator('.rag-data-trashrow', { hasText: KB_NAME });
+    const trashRow = page.locator('.trash-item', { hasText: KB_NAME });
     await trashRow.waitFor({ timeout: 15_000 });
     await trashRow.getByRole('button', { name: '恢复', exact: true }).click();
-    await page.waitForFunction((name) => !document.body.innerText.includes(name), KB_NAME, {
-      timeout: 15_000,
-    });
+    await trashRow.waitFor({ state: 'detached', timeout: 15_000 });
     const restored = await waitForDb(
       () =>
         pool.query<{ kb_deleted_at: Date | null; doc_deleted_at: Date | null }>(

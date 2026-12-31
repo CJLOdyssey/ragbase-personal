@@ -57,6 +57,21 @@ const ICON_PATHS: Record<string, ReactNode> = {
       <path d="M21 16l-5-5-9 9" />
     </>
   ),
+  file: (
+    <>
+      <path d="M6 3h8l4 4v14H6z" />
+      <path d="M14 3v4h4" />
+    </>
+  ),
+  chat: <path d="M4 5h16v11H9l-5 4z" />,
+  trash: (
+    <>
+      <path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" />
+      <path d="M10 11v6M14 11v6" />
+    </>
+  ),
+  download: <path d="M12 4v11M7 10l5 5 5-5M5 20h14" />,
+  upload: <path d="M12 20V9M7 14l5-5 5 5M5 4h14" />,
   save: (
     <>
       <path d="M5 4h11l3 3v13H5z" />

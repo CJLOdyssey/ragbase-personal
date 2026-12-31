@@ -159,7 +159,9 @@ export function AppShell({
   const isAdmin = user.role === 'admin';
   const isPersonalView = isPersonalViewPath(canonicalPath);
   const isSettingsV7 =
-    canonicalPath === '/settings/account' || canonicalPath === '/settings/preferences';
+    canonicalPath === '/settings/account' ||
+    canonicalPath === '/settings/preferences' ||
+    canonicalPath === '/settings/data';
   const accountActive = canonicalPath === '/usage';
   const personalTitle =
     canonicalPath === '/ai-services'

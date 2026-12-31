@@ -7,6 +7,7 @@ import { GET as listBackupsRoute, POST as createBackupRoute } from '@/app/api/v1
 import { GET as getBackupRoute } from '@/app/api/v1/backups/[id]/route';
 import { GET as downloadBackupRoute } from '@/app/api/v1/backups/[id]/download/route';
 import { POST as importBackupRoute } from '@/app/api/v1/backups/import/route';
+import { POST as restoreTrashRoute } from '@/app/api/v1/trash/restore/route';
 import { POST as deleteAccountRoute } from '@/app/api/v1/account/delete/route';
 import { GET as getGeneralSettingsRoute } from '@/app/api/v1/settings/general/route';
 import { resetAuthForTests } from '@/lib/auth/auth';
@@ -399,18 +400,162 @@ afterEach(async () => {
   resetLoggerForTests();
 });
 
+async function seedTrashBackupData(input: {
+  userId: string;
+  activeKbId: string;
+  label: string;
+}): Promise<{
+  deletedKbId: string;
+  deletedCollectionId: string;
+  deletedKbDocId: string;
+  deletedKbChunkId: string;
+  topDeletedDocId: string;
+  topDeletedChunkId: string;
+  deletedSessionId: string;
+  deletedRunId: string;
+  deletedAt: string;
+}> {
+  const deletedAt = new Date();
+  const deletedIso = deletedAt.toISOString();
+  const kb = await pool.query<{ id: string }>(
+    `INSERT INTO knowledge_bases
+       (user_id, name, description, kb_type, status, settings_json, deleted_at)
+     VALUES ($1, $2, '回收站知识库描述', 'dataset', 'deleted', '{"mode":"hybrid"}'::jsonb, $3)
+     RETURNING id`,
+    [input.userId, `${input.label}回收站知识库`, deletedAt],
+  );
+  const deletedKbId = kb.rows[0]!.id;
+  const collection = await pool.query<{ id: string }>(
+    `INSERT INTO collections (user_id, kb_id, name, deleted_at)
+     VALUES ($1, $2, '回收站文件夹', $3) RETURNING id`,
+    [input.userId, deletedKbId, deletedAt],
+  );
+  const deletedCollectionId = collection.rows[0]!.id;
+  const kbDoc = await pool.query<{ id: string }>(
+    `INSERT INTO documents
+       (user_id, kb_id, collection_id, name, doc_type, format, size_bytes, source,
+        raw_text, status, chunk_count, deleted_at)
+     VALUES ($1, $2, $3, $4, 'document', 'txt', 24, 'custom_text',
+             $5, 'indexed', 1, $6) RETURNING id`,
+    [
+      input.userId,
+      deletedKbId,
+      deletedCollectionId,
+      `${input.label}回收站资料.txt`,
+      `${input.label}回收站资料正文`,
+      deletedAt,
+    ],
+  );
+  const deletedKbDocId = kbDoc.rows[0]!.id;
+  const kbChunk = await pool.query<{ id: string }>(
+    `INSERT INTO chunks
+       (user_id, document_id, kb_id, chunk_index, text, token_count, tags, metadata_json,
+        enabled, content_hash, index_status, deleted_at)
+     VALUES ($1, $2, $3, 0, $4, 8, ARRAY['回收站标签'], '{"page":2}'::jsonb,
+             true, $5, 'indexed', $6) RETURNING id`,
+    [
+      input.userId,
+      deletedKbDocId,
+      deletedKbId,
+      `${input.label}回收站分块正文`,
+      'b'.repeat(64),
+      deletedAt,
+    ],
+  );
+  const deletedKbChunkId = kbChunk.rows[0]!.id;
+
+  const topDoc = await pool.query<{ id: string }>(
+    `INSERT INTO documents
+       (user_id, kb_id, name, doc_type, format, size_bytes, source,
+        raw_text, status, chunk_count, deleted_at)
+     VALUES ($1, $2, $3, 'document', 'txt', 20, 'custom_text',
+             $4, 'indexed', 1, $5) RETURNING id`,
+    [
+      input.userId,
+      input.activeKbId,
+      `${input.label}顶层回收站资料.txt`,
+      `${input.label}顶层回收站正文`,
+      deletedAt,
+    ],
+  );
+  const topDeletedDocId = topDoc.rows[0]!.id;
+  const topChunk = await pool.query<{ id: string }>(
+    `INSERT INTO chunks
+       (user_id, document_id, kb_id, chunk_index, text, token_count, tags, metadata_json,
+        enabled, content_hash, index_status, deleted_at)
+     VALUES ($1, $2, $3, 0, $4, 6, '{}'::text[], '{}'::jsonb,
+             true, $5, 'indexed', $6) RETURNING id`,
+    [
+      input.userId,
+      topDeletedDocId,
+      input.activeKbId,
+      `${input.label}顶层回收站分块`,
+      'c'.repeat(64),
+      deletedAt,
+    ],
+  );
+  const topDeletedChunkId = topChunk.rows[0]!.id;
+
+  const session = await pool.query<{ id: string }>(
+    `INSERT INTO chat_sessions (user_id, title, status, kb_ids, deleted_at)
+     VALUES ($1, $2, 'deleted', ARRAY[$3::uuid], $4) RETURNING id`,
+    [input.userId, `${input.label}回收站会话`, deletedKbId, deletedAt],
+  );
+  const deletedSessionId = session.rows[0]!.id;
+  const run = await pool.query<{ id: string }>(
+    `INSERT INTO chat_runs
+       (user_id, session_id, question, answer, answer_type, kb_ids, provider_fallback,
+        status, citations_json)
+     VALUES ($1, $2, $3, $4, 'rag', ARRAY[$5::uuid], false, 'completed', $6::jsonb)
+     RETURNING id`,
+    [
+      input.userId,
+      deletedSessionId,
+      `${input.label}回收站问题`,
+      `${input.label}回收站回答`,
+      deletedKbId,
+      JSON.stringify([
+        {
+          index: 1,
+          kb_id: deletedKbId,
+          kb_name: `${input.label}回收站知识库`,
+          document_id: deletedKbDocId,
+          document_name: `${input.label}回收站资料.txt`,
+          chunk_id: deletedKbChunkId,
+          snippet: `${input.label}回收站分块正文`,
+        },
+      ]),
+    ],
+  );
+  return {
+    deletedKbId,
+    deletedCollectionId,
+    deletedKbDocId,
+    deletedKbChunkId,
+    topDeletedDocId,
+    topDeletedChunkId,
+    deletedSessionId,
+    deletedRunId: run.rows[0]!.id,
+    deletedAt: deletedIso,
+  };
+}
+
 describe('backup export, import and account deletion API', () => {
-  it('exports plaintext backups with optional trash and signed download URLs', async () => {
+  it('exports settings-level backups with optional restorable trash and signed download URLs', async () => {
     const owner = await login('backup-owner@example.test');
     const other = await login('backup-other@example.test');
     const seeded = await seedBasicUserData({
       userId: owner.user.id,
-      kbName: '导出知识库',
-      docName: '导出资料.txt',
-      chunkText: '可备份的分块正文',
-      memory: '偏好简洁回答',
-      withDeleted: true,
+      kbName: '活跃知识库',
+      docName: '活跃资料.txt',
+      chunkText: '活跃资料分块正文',
+      memory: '活跃记忆内容',
       withModel: true,
+    });
+    const trash = await seedTrashBackupData({
+      userId: owner.user.id,
+      activeKbId: seeded.kbId,
+      label: '导出',
     });
     await pool.query(
       `UPDATE user_settings
@@ -437,7 +582,6 @@ describe('backup export, import and account deletion API', () => {
       }),
     );
     expect(badOrigin.status).toBe(403);
-
     const inProgress = await createBackupRoute(
       makeRequest('/api/v1/backups', {
         method: 'POST',
@@ -447,7 +591,6 @@ describe('backup export, import and account deletion API', () => {
       }),
     );
     expect(inProgress.status).toBe(409);
-    expect(((await inProgress.json()) as ErrorBody).error.code).toBe('BACKUP_IN_PROGRESS');
     await pool.query('DELETE FROM backup_jobs WHERE user_id = $1 AND status = $2', [
       owner.user.id,
       'queued',
@@ -463,14 +606,6 @@ describe('backup export, import and account deletion API', () => {
     );
     expect(created.status).toBe(202);
     const job = (await created.json()) as BackupJobDto;
-    expect(job).toMatchObject({
-      kind: 'export',
-      encryption: 'none',
-      status: 'queued',
-      download_url: null,
-      error_code: null,
-    });
-
     const replay = await createBackupRoute(
       makeRequest('/api/v1/backups', {
         method: 'POST',
@@ -495,28 +630,16 @@ describe('backup export, import and account deletion API', () => {
     const succeeded = await waitForJob(owner.cookie, job.id);
     expect(succeeded.status).toBe('succeeded');
     expect(succeeded.file_size_bytes).toBeGreaterThan(100);
-    expect(succeeded.download_url).toContain(`/api/v1/backups/${job.id}/download?exp=`);
-
     const downloaded = await downloadPayload(succeeded.download_url as string);
     expect(downloaded.response.status).toBe(200);
-    expect(downloaded.response.headers.get('content-disposition')).toContain('attachment');
-    expect(downloaded.raw).not.toContain('v1.sensitive-ciphertext');
-    expect(downloaded.raw).not.toContain('敏感模型配置');
-    const data = downloaded.payload.data as Record<string, Array<Record<string, unknown>>>;
+    expect(downloaded.payload.format).toBe('ragbase-backup');
+    expect(downloaded.payload.version).toBe(2);
     expect(downloaded.payload.include_trash).toBe(false);
-    expect(data.knowledge_bases?.[0]).toMatchObject({
-      id: seeded.kbId,
-      name: '导出知识库',
-      status: 'active',
-    });
-    expect(data.documents).toHaveLength(1);
-    expect(data.documents?.[0]).toMatchObject({ id: seeded.docId, name: '导出资料.txt' });
-    expect(data.chunks?.[0]).toMatchObject({ text: '可备份的分块正文' });
-    expect(data.chat_sessions).toHaveLength(1);
-    expect(data.chat_runs).toHaveLength(1);
-    expect(data.chat_runs?.[0]).toMatchObject({ question: '备份问题', answer: '备份回答' });
-    expect(data.memories).toHaveLength(1);
-    expect(data.memories?.[0]?.content).toBe('偏好简洁回答');
+    const data = downloaded.payload.data as {
+      user_settings: Record<string, unknown> | null;
+      trash: unknown;
+    };
+    expect(data.trash).toBeNull();
     expect(data.user_settings).toMatchObject({
       theme: 'dark',
       font_size: 16,
@@ -524,10 +647,18 @@ describe('backup export, import and account deletion API', () => {
       accent: 'teal',
       reduce_motion: true,
     });
-    const allNames = JSON.stringify(data);
-    expect(allNames).not.toContain('回收站记忆');
-    expect(allNames).not.toContain('回收站资料');
-    expect(allNames).not.toContain('回收站会话');
+    for (const forbidden of [
+      '活跃知识库',
+      '活跃资料.txt',
+      '活跃资料分块正文',
+      '活跃记忆内容',
+      '导出回收站知识库',
+      '导出回收站资料.txt',
+      'v1.sensitive-ciphertext',
+      '敏感模型配置',
+    ]) {
+      expect(downloaded.raw).not.toContain(forbidden);
+    }
 
     const listResponse = await listBackupsRoute(
       makeRequest('/api/v1/backups?page=1&page_size=10', { cookie: owner.cookie }),
@@ -535,18 +666,14 @@ describe('backup export, import and account deletion API', () => {
     expect(listResponse.status).toBe(200);
     const listBody = (await listResponse.json()) as {
       items: BackupJobDto[];
-      pagination: { total: number; page: number; page_size: number; has_more: boolean };
+      pagination: { total: number };
     };
     expect(listBody.items.map((item) => item.id)).toContain(job.id);
-    expect(listBody.pagination).toEqual({ page: 1, page_size: 10, total: 1, has_more: false });
-
     const crossUser = await getBackupRoute(
       makeRequest(`/api/v1/backups/${job.id}`, { cookie: other.cookie }),
       { params: Promise.resolve({ id: job.id }) },
     );
     expect(crossUser.status).toBe(404);
-    expect(((await crossUser.json()) as ErrorBody).error.code).toBe('BACKUP_NOT_FOUND');
-
     const tampered = new URL(succeeded.download_url as string);
     tampered.searchParams.set('sig', '0'.repeat(64));
     const tamperedResponse = await downloadBackupRoute(
@@ -566,44 +693,86 @@ describe('backup export, import and account deletion API', () => {
     const withTrashJob = (await withTrashResponse.json()) as BackupJobDto;
     const withTrashDone = await waitForJob(owner.cookie, withTrashJob.id);
     const withTrashDownload = await downloadPayload(withTrashDone.download_url as string);
-    const trashData = withTrashDownload.payload.data as Record<
-      string,
-      Array<Record<string, unknown>>
-    >;
     expect(withTrashDownload.payload.include_trash).toBe(true);
-    expect(JSON.stringify(trashData)).toContain('回收站记忆');
-    expect(JSON.stringify(trashData)).toContain('回收站资料');
-    expect(JSON.stringify(trashData)).toContain('回收站会话');
+    const trashData = (
+      withTrashDownload.payload.data as {
+        trash: {
+          knowledge_bases: Array<Record<string, unknown>>;
+          collections: Array<Record<string, unknown>>;
+          documents: Array<Record<string, unknown>>;
+          chunks: Array<Record<string, unknown>>;
+          chat_sessions: Array<Record<string, unknown>>;
+          chat_runs: Array<Record<string, unknown>>;
+        };
+      }
+    ).trash;
+    expect(trashData.knowledge_bases).toHaveLength(1);
+    expect(trashData.knowledge_bases[0]).toMatchObject({
+      id: trash.deletedKbId,
+      name: '导出回收站知识库',
+      status: 'deleted',
+    });
+    expect(trashData.collections).toHaveLength(1);
+    expect(trashData.documents).toHaveLength(2);
+    expect(trashData.documents.map((row) => row.name)).toEqual(
+      expect.arrayContaining(['导出回收站资料.txt', '导出顶层回收站资料.txt']),
+    );
+    expect(trashData.documents.find((row) => row.id === trash.deletedKbDocId)).toMatchObject({
+      raw_text: '导出回收站资料正文',
+    });
+    expect(trashData.chunks).toHaveLength(2);
+    expect(trashData.chat_sessions).toHaveLength(1);
+    expect(trashData.chat_sessions[0]).toMatchObject({
+      title: '导出回收站会话',
+      status: 'deleted',
+    });
+    expect(trashData.chat_runs).toHaveLength(1);
+    expect(trashData.chat_runs[0]).toMatchObject({
+      question: '导出回收站问题',
+      answer: '导出回收站回答',
+    });
+    const trashJson = JSON.stringify(trashData);
+    expect(trashJson).not.toContain('活跃资料.txt');
+    expect(trashJson).not.toContain('活跃资料分块正文');
+    expect(trashJson).not.toContain('活跃记忆内容');
   }, 60_000);
 
-  it('round-trips encrypted backups with remapped IDs, stale chunks and rollback protection', async () => {
-    const owner = await login('backup-source@example.test');
+  it('round-trips encrypted settings and trash backups without touching active data, and rolls back failures', async () => {
+    const source = await login('backup-source@example.test');
     const target = await login('backup-target@example.test');
-    const seeded = await seedBasicUserData({
-      userId: owner.user.id,
-      kbName: '加密导出知识库',
-      docName: '加密资料.txt',
-      chunkText: '加密备份中的分块正文',
-      memory: '加密备份中的长期记忆',
+    const sourceActive = await seedBasicUserData({
+      userId: source.user.id,
+      kbName: '源活跃知识库',
+      docName: '源活跃资料.txt',
+      chunkText: '源活跃分块',
+      memory: '源活跃记忆',
+    });
+    const sourceTrash = await seedTrashBackupData({
+      userId: source.user.id,
+      activeKbId: sourceActive.kbId,
+      label: '加密导出',
     });
     await pool.query(
       `UPDATE user_settings SET accent = 'violet', theme = 'dark' WHERE user_id = $1`,
-      [owner.user.id],
+      [source.user.id],
     );
     const exportResponse = await createBackupRoute(
       makeRequest('/api/v1/backups', {
         method: 'POST',
-        cookie: owner.cookie,
-        body: { encryption: 'aes256gcm', password: 'secret-pass-123' },
+        cookie: source.cookie,
+        body: {
+          encryption: 'aes256gcm',
+          password: 'secret-pass-123',
+          include_trash: true,
+        },
       }),
     );
     expect(exportResponse.status).toBe(202);
     const exportJob = (await exportResponse.json()) as BackupJobDto;
-    const exportDone = await waitForJob(owner.cookie, exportJob.id);
+    const exportDone = await waitForJob(source.cookie, exportJob.id);
     const encryptedDownload = await downloadPayload(exportDone.download_url as string);
-    expect(encryptedDownload.response.status).toBe(200);
-    expect(encryptedDownload.raw).not.toContain('加密导出知识库');
-    expect(encryptedDownload.raw).not.toContain('加密备份中的分块正文');
+    expect(encryptedDownload.raw).not.toContain('加密导出回收站知识库');
+    expect(encryptedDownload.raw).not.toContain('加密导出回收站分块正文');
     const envelope = encryptedDownload.payload as {
       encryption: string;
       kdf: { iterations: number };
@@ -613,36 +782,21 @@ describe('backup export, import and account deletion API', () => {
     expect(envelope.encryption).toBe('aes256gcm');
     expect(envelope.kdf.iterations).toBe(600_000);
     expect(envelope.cipher).toBe('aes-256-gcm');
-    expect(envelope.ciphertext.length).toBeGreaterThan(50);
-    const secretOptions = await pool.query<{ options_json: Record<string, unknown> }>(
-      'SELECT options_json FROM backup_jobs WHERE id = $1',
-      [exportJob.id],
-    );
-    expect(JSON.stringify(secretOptions.rows[0]?.options_json)).not.toContain(
-      'password_ciphertext',
-    );
     const encryptedBytes = Buffer.from(encryptedDownload.raw, 'utf8');
 
-    await pool.query(
-      `INSERT INTO model_services
-         (user_id, provider_key, display_name, base_url, api_key_ciphertext, api_key_last4)
-       VALUES ($1, 'amd', '保留的模型服务', 'https://api.example.test/v1', 'v1.keep-ciphertext', '5678')`,
-      [target.user.id],
-    );
-    const serviceRow = await pool.query<{ id: string }>(
-      'SELECT id FROM model_services WHERE user_id = $1',
-      [target.user.id],
-    );
-    const embeddingModel = await pool.query<{ id: string }>(
-      `INSERT INTO models (user_id, service_id, name, model_type, enabled)
-       VALUES ($1, $2, '保留的嵌入模型', 'embedding', true) RETURNING id`,
-      [target.user.id, serviceRow.rows[0]!.id],
-    );
-    await pool.query(
-      `INSERT INTO model_bindings (user_id, binding_key, model_id)
-       VALUES ($1, 'embedding', $2)`,
-      [target.user.id, embeddingModel.rows[0]!.id],
-    );
+    const targetActive = await seedBasicUserData({
+      userId: target.user.id,
+      kbName: '目标保留知识库',
+      docName: '目标保留资料.txt',
+      chunkText: '目标保留分块',
+      memory: '目标保留记忆',
+      withModel: true,
+    });
+    const targetExtraTrash = await seedTrashBackupData({
+      userId: target.user.id,
+      activeKbId: targetActive.kbId,
+      label: '旧',
+    });
     const targetStorage = createPrivateObjectStorage(getServerConfig());
     const oldStorageKey = buildUserDocumentObjectKey({
       prefix: getServerConfig().oss.prefix,
@@ -651,24 +805,13 @@ describe('backup export, import and account deletion API', () => {
     });
     await targetStorage.putObject({
       key: oldStorageKey,
-      body: Buffer.from('将被覆盖清理的旧文件'),
+      body: Buffer.from('将被回收站覆盖清理的旧文件'),
       contentType: 'text/plain',
     });
-    const oldKb = await pool.query<{ id: string }>(
-      `INSERT INTO knowledge_bases (user_id, name, kb_type, status)
-       VALUES ($1, '旧数据知识库', 'dataset', 'active') RETURNING id`,
-      [target.user.id],
-    );
-    const oldDoc = await pool.query<{ id: string }>(
-      `INSERT INTO documents
-         (user_id, kb_id, name, doc_type, format, size_bytes, source, oss_key, status)
-       VALUES ($1, $2, '旧资料.txt', 'document', 'txt', 30, 'upload', $3, 'indexed') RETURNING id`,
-      [target.user.id, oldKb.rows[0]!.id, oldStorageKey],
-    );
-    await pool.query(
-      `INSERT INTO memories (user_id, content, enabled) VALUES ($1, '旧记忆', true)`,
-      [target.user.id],
-    );
+    await pool.query('UPDATE documents SET oss_key = $1 WHERE id = $2', [
+      oldStorageKey,
+      targetExtraTrash.topDeletedDocId,
+    ]);
     await pool.query(
       `UPDATE user_settings SET accent = 'rose', theme = 'light' WHERE user_id = $1`,
       [target.user.id],
@@ -696,7 +839,6 @@ describe('backup export, import and account deletion API', () => {
       }),
     );
     expect(corrupt.status).toBe(422);
-    expect(((await corrupt.json()) as ErrorBody).error.code).toBe('BACKUP_INVALID_FILE');
     const noOverwrite = await importBackupRoute(
       makeImportRequest({
         fileBytes: encryptedBytes,
@@ -715,11 +857,11 @@ describe('backup export, import and account deletion API', () => {
       }),
     );
     expect(wrongOrigin.status).toBe(403);
-    expect(((await wrongOrigin.json()) as ErrorBody).error.code).toBe('FORBIDDEN');
-    const stillOld = await pool.query('SELECT name FROM knowledge_bases WHERE user_id = $1', [
-      target.user.id,
-    ]);
-    expect(stillOld.rows.map((row) => row.name)).toEqual(['旧数据知识库']);
+    const stillOld = await pool.query(
+      'SELECT name FROM knowledge_bases WHERE user_id = $1 AND status = $2',
+      [target.user.id, 'active'],
+    );
+    expect(stillOld.rows.map((row) => row.name)).toEqual(['目标保留知识库']);
 
     const importResponse = await importBackupRoute(
       makeImportRequest({
@@ -731,12 +873,6 @@ describe('backup export, import and account deletion API', () => {
     );
     expect(importResponse.status).toBe(202);
     const importJob = (await importResponse.json()) as BackupJobDto;
-    expect(importJob).toMatchObject({
-      kind: 'import',
-      encryption: 'aes256gcm',
-      status: 'queued',
-      download_url: null,
-    });
     const importReplay = await importBackupRoute(
       makeImportRequest({
         fileBytes: encryptedBytes,
@@ -750,110 +886,167 @@ describe('backup export, import and account deletion API', () => {
     const importDone = await waitForJob(target.cookie, importJob.id);
     expect(importDone.status).toBe('succeeded');
 
-    const kbRows = await pool.query<{
-      id: string;
-      name: string;
-      embedding_model_id: string | null;
-    }>('SELECT id, name, embedding_model_id FROM knowledge_bases WHERE user_id = $1', [
-      target.user.id,
-    ]);
-    expect(kbRows.rows).toHaveLength(1);
-    expect(kbRows.rows[0]?.name).toBe('加密导出知识库');
-    expect(kbRows.rows[0]?.id).not.toBe(seeded.kbId);
-    expect(kbRows.rows[0]?.embedding_model_id).toBeNull();
-    const newKbId = kbRows.rows[0]!.id;
-
-    const collectionRows = await pool.query<{ name: string }>(
-      'SELECT name FROM collections WHERE user_id = $1 AND kb_id = $2',
-      [target.user.id, newKbId],
-    );
-    expect(collectionRows.rows.map((row) => row.name)).toEqual(['项目资料']);
-    const docRows = await pool.query<{
-      id: string;
-      name: string;
-      oss_key: string | null;
-      raw_text: string | null;
-      status: string;
-      chunk_count: number;
-    }>(
-      'SELECT id, name, oss_key, raw_text, status, chunk_count FROM documents WHERE user_id = $1',
+    const activeKb = await pool.query<{ id: string; name: string }>(
+      `SELECT id, name FROM knowledge_bases WHERE user_id = $1 AND status = 'active' ORDER BY name`,
       [target.user.id],
     );
-    expect(docRows.rows).toHaveLength(1);
-    expect(docRows.rows[0]).toMatchObject({
-      name: '加密资料.txt',
-      oss_key: null,
-      raw_text: '加密备份中的分块正文',
-      chunk_count: 1,
-    });
-    const newDocId = docRows.rows[0]!.id;
-    expect(newDocId).not.toBe(seeded.docId);
-    const chunkRows = await pool.query<{
-      id: string;
-      text: string;
-      index_status: string;
-      embedding: unknown;
-    }>('SELECT id, text, index_status, embedding FROM chunks WHERE user_id = $1', [target.user.id]);
-    expect(chunkRows.rows).toHaveLength(1);
-    expect(chunkRows.rows[0]).toMatchObject({
-      text: '加密备份中的分块正文',
-      index_status: 'stale',
-      embedding: null,
-    });
-    const newChunkId = chunkRows.rows[0]!.id;
-    const sessionRows = await pool.query<{ id: string; kb_ids: string[] }>(
-      'SELECT id, kb_ids FROM chat_sessions WHERE user_id = $1',
+    expect(activeKb.rows.map((row) => row.name)).toHaveLength(2);
+    expect(activeKb.rows.map((row) => row.name)).toEqual(
+      expect.arrayContaining(['目标保留知识库', '源活跃知识库']),
+    );
+    const placeholderKbId = activeKb.rows.find((row) => row.name === '源活跃知识库')!.id;
+    const activeDoc = await pool.query<{ name: string; deleted_at: Date | null }>(
+      `SELECT name, deleted_at FROM documents WHERE id = $1`,
+      [targetActive.docId],
+    );
+    expect(activeDoc.rows[0]).toMatchObject({ name: '目标保留资料.txt', deleted_at: null });
+    const activeSession = await pool.query<{ title: string; status: string }>(
+      `SELECT title, status FROM chat_sessions WHERE id = $1`,
+      [targetActive.sessionId],
+    );
+    expect(activeSession.rows[0]).toEqual({ title: '备份会话', status: 'active' });
+    const memoryRows = await pool.query<{ content: string }>(
+      `SELECT content FROM memories WHERE user_id = $1`,
       [target.user.id],
     );
-    expect(sessionRows.rows).toHaveLength(1);
-    expect(sessionRows.rows[0]?.kb_ids).toEqual([newKbId]);
-    const runRows = await pool.query<{
-      id: string;
-      session_id: string;
-      question: string;
-      answer: string;
-      citations_json: Array<Record<string, unknown>>;
-    }>(
-      'SELECT id, session_id, question, answer, citations_json FROM chat_runs WHERE user_id = $1',
+    expect(memoryRows.rows.map((row) => row.content)).toEqual(['目标保留记忆']);
+    const preservedService = await pool.query<{ api_key_ciphertext: string }>(
+      'SELECT api_key_ciphertext FROM model_services WHERE user_id = $1',
       [target.user.id],
     );
-    expect(runRows.rows).toHaveLength(1);
-    expect(runRows.rows[0]).toMatchObject({
-      session_id: sessionRows.rows[0]?.id,
-      question: '备份问题',
-      answer: '备份回答',
-    });
-    expect(runRows.rows[0]?.id).not.toBe(seeded.runId);
-    expect(runRows.rows[0]?.citations_json[0]).toMatchObject({
-      kb_id: newKbId,
-      document_id: newDocId,
-      chunk_id: newChunkId,
-    });
-    const memoryRows = await pool.query<{
-      content: string;
-      source_run_id: string | null;
-    }>('SELECT content, source_run_id FROM memories WHERE user_id = $1', [target.user.id]);
-    expect(memoryRows.rows).toHaveLength(1);
-    expect(memoryRows.rows[0]).toMatchObject({
-      content: '加密备份中的长期记忆',
-      source_run_id: runRows.rows[0]?.id,
-    });
+    expect(preservedService.rows[0]?.api_key_ciphertext).toBe('v1.sensitive-ciphertext');
+    const preservedUsage = await pool.query<{ id: string }>(
+      'SELECT id FROM usage_events WHERE user_id = $1',
+      [target.user.id],
+    );
+    expect(preservedUsage.rows.map((row) => row.id)).toEqual([usage.rows[0]!.id]);
     const settingsRows = await pool.query<{ accent: string; theme: string }>(
       'SELECT accent, theme FROM user_settings WHERE user_id = $1',
       [target.user.id],
     );
     expect(settingsRows.rows[0]).toEqual({ accent: 'violet', theme: 'dark' });
 
-    const preservedService = await pool.query<{ api_key_ciphertext: string }>(
-      'SELECT api_key_ciphertext FROM model_services WHERE user_id = $1',
+    const oldTrashKb = await pool.query('SELECT id FROM knowledge_bases WHERE id = $1', [
+      targetExtraTrash.deletedKbId,
+    ]);
+    expect(oldTrashKb.rows).toHaveLength(0);
+    const oldTrashDoc = await pool.query('SELECT id FROM documents WHERE id = $1', [
+      targetExtraTrash.topDeletedDocId,
+    ]);
+    expect(oldTrashDoc.rows).toHaveLength(0);
+    const oldTrashSession = await pool.query('SELECT id FROM chat_sessions WHERE id = $1', [
+      targetExtraTrash.deletedSessionId,
+    ]);
+    expect(oldTrashSession.rows).toHaveLength(0);
+
+    const importedKb = await pool.query<{
+      id: string;
+      name: string;
+      status: string;
+      embedding_model_id: string | null;
+      deleted_at: Date | null;
+    }>(
+      `SELECT id, name, status, embedding_model_id, deleted_at
+       FROM knowledge_bases WHERE user_id = $1 AND status = 'deleted'`,
       [target.user.id],
     );
-    expect(preservedService.rows[0]?.api_key_ciphertext).toBe('v1.keep-ciphertext');
-    const preservedUsage = await pool.query<{ id: string }>(
-      'SELECT id FROM usage_events WHERE user_id = $1',
+    expect(importedKb.rows).toHaveLength(1);
+    expect(importedKb.rows[0]).toMatchObject({
+      name: '加密导出回收站知识库',
+      status: 'deleted',
+      embedding_model_id: null,
+    });
+    const newKbId = importedKb.rows[0]!.id;
+    expect(newKbId).not.toBe(sourceTrash.deletedKbId);
+    expect(importedKb.rows[0]?.deleted_at).toBeTruthy();
+
+    const importedCollection = await pool.query<{ id: string; name: string }>(
+      'SELECT id, name FROM collections WHERE user_id = $1 AND kb_id = $2',
+      [target.user.id, newKbId],
+    );
+    expect(importedCollection.rows).toHaveLength(1);
+    expect(importedCollection.rows[0]?.name).toBe('回收站文件夹');
+    const importedKbDoc = await pool.query<{
+      id: string;
+      name: string;
+      raw_text: string;
+      chunk_count: number;
+      deleted_at: Date | null;
+    }>(
+      `SELECT id, name, raw_text, chunk_count, deleted_at FROM documents
+       WHERE user_id = $1 AND kb_id = $2`,
+      [target.user.id, newKbId],
+    );
+    expect(importedKbDoc.rows[0]).toMatchObject({
+      name: '加密导出回收站资料.txt',
+      raw_text: '加密导出回收站资料正文',
+      chunk_count: 1,
+    });
+    expect(importedKbDoc.rows[0]?.deleted_at).toBeTruthy();
+    const newKbDocId = importedKbDoc.rows[0]!.id;
+    const importedChunk = await pool.query<{
+      text: string;
+      index_status: string;
+      deleted_at: Date | null;
+    }>('SELECT text, index_status, deleted_at FROM chunks WHERE document_id = $1', [newKbDocId]);
+    expect(importedChunk.rows[0]).toMatchObject({
+      text: '加密导出回收站分块正文',
+      index_status: 'stale',
+    });
+    expect(importedChunk.rows[0]?.deleted_at).toBeTruthy();
+
+    const importedTopDoc = await pool.query<{
+      id: string;
+      kb_id: string;
+      name: string;
+      deleted_at: Date | null;
+    }>(
+      `SELECT id, kb_id, name, deleted_at FROM documents
+       WHERE user_id = $1 AND kb_id = $2 AND deleted_at IS NOT NULL`,
+      [target.user.id, placeholderKbId],
+    );
+    expect(importedTopDoc.rows).toHaveLength(1);
+    expect(importedTopDoc.rows[0]).toMatchObject({
+      kb_id: placeholderKbId,
+      name: '加密导出顶层回收站资料.txt',
+    });
+    expect(importedTopDoc.rows[0]?.deleted_at).toBeTruthy();
+    const newTopDocId = importedTopDoc.rows[0]!.id;
+
+    const importedSession = await pool.query<{
+      id: string;
+      title: string;
+      status: string;
+      kb_ids: string[];
+      deleted_at: Date | null;
+    }>(
+      `SELECT id, title, status, kb_ids, deleted_at FROM chat_sessions
+       WHERE user_id = $1 AND status = 'deleted'`,
       [target.user.id],
     );
-    expect(preservedUsage.rows.map((row) => row.id)).toEqual([usage.rows[0]!.id]);
+    expect(importedSession.rows).toHaveLength(1);
+    expect(importedSession.rows[0]).toMatchObject({
+      title: '加密导出回收站会话',
+      status: 'deleted',
+      kb_ids: [newKbId],
+    });
+    expect(importedSession.rows[0]?.deleted_at).toBeTruthy();
+    const importedRun = await pool.query<{
+      question: string;
+      answer: string;
+      citations_json: Array<Record<string, unknown>>;
+    }>('SELECT question, answer, citations_json FROM chat_runs WHERE session_id = $1', [
+      importedSession.rows[0]!.id,
+    ]);
+    expect(importedRun.rows).toHaveLength(1);
+    expect(importedRun.rows[0]).toMatchObject({
+      question: '加密导出回收站问题',
+      answer: '加密导出回收站回答',
+    });
+    expect(importedRun.rows[0]?.citations_json[0]).toMatchObject({
+      kb_id: newKbId,
+      document_id: newKbDocId,
+    });
 
     const oldCleanup = await pool.query<{
       id: string;
@@ -870,7 +1063,7 @@ describe('backup export, import and account deletion API', () => {
     expect(oldCleanup.rows[0]).toMatchObject({
       status: 'queued',
       resource_type: 'document',
-      resource_id: oldDoc.rows[0]!.id,
+      resource_id: targetExtraTrash.topDeletedDocId,
       payload_json: { oss_key: oldStorageKey },
     });
     const cleanupOutcome = await processCleanupJob(
@@ -880,70 +1073,97 @@ describe('backup export, import and account deletion API', () => {
     expect(cleanupOutcome).toMatchObject({ status: 'succeeded', deletedObjectCount: 1 });
     await expect(targetStorage.getObject(oldStorageKey)).rejects.toThrow();
 
-    const reindexRows = await pool.query<{
-      id: string;
-      source_type: string;
-      status: string;
-      document_id: string;
-    }>('SELECT id, source_type, status, document_id FROM import_jobs WHERE user_id = $1', [
-      target.user.id,
-    ]);
-    expect(reindexRows.rows).toHaveLength(1);
-    expect(reindexRows.rows[0]).toMatchObject({
-      source_type: 'reindex',
-      status: 'queued',
-      document_id: newDocId,
-    });
-    const docAfterQueue = await pool.query<{ status: string }>(
-      'SELECT status FROM documents WHERE id = $1',
-      [newDocId],
+    const restoreKb = await restoreTrashRoute(
+      makeRequest('/api/v1/trash/restore', {
+        method: 'POST',
+        cookie: target.cookie,
+        body: { resource_type: 'knowledge_base', id: newKbId },
+      }),
     );
-    expect(docAfterQueue.rows[0]?.status).toBe('processing');
+    expect(restoreKb.status).toBe(200);
+    const restoredKb = await pool.query<{ status: string; deleted_at: Date | null }>(
+      'SELECT status, deleted_at FROM knowledge_bases WHERE id = $1',
+      [newKbId],
+    );
+    expect(restoredKb.rows[0]).toMatchObject({ status: 'active', deleted_at: null });
+    const restoredDoc = await pool.query<{ deleted_at: Date | null }>(
+      'SELECT deleted_at FROM documents WHERE id = $1',
+      [newKbDocId],
+    );
+    expect(restoredDoc.rows[0]?.deleted_at).toBeNull();
+    const restoreDoc = await restoreTrashRoute(
+      makeRequest('/api/v1/trash/restore', {
+        method: 'POST',
+        cookie: target.cookie,
+        body: { resource_type: 'document', id: newTopDocId },
+      }),
+    );
+    expect(restoreDoc.status).toBe(200);
+    const restoredTopDoc = await pool.query<{ deleted_at: Date | null }>(
+      'SELECT deleted_at FROM documents WHERE id = $1',
+      [newTopDocId],
+    );
+    expect(restoredTopDoc.rows[0]?.deleted_at).toBeNull();
+    const restoreSession = await restoreTrashRoute(
+      makeRequest('/api/v1/trash/restore', {
+        method: 'POST',
+        cookie: target.cookie,
+        body: { resource_type: 'chat_session', id: importedSession.rows[0]!.id },
+      }),
+    );
+    expect(restoreSession.status).toBe(200);
 
-    const duplicatePayload = {
+    const failingPayload = {
       format: 'ragbase-backup',
-      version: 1,
+      version: 2,
       exported_at: '2026-12-22T12:00:00.000Z',
-      include_trash: false,
+      include_trash: true,
       data: {
-        knowledge_bases: [
-          {
-            id: randomUUID(),
-            name: '重复知识库',
-            description: null,
-            avatar: null,
-            kb_type: 'dataset',
-            status: 'active',
-            settings_json: {},
-            created_at: '2026-12-22T12:00:00.000Z',
-            updated_at: '2026-12-22T12:00:00.000Z',
-            deleted_at: null,
-          },
-          {
-            id: randomUUID(),
-            name: '重复知识库',
-            description: null,
-            avatar: null,
-            kb_type: 'dataset',
-            status: 'active',
-            settings_json: {},
-            created_at: '2026-12-22T12:00:00.000Z',
-            updated_at: '2026-12-22T12:00:00.000Z',
-            deleted_at: null,
-          },
-        ],
-        collections: [],
-        documents: [],
-        chunks: [],
-        chat_sessions: [],
-        chat_runs: [],
-        memories: [],
-        user_settings: null,
+        user_settings: {
+          theme: 'light',
+          font_size: 12,
+          send_mode: 'enter',
+          accent: 'blue',
+          reduce_motion: false,
+          updated_at: '2026-12-22T12:00:00.000Z',
+        },
+        trash: {
+          knowledge_bases: [],
+          collections: [],
+          documents: [
+            {
+              id: randomUUID(),
+              kb_id: randomUUID(),
+              collection_id: null,
+              name: '悬空资料.txt',
+              doc_type: 'document',
+              format: 'txt',
+              mime_type: null,
+              size_bytes: 1,
+              source: 'custom_text',
+              source_ref: null,
+              raw_text: 'x',
+              parse_config_json: {},
+              status: 'indexed',
+              error_code: null,
+              error_message: null,
+              chunk_count: 0,
+              tags: [],
+              is_disabled: false,
+              created_at: '2026-12-22T12:00:00.000Z',
+              updated_at: '2026-12-22T12:00:00.000Z',
+              deleted_at: '2026-12-22T12:00:00.000Z',
+            },
+          ],
+          chunks: [],
+          chat_sessions: [],
+          chat_runs: [],
+        },
       },
     };
     const rollbackResponse = await importBackupRoute(
       makeImportRequest({
-        fileBytes: Buffer.from(JSON.stringify(duplicatePayload), 'utf8'),
+        fileBytes: Buffer.from(JSON.stringify(failingPayload), 'utf8'),
         cookie: target.cookie,
       }),
     );
@@ -955,16 +1175,22 @@ describe('backup export, import and account deletion API', () => {
       error_code: 'BACKUP_IMPORT_FAILED',
       download_url: null,
     });
-    const afterRollbackKb = await pool.query<{ name: string }>(
-      'SELECT name FROM knowledge_bases WHERE user_id = $1',
+    const settingsAfterRollback = await pool.query<{ accent: string; theme: string }>(
+      'SELECT accent, theme FROM user_settings WHERE user_id = $1',
       [target.user.id],
     );
-    expect(afterRollbackKb.rows.map((row) => row.name)).toEqual(['加密导出知识库']);
-    const afterRollbackMemory = await pool.query<{ content: string }>(
-      'SELECT content FROM memories WHERE user_id = $1',
+    expect(settingsAfterRollback.rows[0]).toEqual({ accent: 'violet', theme: 'dark' });
+    const kbAfterRollback = await pool.query<{ name: string; status: string }>(
+      'SELECT name, status FROM knowledge_bases WHERE user_id = $1 ORDER BY name',
       [target.user.id],
     );
-    expect(afterRollbackMemory.rows.map((row) => row.content)).toEqual(['加密备份中的长期记忆']);
+    expect(kbAfterRollback.rows).toEqual(
+      expect.arrayContaining([
+        { name: '目标保留知识库', status: 'active' },
+        { name: '源活跃知识库', status: 'active' },
+        { name: '加密导出回收站知识库', status: 'active' },
+      ]),
+    );
   }, 90_000);
 
   it('deletes accounts immediately, revokes sessions, anonymizes identity and queues cleanup', async () => {

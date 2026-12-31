@@ -1,6 +1,5 @@
 'use client';
 
-import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
@@ -1098,9 +1097,6 @@ export function ChatClient({
                             <Icon name="brain" size={13} />
                             长期记忆 ({run.memory_refs.length})
                           </span>
-                          <Link className="view-detail" href="/settings/memory">
-                            管理记忆
-                          </Link>
                         </div>
                         <div className="v30-memref-note">
                           已作为背景附加给模型，仅在相关时参考。
@@ -1432,9 +1428,6 @@ export function ChatClient({
               )}
             </div>
             <div className="modal-foot">
-              <Link className="btn btn-secondary" href="/settings/memory" onClick={closeModal}>
-                管理记忆
-              </Link>
               <button type="button" className="btn btn-primary" onClick={closeModal}>
                 关闭
               </button>

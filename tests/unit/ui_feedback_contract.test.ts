@@ -94,17 +94,10 @@ describe('提示与反馈实现契约', () => {
     expect(css).toContain('--color-bg: #ffffff');
     expect(css).toContain('--color-surface-low: #ffffff');
     expect(css).not.toContain('#eef1f5');
-    // 设置页分段控件：白/透明轨道 + 描边选中项，不再用灰轨道托白块
-    expect(css).toMatch(/\.rag-settings-nav \{[^}]*background: var\(--color-surface\)/);
-    expect(css).toMatch(/\.rag-settings-seg \{[^}]*background: transparent/);
-    expect(css).toMatch(
-      /\.rag-settings-seg button\.on \{[^}]*border-color: var\(--color-border-strong\)/,
-    );
-    expect(css).toMatch(
-      /\.rag-settings-navitem\.on \{[^}]*box-shadow: inset 0 0 0 1px var\(--color-border-strong\)/,
-    );
-    // 设置页宽容器左对齐，不再用 margin:0 auto 把内容推到中间留白
-    expect(css).not.toMatch(/\.rag-settings-(topin|wrap|savebar) \{[^}]*margin: 0 auto/);
+    // 旧 rag-settings-* 设置页样式已随设置中心 v7 清理，不得在 globals.css 回流
+    expect(css).not.toContain('.rag-settings-');
+    expect(css).not.toContain('.rag-data-');
+    expect(css).not.toContain('.rag-memory-');
     // 禁用底令牌只服务 :disabled，选中态不得复用
     expect(css).not.toMatch(/\.fg-cs-workspace \.fg-cs-navitem\.active \{[^}]*--color-disabled-bg/);
     // 无状态规则不得拿页面底色或半透明灰当背景（页面外壳与深色覆盖除外）
@@ -224,11 +217,13 @@ describe('第二轮反馈整改：单一载体与字段关联', () => {
     expect(detail).not.toContain("showToast('该资料已被删除', 'error')");
   });
 
-  it('数据与备份的导入失败只保留确认弹窗错误，开关不再弹提示', async () => {
+  it('数据与备份的导入失败只保留确认弹窗错误，开关不弹提示', async () => {
     const data = await read('src/app/(app)/settings/data/settings_data_client.tsx');
-    expect(data).toContain('importConfirmError');
-    expect(data).not.toContain('setImportConfirmError(message);\n        setBackupError(message);');
+    // v7 数据页：导入确认弹窗自行承载错误文案，开关只记 UI 偏好不播报 Toast。
+    expect(data).toContain('ImportBackupModal');
+    expect(data).toContain('setError(\n        readableBackupError(');
     expect(data).not.toContain("showToast(next ? '导出备份时将包含回收站'");
+    expect(data).not.toContain('rag-data-');
   });
 
   it('模型服务仅保留服务商单页，不再调用旧默认绑定接口或残留默认模型文案', async () => {

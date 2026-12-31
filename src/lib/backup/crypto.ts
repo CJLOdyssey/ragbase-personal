@@ -28,7 +28,7 @@ const BACKUP_SALT_BYTES = 16;
 const BACKUP_IV_BYTES = 12;
 const BACKUP_TAG_BYTES = 16;
 const BACKUP_KEY_BYTES = 32;
-const BACKUP_AAD = Buffer.from('ragbase:backup:v1', 'utf8');
+const BACKUP_AAD = Buffer.from(`ragbase:backup:v${BACKUP_VERSION}`, 'utf8');
 const PASSWORD_ENVELOPE_VERSION = 'v1';
 const PASSWORD_ENVELOPE_AAD = Buffer.from('ragbase:backup_password:v1', 'utf8');
 

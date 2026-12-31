@@ -492,22 +492,6 @@ components:
         updated_at:
           type: string
           format: date-time
-    ModelBindings:
-      type: object
-      additionalProperties: false
-      properties:
-        chat:
-          type: string
-          format: uuid
-          nullable: true
-        embedding:
-          type: string
-          format: uuid
-          nullable: true
-        fallback_chat:
-          type: string
-          format: uuid
-          nullable: true
     ChatSession:
       type: object
       properties:
@@ -699,7 +683,7 @@ components:
           nullable: true
         provider_fallback:
           type: boolean
-          description: 本次回答是否切换到备用对话模型
+          description: 兼容字段，固定 false（已取消静默切换备用模型）
         error_code:
           type: string
           nullable: true
@@ -784,14 +768,9 @@ components:
         provider_key:
           type: string
           nullable: true
-        binding_key:
-          type: string
-          enum: [chat, fallback_chat]
-          nullable: true
         provider_fallback:
           type: boolean
-        fallback_available:
-          type: boolean
+          description: 兼容字段，固定 false（已取消静默切换备用模型）
         replay:
           type: boolean
           description: 幂等重放历史 run 时为 true
@@ -1944,7 +1923,7 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              required: [name]
+              required: [name, embedding_model_id]
               properties:
                 name:
                   type: string
@@ -1957,8 +1936,7 @@ paths:
                 embedding_model_id:
                   type: string
                   format: uuid
-                  nullable: true
-                  description: 必须为当前用户已启用且服务 active 的 embedding 模型
+                  description: 必填；必须为当前用户已启用且服务 active 的 embedding 模型
                 settings:
                   type: object
                   additionalProperties: true
@@ -2056,8 +2034,7 @@ paths:
                 embedding_model_id:
                   type: string
                   format: uuid
-                  nullable: true
-                  description: 传 null 清除绑定；非 null 必须为当前用户已启用的 embedding 模型
+                  description: 可选，不可为 null；必须为当前用户已启用的 embedding 模型
                 settings:
                   type: object
                   additionalProperties: true
@@ -3555,12 +3532,12 @@ paths:
         未保存配置时回落服务端 RAG 配置；请求体显式字段覆盖缺省值。保存配置后不传这些字段即可让默认检索链路生效。
         只检索当前用户、未删除、启用且 index_status=indexed
         的分块以及未删除、未禁用、index_status=indexed 的所属资料和 active 且未删除的知识库；stale/failed/禁用/已删除分块不返回。
-        开启问题优化（usingQueryOptimize=true 且 queryOptimizeBg 非空）时先调用当前用户绑定对话模型把原问题补全为独立检索问题，
-        超时/失败回落原句；keyword 模式不调用 Embedding；vector 模式调用当前用户绑定的 Embedding 模型，失败返回 503；
+        开启问题优化（usingQueryOptimize=true 且 queryOptimizeBg 非空）时先调用当前用户自动选出的对话模型把原问题补全为独立检索问题，
+        超时/失败回落原句；keyword 模式不调用 Embedding；vector 模式调用知识库配置的 Embedding 模型（缺失/不可用按 hybrid 降级规则处理），失败返回 503；
         hybrid 为默认模式，Embedding 未配置或不可用时降级为 keyword 并在响应中标记 degraded=true、search_mode=keyword。
         融合分数按可配置权重归一（默认 0.35 关键词 + 0.65 向量），阈值按包含边界的最终分数过滤后取 TopK；
         开启重排（知识库 usingReRank，未保存时取 RAG_RERANK_ENABLED）时对融合粗排候选池前 min(rerankCandidateNum, 50) 条
-        调用当前用户绑定对话模型做零样本重排，重排分权重 rerankWeight（缺省 1，即只用重排分；<1 时与融合分线性混合），
+        调用当前用户自动选出的对话模型做零样本重排，重排分权重 rerankWeight（缺省 1，即只用重排分；<1 时与融合分线性混合），
         以 RAG_RERANK_THRESHOLD（默认 0.8）替代融合阈值过滤与 no_hit 判定，超时/失败回落融合分并照常返回；
         未开启重排与问题优化时本接口不调用对话模型。
         无命中返回 answer_type=no_hit、hit_count=0、citations=[] 并仍记录检索日志。
@@ -3828,7 +3805,7 @@ paths:
       description: >
         检索范围为 kb_ids（省略时沿用会话 kb_ids，显式传 [] 表示不选知识库）与 attachments 所属知识库的并集并去重；attachments 为本人已 indexed 且未禁用的文本资料 ID，最多 5 个，图片资料在 P0 返回 400 VALIDATION_FAILED，非本人/不存在统一 404，未就绪返回 409 DOCUMENT_NOT_READY。
         未选择知识库/附件或检索无命中时返回 completed + answer_type=no_hit 固定拒答文案，不调用模型且仍写检索日志；同一会话存在 pending/retrieving/generating run 时返回 409 CHAT_RUN_IN_PROGRESS。
-        检索前若存在历史轮次且 RAG_QUERY_REWRITE_ENABLED=true，先由绑定的主对话模型把追问改写为独立检索问题（800ms 总预算，超时/失败/空响应/非法/未变化回落原句），原句写入检索日志 query、改写句写入 rewritten_query；开启重排时对融合候选池调用绑定对话模型零样本重排，失败回落融合分；改写与重排调用计入 usage_events。
+        检索前若存在历史轮次且 RAG_QUERY_REWRITE_ENABLED=true，先由确定性自动选出的对话模型把追问改写为独立检索问题（800ms 总预算，超时/失败/空响应/非法/未变化回落原句），原句写入检索日志 query、改写句写入 rewritten_query；开启重排时对融合候选池调用自动选出的对话模型零样本重排，失败回落融合分；改写与重排调用计入 usage_events。
         SSE 事件 data 依次为 ChatSseMetaData → ChatSseRetrievalData → ChatSseDeltaData* → ChatSseDoneData；失败时发送 ChatSseErrorData（failed/partial）后结束。每帧格式为 event: <name>\ndata: <json>\n\n，最终以 data: [DONE] 结束；不得包含密钥、内部提示词原文或未脱敏日志。
         输出侧合规检查：命中拦截规则时不提交违规增量、不保留该回答（run 持久化 status=failed、answer=null、citations=[]、error_code=OUTPUT_COMPLIANCE_BLOCKED），不重试/不降级，发送 error（code=OUTPUT_COMPLIANCE_BLOCKED，固定可见提示），幂等重放同样返回该错误码与提示；命中标注规则时保留回答，在 done 前追加一次仅含提示的 delta 并随回答持久化。
       parameters:
@@ -4168,7 +4145,7 @@ paths:
     patch:
       tags: [model]
       summary: 编辑服务商（密钥可选更新）
-      description: 至少提供一个可修改字段，拒绝未知字段与 provider_key；更新 base_url 或 api_key 会重置连接测试状态为 untested 并清空测试时间/错误；仅 api_key 变化时写 model.api_key_update 审计（operation=rotate），不含密钥；将 status 设为 disabled 前会校验其模型未被绑定或知识库引用，存在引用返回 409 MODEL_IN_USE。
+      description: 至少提供一个可修改字段，拒绝未知字段与 provider_key；更新 base_url 或 api_key 会重置连接测试状态为 untested 并清空测试时间/错误；仅 api_key 变化时写 model.api_key_update 审计（operation=rotate），不含密钥；将 status 设为 disabled 前会校验其模型未被知识库引用，存在引用返回 409 MODEL_IN_USE。
       requestBody:
         required: true
         content:
@@ -4243,7 +4220,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '409':
-          description: 服务商或其模型仍被默认/备用绑定或知识库引用（MODEL_IN_USE），或更新后与现有未删除服务商冲突（CONFLICT）
+          description: 服务商或其模型仍被知识库引用（MODEL_IN_USE），或更新后与现有未删除服务商冲突（CONFLICT）
           content:
             application/json:
               schema:
@@ -4251,7 +4228,7 @@ paths:
     delete:
       tags: [model]
       summary: 删除服务商
-      description: 服务商或其模型被 chat/embedding/fallback_chat 绑定或未删除知识库的 embedding_model_id 引用时返回 409 MODEL_IN_USE（details 包含 binding_keys 与 knowledge_base_ids）；否则在一个事务内软删除服务商及其模型；已删除资源再次删除返回 404，不提供恢复。
+      description: 服务商或其模型被未删除知识库的 embedding_model_id 或 settings.dataset_text_model_id/dataset_image_model_id 引用时返回 409 MODEL_IN_USE（details 包含 knowledge_base_ids）；否则在一个事务内软删除服务商及其模型；已删除资源再次删除返回 404，不提供恢复。
       responses:
         '204':
           description: 已删除
@@ -4274,7 +4251,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '409':
-          description: 服务商/模型仍被默认/备用绑定或知识库引用，需先切换默认绑定或更换知识库 Embedding 模型（MODEL_IN_USE）
+          description: 服务商/模型仍被知识库引用，需先更换知识库的模型配置（MODEL_IN_USE）
           content:
             application/json:
               schema:
@@ -4585,7 +4562,7 @@ paths:
     get:
       tags: [model]
       summary: 查询阻止停用/删除服务商的引用
-      description: 返回引用该服务商下模型的默认绑定键，以及钉住这些模型的知识库列表；界面用它解释停用/删除被 409 阻止的原因并给出跳转，而不是只弹一条失败提示。
+      description: 返回钉住该服务商下模型的知识库列表；界面用它解释停用/删除被 409 阻止的原因并给出跳转，而不是只弹一条失败提示。
       parameters:
         - $ref: '#/components/parameters/ResourceId'
       responses:
@@ -4596,10 +4573,6 @@ paths:
               schema:
                 type: object
                 properties:
-                  binding_keys:
-                    type: array
-                    items:
-                      type: string
                   knowledge_bases:
                     type: array
                     items:
@@ -4738,7 +4711,7 @@ paths:
     patch:
       tags: [model]
       summary: 更新模型
-      description: 至少提供一个可修改字段，拒绝未知字段与 model_type/service_id；仅当启用状态由 true 改为 false 时校验该模型未被绑定或知识库引用，存在引用返回 409 MODEL_IN_USE；改名与 capabilities 编辑不受引用限制。
+      description: 至少提供一个可修改字段，拒绝未知字段与 model_type/service_id；仅当启用状态由 true 改为 false 时校验该模型未被知识库引用，存在引用返回 409 MODEL_IN_USE；改名与 capabilities 编辑不受引用限制。
       requestBody:
         required: true
         content:
@@ -4813,7 +4786,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '409':
-          description: 模型仍被绑定或知识库引用（MODEL_IN_USE），或改名后与同服务商同类型模型重名（CONFLICT）
+          description: 模型仍被知识库引用（MODEL_IN_USE），或改名后与同服务商同类型模型重名（CONFLICT）
           content:
             application/json:
               schema:
@@ -4821,7 +4794,7 @@ paths:
     delete:
       tags: [model]
       summary: 删除模型
-      description: 模型仍被任意默认/备用绑定或未删除知识库的 embedding_model_id 引用时返回 409 MODEL_IN_USE（details 包含 binding_keys 与 knowledge_base_ids）；否则软删除并返回 204。
+      description: 模型仍被未删除知识库的 embedding_model_id 或 settings.dataset_text_model_id/dataset_image_model_id 引用时返回 409 MODEL_IN_USE（details 包含 knowledge_base_ids）；否则软删除并返回 204。
       responses:
         '204':
           description: 已删除
@@ -4844,7 +4817,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '409':
-          description: 模型仍被默认绑定或知识库引用，需先解除引用（MODEL_IN_USE）
+          description: 模型仍被知识库引用，需先解除引用（MODEL_IN_USE）
           content:
             application/json:
               schema:
@@ -4853,7 +4826,7 @@ paths:
     get:
       tags: [model]
       summary: 查询阻止停用/删除模型的引用
-      description: 返回引用该模型的默认绑定键与钉住它的知识库列表；语义与服务商版一致，仅对象换成单个模型。
+      description: 返回钉住该模型的知识库列表；语义与服务商版一致，仅对象换成单个模型。
       parameters:
         - $ref: '#/components/parameters/ResourceId'
       responses:
@@ -4864,10 +4837,6 @@ paths:
               schema:
                 type: object
                 properties:
-                  binding_keys:
-                    type: array
-                    items:
-                      type: string
                   knowledge_bases:
                     type: array
                     items:
@@ -4891,64 +4860,6 @@ paths:
                 $ref: '#/components/schemas/Error'
         '404':
           description: 模型不存在、已删除或属于他人（MODEL_NOT_FOUND）
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-  /model-bindings:
-    get:
-      tags: [model]
-      summary: 获取默认模型绑定
-      responses:
-        '200':
-          description: 绑定关系；未绑定的键返回 null
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ModelBindings'
-        '401':
-          description: 未登录
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-    put:
-      tags: [model]
-      summary: 替换默认模型绑定
-      description: 全量替换语义，在一个事务内完成；省略或传 null 表示解除该绑定。所有非空绑定先整体校验归属（不存在/不属于当前用户/已删除返回 404 MODEL_NOT_FOUND）、类型匹配（chat/fallback_chat 必须为 chat，embedding 必须为 embedding）、模型启用且服务商 active，任一不合法整批失败且不改动既有绑定。绑定变更立即对之后发起的请求生效（服务端每次按数据库解析，不缓存）；当前未绑定或绑定失效时解析返回 503 MODEL_NOT_CONFIGURED，不返回假回答。
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/ModelBindings'
-      responses:
-        '200':
-          description: 替换后的完整绑定关系
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ModelBindings'
-        '400':
-          description: 请求体非法或绑定类型/启用状态不匹配（VALIDATION_FAILED / MODEL_CONFIG_INVALID）
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '401':
-          description: 未登录
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '403':
-          description: 写请求缺少同源 Origin / Sec-Fetch-Site
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '404':
-          description: 绑定的模型不存在、已删除或不属于当前用户（MODEL_NOT_FOUND）
           content:
             application/json:
               schema:
@@ -5479,8 +5390,8 @@ paths:
                 $ref: '#/components/schemas/Error'
     post:
       tags: [backup]
-      summary: 创建备份导出任务
-      description: 需要登录、显式同源 Origin 与严格 JSON；同一用户同时只允许一个 queued/running 备份任务，冲突返回 409 BACKUP_IN_PROGRESS。支持 Idempotency-Key 24 小时重放（同键同内容返回原任务，同键异内容 409 IDEMPOTENCY_CONFLICT）。密码少于 8 位返回 400 BACKUP_PASSWORD_WEAK；password 仅用于任务加密暂存密文，终态清除，不落明文。
+      summary: 创建备份导出任务（个人设置 + 可选回收站）
+      description: 需要登录、显式同源 Origin 与严格 JSON；同一用户同时只允许一个 queued/running 备份任务，冲突返回 409 BACKUP_IN_PROGRESS。支持 Idempotency-Key 24 小时重放（同键同内容返回原任务，同键异内容 409 IDEMPOTENCY_CONFLICT）。密码少于 8 位返回 400 BACKUP_PASSWORD_WEAK；password 仅用于任务加密暂存密文，终态清除，不落明文。导出 ragbase-backup v2：仅包含 user_settings；include_trash=true 时包含 data.trash（已删除知识库、其文件夹/资料/分块、活跃知识库下的顶层已删资料及其分块、已删会话与 run），不含活跃知识库、活跃资料、活跃会话、长期记忆、模型服务与用量。
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
@@ -5504,7 +5415,7 @@ paths:
                 include_trash:
                   type: boolean
                   default: false
-                  description: 是否包含回收站条目
+                  description: 是否包含可恢复的回收站条目（data.trash）；不包含活跃知识库、活跃资料与活跃会话
               if:
                 properties:
                   encryption:
@@ -5644,8 +5555,8 @@ paths:
   /backups/import:
     post:
       tags: [backup]
-      summary: 导入备份（覆盖当前用户数据，必须显式确认）
-      description: 需要登录与显式同源 Origin；multipart 仅允许 file、password、overwrite 字段，overwrite 必须为字符串 "true"，否则返回 400 VALIDATION_FAILED；文件最大 50MB。加密文件在创建任务前同步校验解密（密码错误 400 BACKUP_DECRYPT_FAILED，损坏/版本不支持 422 BACKUP_INVALID_FILE），失败不创建任务且不触碰现有数据。导入事务失败整体回滚并返回 failed/BACKUP_IMPORT_FAILED；模型服务/绑定/API Key、用量与审计记录不在备份内且不受影响。导入后的分块置 stale 且暂不检索；若已配置默认 Embedding 模型则自动为活跃资料创建重建索引任务，否则需用户先配置 Embedding 模型再手动重建。
+      summary: 导入备份（替换个人设置与可选回收站，必须显式确认）
+      description: 需要登录与显式同源 Origin；multipart 仅允许 file、password、overwrite 字段，overwrite 必须为字符串 "true"，否则返回 400 VALIDATION_FAILED；文件最大 50MB。只接受 ragbase-backup v2；旧版 v1 全量备份按 422 BACKUP_INVALID_FILE 拒绝。加密文件在创建任务前同步校验解密（密码错误 400 BACKUP_DECRYPT_FAILED，损坏/版本不支持 422 BACKUP_INVALID_FILE），失败不创建任务且不触碰现有数据。事务内只替换当前用户个人设置；当 data.trash 存在时替换当前回收站（清理旧回收站文档的 OSS 对象并入队清理），把导入条目以已删除状态写回（新 UUID、分块 stale、embedding_model_id=null）。活跃知识库、资料、会话、长期记忆、模型服务/API Key、用量与审计不受影响且不删除。若导入的顶层已删资料的所属活跃知识库不在目标账号中，则按来源知识库名重建同名活跃知识库作为容器（同名则复用），需用户选择嵌入模型后再恢复/重建索引。事务失败整体回滚并返回 failed/BACKUP_IMPORT_FAILED。
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:

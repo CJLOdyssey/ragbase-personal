@@ -30,27 +30,17 @@ function minimalPayload() {
     exported_at: '2026-12-22T12:00:00.000Z',
     include_trash: false,
     data: {
-      knowledge_bases: [
-        {
-          id: '11111111-1111-4111-8111-111111111111',
-          name: '备份知识库',
-          description: null,
-          avatar: null,
-          kb_type: 'dataset',
-          status: 'active',
-          settings_json: {},
-          created_at: '2026-12-22T12:00:00.000Z',
-          updated_at: '2026-12-22T12:00:00.000Z',
-          deleted_at: null,
-        },
-      ],
-      collections: [],
-      documents: [],
-      chunks: [],
-      chat_sessions: [],
-      chat_runs: [],
-      memories: [],
-      user_settings: null,
+      user_settings: {
+        theme: 'light',
+        font_size: 14,
+        send_mode: 'enter',
+        accent: 'indigo',
+        reduce_motion: false,
+        language: 'zh-CN',
+        timezone: 'Asia/Shanghai',
+        updated_at: '2026-12-22T12:00:00.000Z',
+      },
+      trash: null,
     },
   };
 }
@@ -136,7 +126,8 @@ describe('backup export/import validation', () => {
 
   it('validates payload structure, format and version', () => {
     const parsed = parseBackupPayloadBuffer(Buffer.from(JSON.stringify(minimalPayload())));
-    expect(parsed.data.knowledge_bases[0]?.name).toBe('备份知识库');
+    expect(parsed.data.user_settings?.font_size).toBe(14);
+    expect(parsed.data.trash).toBeNull();
 
     expect(() => parseBackupPayloadBuffer(Buffer.from('{bad json'))).toThrow(AppError);
     try {
@@ -153,7 +144,7 @@ describe('backup export/import validation', () => {
       expectCode(error, 'BACKUP_INVALID_FILE');
     }
     try {
-      parseBackupPayloadBuffer(Buffer.from(JSON.stringify({ ...minimalPayload(), version: 2 })));
+      parseBackupPayloadBuffer(Buffer.from(JSON.stringify({ ...minimalPayload(), version: 1 })));
       throw new Error('expected unsupported version');
     } catch (error) {
       expectCode(error, 'BACKUP_INVALID_FILE');
@@ -173,27 +164,65 @@ describe('backup export/import validation', () => {
     }
   });
 
-  it('accepts legacy backups that still carry the retired knowledge base avatar', () => {
-    // 0021 下线 avatar 列；旧备份包里可能仍是任意字符串或 null，导入必须照旧可解析。
-    const patchAvatar = (payload: ReturnType<typeof minimalPayload>, avatar: string | null) => {
-      (payload.data.knowledge_bases[0] as unknown as { avatar: string | null }).avatar = avatar;
+  it('rejects retired v1 full-data backups and active rows in the trash section', () => {
+    const legacyV1 = {
+      format: BACKUP_FORMAT,
+      version: 1,
+      exported_at: '2026-12-22T12:00:00.000Z',
+      include_trash: false,
+      data: {
+        knowledge_bases: [],
+        collections: [],
+        documents: [],
+        chunks: [],
+        chat_sessions: [],
+        chat_runs: [],
+        memories: [],
+        user_settings: null,
+      },
     };
+    try {
+      parseBackupPayloadBuffer(Buffer.from(JSON.stringify(legacyV1)));
+      throw new Error('expected v1 rejection');
+    } catch (error) {
+      expectCode(error, 'BACKUP_INVALID_FILE');
+    }
 
-    const withAvatar = minimalPayload();
-    patchAvatar(withAvatar, 'docs-icon');
-    expect(() => parseBackupPayloadBuffer(Buffer.from(JSON.stringify(withAvatar)))).not.toThrow();
+    const activeTrash = {
+      ...minimalPayload(),
+      include_trash: true,
+      data: {
+        user_settings: null,
+        trash: {
+          knowledge_bases: [
+            {
+              id: '11111111-1111-4111-8111-111111111111',
+              name: '未删除知识库',
+              description: null,
+              kb_type: 'dataset',
+              status: 'active',
+              settings_json: {},
+              created_at: '2026-12-22T12:00:00.000Z',
+              updated_at: '2026-12-22T12:00:00.000Z',
+              deleted_at: null,
+            },
+          ],
+          collections: [],
+          documents: [],
+          chunks: [],
+          chat_sessions: [],
+          chat_runs: [],
+        },
+      },
+    };
+    expect(() => parseBackupPayloadBuffer(Buffer.from(JSON.stringify(activeTrash)))).toThrow(
+      AppError,
+    );
 
-    const withNullAvatar = minimalPayload();
-    patchAvatar(withNullAvatar, null);
-    expect(() =>
-      parseBackupPayloadBuffer(Buffer.from(JSON.stringify(withNullAvatar))),
-    ).not.toThrow();
-
-    const withoutAvatar = minimalPayload();
-    delete (withoutAvatar.data.knowledge_bases[0] as unknown as { avatar?: string | null }).avatar;
-    expect(() =>
-      parseBackupPayloadBuffer(Buffer.from(JSON.stringify(withoutAvatar))),
-    ).not.toThrow();
+    const missingTrash = { ...minimalPayload(), include_trash: true };
+    expect(() => parseBackupPayloadBuffer(Buffer.from(JSON.stringify(missingTrash)))).toThrow(
+      AppError,
+    );
   });
 });
 
@@ -215,11 +244,11 @@ describe('backup encryption and password protection', () => {
     expect(envelope.kdf.iterations).toBe(600_000);
     expect(envelope.kdf.salt.length).toBeGreaterThan(0);
     expect(envelope.cipher).toBe('aes-256-gcm');
-    expect(envelope.ciphertext).not.toContain('备份知识库');
+    expect(envelope.ciphertext).not.toContain('Asia/Shanghai');
 
     const decoded = await decodeBackupFile(encrypted, 'correct-horse');
     expect(decoded.encryption).toBe('aes256gcm');
-    expect(decoded.payload.data.knowledge_bases[0]?.name).toBe('备份知识库');
+    expect(decoded.payload.data.user_settings?.timezone).toBe('Asia/Shanghai');
 
     try {
       await decodeBackupFile(encrypted, 'wrong-password');

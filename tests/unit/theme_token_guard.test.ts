@@ -130,7 +130,7 @@ describe('主题令牌守卫', () => {
     const selectedSelectors = [
       '.nav-item.active',
       '.chat-tool.is-active',
-      '.rag-settings-navitem.on',
+      // 设置中心已迁移 v7 独立样式（settings_v7.css），旧 .rag-settings-navitem.on 规则已清理
       // .fg-ai-navlist / .fg-ai-navitem 为历史版本类名，已随死样式清理删除
       '.recent-item.active',
       '.chat-msg.user .user-bubble',

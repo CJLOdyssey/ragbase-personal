@@ -14,12 +14,18 @@ describe('app route registry', () => {
     expect(normalizeAppPath('/models')).toBe('/ai-services');
     expect(normalizeAppPath('/settings/ai/')).toBe('/ai-services');
     expect(normalizeAppPath('/trash')).toBe('/settings/data');
-    expect(normalizeAppPath('/memories')).toBe('/settings/account');
-    expect(normalizeAppPath('/settings/general')).toBe('/settings/preferences');
-    expect(normalizeAppPath('/settings/memory')).toBe('/settings/account');
     expect(normalizeAppPath('/settings')).toBe('/settings/account');
     expect(normalizeAppPath('/knowledge-bases/abc/')).toBe('/knowledge-bases/abc');
     expect(normalizeAppPath('/')).toBe('/');
+  });
+
+  it('drops legacy settings and memory aliases after the v7 cleanup', () => {
+    expect(normalizeAppPath('/settings/general')).toBe('/settings/general');
+    expect(normalizeAppPath('/settings/memory')).toBe('/settings/memory');
+    expect(normalizeAppPath('/memories')).toBe('/memories');
+    expect(isKnownAppPath('/settings/general')).toBe(false);
+    expect(isKnownAppPath('/settings/memory')).toBe(false);
+    expect(isKnownAppPath('/memories')).toBe(false);
   });
 
   it('resolves canonical paths, aliases and prototype hash routes with redirect origin', () => {
@@ -32,9 +38,9 @@ describe('app route registry', () => {
       path: '/settings/data',
       redirectFrom: '/trash/',
     });
-    expect(resolveAppLocation('/', '#/memories')).toEqual({
-      path: '/settings/account',
-      redirectFrom: '#/memories',
+    expect(resolveAppLocation('/', '#/trash')).toEqual({
+      path: '/settings/data',
+      redirectFrom: '#/trash',
     });
     expect(resolveAppLocation('/', '#/about')).toEqual({
       path: '/about',

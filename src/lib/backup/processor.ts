@@ -1,6 +1,6 @@
 import 'server-only';
 import { randomUUID } from 'node:crypto';
-import { and, asc, eq, inArray, isNull } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull, isNull } from 'drizzle-orm';
 import { getServerConfig } from '@/lib/config/server';
 import { getDb } from '@/lib/db/client';
 import {
@@ -13,15 +13,10 @@ import {
   documents,
   importJobs,
   knowledgeBases,
-  memories,
-  modelBindings,
-  models,
-  modelServices,
   userSettings,
   users,
 } from '@/lib/db/schema';
 import { AppError } from '@/lib/errors/app_error';
-import { createDocumentReindex } from '@/lib/ingestion/reindex';
 import {
   buildUserDocumentObjectKey,
   createPrivateObjectStorage,
@@ -33,22 +28,19 @@ import { decodeBackupFile, decryptBackupPassword, encryptBackupPayload } from '.
 import {
   BACKUP_FORMAT,
   BACKUP_VERSION,
+  type BackupChatRunRow,
   type BackupCollectionRow,
   type BackupPayload,
+  type BackupUserSettingsRow,
 } from './validation';
 
 export interface ApplyBackupImportResult {
   counts: {
-    knowledge_bases: number;
-    collections: number;
-    documents: number;
-    chunks: number;
-    chat_sessions: number;
-    chat_runs: number;
-    memories: number;
     user_settings: number;
+    trash_knowledge_bases: number;
+    trash_documents: number;
+    trash_chat_sessions: number;
   };
-  reindexRequested: number;
   oldCleanupJobs: number;
 }
 
@@ -59,22 +51,30 @@ function asRecord(value: unknown): Record<string, unknown> {
   return {};
 }
 
-function toIso(value: Date | null): string | null {
-  return value ? value.toISOString() : null;
-}
-
-function chunkCountsByDocument(payload: BackupPayload): Map<string, number> {
-  const counts = new Map<string, number>();
-  for (const chunk of payload.data.chunks) {
-    counts.set(chunk.document_id, (counts.get(chunk.document_id) ?? 0) + 1);
+function toSettingsPayload(
+  row: typeof userSettings.$inferSelect | undefined,
+): BackupUserSettingsRow | null {
+  if (!row) {
+    return null;
   }
-  return counts;
+  return {
+    theme: row.theme as BackupUserSettingsRow['theme'],
+    font_size: row.fontSize,
+    send_mode: row.sendMode as BackupUserSettingsRow['send_mode'],
+    accent: row.accent as BackupUserSettingsRow['accent'],
+    reduce_motion: row.reduceMotion,
+    language: row.language as BackupUserSettingsRow['language'],
+    timezone: row.timezone,
+    updated_at: row.updatedAt.toISOString(),
+  };
 }
 
 /**
- * Reads the user's active data (plus optional top-level trash) and returns the
- * canonical backup payload. Excludes model configuration, API keys, vectors,
- * OSS raw objects, cookies, SMTP config, usage and audit logs.
+ * Builds the settings-level backup payload: personal settings plus, when
+ * `includeTrash` is true, the user's deleted knowledge bases, top-level
+ * deleted documents and deleted chat sessions with enough content to restore.
+ * Active knowledge bases, documents, conversations, memories and model
+ * configuration are intentionally out of scope.
  */
 export async function buildBackupPayload(input: {
   userId: string;
@@ -82,64 +82,86 @@ export async function buildBackupPayload(input: {
 }): Promise<BackupPayload> {
   const db = getDb();
   const userId = input.userId;
-  const includeTrash = input.includeTrash;
+  const [settingsRow] = await db
+    .select()
+    .from(userSettings)
+    .where(eq(userSettings.userId, userId))
+    .limit(1);
+  const userSettingsPayload = toSettingsPayload(settingsRow);
 
-  const allKbs = await db
+  if (!input.includeTrash) {
+    return {
+      format: BACKUP_FORMAT,
+      version: BACKUP_VERSION,
+      exported_at: new Date().toISOString(),
+      include_trash: false,
+      data: {
+        user_settings: userSettingsPayload,
+        trash: null,
+      },
+    };
+  }
+
+  const deletedKbs = await db
     .select()
     .from(knowledgeBases)
-    .where(eq(knowledgeBases.userId, userId))
+    .where(
+      and(
+        eq(knowledgeBases.userId, userId),
+        eq(knowledgeBases.status, 'deleted'),
+        isNotNull(knowledgeBases.deletedAt),
+      ),
+    )
     .orderBy(asc(knowledgeBases.createdAt), asc(knowledgeBases.id));
-  const selectedKbs = allKbs.filter((kb) => {
-    if (kb.status === 'deleting') {
-      return false;
-    }
-    if (includeTrash) {
-      return kb.status === 'active' || kb.status === 'deleted';
-    }
-    return kb.status === 'active' && kb.deletedAt === null;
-  });
-  const kbDeleted = new Map(
-    selectedKbs.map((kb) => [kb.id, kb.status === 'deleted' || kb.deletedAt !== null]),
+  const deletedKbIds = deletedKbs.map((row) => row.id);
+  const kbDeletedAt = new Map(
+    deletedKbs.map((row) => [row.id, (row.deletedAt as Date).toISOString()]),
   );
-  const kbIds = selectedKbs.map((kb) => kb.id);
 
   const collectionRows =
-    kbIds.length > 0
+    deletedKbIds.length > 0
       ? await db
           .select()
           .from(collections)
-          .where(and(eq(collections.userId, userId), inArray(collections.kbId, kbIds)))
+          .where(and(eq(collections.userId, userId), inArray(collections.kbId, deletedKbIds)))
           .orderBy(asc(collections.createdAt), asc(collections.id))
       : [];
-  const selectedCollections = collectionRows.filter((row) => {
-    if (kbDeleted.get(row.kbId)) {
-      return true;
-    }
-    return row.deletedAt === null;
-  });
 
-  const documentRows =
-    kbIds.length > 0
+  const kbDocRows =
+    deletedKbIds.length > 0
       ? await db
           .select()
           .from(documents)
-          .where(and(eq(documents.userId, userId), inArray(documents.kbId, kbIds)))
+          .where(
+            and(
+              eq(documents.userId, userId),
+              inArray(documents.kbId, deletedKbIds),
+              isNotNull(documents.deletedAt),
+            ),
+          )
           .orderBy(asc(documents.createdAt), asc(documents.id))
       : [];
-  const selectedDocuments = documentRows.filter((row) => {
-    if (kbDeleted.get(row.kbId)) {
-      return true;
-    }
-    if (includeTrash) {
-      return true;
-    }
-    return row.deletedAt === null;
-  });
-  const docIds = selectedDocuments.map((row) => row.id);
-  const selectedDocDeleted = new Map(
-    selectedDocuments.map((row) => [
+  const topDeletedDocRows = await db
+    .select({ doc: documents, kbName: knowledgeBases.name })
+    .from(documents)
+    .innerJoin(knowledgeBases, eq(knowledgeBases.id, documents.kbId))
+    .where(
+      and(
+        eq(documents.userId, userId),
+        isNotNull(documents.deletedAt),
+        eq(knowledgeBases.userId, userId),
+        eq(knowledgeBases.status, 'active'),
+        isNull(knowledgeBases.deletedAt),
+      ),
+    )
+    .orderBy(asc(documents.createdAt), asc(documents.id));
+  const selectedDocs = [...kbDocRows, ...topDeletedDocRows.map((row) => row.doc)];
+  const sourceKbNames = new Map(topDeletedDocRows.map((row) => [row.doc.id, row.kbName]));
+  const docIds = selectedDocs.map((row) => row.id);
+  const docDeletedAt = new Map(
+    selectedDocs.map((row) => [
       row.id,
-      row.deletedAt !== null || Boolean(kbDeleted.get(row.kbId)),
+      (row.deletedAt ?? new Date(kbDeletedAt.get(row.kbId) ?? Date.now())).toISOString(),
     ]),
   );
 
@@ -151,26 +173,19 @@ export async function buildBackupPayload(input: {
           .where(and(eq(chunks.userId, userId), inArray(chunks.documentId, docIds)))
           .orderBy(asc(chunks.documentId), asc(chunks.chunkIndex), asc(chunks.id))
       : [];
-  const selectedChunks = chunkRows.filter((row) => {
-    if (selectedDocDeleted.get(row.documentId)) {
-      return true;
-    }
-    return row.deletedAt === null;
-  });
-  const chunkCountMap = new Map<string, number>();
-  for (const row of selectedChunks) {
-    chunkCountMap.set(row.documentId, (chunkCountMap.get(row.documentId) ?? 0) + 1);
-  }
 
   const sessionRows = await db
     .select()
     .from(chatSessions)
-    .where(eq(chatSessions.userId, userId))
+    .where(
+      and(
+        eq(chatSessions.userId, userId),
+        eq(chatSessions.status, 'deleted'),
+        isNotNull(chatSessions.deletedAt),
+      ),
+    )
     .orderBy(asc(chatSessions.createdAt), asc(chatSessions.id));
-  const selectedSessions = includeTrash
-    ? sessionRows
-    : sessionRows.filter((row) => row.deletedAt === null);
-  const sessionIds = selectedSessions.map((row) => row.id);
+  const sessionIds = sessionRows.map((row) => row.id);
   const runRows =
     sessionIds.length > 0
       ? await db
@@ -180,137 +195,114 @@ export async function buildBackupPayload(input: {
           .orderBy(asc(chatRuns.createdAt), asc(chatRuns.id))
       : [];
 
-  const memoryRows = await db
-    .select()
-    .from(memories)
-    .where(eq(memories.userId, userId))
-    .orderBy(asc(memories.createdAt), asc(memories.id));
-  const selectedMemories = includeTrash
-    ? memoryRows
-    : memoryRows.filter((row) => row.deletedAt === null);
-
-  const [settingsRow] = await db
-    .select()
-    .from(userSettings)
-    .where(eq(userSettings.userId, userId))
-    .limit(1);
+  const chunkCountMap = new Map<string, number>();
+  for (const row of chunkRows) {
+    chunkCountMap.set(row.documentId, (chunkCountMap.get(row.documentId) ?? 0) + 1);
+  }
 
   return {
     format: BACKUP_FORMAT,
     version: BACKUP_VERSION,
     exported_at: new Date().toISOString(),
-    include_trash: includeTrash,
+    include_trash: true,
     data: {
-      knowledge_bases: selectedKbs.map((row) => ({
-        id: row.id,
-        name: row.name,
-        description: row.description,
-        kb_type: row.kbType as 'dataset' | 'website' | 'api',
-        status: row.status as 'active' | 'deleted',
-        settings_json: asRecord(row.settingsJson),
-        created_at: row.createdAt.toISOString(),
-        updated_at: row.updatedAt.toISOString(),
-        deleted_at: toIso(row.deletedAt),
-      })),
-      collections: selectedCollections.map((row) => ({
-        id: row.id,
-        kb_id: row.kbId,
-        parent_id: row.parentId,
-        name: row.name,
-        created_at: row.createdAt.toISOString(),
-        updated_at: row.updatedAt.toISOString(),
-        deleted_at: toIso(row.deletedAt),
-      })),
-      documents: selectedDocuments.map((row) => ({
-        id: row.id,
-        kb_id: row.kbId,
-        collection_id: row.collectionId,
-        name: row.name,
-        doc_type: row.docType as 'document' | 'website' | 'image' | 'virtual',
-        format: row.format,
-        mime_type: row.mimeType,
-        size_bytes: row.sizeBytes,
-        source: row.source as 'upload' | 'url' | 'custom_text',
-        source_ref: row.sourceRef,
-        raw_text: row.rawText,
-        parse_config_json: asRecord(row.parseConfigJson),
-        status: row.status as 'pending' | 'processing' | 'indexed' | 'failed',
-        error_code: row.errorCode,
-        error_message: row.errorMessage,
-        chunk_count: chunkCountMap.get(row.id) ?? 0,
-        tags: Array.isArray(row.tags) ? (row.tags as string[]) : [],
-        is_disabled: row.isDisabled,
-        created_at: row.createdAt.toISOString(),
-        updated_at: row.updatedAt.toISOString(),
-        deleted_at: toIso(row.deletedAt),
-      })),
-      chunks: selectedChunks.map((row) => ({
-        id: row.id,
-        document_id: row.documentId,
-        kb_id: row.kbId,
-        chunk_index: row.chunkIndex,
-        text: row.text,
-        token_count: row.tokenCount,
-        tags: Array.isArray(row.tags) ? (row.tags as string[]) : [],
-        metadata_json: asRecord(row.metadataJson),
-        enabled: row.enabled,
-        content_hash: row.contentHash,
-        created_at: row.createdAt.toISOString(),
-        updated_at: row.updatedAt.toISOString(),
-        deleted_at: toIso(row.deletedAt),
-      })),
-      chat_sessions: selectedSessions.map((row) => ({
-        id: row.id,
-        title: row.title,
-        status: row.status as 'active' | 'deleted',
-        kb_ids: Array.isArray(row.kbIds) ? (row.kbIds as string[]) : [],
-        created_at: row.createdAt.toISOString(),
-        updated_at: row.updatedAt.toISOString(),
-        deleted_at: toIso(row.deletedAt),
-      })),
-      chat_runs: runRows.map((row) => ({
-        id: row.id,
-        session_id: row.sessionId,
-        question: row.question,
-        answer: row.answer,
-        thinking: row.thinking,
-        answer_type: row.answerType as 'rag' | 'direct' | 'no_hit',
-        kb_ids: Array.isArray(row.kbIds) ? (row.kbIds as string[]) : [],
-        attachment_document_ids: Array.isArray(row.attachmentDocumentIds)
-          ? (row.attachmentDocumentIds as string[])
-          : [],
-        provider_fallback: row.providerFallback,
-        status: row.status as BackupPayload['data']['chat_runs'][number]['status'],
-        citations_json: row.citationsJson,
-        error_code: row.errorCode,
-        latency_ms: row.latencyMs,
-        prompt_tokens: row.promptTokens,
-        completion_tokens: row.completionTokens,
-        reasoning_tokens: row.reasoningTokens,
-        created_at: row.createdAt.toISOString(),
-        updated_at: row.updatedAt.toISOString(),
-      })),
-      memories: selectedMemories.map((row) => ({
-        id: row.id,
-        content: row.content,
-        enabled: row.enabled,
-        source_run_id: row.sourceRunId,
-        created_at: row.createdAt.toISOString(),
-        updated_at: row.updatedAt.toISOString(),
-        deleted_at: toIso(row.deletedAt),
-      })),
-      user_settings: settingsRow
-        ? {
-            theme: settingsRow.theme as 'light' | 'dark' | 'system',
-            font_size: settingsRow.fontSize,
-            send_mode: settingsRow.sendMode as 'enter' | 'ctrl_enter',
-            accent: settingsRow.accent as 'indigo' | 'blue' | 'teal' | 'violet' | 'rose',
-            reduce_motion: settingsRow.reduceMotion,
-            language: settingsRow.language as 'zh-CN' | 'zh-TW' | 'en-US',
-            timezone: settingsRow.timezone,
-            updated_at: settingsRow.updatedAt.toISOString(),
-          }
-        : null,
+      user_settings: userSettingsPayload,
+      trash: {
+        knowledge_bases: deletedKbs.map((row) => ({
+          id: row.id,
+          name: row.name,
+          description: row.description,
+          kb_type: row.kbType as 'dataset' | 'website' | 'api',
+          status: 'deleted',
+          settings_json: asRecord(row.settingsJson),
+          created_at: row.createdAt.toISOString(),
+          updated_at: row.updatedAt.toISOString(),
+          deleted_at: kbDeletedAt.get(row.id)!,
+        })),
+        collections: collectionRows.map((row) => ({
+          id: row.id,
+          kb_id: row.kbId,
+          parent_id: row.parentId,
+          name: row.name,
+          created_at: row.createdAt.toISOString(),
+          updated_at: row.updatedAt.toISOString(),
+          deleted_at: (
+            row.deletedAt ?? new Date(kbDeletedAt.get(row.kbId) ?? Date.now())
+          ).toISOString(),
+        })),
+        documents: selectedDocs.map((row) => ({
+          id: row.id,
+          kb_id: row.kbId,
+          collection_id: row.collectionId,
+          name: row.name,
+          doc_type: row.docType as 'document' | 'website' | 'image' | 'virtual',
+          format: row.format,
+          mime_type: row.mimeType,
+          size_bytes: row.sizeBytes,
+          source: row.source as 'upload' | 'url' | 'custom_text',
+          source_ref: row.sourceRef,
+          raw_text: row.rawText,
+          parse_config_json: asRecord(row.parseConfigJson),
+          status: row.status as 'pending' | 'processing' | 'indexed' | 'failed',
+          error_code: row.errorCode,
+          error_message: row.errorMessage,
+          chunk_count: chunkCountMap.get(row.id) ?? 0,
+          tags: Array.isArray(row.tags) ? (row.tags as string[]) : [],
+          is_disabled: row.isDisabled,
+          created_at: row.createdAt.toISOString(),
+          updated_at: row.updatedAt.toISOString(),
+          deleted_at: docDeletedAt.get(row.id)!,
+          ...(sourceKbNames.has(row.id) ? { source_kb_name: sourceKbNames.get(row.id)! } : {}),
+        })),
+        chunks: chunkRows.map((row) => ({
+          id: row.id,
+          document_id: row.documentId,
+          kb_id: row.kbId,
+          chunk_index: row.chunkIndex,
+          text: row.text,
+          token_count: row.tokenCount,
+          tags: Array.isArray(row.tags) ? (row.tags as string[]) : [],
+          metadata_json: asRecord(row.metadataJson),
+          enabled: row.enabled,
+          content_hash: row.contentHash,
+          created_at: row.createdAt.toISOString(),
+          updated_at: row.updatedAt.toISOString(),
+          deleted_at: (
+            row.deletedAt ?? new Date(docDeletedAt.get(row.documentId) ?? Date.now())
+          ).toISOString(),
+        })),
+        chat_sessions: sessionRows.map((row) => ({
+          id: row.id,
+          title: row.title,
+          status: 'deleted',
+          kb_ids: Array.isArray(row.kbIds) ? (row.kbIds as string[]) : [],
+          created_at: row.createdAt.toISOString(),
+          updated_at: row.updatedAt.toISOString(),
+          deleted_at: (row.deletedAt as Date).toISOString(),
+        })),
+        chat_runs: runRows.map((row) => ({
+          id: row.id,
+          session_id: row.sessionId,
+          question: row.question,
+          answer: row.answer,
+          thinking: row.thinking,
+          answer_type: row.answerType as 'rag' | 'direct' | 'no_hit',
+          kb_ids: Array.isArray(row.kbIds) ? (row.kbIds as string[]) : [],
+          attachment_document_ids: Array.isArray(row.attachmentDocumentIds)
+            ? (row.attachmentDocumentIds as string[])
+            : [],
+          provider_fallback: row.providerFallback,
+          status: row.status as BackupChatRunRow['status'],
+          citations_json: row.citationsJson,
+          error_code: row.errorCode,
+          latency_ms: row.latencyMs,
+          prompt_tokens: row.promptTokens,
+          completion_tokens: row.completionTokens,
+          reasoning_tokens: row.reasoningTokens,
+          created_at: row.createdAt.toISOString(),
+          updated_at: row.updatedAt.toISOString(),
+        })),
+      },
     },
   };
 }
@@ -372,33 +364,6 @@ function collectionOrder(rows: BackupCollectionRow[]): BackupCollectionRow[] {
   return ordered;
 }
 
-async function hasConfiguredEmbeddingBinding(userId: string): Promise<boolean> {
-  const [row] = await getDb()
-    .select({ id: modelBindings.id })
-    .from(modelBindings)
-    .innerJoin(
-      models,
-      and(eq(modelBindings.modelId, models.id), eq(modelBindings.userId, models.userId)),
-    )
-    .innerJoin(
-      modelServices,
-      and(eq(models.serviceId, modelServices.id), eq(models.userId, modelServices.userId)),
-    )
-    .where(
-      and(
-        eq(modelBindings.userId, userId),
-        eq(modelBindings.bindingKey, 'embedding'),
-        eq(models.modelType, 'embedding'),
-        isNull(models.deletedAt),
-        eq(models.enabled, true),
-        isNull(modelServices.deletedAt),
-        eq(modelServices.status, 'active'),
-      ),
-    )
-    .limit(1);
-  return Boolean(row);
-}
-
 function backupFailure(message: string): AppError {
   return new AppError({
     code: 'BACKUP_IMPORT_FAILED',
@@ -408,11 +373,11 @@ function backupFailure(message: string): AppError {
 }
 
 /**
- * Applies a validated backup payload in one transaction: captures old OSS keys
- * for asynchronous cleanup, clears current KB/document/chunk/session/run/memory/
- * settings rows, remaps all IDs (preventing cross-user ID collisions), inserts
- * the backup data with chunks marked stale, and selects active documents that
- * can be automatically queued for reindexing.
+ * Applies a validated settings-level backup in one transaction. Personal
+ * settings are replaced; active knowledge bases, documents, conversations and
+ * memories are never touched. When the backup carries a `trash` section, the
+ * current recycle bin (deleted KBs, top-level deleted documents and deleted
+ * chat sessions) is replaced by the imported rows in deleted state.
  */
 export async function applyBackupImport(input: {
   userId: string;
@@ -420,8 +385,8 @@ export async function applyBackupImport(input: {
   requestId?: string;
 }): Promise<ApplyBackupImportResult> {
   const payload = input.payload;
-  const counts = chunkCountsByDocument(payload);
-  const result = await getDb().transaction(async (tx) => {
+  const trash = payload.data.trash;
+  const insertedCleanupJobs = await getDb().transaction(async (tx) => {
     const userRows = await tx
       .select({ id: users.id, status: users.status })
       .from(users)
@@ -433,211 +398,132 @@ export async function applyBackupImport(input: {
       throw backupFailure('当前账号状态不可导入备份');
     }
 
-    const oldDocs = await tx
-      .select({ id: documents.id, ossKey: documents.ossKey })
-      .from(documents)
-      .where(and(eq(documents.userId, input.userId), isNull(documents.deletedAt)));
-    const oldDocsWithKeys = oldDocs.filter((row) => Boolean(row.ossKey));
-    const insertedCleanupJobs: string[] = [];
-    for (const row of oldDocsWithKeys) {
-      const inserted = await tx
-        .insert(cleanupJobs)
-        .values({
-          userId: input.userId,
-          resourceType: 'document',
-          resourceId: row.id,
-          status: 'queued',
-          payloadJson: { oss_key: row.ossKey },
-        })
-        .onConflictDoNothing()
-        .returning({ id: cleanupJobs.id });
-      if (inserted[0]) {
-        insertedCleanupJobs.push(inserted[0].id);
-      }
-    }
-
-    await tx.delete(importJobs).where(eq(importJobs.userId, input.userId));
-    await tx.delete(chunks).where(eq(chunks.userId, input.userId));
-    await tx.delete(documents).where(eq(documents.userId, input.userId));
-    await tx.delete(collections).where(eq(collections.userId, input.userId));
-    await tx.delete(knowledgeBases).where(eq(knowledgeBases.userId, input.userId));
-    await tx.delete(chatSessions).where(eq(chatSessions.userId, input.userId));
-    await tx.delete(memories).where(eq(memories.userId, input.userId));
-    await tx.delete(userSettings).where(eq(userSettings.userId, input.userId));
-
-    const kbMap = new Map(payload.data.knowledge_bases.map((row) => [row.id, randomUUID()]));
-    const collectionMap = new Map(payload.data.collections.map((row) => [row.id, randomUUID()]));
-    const docMap = new Map(payload.data.documents.map((row) => [row.id, randomUUID()]));
-    const chunkMap = new Map(payload.data.chunks.map((row) => [row.id, randomUUID()]));
-    const sessionMap = new Map(payload.data.chat_sessions.map((row) => [row.id, randomUUID()]));
-    const runMap = new Map(payload.data.chat_runs.map((row) => [row.id, randomUUID()]));
-    const memoryMap = new Map(payload.data.memories.map((row) => [row.id, randomUUID()]));
-
-    if (payload.data.knowledge_bases.length > 0) {
-      await tx.insert(knowledgeBases).values(
-        payload.data.knowledge_bases.map((row) => ({
-          id: kbMap.get(row.id)!,
-          userId: input.userId,
-          name: row.name,
-          description: row.description,
-          embeddingModelId: null,
-          kbType: row.kb_type,
-          status: row.status,
-          settingsJson: row.settings_json,
-          createdAt: new Date(row.created_at),
-          updatedAt: new Date(row.updated_at),
-          deletedAt: row.deleted_at ? new Date(row.deleted_at) : null,
-        })),
+    const oldDeletedKbRows = await tx
+      .select({ id: knowledgeBases.id })
+      .from(knowledgeBases)
+      .where(
+        and(
+          eq(knowledgeBases.userId, input.userId),
+          eq(knowledgeBases.status, 'deleted'),
+          isNotNull(knowledgeBases.deletedAt),
+        ),
       );
-    }
+    const oldDeletedKbIds = oldDeletedKbRows.map((row) => row.id);
+    const oldDeletedKbSet = new Set(oldDeletedKbIds);
 
-    const orderedCollections = collectionOrder(payload.data.collections);
-    const collectionKb = new Map(payload.data.collections.map((row) => [row.id, row.kb_id]));
-    for (const row of orderedCollections) {
-      const newKbId = kbMap.get(row.kb_id);
-      if (!newKbId) {
-        throw backupFailure('备份中的分块/资料引用了不存在或未包含的知识库');
-      }
-      let newParentId: string | null = null;
-      if (row.parent_id) {
-        const parentKb = collectionKb.get(row.parent_id);
-        if (parentKb === row.kb_id) {
-          newParentId = collectionMap.get(row.parent_id) ?? null;
+    const cleanupJobIds: string[] = [];
+    if (trash !== null) {
+      const allDocs = await tx
+        .select({
+          id: documents.id,
+          kbId: documents.kbId,
+          deletedAt: documents.deletedAt,
+          ossKey: documents.ossKey,
+          kbStatus: knowledgeBases.status,
+          kbDeletedAt: knowledgeBases.deletedAt,
+        })
+        .from(documents)
+        .innerJoin(knowledgeBases, eq(knowledgeBases.id, documents.kbId))
+        .where(eq(documents.userId, input.userId));
+      const removedDocs = allDocs.filter(
+        (row) =>
+          oldDeletedKbSet.has(row.kbId) ||
+          (row.deletedAt !== null && row.kbStatus === 'active' && row.kbDeletedAt === null),
+      );
+      const removedDocIds = removedDocs.map((row) => row.id);
+      for (const row of removedDocs) {
+        if (!row.ossKey) continue;
+        const inserted = await tx
+          .insert(cleanupJobs)
+          .values({
+            userId: input.userId,
+            resourceType: 'document',
+            resourceId: row.id,
+            status: 'queued',
+            payloadJson: { oss_key: row.ossKey },
+          })
+          .onConflictDoNothing()
+          .returning({ id: cleanupJobs.id });
+        if (inserted[0]) {
+          cleanupJobIds.push(inserted[0].id);
         }
       }
-      await tx.insert(collections).values({
-        id: collectionMap.get(row.id)!,
-        userId: input.userId,
-        kbId: newKbId,
-        parentId: newParentId,
-        name: row.name,
-        createdAt: new Date(row.created_at),
-        updatedAt: new Date(row.updated_at),
-        deletedAt: row.deleted_at ? new Date(row.deleted_at) : null,
-      });
-    }
 
-    for (const row of payload.data.documents) {
-      const newKbId = kbMap.get(row.kb_id);
-      if (!newKbId) {
-        throw backupFailure('备份中的资料引用了未包含的知识库');
+      const oldDeletedSessions = await tx
+        .select({ id: chatSessions.id })
+        .from(chatSessions)
+        .where(
+          and(
+            eq(chatSessions.userId, input.userId),
+            eq(chatSessions.status, 'deleted'),
+            isNotNull(chatSessions.deletedAt),
+          ),
+        );
+      const oldDeletedSessionIds = oldDeletedSessions.map((row) => row.id);
+
+      if (removedDocIds.length > 0) {
+        await tx
+          .delete(chunks)
+          .where(and(eq(chunks.userId, input.userId), inArray(chunks.documentId, removedDocIds)));
+        await tx
+          .delete(importJobs)
+          .where(
+            and(eq(importJobs.userId, input.userId), inArray(importJobs.documentId, removedDocIds)),
+          );
       }
-      const rawCollectionId = row.collection_id ? collectionMap.get(row.collection_id) : null;
-      const importedChunkCount = counts.get(row.id) ?? 0;
-      const normalizeFailed = row.status === 'pending' || row.status === 'processing';
-      await tx.insert(documents).values({
-        id: docMap.get(row.id)!,
-        userId: input.userId,
-        kbId: newKbId,
-        collectionId: rawCollectionId ?? null,
-        name: row.name,
-        docType: row.doc_type,
-        format: row.format,
-        mimeType: row.mime_type,
-        sizeBytes: row.size_bytes,
-        source: row.source,
-        sourceRef: row.source_ref,
-        ossKey: null,
-        contentHash: null,
-        rawText: row.raw_text,
-        parseConfigJson: row.parse_config_json,
-        status: normalizeFailed ? 'failed' : row.status,
-        errorCode: normalizeFailed ? 'IMPORT_FAILED' : row.error_code,
-        errorMessage: normalizeFailed ? '备份导入后待重建索引' : row.error_message,
-        chunkCount: importedChunkCount,
-        tags: row.tags,
-        isDisabled: row.is_disabled,
-        createdAt: new Date(row.created_at),
-        updatedAt: new Date(row.updated_at),
-        deletedAt: row.deleted_at ? new Date(row.deleted_at) : null,
-      });
-    }
-
-    for (const row of payload.data.chunks) {
-      const newDocId = docMap.get(row.document_id);
-      const newKbId = kbMap.get(row.kb_id);
-      if (!newDocId || !newKbId) {
-        throw backupFailure('备份中的分块引用了未包含的资料或知识库');
+      if (oldDeletedKbIds.length > 0) {
+        await tx
+          .delete(chunks)
+          .where(and(eq(chunks.userId, input.userId), inArray(chunks.kbId, oldDeletedKbIds)));
+        await tx
+          .delete(collections)
+          .where(
+            and(eq(collections.userId, input.userId), inArray(collections.kbId, oldDeletedKbIds)),
+          );
+        await tx
+          .delete(importJobs)
+          .where(
+            and(eq(importJobs.userId, input.userId), inArray(importJobs.kbId, oldDeletedKbIds)),
+          );
       }
-      await tx.insert(chunks).values({
-        id: chunkMap.get(row.id)!,
-        userId: input.userId,
-        documentId: newDocId,
-        kbId: newKbId,
-        chunkIndex: row.chunk_index,
-        text: row.text,
-        tokenCount: row.token_count,
-        tags: row.tags,
-        metadataJson: row.metadata_json,
-        enabled: row.enabled,
-        contentHash: row.content_hash,
-        indexStatus: 'stale',
-        createdAt: new Date(row.created_at),
-        updatedAt: new Date(row.updated_at),
-        deletedAt: row.deleted_at ? new Date(row.deleted_at) : null,
-      });
-    }
-
-    if (payload.data.chat_sessions.length > 0) {
-      await tx.insert(chatSessions).values(
-        payload.data.chat_sessions.map((row) => ({
-          id: sessionMap.get(row.id)!,
-          userId: input.userId,
-          title: row.title,
-          status: row.status,
-          kbIds: remapArray(row.kb_ids, kbMap),
-          createdAt: new Date(row.created_at),
-          updatedAt: new Date(row.updated_at),
-          deletedAt: row.deleted_at ? new Date(row.deleted_at) : null,
-        })),
-      );
-    }
-
-    for (const row of payload.data.chat_runs) {
-      const newSessionId = sessionMap.get(row.session_id);
-      if (!newSessionId) {
-        throw backupFailure('备份中的回答引用了未包含的会话');
+      if (removedDocIds.length > 0) {
+        await tx
+          .delete(documents)
+          .where(and(eq(documents.userId, input.userId), inArray(documents.id, removedDocIds)));
       }
-      await tx.insert(chatRuns).values({
-        id: runMap.get(row.id)!,
-        userId: input.userId,
-        sessionId: newSessionId,
-        question: row.question,
-        answer: row.answer,
-        thinking: row.thinking,
-        answerType: row.answer_type,
-        kbIds: remapArray(row.kb_ids, kbMap),
-        attachmentDocumentIds: remapArray(row.attachment_document_ids, docMap),
-        modelId: null,
-        providerFallback: row.provider_fallback,
-        status: row.status,
-        citationsJson: remapCitations(row.citations_json, docMap, kbMap, chunkMap),
-        errorCode: row.error_code,
-        latencyMs: row.latency_ms,
-        promptTokens: row.prompt_tokens,
-        completionTokens: row.completion_tokens,
-        reasoningTokens: row.reasoning_tokens,
-        createdAt: new Date(row.created_at),
-        updatedAt: new Date(row.updated_at),
-      });
-    }
-
-    for (const row of payload.data.memories) {
-      const newSourceRunId = row.source_run_id ? (runMap.get(row.source_run_id) ?? null) : null;
-      await tx.insert(memories).values({
-        id: memoryMap.get(row.id)!,
-        userId: input.userId,
-        content: row.content,
-        enabled: row.enabled,
-        sourceRunId: newSourceRunId,
-        createdAt: new Date(row.created_at),
-        updatedAt: new Date(row.updated_at),
-        deletedAt: row.deleted_at ? new Date(row.deleted_at) : null,
-      });
+      if (oldDeletedKbIds.length > 0) {
+        await tx
+          .delete(knowledgeBases)
+          .where(
+            and(
+              eq(knowledgeBases.userId, input.userId),
+              inArray(knowledgeBases.id, oldDeletedKbIds),
+            ),
+          );
+      }
+      if (oldDeletedSessionIds.length > 0) {
+        await tx
+          .delete(chatRuns)
+          .where(
+            and(
+              eq(chatRuns.userId, input.userId),
+              inArray(chatRuns.sessionId, oldDeletedSessionIds),
+            ),
+          );
+        await tx
+          .delete(chatSessions)
+          .where(
+            and(
+              eq(chatSessions.userId, input.userId),
+              inArray(chatSessions.id, oldDeletedSessionIds),
+            ),
+          );
+      }
     }
 
     if (payload.data.user_settings) {
       const settings = payload.data.user_settings;
+      await tx.delete(userSettings).where(eq(userSettings.userId, input.userId));
       await tx.insert(userSettings).values({
         userId: input.userId,
         theme: settings.theme,
@@ -651,70 +537,258 @@ export async function applyBackupImport(input: {
       });
     }
 
-    const activeKbIds = new Set<string>(
-      payload.data.knowledge_bases
-        .filter((row) => row.status === 'active' && row.deleted_at === null)
-        .map((row) => kbMap.get(row.id)!),
-    );
-    const reindexTargets = payload.data.documents
-      .filter((row) => {
-        const newKbId = kbMap.get(row.kb_id);
-        return (
-          Boolean(newKbId) &&
-          activeKbIds.has(newKbId as string) &&
-          row.deleted_at === null &&
-          Boolean(row.raw_text && row.raw_text.trim().length > 0) &&
-          (counts.get(row.id) ?? 0) > 0
+    if (trash !== null) {
+      const activeKbRows = await tx
+        .select({ id: knowledgeBases.id })
+        .from(knowledgeBases)
+        .where(
+          and(
+            eq(knowledgeBases.userId, input.userId),
+            eq(knowledgeBases.status, 'active'),
+            isNull(knowledgeBases.deletedAt),
+          ),
         );
-      })
-      .map((row) => docMap.get(row.id)!);
+      const activeKbIds = new Set(activeKbRows.map((row) => row.id));
 
-    return {
-      counts: {
-        knowledge_bases: payload.data.knowledge_bases.length,
-        collections: payload.data.collections.length,
-        documents: payload.data.documents.length,
-        chunks: payload.data.chunks.length,
-        chat_sessions: payload.data.chat_sessions.length,
-        chat_runs: payload.data.chat_runs.length,
-        memories: payload.data.memories.length,
-        user_settings: payload.data.user_settings ? 1 : 0,
-      },
-      reindexTargets,
-      oldCleanupJobs: insertedCleanupJobs,
-    };
-  });
+      const kbMap = new Map(trash.knowledge_bases.map((row) => [row.id, randomUUID()]));
+      const collectionMap = new Map(trash.collections.map((row) => [row.id, randomUUID()]));
+      const docMap = new Map(trash.documents.map((row) => [row.id, randomUUID()]));
+      const sessionMap = new Map(trash.chat_sessions.map((row) => [row.id, randomUUID()]));
+      const chunkMap = new Map<string, string>();
 
-  await enqueueCleanupJobsBestEffort(result.oldCleanupJobs, input.requestId);
-  let reindexRequested = 0;
-  if (result.reindexTargets.length > 0 && (await hasConfiguredEmbeddingBinding(input.userId))) {
-    const config = getServerConfig();
-    for (const documentId of result.reindexTargets) {
-      try {
-        await createDocumentReindex({
-          requestId: input.requestId ?? `backup-import-${documentId}`,
+      if (trash.knowledge_bases.length > 0) {
+        await tx.insert(knowledgeBases).values(
+          trash.knowledge_bases.map((row) => ({
+            id: kbMap.get(row.id)!,
+            userId: input.userId,
+            name: row.name,
+            description: row.description,
+            embeddingModelId: null,
+            kbType: row.kb_type,
+            status: 'deleted' as const,
+            settingsJson: row.settings_json,
+            createdAt: new Date(row.created_at),
+            updatedAt: new Date(row.updated_at),
+            deletedAt: new Date(row.deleted_at),
+          })),
+        );
+      }
+
+      const orderedCollections = collectionOrder(trash.collections);
+      const collectionKb = new Map(trash.collections.map((row) => [row.id, row.kb_id]));
+      for (const row of orderedCollections) {
+        const newKbId = kbMap.get(row.kb_id);
+        if (!newKbId) {
+          throw backupFailure('备份中的文件夹引用了未包含的知识库');
+        }
+        let newParentId: string | null = null;
+        if (row.parent_id && collectionKb.get(row.parent_id) === row.kb_id) {
+          newParentId = collectionMap.get(row.parent_id) ?? null;
+        }
+        await tx.insert(collections).values({
+          id: collectionMap.get(row.id)!,
           userId: input.userId,
-          documentId,
-          chunkSize: config.rag.chunkSize,
-          chunkOverlap: config.rag.chunkOverlap,
-          idempotencyKey: null,
-          requestHash: 'backup_import_reindex',
+          kbId: newKbId,
+          parentId: newParentId,
+          name: row.name,
+          createdAt: new Date(row.created_at),
+          updatedAt: new Date(row.updated_at),
+          deletedAt: new Date(row.deleted_at),
         });
-        reindexRequested += 1;
-      } catch (error) {
-        getLogger().warn({
-          event: 'backup.import_reindex_enqueue_failed',
-          msg: 'failed to queue automatic reindex after backup import',
-          document_id: documentId,
-          error_code: error instanceof AppError ? error.code : 'INTERNAL_ERROR',
+      }
+
+      const chunkCounts = new Map<string, number>();
+      for (const row of trash.chunks) {
+        chunkCounts.set(row.document_id, (chunkCounts.get(row.document_id) ?? 0) + 1);
+      }
+      const docKbMap = new Map<string, string>();
+      const orphanKbMap = new Map<string, string>();
+      for (const row of trash.documents) {
+        let newKbId: string;
+        let newCollectionId: string | null = null;
+        if (kbMap.has(row.kb_id)) {
+          newKbId = kbMap.get(row.kb_id)!;
+          newCollectionId = row.collection_id
+            ? (collectionMap.get(row.collection_id) ?? null)
+            : null;
+        } else if (activeKbIds.has(row.kb_id)) {
+          newKbId = row.kb_id;
+          if (row.collection_id) {
+            const [collection] = await tx
+              .select({ id: collections.id })
+              .from(collections)
+              .where(
+                and(
+                  eq(collections.id, row.collection_id),
+                  eq(collections.userId, input.userId),
+                  eq(collections.kbId, newKbId),
+                  isNull(collections.deletedAt),
+                ),
+              )
+              .limit(1);
+            newCollectionId = collection?.id ?? null;
+          }
+        } else {
+          const sourceKbName = row.source_kb_name?.trim();
+          if (!sourceKbName) {
+            throw backupFailure('备份中的回收站资料引用了不存在或未包含的知识库');
+          }
+          const mappedKbId = orphanKbMap.get(row.kb_id);
+          if (mappedKbId) {
+            newKbId = mappedKbId;
+          } else {
+            const [existingKb] = await tx
+              .select({ id: knowledgeBases.id })
+              .from(knowledgeBases)
+              .where(
+                and(
+                  eq(knowledgeBases.userId, input.userId),
+                  eq(knowledgeBases.status, 'active'),
+                  isNull(knowledgeBases.deletedAt),
+                  eq(knowledgeBases.name, sourceKbName),
+                ),
+              )
+              .limit(1);
+            if (existingKb) {
+              newKbId = existingKb.id;
+            } else {
+              newKbId = randomUUID();
+              await tx.insert(knowledgeBases).values({
+                id: newKbId,
+                userId: input.userId,
+                name: sourceKbName,
+                description: null,
+                embeddingModelId: null,
+                kbType: 'dataset',
+                status: 'active',
+                settingsJson: {},
+              });
+            }
+            orphanKbMap.set(row.kb_id, newKbId);
+            activeKbIds.add(newKbId);
+          }
+        }
+        const normalizeFailed = row.status === 'pending' || row.status === 'processing';
+        await tx.insert(documents).values({
+          id: docMap.get(row.id)!,
+          userId: input.userId,
+          kbId: newKbId,
+          collectionId: newCollectionId,
+          name: row.name,
+          docType: row.doc_type,
+          format: row.format,
+          mimeType: row.mime_type,
+          sizeBytes: row.size_bytes,
+          source: row.source,
+          sourceRef: row.source_ref,
+          ossKey: null,
+          contentHash: null,
+          rawText: row.raw_text,
+          parseConfigJson: row.parse_config_json,
+          status: normalizeFailed ? 'failed' : row.status,
+          errorCode: normalizeFailed ? 'IMPORT_FAILED' : row.error_code,
+          errorMessage: normalizeFailed ? '备份导入后待重建索引' : row.error_message,
+          chunkCount: chunkCounts.get(row.id) ?? 0,
+          tags: row.tags,
+          isDisabled: row.is_disabled,
+          createdAt: new Date(row.created_at),
+          updatedAt: new Date(row.updated_at),
+          deletedAt: new Date(row.deleted_at),
+        });
+        docKbMap.set(row.id, newKbId);
+      }
+
+      for (const row of trash.chunks) {
+        const newDocId = docMap.get(row.document_id);
+        const newKbId = docKbMap.get(row.document_id);
+        if (!newDocId || !newKbId) {
+          throw backupFailure('备份中的分块引用了未包含的资料或知识库');
+        }
+        const newChunkId = randomUUID();
+        chunkMap.set(row.id, newChunkId);
+        await tx.insert(chunks).values({
+          id: newChunkId,
+          userId: input.userId,
+          documentId: newDocId,
+          kbId: newKbId,
+          chunkIndex: row.chunk_index,
+          text: row.text,
+          tokenCount: row.token_count,
+          tags: row.tags,
+          metadataJson: row.metadata_json,
+          enabled: row.enabled,
+          contentHash: row.content_hash,
+          indexStatus: 'stale',
+          createdAt: new Date(row.created_at),
+          updatedAt: new Date(row.updated_at),
+          deletedAt: new Date(row.deleted_at),
+        });
+      }
+
+      const remapTrashKbIds = (ids: string[]): string[] => {
+        const mapped = ids
+          .map((id) => kbMap.get(id) ?? (activeKbIds.has(id) ? id : null))
+          .filter((id): id is string => Boolean(id));
+        return [...new Set(mapped)];
+      };
+
+      if (trash.chat_sessions.length > 0) {
+        await tx.insert(chatSessions).values(
+          trash.chat_sessions.map((row) => ({
+            id: sessionMap.get(row.id)!,
+            userId: input.userId,
+            title: row.title,
+            status: 'deleted' as const,
+            kbIds: remapTrashKbIds(row.kb_ids),
+            createdAt: new Date(row.created_at),
+            updatedAt: new Date(row.updated_at),
+            deletedAt: new Date(row.deleted_at),
+          })),
+        );
+      }
+
+      for (const row of trash.chat_runs) {
+        const newSessionId = sessionMap.get(row.session_id);
+        if (!newSessionId) {
+          throw backupFailure('备份中的回答引用了未包含的会话');
+        }
+        await tx.insert(chatRuns).values({
+          id: randomUUID(),
+          userId: input.userId,
+          sessionId: newSessionId,
+          question: row.question,
+          answer: row.answer,
+          thinking: row.thinking,
+          answerType: row.answer_type,
+          kbIds: remapTrashKbIds(row.kb_ids),
+          attachmentDocumentIds: remapArray(row.attachment_document_ids, docMap),
+          modelId: null,
+          providerFallback: row.provider_fallback,
+          status: row.status,
+          citationsJson: remapCitations(row.citations_json, docMap, kbMap, chunkMap),
+          errorCode: row.error_code,
+          latencyMs: row.latency_ms,
+          promptTokens: row.prompt_tokens,
+          completionTokens: row.completion_tokens,
+          reasoningTokens: row.reasoning_tokens,
+          createdAt: new Date(row.created_at),
+          updatedAt: new Date(row.updated_at),
         });
       }
     }
-  }
+
+    return cleanupJobIds;
+  });
+
+  await enqueueCleanupJobsBestEffort(insertedCleanupJobs, input.requestId);
   return {
-    counts: result.counts,
-    reindexRequested,
-    oldCleanupJobs: result.oldCleanupJobs.length,
+    counts: {
+      user_settings: payload.data.user_settings ? 1 : 0,
+      trash_knowledge_bases: trash?.knowledge_bases.length ?? 0,
+      trash_documents: trash?.documents.length ?? 0,
+      trash_chat_sessions: trash?.chat_sessions.length ?? 0,
+    },
+    oldCleanupJobs: insertedCleanupJobs.length,
   };
 }
 
@@ -879,13 +953,10 @@ export async function processBackupJob(input: {
       msg: 'backup import completed',
       job_id: locked.id,
       actor_user_id: locked.userId,
-      knowledge_bases: applied.counts.knowledge_bases,
-      documents: applied.counts.documents,
-      chunks: applied.counts.chunks,
-      chat_sessions: applied.counts.chat_sessions,
-      chat_runs: applied.counts.chat_runs,
-      memories: applied.counts.memories,
-      reindex_requested: applied.reindexRequested,
+      user_settings: applied.counts.user_settings,
+      trash_knowledge_bases: applied.counts.trash_knowledge_bases,
+      trash_documents: applied.counts.trash_documents,
+      trash_chat_sessions: applied.counts.trash_chat_sessions,
       old_cleanup_jobs: applied.oldCleanupJobs,
       request_id: input.requestId,
     });

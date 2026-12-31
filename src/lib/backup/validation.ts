@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { AppError } from '@/lib/errors/app_error';
 
 export const BACKUP_FORMAT = 'ragbase-backup';
-export const BACKUP_VERSION = 1;
+export const BACKUP_VERSION = 2;
 export const MAX_BACKUP_FILE_BYTES = 50 * 1024 * 1024;
 export const MAX_BACKUP_PASSWORD_LENGTH = 256;
 export const MIN_BACKUP_PASSWORD_LENGTH = 8;
@@ -147,18 +147,6 @@ const chatRunRowSchema = z
   })
   .strict();
 
-const memoryRowSchema = z
-  .object({
-    id: uuid,
-    content: z.string().min(1).max(500),
-    enabled: z.boolean(),
-    source_run_id: uuid.nullable(),
-    created_at: iso,
-    updated_at: iso,
-    deleted_at: nullableIso,
-  })
-  .strict();
-
 const userSettingsRowSchema = z
   .object({
     theme: z.enum(['light', 'dark', 'system']),
@@ -172,14 +160,71 @@ const userSettingsRowSchema = z
   })
   .strict();
 
-export type BackupKnowledgeBaseRow = z.infer<typeof knowledgeBaseRowSchema>;
-export type BackupCollectionRow = z.infer<typeof collectionRowSchema>;
-export type BackupDocumentRow = z.infer<typeof documentRowSchema>;
-export type BackupChunkRow = z.infer<typeof chunkRowSchema>;
-export type BackupChatSessionRow = z.infer<typeof chatSessionRowSchema>;
+const trashKnowledgeBaseRowSchema = knowledgeBaseRowSchema.extend({
+  status: z.literal('deleted'),
+  deleted_at: iso,
+});
+
+const trashCollectionRowSchema = collectionRowSchema.extend({
+  deleted_at: iso,
+});
+
+const trashDocumentRowSchema = documentRowSchema.extend({
+  deleted_at: iso,
+  // Carried for top-level deleted documents so import can recreate a parent KB
+  // when the original active knowledge base is not part of a settings backup.
+  source_kb_name: z.string().trim().min(1).max(120).optional(),
+});
+
+const trashChunkRowSchema = chunkRowSchema.extend({
+  deleted_at: iso,
+});
+
+const trashChatSessionRowSchema = chatSessionRowSchema.extend({
+  status: z.literal('deleted'),
+  deleted_at: iso,
+});
+
+const trashPayloadSchema = z
+  .object({
+    knowledge_bases: z.array(trashKnowledgeBaseRowSchema).max(5000),
+    collections: z.array(trashCollectionRowSchema).max(10000),
+    documents: z.array(trashDocumentRowSchema).max(10000),
+    chunks: z.array(trashChunkRowSchema).max(200000),
+    chat_sessions: z.array(trashChatSessionRowSchema).max(5000),
+    chat_runs: z.array(chatRunRowSchema).max(100000),
+  })
+  .strict()
+  .superRefine((value, ctx) => {
+    const kbIds = new Set(value.knowledge_bases.map((row) => row.id));
+    for (const collection of value.collections) {
+      if (!kbIds.has(collection.kb_id)) {
+        ctx.addIssue({ code: 'custom', message: 'collection references missing trashed KB' });
+      }
+    }
+    const docs = new Map(value.documents.map((row) => [row.id, row]));
+    for (const chunk of value.chunks) {
+      const doc = docs.get(chunk.document_id);
+      if (!doc || doc.kb_id !== chunk.kb_id) {
+        ctx.addIssue({ code: 'custom', message: 'chunk references missing trashed document' });
+      }
+    }
+    const sessions = new Set(value.chat_sessions.map((row) => row.id));
+    for (const run of value.chat_runs) {
+      if (!sessions.has(run.session_id)) {
+        ctx.addIssue({ code: 'custom', message: 'run references missing trashed session' });
+      }
+    }
+  });
+
+export type BackupKnowledgeBaseRow = z.infer<typeof trashKnowledgeBaseRowSchema>;
+export type BackupCollectionRow = z.infer<typeof trashCollectionRowSchema>;
+export type BackupDocumentRow = z.infer<typeof trashDocumentRowSchema>;
+export type BackupChunkRow = z.infer<typeof trashChunkRowSchema>;
+export type BackupChatSessionRow = z.infer<typeof trashChatSessionRowSchema>;
 export type BackupChatRunRow = z.infer<typeof chatRunRowSchema>;
-export type BackupMemoryRow = z.infer<typeof memoryRowSchema>;
 export type BackupUserSettingsRow = z.infer<typeof userSettingsRowSchema>;
+export type BackupTrashPayload = z.infer<typeof trashPayloadSchema>;
 
 export const backupPayloadSchema = z
   .object({
@@ -189,18 +234,20 @@ export const backupPayloadSchema = z
     include_trash: z.boolean(),
     data: z
       .object({
-        knowledge_bases: z.array(knowledgeBaseRowSchema).max(5000),
-        collections: z.array(collectionRowSchema).max(10000),
-        documents: z.array(documentRowSchema).max(10000),
-        chunks: z.array(chunkRowSchema).max(200000),
-        chat_sessions: z.array(chatSessionRowSchema).max(5000),
-        chat_runs: z.array(chatRunRowSchema).max(100000),
-        memories: z.array(memoryRowSchema).max(5000),
         user_settings: userSettingsRowSchema.nullable(),
+        trash: trashPayloadSchema.nullable(),
       })
       .strict(),
   })
-  .strict();
+  .strict()
+  .superRefine((value, ctx) => {
+    if (value.include_trash && value.data.trash === null) {
+      ctx.addIssue({ code: 'custom', message: 'include_trash requires trash payload' });
+    }
+    if (!value.include_trash && value.data.trash !== null) {
+      ctx.addIssue({ code: 'custom', message: 'trash payload requires include_trash' });
+    }
+  });
 
 export type BackupPayload = z.infer<typeof backupPayloadSchema>;
 
