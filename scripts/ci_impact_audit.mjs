@@ -390,6 +390,8 @@ export function buildJobPlan(files, classification) {
     runVisual,
     runE2e,
     runBuild,
+    integrationShardCount: integrationCount,
+    e2eShardCount: e2eCount,
     integrationShards: Array.from({ length: integrationCount }, (_, index) => index + 1),
     e2eShards: Array.from({ length: e2eCount }, (_, index) => index + 1),
   };

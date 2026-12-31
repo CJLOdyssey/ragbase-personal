@@ -7,6 +7,8 @@ export interface JobPlan {
   runVisual: boolean;
   runE2e: boolean;
   runBuild: boolean;
+  integrationShardCount: number;
+  e2eShardCount: number;
   integrationShards: number[];
   e2eShards: number[];
 }

@@ -33,6 +33,8 @@ jobs:
       run_build: ${{ steps.impact.outputs.runBuild }}
       run_e2e: ${{ steps.impact.outputs.runE2e }}
       run_visual: ${{ steps.impact.outputs.runVisual }}
+      integration_shard_count: ${{ steps.impact.outputs.integrationShardCount }}
+      e2e_shard_count: ${{ steps.impact.outputs.e2eShardCount }}
       integration_shards: ${{ steps.impact.outputs.integrationShards }}
       e2e_shards: ${{ steps.impact.outputs.e2eShards }}
       unit_files: ${{ steps.impact.outputs.affectedUnit }}
@@ -192,7 +194,7 @@ jobs:
           fi
           mapfile -t files < <(node scripts/ci_shard.mjs \
             --type integration \
-            --count "${{ length(fromJSON(needs.preflight.outputs.integration_shards)) }}" \
+            --count "${{ needs.preflight.outputs.integration_shard_count }}" \
             --shard ${{ matrix.shard }} \
             --history output/ci/durations/test_durations.json \
             --format lines \
@@ -207,7 +209,7 @@ jobs:
           fi
           mapfile -t files < <(node scripts/ci_shard.mjs \
             --type integration \
-            --count "${{ length(fromJSON(needs.preflight.outputs.integration_shards)) }}" \
+            --count "${{ needs.preflight.outputs.integration_shard_count }}" \
             --shard ${{ matrix.shard }} \
             --history output/ci/durations/test_durations.json \
             --format lines \
@@ -407,7 +409,7 @@ jobs:
           fi
           mapfile -t files < <(node scripts/ci_shard.mjs \
             --type e2e \
-            --count "${{ length(fromJSON(needs.preflight.outputs.e2e_shards)) }}" \
+            --count "${{ needs.preflight.outputs.e2e_shard_count }}" \
             --shard ${{ matrix.shard }} \
             --history output/ci/durations/test_durations.json \
             --format lines \
@@ -422,7 +424,7 @@ jobs:
           fi
           mapfile -t files < <(node scripts/ci_shard.mjs \
             --type e2e \
-            --count "${{ length(fromJSON(needs.preflight.outputs.e2e_shards)) }}" \
+            --count "${{ needs.preflight.outputs.e2e_shard_count }}" \
             --shard ${{ matrix.shard }} \
             --history output/ci/durations/test_durations.json \
             --format lines \
