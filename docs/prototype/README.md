@@ -27,7 +27,7 @@
 
 | 切片 | 文件 | 来源与再生成 |
 |---|---|---|
-| 仅「模型服务」模块（外壳 + 服务商/默认模型/用量统计三页签静态快照，约 1.0MB，双击即开） | `slices/model_service_provider.html` | 由 `ragbase_personal.html` 导出：`node scripts/build_model_service_slice.mjs`（入口直开主原型 `?pv=model-service`） |
+| 仅「模型服务」模块（历史静态切片：服务商视图；默认模型已移除，用量统计归 `/usage`，约 1.0MB，双击即开） | `slices/model_service_provider.html` | 由 `ragbase_personal.html` 导出：`node scripts/build_model_service_slice.mjs`（入口直开主原型 `?pv=model-service`） |
 
 三条约束：
 
@@ -68,7 +68,7 @@
 2. 不参与视觉基线判据；需要外发的小体积单模块文件走上面的「导出切片」（切片 `<html>` 带 `data-pv="model-service"` 沿用样式锁，不带走 v45 脚本）。
 3. 不得在 `#v45PvPreview` 之后再追加 `<script>`，否则路由守门可能被覆盖：`scripts/build_module_preview.py` 与 `tests/unit/prototype_preview_param.test.ts` 会直接报错。
 4. 改稿方式：用 `?pv=<key>` 或 `output/preview/<文件>` 打开后直接改 `ragbase_personal.html`；台账见 `docs/status/development_task_queue.md` T56–T63（批次 19）。
-5. 视图归属：用量统计视图（`/usage`）归 T58（`?pv=usage`）；服务商 / 默认模型两页签归 T63（`?pv=model-service`）。`model-service` 的 `allow` 含 `/usage` 是因为它是模型服务导航项下的页签，但该视图的改动台账只记在 T58。
+5. 视图归属：用量统计视图（`/usage`）归 T58（`?pv=usage`）；服务商视图归 T63（`?pv=model-service`）。默认模型页已移除，切片中的历史默认模型文字不代表当前功能；`model-service` 的 `allow` 含 `/usage` 仅为切片兼容，视图改动台账只记在 T58。
 
 **验收口径**（2026-12-29 落地）：8 个 `?pv=` × 1440/1000/390 与改前注入式派生稿逐像素一致（24/24 diff=0）；越界内部 `navigate`、手改 hash、锚点、后退、初始越界 hash 均回到默认路由；无 `pv` 或 `pv=bogus` 时全量原型不变；`pageerror = 0`、无横向溢出。
 

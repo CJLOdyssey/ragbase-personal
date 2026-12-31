@@ -365,16 +365,16 @@
 
 ## 11. 与旧文档的口径冲突登记
 
-| 主题 | 旧口径来源 | 当前口径（以锁定原型/人类决定为准） | 处置 |
+| 主题 | 旧口径来源 | 当前口径（以锁定原型/人类决定为准） | 处置（2026-12-31 清理后） |
 |---|---|---|---|
-| 长期记忆 | `product.md` §1 P0/§6；API `/memories`、`memory-settings`；旧设置页 | 设置中心 v7 仅 account/preferences/data 三页；长期记忆移出当前个人版 | 已改：本文件删除该功能；待改：product.md 与契约/源码旧残留；不回改：不重新加入页面 |
-| 默认模型/绑定 | `product.md` §1/§4.2；API `/model-bindings` | 删除默认模型页/四角色/温度/绑定/备用模型；会话自动选模、知识库嵌入必选 | 已改：本文件；待改：T119/T120/T121 清理代码、表、契约、product.md |
-| 设置页结构 | `product.md` §4 页面地图：`/settings/general`、`/settings/memory`、`/settings/data` | `/settings/account`、`/settings/preferences`、`/settings/data`，桌面独立窗口+手机列表详情 | 已改：本文件；待改：product.md、路由/测试；不回改：不恢复旧页签 |
-| 数据备份范围 | `product.md` §8：备份知识库/资料/分块/会话/记忆/设置 | 锁定原型数据页：仅个人设置，可选附带回收站；不含知识库/对话/模型服务 | 待人类确认：本文件按原型登记；确认后同步 product.md/API/实现 |
-| 站点配置字段 | `product.md` §9、API `/admin/site-config` 含公告/协议 URL/Logo URL/Favicon URL | 锁定原型最终版仅品牌标识（名称/Logo/Favicon）+ ICP 备案；协议回退站内页 | 已改：本文件 §4.8；待改：契约/后端/测试按最终字段收口 |
-| 公告条 | `product.md` §9 公告 500 字展示 | 最终站点配置原型移除公告输入；如无原型入口不实现公告条 | 待确认/待改：先按原型不展示；清理旧测试/文案 |
-| 检索配置/本地模型页面 | 任务台账中 `/settings/retrieval`、`/settings/local-models` 提案 | 锁定原型无这两个页面，不新增路由/导航/预览参数；能力由后端/现有界面承载或等人类确认 | 已改：本文件非范围；不回改：不增原型外 UI |
-| 全局资料页/标签 | `product.md` 旧全局资料页/标签能力 | 全局资料独立页已删除；资料收口知识库详情；标签按 FastGPT 对齐后已删除的入口不恢复 | 已改：本文件；待改：清理 product.md 残留引用 |
-| 认证页结构 | `product.md` 旧弹窗式登录/改密 `/settings/general` | auth-v2 独立登录/注册/找回壳层；改密入口在账号页，复用 `/forgot` 流程 | 已改：本文件；待改：T127 回流与旧入口清理 |
+| 长期记忆 | 旧 product.md、API `/memories`、`memory-settings`、旧设置页、旧 ADR/用例 | 设置中心 v7 仅 account/preferences/data 三页；长期记忆移出当前个人版 | 已改：product.md、ui.md、本文件已删除/标记为已移除；待改：API/数据字典/架构/交付用例与代码按 T119/T122 清理；不回改：不恢复页面/接口 |
+| 默认模型/绑定 | 旧 product.md §4.2、API `/model-bindings`、旧 ADR/交付用例 | 删除默认模型页/四角色/温度/绑定/备用模型；会话按请求>会话>首个启用 chat 自动选模，知识库嵌入必选 | 已改：product.md、ui.md、本文件；待改：API/数据字典/架构/交付用例与代码按 T119/T120/T121 清理 |
+| 设置页结构 | 旧 product.md 页面地图与旧 ui.md：`/settings/general`、`/settings/memory`、`/settings/data` | `/settings/account`、`/settings/preferences`、`/settings/data`，桌面独立窗口+手机列表详情 | 已改：product.md、ui.md、本文件；待改：旧路由/实现/测试按 T122/T130 清理 |
+| 数据备份范围 | 旧 product.md §8：备份知识库/资料/分块/会话/记忆/设置 | 锁定原型数据页：仅个人设置 + 可选回收站；不含知识库/对话/模型服务 | 已确认并同步：product.md、本文件；待改：API `/backups` 与实现按 T122 核对（当前契约仍为旧全量备份） |
+| 站点配置字段 | 旧 product.md §9、旧 ui.md、API `/admin/site-config` 含公告/协议 URL/Logo URL/Favicon URL | 最终仅品牌标识（站点名称/Logo/Favicon 上传）+ ICP 备案；协议回退站内页 | 已改：product.md、ui.md、本文件；待改：API/数据字典/后端/测试按 T128/B32B 收口 |
+| 公告条 | 旧 product.md §9 公告 500 字展示 | 最终站点配置移除公告输入，登录页/主界面不展示公告条 | 已改：product.md、ui.md、本文件；待改：API/数据字典/后端/测试清理旧字段与文案 |
+| 检索配置/本地模型页面 | 任务台账中 `/settings/retrieval`、`/settings/local-models` 提案 | 锁定原型无这两个页面，不新增路由/导航/预览参数；能力由后端/现有界面承载或等人类确认 | 已改：product.md、本文件明确非页面范围；不回改：不增原型外 UI |
+| 全局资料页/标签 | 旧 product.md 全局资料页/标签能力 | 全局资料独立页已删除；资料收口知识库详情；标签入口不恢复 | 已改：product.md、ui.md、本文件；待改：契约/实现/旧测试清理 |
+| 认证页结构 | 旧 product.md 旧弹窗式登录/改密 `/settings/general` | auth-v2 独立 `/login`、`/register`、`/forgot` 壳层；改密入口在账号页，复用 `/forgot` 流程 | 已改：product.md、ui.md、本文件；待改：T127 前端回流与旧入口清理 |
 
-> 处置原则：本文件是功能范围与冲突裁决的当前入口；旧文档不静默覆盖，按「已改/待改/不回改」在任务台账同步。需要修改 `product.md` 与契约的，按后续批次同步并跑文档/契约守卫。
+> 处置原则：本文件是功能范围与冲突裁决的当前入口；`product.md`、`ui.md`、`prototype/README.md` 已完成本轮旧口径清理。`docs/api/api.md`、`docs/data/data.md`、`docs/platform/architecture.md`、`docs/platform/delivery.md`、`docs/engineering/decisions.md` 中仍描述**尚未清理的旧实现/历史决策**（长期记忆、默认绑定、旧设置页、旧站点配置、全量备份等），不代表目标功能范围；对应代码按 T119/T120/T121/T122/T128 清理时同步更新这些文档与测试，不把历史 ADR 当作当前功能依据。
