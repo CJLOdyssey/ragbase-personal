@@ -4,7 +4,7 @@
 
 类型标记：**正文** = 正式规范合订本（可据以验收）；**机器** = 工具解析的文件，不能并入正文；**参考** = 标准条款对照或生成物；**过程** = 迭代台账；**留档** = 冻结历史，不作依据。
 
-## 一、正式规范正文（9 份）
+## 一、正式规范正文（10 份）
 
 | 文件 | 卷目录 | 适用问题 |
 |---|---|---|
@@ -15,17 +15,19 @@
 | `engineering/engineering.md` | 一 编码规范 ／ 二 Git 工作流 ／ 三 依赖与许可证 ／ 四 测试规范 | 写代码、提交、加依赖、写测试 |
 | `platform/delivery.md` | 一 CI/CD 与发布 ／ 二 验收与运维 ／ 三 企业级用例 ／ 四 线上用例 | 流水线、发布、回滚、用例 |
 | `ui/ui.md` | 单卷：界面还原与逐页视觉验收 | 视觉基线、diff 阈值、验收门禁 |
+| `ui/design_system.md` | 单卷：RagBase 设计体系规范（草案） | 组件、文字、间距、圆角、阴影、动效、层级、断点、可访问性与调研依据 |
 | `engineering/visual_testing_strategy.md` | 单卷：视觉测试策略总纲（五层防线 / 张数预算 / 治理规则 / 行业坐标） | 基线取舍、CI 比对方式、签名与 triage |
 | `engineering/decisions.md` | 单卷：文档治理 + ADR 追加日志（目录见文首） | 决策背景与文档规则 |
 
 每份正文文首都有「速读卡」：一句话定位、读法、红线，先读 10 行即可判断要不要读全文。
 
-## 二、机器可读文件（2 份）
+## 二、机器可读文件（3 份）
 
 | 文件 | 内容 |
 |---|---|
 | `api/api_contract.yaml` | OpenAPI 3.1 接口契约，路径/字段/状态码以此为准；改路由必须同提交改它，`tests/unit/api_contract_guard.test.ts` 与实现双向比对（ADR-0063） |
 | `ui/design_tokens.json` | 设计令牌登记簿，**色值唯一来源**；改后跑 `node scripts/generate_tokens.mjs --write-css`，守卫见 `tests/unit/design_tokens_guard.test.ts` |
+| `ui/design_tokens_draft.json` | 设计体系令牌草案（文字/间距/圆角/阴影/动效/层级/断点/尺寸），**未接入运行时**，用户确认后再合并生成 |
 
 ## 三、参考基准与生成物（2 份）
 

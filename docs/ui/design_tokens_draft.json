@@ -1,0 +1,329 @@
+{
+  "schemaVersion": 1,
+  "status": "draft",
+  "name": "ragbase-design-system-tokens-draft",
+  "date": "2026-12-31",
+  "authority": "draft_only_not_runtime",
+  "extends": "design_tokens.json",
+  "color": {
+    "source": "docs/ui/design_tokens.json",
+    "rule": "沿用现有 75 个语义颜色令牌，不改名、不新增色值；组件禁止直接写十六进制或 rgb/rgba 色值。",
+    "semanticUse": {
+      "pageBackground": "--color-bg",
+      "cardBackground": "--color-surface-card",
+      "controlBackground": "--color-surface-control",
+      "primaryText": "--color-text",
+      "secondaryText": "--color-text-muted",
+      "subtleText": "--color-text-subtle",
+      "primaryAction": "--color-accent",
+      "primaryActionHover": "--color-accent-hover",
+      "borderDefault": "--color-border",
+      "borderSubtle": "--color-border-subtle",
+      "borderStrong": "--color-border-strong",
+      "danger": "--color-danger",
+      "success": "--color-success",
+      "warning": "--color-warning",
+      "focusRing": "--color-accent"
+    }
+  },
+  "fontFamily": {
+    "sans": "'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
+    "mono": "'JetBrains Mono', 'SF Mono', 'Consolas', monospace"
+  },
+  "fontWeight": {
+    "regular": 400,
+    "medium": 500,
+    "semibold": 600,
+    "bold": 700
+  },
+  "typography": {
+    "display": {
+      "fontSize": "28px",
+      "lineHeight": "36px",
+      "fontWeight": 600,
+      "letterSpacing": "0"
+    },
+    "metric": {
+      "fontSize": "24px",
+      "lineHeight": "32px",
+      "fontWeight": 600,
+      "letterSpacing": "0"
+    },
+    "pageTitle": {
+      "fontSize": "20px",
+      "lineHeight": "28px",
+      "fontWeight": 600,
+      "letterSpacing": "0"
+    },
+    "sectionTitle": {
+      "fontSize": "16px",
+      "lineHeight": "24px",
+      "fontWeight": 600,
+      "letterSpacing": "0"
+    },
+    "itemTitle": {
+      "fontSize": "14px",
+      "lineHeight": "22px",
+      "fontWeight": 600,
+      "letterSpacing": "0"
+    },
+    "bodyLarge": {
+      "fontSize": "16px",
+      "lineHeight": "26px",
+      "fontWeight": 400,
+      "letterSpacing": "0"
+    },
+    "bodyMedium": {
+      "fontSize": "14px",
+      "lineHeight": "22px",
+      "fontWeight": 400,
+      "letterSpacing": "0"
+    },
+    "bodySmall": {
+      "fontSize": "13px",
+      "lineHeight": "20px",
+      "fontWeight": 400,
+      "letterSpacing": "0"
+    },
+    "labelMedium": {
+      "fontSize": "13px",
+      "lineHeight": "18px",
+      "fontWeight": 500,
+      "letterSpacing": "0"
+    },
+    "labelSmall": {
+      "fontSize": "12px",
+      "lineHeight": "16px",
+      "fontWeight": 500,
+      "letterSpacing": "0"
+    },
+    "caption": {
+      "fontSize": "11px",
+      "lineHeight": "16px",
+      "fontWeight": 400,
+      "letterSpacing": "0"
+    },
+    "overline": {
+      "fontSize": "11px",
+      "lineHeight": "16px",
+      "fontWeight": 600,
+      "letterSpacing": "0.06em"
+    },
+    "monoMedium": {
+      "fontSize": "13px",
+      "lineHeight": "20px",
+      "fontWeight": 400,
+      "letterSpacing": "0"
+    },
+    "legacyCompatibility": {
+      "11.5px": "仅在未重构的旧页面保留；新组件不得新增",
+      "12.5px": "仅在未重构的旧页面保留；新组件用 12px 或 13px 语义角色",
+      "13.5px": "仅在未重构的旧页面保留；新组件用 13px 或 14px 语义角色",
+      "550": "迁到 font-weight 500",
+      "650": "迁到 font-weight 600"
+    }
+  },
+  "space": {
+    "baseUnit": "4px",
+    "micro": "2px",
+    "scale": {
+      "0": "0px",
+      "1": "2px",
+      "2": "4px",
+      "3": "6px",
+      "4": "8px",
+      "5": "12px",
+      "6": "16px",
+      "7": "20px",
+      "8": "24px",
+      "9": "32px",
+      "10": "40px",
+      "11": "48px",
+      "12": "64px",
+      "13": "80px",
+      "14": "96px"
+    },
+    "semantic": {
+      "inlineTight": "space.2",
+      "inlineDefault": "space.4",
+      "inlineLoose": "space.5",
+      "stackTight": "space.2",
+      "stackDefault": "space.4",
+      "stackSection": "space.8",
+      "formFieldGap": "space.3",
+      "formGroupGap": "space.6",
+      "controlPaddingInlineSm": "space.4",
+      "controlPaddingInlineMd": "space.5",
+      "controlPaddingInlineLg": "space.6",
+      "cardPaddingSm": "space.5",
+      "cardPaddingMd": "space.6",
+      "cardPaddingLg": "space.8",
+      "modalPadding": "space.8",
+      "pageGutterMobile": "space.6",
+      "pageGutterDesktop": "space.8",
+      "sectionGap": "space.9"
+    }
+  },
+  "radius": {
+    "scale": {
+      "none": "0px",
+      "xs": "4px",
+      "sm": "6px",
+      "md": "8px",
+      "lg": "12px",
+      "xl": "16px",
+      "2xl": "20px",
+      "pill": "9999px",
+      "full": "50%"
+    },
+    "semantic": {
+      "button": "radius.md",
+      "input": "radius.md",
+      "card": "radius.lg",
+      "popover": "radius.lg",
+      "modal": "radius.2xl",
+      "drawer": "radius.2xl",
+      "badge": "radius.pill",
+      "avatar": "radius.full",
+      "focusRing": "radius.md"
+    },
+    "rule": "同一容器内层子元素圆角遵循 outerRadius - padding，禁止内外同半径导致视觉失衡。"
+  },
+  "border": {
+    "width": {
+      "none": "0px",
+      "default": "1px",
+      "strong": "2px",
+      "focus": "2px"
+    },
+    "semantic": {
+      "card": "1px solid var(--color-border)",
+      "control": "1px solid var(--color-border)",
+      "controlHover": "1px solid var(--color-hover-border)",
+      "controlFocus": "2px solid var(--color-accent)",
+      "divider": "1px solid var(--color-border-subtle)",
+      "selected": "2px solid var(--color-accent)"
+    }
+  },
+  "shadow": {
+    "light": {
+      "0": "none",
+      "1": "0 1px 2px rgba(18, 32, 58, 0.06)",
+      "2": "0 4px 12px rgba(18, 32, 58, 0.10)",
+      "3": "0 18px 50px rgba(18, 32, 58, 0.18)",
+      "4": "0 8px 24px rgba(18, 32, 58, 0.14)"
+    },
+    "dark": {
+      "0": "none",
+      "1": "0 1px 2px rgba(0, 0, 0, 0.28)",
+      "2": "0 4px 12px rgba(0, 0, 0, 0.36)",
+      "3": "0 8px 32px rgba(0, 0, 0, 0.40)",
+      "4": "0 8px 24px rgba(0, 0, 0, 0.36)"
+    },
+    "semantic": {
+      "cardHover": "shadow.1",
+      "popover": "shadow.2",
+      "dropdown": "shadow.2",
+      "modal": "shadow.3",
+      "drawer": "shadow.3",
+      "toast": "shadow.4"
+    },
+    "rule": "静态卡片默认无阴影，以 1px 描边分层；阴影只用于 hover 抬升与浮层，不叠加多层阴影。"
+  },
+  "motion": {
+    "duration": {
+      "instant": "70ms",
+      "fast": "110ms",
+      "quick": "150ms",
+      "base": "200ms",
+      "expand": "240ms",
+      "slow": "300ms",
+      "ambient": "400ms"
+    },
+    "durationSemantic": {
+      "hover": "motion.duration.fast",
+      "press": "motion.duration.instant",
+      "dropdown": "motion.duration.quick",
+      "tab": "motion.duration.quick",
+      "modal": "motion.duration.base",
+      "drawer": "motion.duration.expand",
+      "toast": "motion.duration.expand",
+      "pageTransition": "motion.duration.slow"
+    },
+    "easing": {
+      "standard": "cubic-bezier(0.2, 0, 0, 1)",
+      "enter": "cubic-bezier(0, 0, 0, 1)",
+      "exit": "cubic-bezier(0.3, 0, 1, 1)"
+    },
+    "reducedMotion": "prefers-reduced-motion: reduce 时非必要动画降为 0ms，保留状态变化与可见焦点。"
+  },
+  "zIndex": {
+    "base": 0,
+    "sticky": 10,
+    "sidebar": 20,
+    "header": 30,
+    "dropdown": 80,
+    "popover": 100,
+    "modalBackdrop": 130,
+    "modal": 140,
+    "toast": 200,
+    "tooltip": 210,
+    "rule": "浮层必须 portal 到 body，禁止在业务组件里写任意 z-index；沿用现有 --z-side/--z-menu/--z-modal/--z-toast 锚点。"
+  },
+  "breakpoints": {
+    "xs": "360px",
+    "sm": "520px",
+    "md": "640px",
+    "lg": "760px",
+    "xl": "980px",
+    "2xl": "1180px",
+    "wide": "1440px",
+    "legacyPageOnly": {
+      "600px": "仅锁定原型页面作用域可保留",
+      "820px": "仅锁定原型页面作用域可保留",
+      "1120px": "仅锁定原型页面作用域可保留"
+    },
+    "rule": "新共享组件采用 mobile-first；锁定原型页面的既有细分断点按原型实现，不向新组件扩散。"
+  },
+  "size": {
+    "icon": {
+      "xs": "12px",
+      "sm": "16px",
+      "md": "20px",
+      "lg": "24px"
+    },
+    "controlHeight": {
+      "sm": "28px",
+      "md": "32px",
+      "lg": "40px",
+      "touch": "44px"
+    },
+    "inputHeight": {
+      "sm": "32px",
+      "md": "36px",
+      "lg": "40px"
+    },
+    "layout": {
+      "sidebarWidth": "260px",
+      "contentMaxWidth": "none",
+      "settingsContentMaxWidth": "720px",
+      "modalSm": "400px",
+      "modalMd": "520px",
+      "modalLg": "640px",
+      "modalXl": "800px"
+    },
+    "target": {
+      "minimum": "24px",
+      "recommended": "32px",
+      "touch": "44px",
+      "rule": "WCAG 2.2 AA 最小 24×24 CSS px；移动端可点击控件触控热区优先 44×44 CSS px；图标可视 20/24px 不等于点击热区。"
+    }
+  },
+  "focus": {
+    "ringWidth": "2px",
+    "ringOffset": "2px",
+    "ringColor": "var(--color-accent)",
+    "ringContrast": "至少 3:1",
+    "rule": "所有键盘可交互元素必须有 focus-visible 样式，禁止 outline: none 后不补焦点环；浮层打开时焦点必须被约束且关闭后归还触发元素。"
+  }
+}
