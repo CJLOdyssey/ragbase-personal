@@ -708,14 +708,11 @@ test('runs the full product flow through the real UI and backing services', asyn
     await page.waitForFunction((marker) => document.body.innerText.includes(marker), MARKER, {
       timeout: 45_000,
     });
-    await page
-      .locator('button[aria-label="查看第 1 条参考资料"]')
-      .first()
-      .waitFor({ timeout: 10_000 });
-    await page.locator('button[aria-label="查看第 1 条参考资料"]').first().click();
+    await page.locator('button[aria-label="查看第 1 条引用"]').first().waitFor({ timeout: 10_000 });
+    await page.locator('button[aria-label="查看第 1 条引用"]').first().click();
     await page.getByRole('dialog').waitFor();
     await expect(page.getByRole('dialog')).toContainText(DOC_NAME);
-    await page.locator('button[aria-label="关闭参考资料"]').click();
+    await page.getByRole('dialog').getByRole('button', { name: '关闭' }).click();
     await page.getByRole('dialog').waitFor({ state: 'detached' });
 
     const urlMatch = page.url().match(/\/chat\/([0-9a-f-]+)/);
