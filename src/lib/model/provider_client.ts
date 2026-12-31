@@ -156,6 +156,21 @@ function validateChatPayload(payload: unknown): boolean {
   return isRecord(payload) && Array.isArray(payload.choices) && payload.choices.length > 0;
 }
 
+function validateRerankPayload(payload: unknown): boolean {
+  if (!isRecord(payload) || !Array.isArray(payload.results) || payload.results.length === 0) {
+    return false;
+  }
+  return payload.results.every(
+    (item) =>
+      isRecord(item) &&
+      typeof item.index === 'number' &&
+      Number.isInteger(item.index) &&
+      item.index >= 0 &&
+      typeof item.relevance_score === 'number' &&
+      Number.isFinite(item.relevance_score),
+  );
+}
+
 function validateEmbeddingPayload(
   payload: unknown,
   expectedDimension: number,
@@ -195,11 +210,15 @@ export async function testProviderConnection(
   const endpoint =
     target.modelType === 'chat'
       ? `${target.baseUrl}/chat/completions`
-      : `${target.baseUrl}/embeddings`;
+      : target.modelType === 'rerank'
+        ? `${target.baseUrl}/rerank`
+        : `${target.baseUrl}/embeddings`;
   const requestBody =
     target.modelType === 'chat'
       ? buildChatRequest(target.modelName, target.providerKey)
-      : { model: target.modelName, input: ['ping'], dimensions: dimension };
+      : target.modelType === 'rerank'
+        ? { model: target.modelName, query: 'ping', documents: ['ping'], top_n: 1 }
+        : { model: target.modelName, input: ['ping'], dimensions: dimension };
 
   const controller = new AbortController();
   let timedOut = false;
@@ -254,6 +273,10 @@ export async function testProviderConnection(
     if (target.modelType === 'chat') {
       if (!validateChatPayload(payload)) {
         return failure(startedAt, 'MODEL_UNAVAILABLE', '模型服务返回了无效的对话响应');
+      }
+    } else if (target.modelType === 'rerank') {
+      if (!validateRerankPayload(payload)) {
+        return failure(startedAt, 'MODEL_UNAVAILABLE', '模型服务返回了无效的 Rerank 响应');
       }
     } else {
       const embedded = validateEmbeddingPayload(payload, dimension);

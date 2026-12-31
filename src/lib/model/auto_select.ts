@@ -68,3 +68,19 @@ export async function resolveAutoSelectedModel(
   }
   return model;
 }
+
+/**
+ * Resolves the retrieval rerank model. An explicit id must reference an enabled
+ * rerank model; an empty id falls back to the first enabled rerank model in
+ * model-service order. Returns null when no rerank model is available, which
+ * means rerank must stay disabled.
+ */
+export async function resolveRerankModel(
+  userId: string,
+  rerankModelId?: string | null,
+): Promise<ResolvedModelConfig | null> {
+  if (rerankModelId) {
+    return resolveModelById(userId, rerankModelId, 'rerank');
+  }
+  return findAutoSelectedModel(userId, 'rerank');
+}

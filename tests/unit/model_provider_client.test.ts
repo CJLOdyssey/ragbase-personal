@@ -149,6 +149,48 @@ describe('model provider connection probe', () => {
     });
   });
 
+  it('probes a rerank model through POST /rerank and validates results', async () => {
+    let observed: { path?: string; body?: Record<string, unknown> } = {};
+    const server = await startServer(async (req, res, body) => {
+      observed = { path: req.url, body: JSON.parse(body) as Record<string, unknown> };
+      sendJson(res, 200, { results: [{ index: 0, relevance_score: 0.93 }] });
+    });
+
+    const result = await testProviderConnection({
+      baseUrl: server.baseUrl,
+      apiKey: API_KEY,
+      modelName: 'BAAI/bge-reranker-v2-m3',
+      modelType: 'rerank',
+    });
+
+    expect(result.ok).toBe(true);
+    expect(result.error_code).toBeNull();
+    expect(observed.path).toBe('/v1/rerank');
+    expect(observed.body).toEqual({
+      model: 'BAAI/bge-reranker-v2-m3',
+      query: 'ping',
+      documents: ['ping'],
+      top_n: 1,
+    });
+  });
+
+  it('rejects an invalid rerank payload without echoing the response body', async () => {
+    const server = await startServer(async (_req, res) => {
+      sendJson(res, 200, { results: [{ index: 'bad', relevance_score: 'high' }] });
+    });
+
+    const result = await testProviderConnection({
+      baseUrl: server.baseUrl,
+      apiKey: API_KEY,
+      modelName: 'rerank-model',
+      modelType: 'rerank',
+    });
+
+    expect(result.ok).toBe(false);
+    expect(result.error_code).toBe('MODEL_UNAVAILABLE');
+    expect(result.message).toContain('无效的 Rerank 响应');
+  });
+
   it('maps upstream statuses and invalid payloads without echoing response bodies or keys', async () => {
     const cases: Array<{
       status: number;

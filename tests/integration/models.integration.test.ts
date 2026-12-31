@@ -14,7 +14,7 @@ import { resetServerConfigCacheForTests } from '@/lib/config/server';
 import { closeDb } from '@/lib/db/client';
 import { runMigrations } from '@/lib/db/migrate';
 import { decryptApiKey } from '@/lib/model/encryption';
-import { resolveAutoSelectedModel } from '@/lib/model/auto_select';
+import { resolveAutoSelectedModel, resolveRerankModel } from '@/lib/model/auto_select';
 import { createLogger, resetLoggerForTests, setLoggerForTests } from '@/lib/logger';
 import { closeRedis, getRedis } from '@/lib/redis/client';
 import {
@@ -1045,6 +1045,48 @@ describe('model services, models and reference protection APIs', () => {
       'MODEL_IN_USE',
     );
     await expectError(await deleteService(user.cookie, embeddingService.id), 409, 'MODEL_IN_USE');
+  });
+
+  it('creates rerank models and resolves the first enabled rerank model in service order', async () => {
+    const user = await login('model-rerank@example.test');
+    await expect(resolveRerankModel(user.user.id, null)).resolves.toBeNull();
+    const firstService = await createServiceOk(user.cookie, {
+      provider_key: 'amd',
+      display_name: 'Rerank Service One',
+      base_url: 'https://rerank1.example.test/v1',
+      api_key: 'synthetic_rerank_key_1111',
+    });
+    const secondService = await createServiceOk(user.cookie, {
+      provider_key: 'amd',
+      display_name: 'Rerank Service Two',
+      base_url: 'https://rerank2.example.test/v1',
+      api_key: 'synthetic_rerank_key_2222',
+    });
+    const first = await createModelOk(user.cookie, {
+      service_id: firstService.id,
+      name: 'bge-reranker',
+      model_type: 'rerank',
+    });
+    expect(first).toMatchObject({ model_type: 'rerank', model_kinds: ['rerank'] });
+    await expect(resolveRerankModel(user.user.id, null)).resolves.toMatchObject({
+      model_id: first.id,
+      model_type: 'rerank',
+    });
+    const second = await createModelOk(user.cookie, {
+      service_id: secondService.id,
+      name: 'jina-reranker',
+      model_type: 'rerank',
+    });
+    await expect(resolveRerankModel(user.user.id, second.id)).resolves.toMatchObject({
+      model_id: second.id,
+      model_name: 'jina-reranker',
+    });
+    expect((await patchModel(user.cookie, first.id, { enabled: false })).status).toBe(200);
+    await expect(resolveRerankModel(user.user.id, null)).resolves.toMatchObject({
+      model_id: second.id,
+    });
+    expect((await patchModel(user.cookie, second.id, { enabled: false })).status).toBe(200);
+    await expect(resolveRerankModel(user.user.id, null)).resolves.toBeNull();
   });
 
   it('runs connection tests against a real local provider server and persists sanitized results', async () => {

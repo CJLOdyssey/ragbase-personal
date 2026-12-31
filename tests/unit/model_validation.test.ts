@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { AppError } from '@/lib/errors/app_error';
 import {
+  defaultModelKindsForType,
   normalizeBaseUrl,
   parseCreateModel,
   parseCreateModelService,
@@ -154,8 +155,15 @@ describe('model validation', () => {
         .input_price_per_million,
     ).toBe(0);
 
+    const rerank = parseCreateModel({
+      service_id: UUID_A,
+      name: 'BAAI/bge-reranker-v2-m3',
+      model_type: 'rerank',
+    });
+    expect(rerank.model_type).toBe('rerank');
+    expect(defaultModelKindsForType('rerank')).toEqual(['rerank']);
     expectCode(
-      () => parseCreateModel({ service_id: UUID_A, name: 'x', model_type: 'rerank' }),
+      () => parseCreateModel({ service_id: UUID_A, name: 'x', model_type: 'audio' }),
       'MODEL_CONFIG_INVALID',
     );
     expectCode(
@@ -218,9 +226,13 @@ describe('model validation', () => {
       model_id: UUID_A,
       model_type: 'chat',
     });
+    expect(parseTestConnectionInput({ model_type: 'rerank' })).toEqual({
+      model_id: null,
+      model_type: 'rerank',
+    });
     expectCode(() => parseTestConnectionInput({}), 'VALIDATION_FAILED');
     expectCode(() => parseTestConnectionInput({ model_id: 'bad' }), 'VALIDATION_FAILED');
-    expectCode(() => parseTestConnectionInput({ model_type: 'rerank' }), 'MODEL_CONFIG_INVALID');
+    expectCode(() => parseTestConnectionInput({ model_type: 'audio' }), 'MODEL_CONFIG_INVALID');
     expectCode(
       () => parseTestConnectionInput({ model_type: 'chat', extra: 1 }),
       'VALIDATION_FAILED',

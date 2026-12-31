@@ -260,6 +260,7 @@ describe('cherry model service ui helpers', () => {
     ]);
     expect(getModelKinds({ model_type: 'image' })).toEqual(['text', 'image']);
     expect(getModelKinds({ model_type: 'chat', model_kinds: [] })).toEqual(['text']);
+    expect(getModelKinds({ model_type: 'rerank' })).toEqual(['rerank']);
     expect(getModelCaps({ capabilities: { caps: ['vision', 'tools', 'unknown'] } })).toEqual([
       'vision',
       'tools',
@@ -268,6 +269,8 @@ describe('cherry model service ui helpers', () => {
     expect(legacyModelTypeFromKinds(['text', 'image'])).toBe('image');
     expect(legacyModelTypeFromKinds(['text', 'embedding'])).toBe('embedding');
     expect(legacyModelTypeFromKinds(['text'])).toBe('chat');
+    expect(legacyModelTypeFromKinds(['rerank'])).toBe('rerank');
+    expect(legacyModelTypeFromKinds(['text', 'rerank'])).toBe('chat');
     expect(getServiceAvatarText('DeepSeek')).toBe('DE');
     expect(getServiceAvatarText('')).toBe('AI');
     expect(getServiceAvatarText('深度求索')).toBe('深');

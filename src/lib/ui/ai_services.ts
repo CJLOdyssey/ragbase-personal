@@ -1,4 +1,4 @@
-export type ModelType = 'chat' | 'embedding' | 'image';
+export type ModelType = 'chat' | 'embedding' | 'image' | 'rerank';
 
 export interface ModelServiceKeyDto {
   id: string;
@@ -517,7 +517,15 @@ export function validateModelForm(
         model.name === name,
     );
     if (duplicate) {
-      errors.name = `该服务下已存在同名${values.modelType === 'embedding' ? '向量' : '对话'}模型`;
+      const typeLabel =
+        values.modelType === 'embedding'
+          ? '向量'
+          : values.modelType === 'rerank'
+            ? '重排'
+            : values.modelType === 'image'
+              ? '图片'
+              : '对话';
+      errors.name = `该服务下已存在同名${typeLabel}模型`;
     }
   }
   return errors;
@@ -549,7 +557,12 @@ export function filterModels(
     if (filters.type !== 'all' && model.model_type !== filters.type) return false;
     if (filters.serviceId !== 'all' && model.service_id !== filters.serviceId) return false;
     if (!query) return true;
-    const typeLabel = model.model_type === 'embedding' ? '向量模型 embedding' : '对话模型 chat';
+    const typeLabel =
+      model.model_type === 'embedding'
+        ? '向量模型 embedding'
+        : model.model_type === 'rerank'
+          ? '重排模型 rerank'
+          : '对话模型 chat';
     return `${model.name} ${typeLabel} ${serviceNames.get(model.service_id) ?? ''}`
       .toLowerCase()
       .includes(query);
@@ -596,6 +609,7 @@ export function getModelTypeLabel(type: string): string {
   if (type === 'embedding') return '向量模型';
   if (type === 'chat') return '对话模型';
   if (type === 'image') return '图片模型';
+  if (type === 'rerank') return '重排模型';
   return type;
 }
 
@@ -730,13 +744,18 @@ export function getModelKinds(model: Pick<ModelDto, 'model_type' | 'model_kinds'
   if (Array.isArray(stored) && stored.length > 0) return stored;
   if (model.model_type === 'embedding') return ['embedding'];
   if (model.model_type === 'image') return ['text', 'image'];
+  if (model.model_type === 'rerank') return ['rerank'];
   return ['text'];
 }
 
-/** 多选类型折算为后端旧单值 model_type（image 优先于 chat，保证图片理解模型仍可被知识库选择）。 */
+/**
+ * 多选类型折算为后端旧单值 model_type（image 优先于 chat，保证图片理解模型仍可被知识库选择；
+ * 仅选重排时折算为 rerank，带文本能力时保留 chat）。
+ */
 export function legacyModelTypeFromKinds(kinds: readonly string[]): ModelType {
   if (kinds.includes('image')) return 'image';
   if (kinds.includes('embedding')) return 'embedding';
+  if (kinds.includes('rerank') && !kinds.includes('text')) return 'rerank';
   return 'chat';
 }
 

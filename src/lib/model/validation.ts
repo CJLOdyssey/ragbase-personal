@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { AppError } from '@/lib/errors/app_error';
 
-export type ModelType = 'chat' | 'embedding' | 'image';
+export type ModelType = 'chat' | 'embedding' | 'image' | 'rerank';
 export type ModelServiceStatus = 'active' | 'disabled';
 export type ModelLastTestStatus = 'untested' | 'testing' | 'ok' | 'failed';
 export type ModelServiceInterfaceType = 'openai' | 'anthropic' | 'custom';
@@ -298,7 +298,7 @@ const createModelSchema = z
   .object({
     service_id: uuidSchema,
     name: modelNameSchema,
-    model_type: z.enum(['chat', 'embedding', 'image']),
+    model_type: z.enum(['chat', 'embedding', 'image', 'rerank']),
     capabilities: capabilitiesSchema.optional(),
     input_price_per_million: unitPriceSchema.optional(),
     output_price_per_million: unitPriceSchema.optional(),
@@ -328,7 +328,7 @@ const updateModelSchema = z
 const testConnectionSchema = z
   .object({
     model_id: uuidSchema.optional(),
-    model_type: z.enum(['chat', 'embedding']).optional(),
+    model_type: z.enum(['chat', 'embedding', 'rerank']).optional(),
   })
   .strict();
 
@@ -529,6 +529,7 @@ export function parseUpdateModelServicePatch(raw: unknown): UpdateModelServicePa
 export function defaultModelKindsForType(modelType: ModelType): ModelKind[] {
   if (modelType === 'image') return ['text', 'image'];
   if (modelType === 'embedding') return ['embedding'];
+  if (modelType === 'rerank') return ['rerank'];
   return ['text'];
 }
 

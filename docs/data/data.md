@@ -313,7 +313,7 @@
 | user_id | uuid | NOT NULL | |
 | service_id | uuid | FK model_services.id NOT NULL | |
 | name | varchar(160) | NOT NULL | 模型 ID，如 `DeepSeek-V4.1-Flash` |
-| model_type | varchar(20) | NOT NULL | `chat` / `embedding` |
+| model_type | varchar(20) | NOT NULL | `chat` / `embedding` / `image` / `rerank` |
 | capabilities_json | jsonb | NOT NULL DEFAULT '{}' | 能力标记（如 `streaming`、`thinking`）；P0 不启用 `vision` |
 | enabled | boolean | NOT NULL DEFAULT true | |
 | created_at / updated_at | timestamptz | NOT NULL | |
@@ -609,7 +609,7 @@ API 语义：`GET/PATCH /api/v1/settings/general` 仅读写本人行，缺失时
 | `chunks` | `chunks_chunk_index_check`（≥0）、`chunks_token_count_check`（NULL 或 ≥0）、`chunks_index_status_check`（`pending`/`indexed`/`stale`/`failed`）、`chunks_content_hash_not_blank_check`（长度 64） |
 | `import_jobs` | `import_jobs_source_type_check`、`import_jobs_status_check`、`import_jobs_stage_check`、`import_jobs_progress_check`（0–100）、`import_jobs_retry_count_check`（0–2） |
 | `model_services` | `model_services_status_check`、`model_services_last_test_status_check`、`model_services_provider_key_not_blank_check`、`model_services_display_name_not_blank_check`、`model_services_base_url_not_blank_check` |
-| `models` | `models_model_type_check`（`chat`/`embedding`）、`models_name_not_blank_check` |
+| `models` | `models_model_type_check`（`chat`/`embedding`/`image`/`rerank`）、`models_name_not_blank_check` |
 | `model_bindings` | `model_bindings_binding_key_check`（`chat`/`embedding`/`fallback_chat`） |
 | `chat_sessions` | `chat_sessions_status_check`、`chat_sessions_title_not_blank_check` |
 | `chat_runs` | `chat_runs_answer_type_check`、`chat_runs_status_check`、`chat_runs_attachment_limit_check`（`cardinality(attachment_document_ids) <= 5`）、`chat_runs_latency_ms_check`、`chat_runs_prompt_tokens_check`、`chat_runs_completion_tokens_check`、`chat_runs_reasoning_tokens_check` |

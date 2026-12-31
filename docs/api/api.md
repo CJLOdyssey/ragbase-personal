@@ -267,7 +267,7 @@
 - 服务商/模型列表只返回当前用户未删除记录；服务商数量上限 20、模型上限 100，超限返回 `QUOTA_EXCEEDED`（`details={resource,limit,used}`）；同用户 `(provider_key, base_url)` 与同服务商 `(name, model_type)` 仅在未删除记录中唯一，重复返回 `CONFLICT`。
 - 删除/停用约束：服务商停用或其下任一模型被未删除知识库 `embedding_model_id` 或 `settings.dataset_text_model_id`/`settings.dataset_image_model_id` 引用时返回 `409 MODEL_IN_USE`（`details` 含 `knowledge_base_ids`）；模型改为禁用同样检查引用；仅改名/编辑 capabilities 不受引用限制。更换知识库的模型配置或删除被引用的知识库后再执行删除/停用。
 - 默认选模：账户级默认模型绑定已下线（`/model-bindings` 与 `model_bindings` 表已删除）。对话、知识库文本理解等需要缺省对话模型的场景统一使用确定性自动选模 helper：按服务商创建时间/ID、模型创建时间/ID 排序，取首个启用服务商下首个启用且匹配类型的模型；无可用模型返回带 `guide_path=/ai-services` 的 `503 MODEL_NOT_CONFIGURED`。
-- 连接测试 `POST /model-services/{id}/test` 为单次上游探测（不自动重试，默认总预算 30 秒），对上游 HTTP 错误、超时、网络错误、非法响应与维度错误统一以 HTTP 200 返回 `ok=false`、固定脱敏中文 `message` 和 `error_code`，并持久化 `last_test_status`/`last_test_at`/`last_test_error`（≤500 字符）；上游业务失败不等于 API 调用失败。
+- 连接测试 `POST /model-services/{id}/test` 为单次上游探测（不自动重试，默认总预算 30 秒；对话走 `/chat/completions`、Embedding 走 `/embeddings` 并校验 2048 维、Rerank 走 `/rerank` 发送 `query=ping`、`documents=[ping]`、`top_n=1` 并校验 `results` 的 `index`/`relevance_score`），对上游 HTTP 错误、超时、网络错误、非法响应与维度错误统一以 HTTP 200 返回 `ok=false`、固定脱敏中文 `message` 和 `error_code`，并持久化 `last_test_status`/`last_test_at`/`last_test_error`（≤500 字符）；上游业务失败不等于 API 调用失败。
 - 首次登录预设初始化：仅首次邮箱验证成功且用户不存在任何 `model_services`（含软删除）时，在登录事务提交后以独立事务按环境变量创建默认服务商/模型（不再创建账户级绑定）；预设四项（provider/base_url/model/key）不齐不创建，缺项不生成假模型；共享同一 provider+归一 Base URL 的预设要求 API Key 一致（启动配置校验阻塞）；初始化异常仅记录 `model.preset_init` 失败日志，不阻断登录，页面按未配置处理。
 
 #### 8.5 长期记忆、反馈、用量与通用设置接口

@@ -96,7 +96,7 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 | 00 工程环境 > 前端 > 视觉基线 > 组件层 Showcase | T50 | pending | 需新增 `@vitest/browser` + playwright provider，属新依赖，须人类同意 | 批次 1 |
 | 00 工程环境 > 前端 > 视觉 triage > L4 AI 差异描述与排序 | T51 | pending（可选） | 需本地 LLM 端点；只做描述与排序，不接回归判定 | T50 |
 | 00 工程环境 > 全项目 > 完工审计 > 全量门禁与范围外声明复核 | T55 | pending | 依赖功能批次 14–17、19、22–28 全部完成 | T49–T54,T56–T63,T65–T87,T119–T121 |
-| 05 模型服务 > 前后端 > 模型类型 > rerank 模型类型与检索选择 | T67 | pending | 模型类型仅 chat/embedding/image；补 rerank 类型、模型服务 UI、引用保护；不设默认重排模型绑定点，重排模型由检索配置（T65）选择，未选时取首个启用 rerank 模型 | 无 |
+| 05 模型服务 > 前后端 > 模型类型 > rerank 模型类型与检索选择 | T67 | done（2027-01-01 B22A） | 模型类型仅 chat/embedding/image；补 rerank 类型、模型服务 UI、引用保护；不设默认重排模型绑定点，重排模型由检索配置（T65）选择，未选时取首个启用 rerank 模型 | 无 |
 | 01 知识库 > 前后端 > 检索配置 > 应用级检索参数与后端接口 | T65 | pending | 新增用户级检索配置存储/API 与默认回落；锁定原型无检索页入口，不新增页面；契约/集成/守卫绿，原型 sha256 不变 | T67 |
 | 01 知识库 > 前后端 > 检索链路 > 问答与搜索读取应用级检索参数 | T66 | pending | 问答写死 hybrid + `config.rag`；改读应用级参数，rerank 用 `rerankModelId`（缺省取首个启用 rerank 模型，无则关闭），问题优化用 `extensionModelId`（缺省复用 T120 自动选模），`limit` token 预算裁剪 | T65,T67,T120 |
 | 01 知识库 > 前后端 > 搜索测试 > 请求参数化、删库级搜索配置、测试历史来源 | T68 | pending | 基于 B19 v43 搜索配置弹窗删除 `kb.settings.search` 持久化读写与重复保存处理器（含原型），只回填本次测试表单并随 `/search` 请求带参；测试历史只取 `session_id IS NULL` | T65,T67 |
@@ -413,7 +413,7 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 
 | ID | 路径 | 任务/交付 | 验收标准 | 人类操作 | 依赖 | 状态 |
 |---|---|---|---|---|---|---|
-| T67 | 05 模型服务 > 前后端 > 模型类型 > rerank 模型类型与检索选择 | `model_type` 枚举增加 `rerank`（校验/契约/后端引用保护；B19 v44 模型编辑抽屉已含 rerank 类型，核对选择器与文案即可，不重画抽屉）；不新增默认模型页绑定点，检索配置 `rerankModelId` 为空时按模型服务启用顺序取首个 rerank 模型（无则关闭重排） | 契约双向守卫绿；模型服务与检索相关定向单测绿；原型无差异时不重复改 UI，有差异按改前/改后截图拍板 | 是（有界面改动时截图拍板后才验收） | 无 | pending |
+| T67 | 05 模型服务 > 前后端 > 模型类型 > rerank 模型类型与检索选择 | `model_type` 枚举增加 `rerank`（校验/契约/后端引用保护；B19 v44 模型编辑抽屉已含 rerank 类型，核对选择器与文案即可，不重画抽屉）；不新增默认模型页绑定点，检索配置 `rerankModelId` 为空时按模型服务启用顺序取首个 rerank 模型（无则关闭重排） | 契约双向守卫绿；模型服务与检索相关定向单测绿；原型无差异时不重复改 UI，有差异按改前/改后截图拍板 | 是（有界面改动时截图拍板后才验收） | 无 | done（2027-01-01 B22A） |
 | T65 | 01 知识库 > 前后端 > 检索配置 > 应用级检索参数与后端接口 | 新增用户级检索配置存储与 GET/PATCH 接口；11 项字段照搬 FastGPT（`searchMode`、`embeddingWeight`、`usingReRank`、`rerankModelId`、`rerankWeight`、`rerankCandidateNum`、`similarity`、`limit`=最大 token 引用上限、`usingExtensionQuery`、`extensionModelId`、`extensionBg`）；默认值回落 `config.rag`；锁定原型设置中心仅含 account/preferences/data 三页，不新增 `/settings/retrieval` 页面、路由、导航、README/预览参数，不改原型；设置页检索入口列为原型外缺口待人类确认 | 契约双向守卫与单测绿；配置默认值回落/消费集成用例绿；锁定原型 sha256 不变 | 是（后端接口评审） | T67 | pending |
 | T66 | 01 知识库 > 前后端 > 检索链路 > 问答与搜索读取应用级检索参数 | `chat/service.ts` 检索改读应用级参数（不再写死 `hybrid` + `config.rag`）；rerank 用 `rerankModelId`（缺省取首个启用 rerank 模型，无则关闭）；问题优化用 `extensionModelId`（缺省复用 T120 自动选模）；`limit` 做 token 预算裁剪 | 检索相关单测与集成绿；本地 build 通过；不改变评测阈值 | 否 | T65,T67,T120 | pending |
 | T68 | 01 知识库 > 前后端 > 搜索测试 > 请求参数化、删库级搜索配置、测试历史来源 | 基于锁定原型 v43 知识库搜索测试「搜索配置」弹窗（`DatasetParamsModal`，三页签：搜索方式 / 引用上限 / 问题优化，11 项参数）改 `src/` 行为：删除保存到 `kb.settings.search` 的持久化读写、旧入口与重复保存处理器；确认后只回填本次测试表单并随 `/search` 请求带参、不落库；测试历史只取 `session_id IS NULL`；不改原型/README/预览参数，按锁定原型现有视觉与文案呈现 | 刷新/重进后配置不落库且测试请求携带表单参数；测试历史不混问答日志；三视口改前/改后截图拍板；定向单测与守卫绿；锁定原型 sha256 不变 | 是（截图拍板后才验收） | T65,T67 | pending |
@@ -1196,3 +1196,4 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 
 ### 2026-12-31 B28B/B29B 收口（T120/T121/T122，已验收）
 - 结果：T120/T121/T122 done（2026-12-31 人类回复「通过」拍板）；B28B 删除 model-bindings、迁移 0026 回填 KB embedding 并 DROP 表、会话自动选模无 fallback_chat、KB 嵌入必选与文本理解自动选模；B29B 设置中心 v7 三页与旧设置清理、备份后端口径补齐为 `ragbase-backup` v2（仅 `user_settings` + 可选可恢复 `data.trash`，旧 v1 全包拒绝，导入不触碰活跃数据）。验证：tsc/ESLint/Prettier 通过；定向单测 20 文件 197 用例、backup 3/3、security_regression 6/6、account_data 4/4 及 B28B 12 个集成分片通过；B28B 27 张 after 与 B29B 18 组浅/深对照全 PASS（`output/b29b/diff_report.json`、证据看板 `output/b28b_kb/review_board.png`、`output/b29b/review_board_*.png`）；锁定原型 sha256 未变。
+- 2027-01-01 B22A/T67：model_type 枚举新增 `rerank`（校验/0027 迁移 check/契约与测试/连接测试 POST `/rerank`/UI kinds→rerank 折算对齐 v44 无视觉差异）；新增 `resolveRerankModel`（显式 id 严格解析，缺省按服务启用顺序取首个启用 rerank，无则 null 关闭重排）；引用保护沿用知识库并在 T65 检索配置落库时接入检索引用；验证：定向单测 9 文件 81 用例、models 集成 11 用例（含 rerank 新建与缺省按服务顺序选择）、preflight 全绿，原型 sha256 未变；下一步 B22B/T65→T66 同窗。

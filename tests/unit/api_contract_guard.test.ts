@@ -258,3 +258,15 @@ describe('资料标签后端残留与契约同步', () => {
     expect(contract).toContain('OUTPUT_COMPLIANCE_BLOCKED');
   });
 });
+
+describe('模型类型枚举契约与实现一致', () => {
+  it('契约中的 model_type 枚举包含 rerank 且与后端 ModelType 对齐', () => {
+    const validation = readFileSync(join(ROOT, 'src/lib/model/validation.ts'), 'utf8');
+    const modelType = /export type ModelType =([^;]+);/.exec(validation)?.[1] ?? '';
+    expect(modelType.match(/'[^']+'/g)).toEqual(["'chat'", "'embedding'", "'image'", "'rerank'"]);
+    const contract = readFileSync(join(ROOT, CONTRACT), 'utf8');
+    const fullEnums = contract.match(/enum: \[chat, embedding, image, rerank\]/g) ?? [];
+    expect(fullEnums.length, 'Model 与创建模型请求都应声明四种模型类型').toBeGreaterThanOrEqual(2);
+    expect(contract).toContain('enum: [chat, embedding, rerank]');
+  });
+});
