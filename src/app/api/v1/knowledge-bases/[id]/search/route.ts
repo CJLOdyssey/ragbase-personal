@@ -7,11 +7,10 @@ import { parseResourceId } from '@/lib/knowledge/validation';
 import { getKnowledgeBase } from '@/lib/knowledge/service';
 import { resolveRerankModel } from '@/lib/model/auto_select';
 import type { ResolvedModelConfig } from '@/lib/model/service';
-import { kbSearchModeToApiMode, parseKbSearchSettings } from '@/lib/retrieval/kb_search_config';
 import { optimizeSearchQuery } from '@/lib/retrieval/query_optimize';
 import { searchKnowledgeChunks } from '@/lib/retrieval/service';
 import { getEffectiveRetrievalSettings } from '@/lib/settings/retrieval';
-import { parseSearchRequest } from '@/lib/retrieval/validation';
+import { parseSearchRequest, retrievalSearchModeToSearchMode } from '@/lib/retrieval/validation';
 
 export const dynamic = 'force-dynamic';
 
@@ -21,10 +20,10 @@ interface KnowledgeBaseSearchRouteContext {
 
 /**
  * Runs non-streaming keyword/vector/hybrid retrieval against one owned active knowledge base.
- * Omitted top_k/threshold/search_mode default to the KB's saved settings.search when present,
- * otherwise to the user's application-level retrieval settings (which themselves fall back to
- * server RAG config); explicit request fields override. Saved rerank / embedding weight /
- * query-optimize settings all take effect on this route.
+ * Omitted top_k/threshold/search_mode default to the user's application-level retrieval
+ * settings (which themselves fall back to server RAG config). The optional 11 FastGPT-aligned
+ * search-test form fields override those settings for this request only; nothing is persisted
+ * on the knowledge base (`settings.search` is ignored).
  */
 export async function POST(
   request: Request,
@@ -44,34 +43,29 @@ export async function POST(
 
       // Ownership and active-state check returns 404 KB_NOT_FOUND for another
       // user's or deleted knowledge base before any model or retrieval call.
-      const kb = await getKnowledgeBase(session.user.id, kbId);
-      const kbSearch = parseKbSearchSettings(kb.settings);
+      await getKnowledgeBase(session.user.id, kbId);
       const retrievalSettings = await getEffectiveRetrievalSettings(session.user.id);
       const input = parseSearchRequest(rawBody, {
-        topK: kbSearch.limit ?? rag.topK,
-        threshold: kbSearch.similarity ?? retrievalSettings.similarity,
-        ...(kbSearch.present
-          ? { searchMode: kbSearchModeToApiMode(kbSearch.searchMode) }
-          : {
-              searchMode: kbSearchModeToApiMode(retrievalSettings.searchMode),
-            }),
+        topK: rag.topK,
+        threshold: retrievalSettings.similarity,
+        searchMode: retrievalSearchModeToSearchMode(retrievalSettings.searchMode),
       });
 
       const originalQuery = input.query;
       let retrievalQuery = input.query;
       let rewrittenQuery: string | null = null;
-      const usingOptimize = kbSearch.present
-        ? kbSearch.usingQueryOptimize
-        : retrievalSettings.usingExtensionQuery;
-      const optimizeBackground = kbSearch.present
-        ? kbSearch.queryOptimizeBg
-        : retrievalSettings.extensionBg;
+      const usingOptimize = input.using_extension_query ?? retrievalSettings.usingExtensionQuery;
+      const optimizeBackground = input.extension_bg ?? retrievalSettings.extensionBg;
+      const extensionModelId =
+        input.extension_model_id !== undefined
+          ? input.extension_model_id
+          : retrievalSettings.extensionModelId;
       if (usingOptimize && optimizeBackground.trim().length > 0) {
         const optimized = await optimizeSearchQuery({
           userId: session.user.id,
           query: input.query,
           background: optimizeBackground,
-          modelId: retrievalSettings.extensionModelId,
+          modelId: extensionModelId,
           requestId,
           signal: request.signal,
         });
@@ -81,13 +75,17 @@ export async function POST(
         }
       }
 
-      const vectorWeight = kbSearch.embeddingWeight ?? retrievalSettings.embeddingWeight;
+      const vectorWeight = input.embedding_weight ?? retrievalSettings.embeddingWeight;
       const keywordWeight = 1 - vectorWeight;
-      const requestedRerank = kbSearch.usingRerank ?? retrievalSettings.usingReRank;
+      const requestedRerank = input.using_rerank ?? retrievalSettings.usingReRank;
+      const rerankModelId =
+        input.rerank_model_id !== undefined
+          ? input.rerank_model_id
+          : retrievalSettings.rerankModelId;
       let rerankModel: ResolvedModelConfig | null = null;
       if (requestedRerank) {
         try {
-          rerankModel = await resolveRerankModel(session.user.id, retrievalSettings.rerankModelId);
+          rerankModel = await resolveRerankModel(session.user.id, rerankModelId);
         } catch {
           rerankModel = null;
         }
@@ -111,12 +109,13 @@ export async function POST(
           enabled: rerankEnabled,
           threshold: rag.rerankThreshold,
           timeoutMs: rag.rerankTimeoutMs,
-          candidateLimit: kbSearch.rerankCandidateNum ?? retrievalSettings.rerankCandidateNum,
-          weight: kbSearch.rerankWeight ?? retrievalSettings.rerankWeight,
-          modelId: retrievalSettings.rerankModelId,
+          candidateLimit: input.rerank_candidate_num ?? retrievalSettings.rerankCandidateNum,
+          weight: input.rerank_weight ?? retrievalSettings.rerankWeight,
+          modelId: rerankModelId,
           ...(rerankModel !== null ? { model: rerankModel } : {}),
         },
         queryDecomposition: { enabled: rag.queryDecompositionEnabled },
+        limitTokens: input.limit ?? retrievalSettings.limit,
       });
 
       return createJsonResponse({

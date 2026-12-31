@@ -3688,21 +3688,20 @@ paths:
       summary: 知识库检索测试（非流式）
       description: >-
         要求登录并校验显式同源 Origin/Sec-Fetch-Site；知识库须为当前用户 active 且未删除，否则 404 KB_NOT_FOUND。
-        请求体严格只允许 query、top_k、threshold、search_mode。缺省值优先取知识库 settings.search（原型字段：
-        searchMode(local/embedding/mixed)、limit、similarity、usingReRank、embeddingWeight、rerankCandidateNum、
-        rerankWeight、usingQueryOptimize、queryOptimizeBg；embeddingWeight 映射向量权重、1-embeddingWeight 映射关键词权重），
-        未保存配置时回落服务端 RAG 配置；请求体显式字段覆盖缺省值。保存配置后不传这些字段即可让默认检索链路生效。
-        只检索当前用户、未删除、启用且 index_status=indexed
-        的分块以及未删除、未禁用、index_status=indexed 的所属资料和 active 且未删除的知识库；stale/failed/禁用/已删除分块不返回。
-        开启问题优化（usingQueryOptimize=true 且 queryOptimizeBg 非空）时先调用当前用户自动选出的对话模型把原问题补全为独立检索问题，
-        超时/失败回落原句；keyword 模式不调用 Embedding；vector 模式调用知识库配置的 Embedding 模型（缺失/不可用按 hybrid 降级规则处理），失败返回 503；
-        hybrid 为默认模式，Embedding 未配置或不可用时降级为 keyword 并在响应中标记 degraded=true、search_mode=keyword。
-        融合分数按可配置权重归一（默认 0.35 关键词 + 0.65 向量），阈值按包含边界的最终分数过滤后取 TopK；
-        开启重排（知识库 usingReRank，未保存时取 RAG_RERANK_ENABLED）时对融合粗排候选池前 min(rerankCandidateNum, 50) 条
-        调用当前用户自动选出的对话模型做零样本重排，重排分权重 rerankWeight（缺省 1，即只用重排分；<1 时与融合分线性混合），
-        以 RAG_RERANK_THRESHOLD（默认 0.8）替代融合阈值过滤与 no_hit 判定，超时/失败回落融合分并照常返回；
-        未开启重排与问题优化时本接口不调用对话模型。
-        无命中返回 answer_type=no_hit、hit_count=0、citations=[] 并仍记录检索日志。
+        请求体严格只允许 query、旧兼容字段 top_k/threshold/search_mode 与 11 项搜索测试表单字段（searchMode、embeddingWeight、
+        usingReRank、rerankModelId、rerankWeight、rerankCandidateNum、similarity、limit、usingExtensionQuery、extensionModelId、extensionBg）；
+        未知字段/非法值返回 400 VALIDATION_FAILED。11 项表单字段仅覆盖本次请求、不落库；缺省取用户应用级检索配置
+        GET/PATCH /api/v1/settings/retrieval，未保存时回落 config.rag，忽略知识库 settings.search。searchMode 映射
+        local→keyword/embedding→vector/mixed→hybrid，similarity 覆盖 threshold（四位小数），embeddingWeight 映射向量权重、
+        1-embeddingWeight 映射关键词权重；同时出现时表单字段优先于 search_mode/threshold。limit 为本次返回引用正文总 token 预算（100–20000）。
+        只检索当前用户、未删除、启用且 index_status=indexed 的分块及未删除、未禁用、index_status=indexed 的资料和 active 未删除知识库；
+        stale/failed/禁用/已删除分块不返回。keyword 不调用 Embedding；vector 调用知识库 embedding_model_id（缺失/不可用返回 503）；
+        hybrid（默认）融合关键词与向量，Embedding 未配置或不可用且非取消时降级 keyword 并标记 degraded=true。阈值按含边界最终分过滤后取 TopK。
+        usingReRank 为真（缺省应用级配置，再回落 RAG_RERANK_ENABLED）时对融合粗排前 rerankCandidateNum（夹紧 10–100）条调用
+        rerankModelId（缺省应用级配置；为空取首个启用 rerank 模型，无则关闭）的 POST {base_url}/rerank，rerankWeight 缺省 1，
+        以 RAG_RERANK_THRESHOLD（默认 0.8）替代融合阈值做过滤与 no_hit 判定，超时/失败/非法响应回落融合分并记 retrieval.rerank_fallback。
+        usingExtensionQuery 为真且 extensionBg 非空时调用问题优化模型（extensionModelId 为空由自动选模选择 chat 模型，3 秒超时/失败回落原句），
+        空背景不调用。未开启重排时不调用重排模型。无命中返回 answer_type=no_hit、hit_count=0、citations=[] 并仍记录检索日志。
       parameters:
         - name: kbId
           in: path
@@ -3735,12 +3734,61 @@ paths:
                   minimum: 0
                   maximum: 1
                   default: 0.35
-                  description: 融合/相似度阈值，缺省取服务端 RAG_SIMILARITY_THRESHOLD 配置（默认 0.35），按四位小数归一；本次实际应用重排时最终过滤与 no_hit 判定改用服务端重排阈值 RAG_RERANK_THRESHOLD
+                  description: 旧兼容阈值；缺省取 similarity/应用级配置/RAG_SIMILARITY_THRESHOLD（默认 0.35），四位小数归一；实际应用重排时改用 RAG_RERANK_THRESHOLD
                 search_mode:
                   type: string
                   enum: [keyword, vector, hybrid]
                   default: hybrid
-                  description: keyword=仅关键词；vector=仅向量；hybrid=关键词+向量融合并允许 Embedding 不可用时降级关键词
+                  description: 旧兼容检索模式；searchMode 优先；hybrid 允许 Embedding 不可用时降级 keyword
+                searchMode:
+                  type: string
+                  enum: [local, embedding, mixed]
+                  description: 本次搜索表单覆盖：local→keyword、embedding→vector、mixed→hybrid
+                embeddingWeight:
+                  type: number
+                  minimum: 0.1
+                  maximum: 0.9
+                  description: 本次搜索表单覆盖：向量权重，关键词权重为 1 - embeddingWeight
+                usingReRank:
+                  type: boolean
+                  description: 本次搜索表单覆盖：是否启用结果重排
+                rerankModelId:
+                  type: string
+                  format: uuid
+                  nullable: true
+                  description: 本次搜索表单覆盖：重排模型 ID；null/空表示使用应用级配置或缺省首个启用 rerank 模型
+                rerankWeight:
+                  type: number
+                  minimum: 0.1
+                  maximum: 1
+                  description: 本次搜索表单覆盖：重排分权重（缺省 1）
+                rerankCandidateNum:
+                  type: integer
+                  minimum: 10
+                  maximum: 100
+                  description: 本次搜索表单覆盖：重排候选数（服务端上限夹紧 100）
+                similarity:
+                  type: number
+                  minimum: 0
+                  maximum: 1
+                  description: 本次搜索表单覆盖：相似度阈值，优先于 threshold，四位小数归一
+                limit:
+                  type: integer
+                  minimum: 100
+                  maximum: 20000
+                  description: 本次搜索表单覆盖：返回引用正文总 token 预算
+                usingExtensionQuery:
+                  type: boolean
+                  description: 本次搜索表单覆盖：是否启用问题优化
+                extensionModelId:
+                  type: string
+                  format: uuid
+                  nullable: true
+                  description: 本次搜索表单覆盖：问题优化模型 ID；null/空表示自动选模
+                extensionBg:
+                  type: string
+                  maxLength: 2000
+                  description: 本次搜索表单覆盖：问题优化背景（trim 后使用；为空不调用问题优化模型）
       responses:
         '200':
           description: 检索结果（有命中 answer_type=rag；无命中 answer_type=no_hit）
@@ -3749,7 +3797,7 @@ paths:
               schema:
                 type: object
                 required:
-                  [answer_type, search_mode, degraded, top_k, threshold, hit_count, latency_ms, citations, rerank_applied, query_optimized, rewritten_query]
+                  [answer_type, search_mode, degraded, top_k, threshold, limit, hit_count, latency_ms, citations, rerank_applied, query_optimized, rewritten_query]
                 properties:
                   answer_type:
                     type: string
@@ -3766,6 +3814,9 @@ paths:
                   threshold:
                     type: number
                     description: 本次生效阈值；实际应用重排时为重排分阈值（RAG_RERANK_THRESHOLD），否则为请求/配置的融合阈值
+                  limit:
+                    type: integer
+                    description: 本次生效的引用正文总 token 预算（请求 limit 或应用级配置，100–20000）
                   hit_count:
                     type: integer
                   latency_ms:
@@ -5368,8 +5419,8 @@ paths:
       tags: [usage]
       summary: 本人检索日志
       description: >-
-        要求登录，仅返回当前用户检索日志，按 created_at、id 倒序分页；默认 page_size=20、最大 100。
-        query 记用户原句，rewritten_query 记多轮改写或问题优化后实际检索的改写句（未改写为 null）；threshold 为实际生效阈值，
+        要求登录，仅返回当前用户且 session_id IS NULL 的独立知识库搜索测试日志（不包含带会话/run 的问答检索日志），按 created_at、id 倒序分页；默认 page_size=20、最大 100。
+        query 记用户原句，rewritten_query 记问题优化或改写后实际检索的改写句（未改写为 null）；threshold 为实际生效阈值，
         rerank_enabled 表示本次检索是否实际应用重排（未开启或回落为 false）。传入 kb_id 时仅返回 kb_ids 包含该知识库的日志。
         sources 仅包含引用摘要（知识库/资料/分块 ID、资料名、分块序号、最终相似度、metadata、document_deleted），
         不包含分块正文快照、查询向量或 Embedding 密钥。

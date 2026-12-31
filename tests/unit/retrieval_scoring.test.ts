@@ -171,6 +171,65 @@ describe('retrieval request validation', () => {
     });
   });
 
+  it('parses the 11 request-scoped search-test form fields over configured defaults', () => {
+    const rerankId = '11111111-1111-4111-8111-111111111111';
+    const extensionId = '22222222-2222-4222-8222-222222222222';
+    expect(
+      parseSearchRequest(
+        {
+          query: '  混合检索  ',
+          searchMode: 'local',
+          embeddingWeight: 0.4,
+          usingReRank: true,
+          rerankModelId: rerankId.toUpperCase(),
+          rerankWeight: 0.8,
+          rerankCandidateNum: 30,
+          similarity: 0.45678,
+          limit: 3200,
+          usingExtensionQuery: true,
+          extensionModelId: extensionId,
+          extensionBg: '  当前对话关于报销制度  ',
+        },
+        { topK: 5, threshold: 0.35, searchMode: 'hybrid' },
+      ),
+    ).toEqual({
+      query: '混合检索',
+      top_k: 5,
+      threshold: 0.4568,
+      search_mode: 'keyword',
+      embedding_weight: 0.4,
+      using_rerank: true,
+      rerank_model_id: rerankId,
+      rerank_weight: 0.8,
+      rerank_candidate_num: 30,
+      limit: 3200,
+      using_extension_query: true,
+      extension_model_id: extensionId,
+      extension_bg: '当前对话关于报销制度',
+    });
+    expect(
+      parseSearchRequest(
+        {
+          query: 'x',
+          searchMode: 'embedding',
+          rerankModelId: null,
+          extensionModelId: null,
+          threshold: 0.99,
+          search_mode: 'keyword',
+        },
+        { topK: 5, threshold: 0.35 },
+      ),
+    ).toMatchObject({
+      search_mode: 'vector',
+      threshold: 0.99,
+      rerank_model_id: null,
+      extension_model_id: null,
+    });
+    expect(
+      parseSearchRequest({ query: 'x', limit: 100, similarity: 0 }, { topK: 5, threshold: 0.35 }),
+    ).toMatchObject({ limit: 100, threshold: 0 });
+  });
+
   it.each([
     ['unknown field', { query: 'x', extra: true }, ''],
     ['empty query', { query: '   ' }, 'query'],
@@ -181,6 +240,29 @@ describe('retrieval request validation', () => {
     ['threshold negative', { query: 'x', threshold: -0.1 }, 'threshold'],
     ['threshold above one', { query: 'x', threshold: 1.1 }, 'threshold'],
     ['invalid mode', { query: 'x', search_mode: 'semantic' }, 'search_mode'],
+    ['invalid form mode', { query: 'x', searchMode: 'hybrid' }, 'searchMode'],
+    ['embeddingWeight low', { query: 'x', embeddingWeight: 0.05 }, 'embeddingWeight'],
+    ['embeddingWeight high', { query: 'x', embeddingWeight: 1 }, 'embeddingWeight'],
+    ['usingReRank string', { query: 'x', usingReRank: 'true' }, 'usingReRank'],
+    ['rerankModelId invalid', { query: 'x', rerankModelId: 'bad' }, 'rerankModelId'],
+    ['rerankWeight low', { query: 'x', rerankWeight: 0.05 }, 'rerankWeight'],
+    ['rerankWeight high', { query: 'x', rerankWeight: 1.1 }, 'rerankWeight'],
+    ['rerankCandidateNum low', { query: 'x', rerankCandidateNum: 5 }, 'rerankCandidateNum'],
+    [
+      'rerankCandidateNum fractional',
+      { query: 'x', rerankCandidateNum: 10.5 },
+      'rerankCandidateNum',
+    ],
+    ['similarity high', { query: 'x', similarity: 1.1 }, 'similarity'],
+    ['limit low', { query: 'x', limit: 50 }, 'limit'],
+    ['limit high', { query: 'x', limit: 20001 }, 'limit'],
+    [
+      'usingExtensionQuery string',
+      { query: 'x', usingExtensionQuery: 'yes' },
+      'usingExtensionQuery',
+    ],
+    ['extensionModelId invalid', { query: 'x', extensionModelId: 'bad' }, 'extensionModelId'],
+    ['extensionBg overlong', { query: 'x', extensionBg: '长'.repeat(2001) }, 'extensionBg'],
   ])('rejects %s with stable validation details', (_label, raw, field) => {
     try {
       parseSearchRequest(raw, { topK: 5, threshold: 0.35 });

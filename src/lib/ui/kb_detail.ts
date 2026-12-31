@@ -64,7 +64,7 @@ export interface ModelListItem {
   id: string;
   service_id: string;
   name: string;
-  model_type: 'chat' | 'embedding' | 'image';
+  model_type: 'chat' | 'embedding' | 'image' | 'rerank';
   enabled: boolean;
   capabilities: Record<string, boolean | string | number | null>;
   created_at: string;
@@ -90,6 +90,8 @@ export interface SearchResponse {
   degraded: boolean;
   top_k: number;
   threshold: number;
+  /** 本次生效的最大 token 引用上限（搜索测试请求返回时带出）。 */
+  limit?: number;
   hit_count: number;
   latency_ms: number;
   citations: SearchCitation[];
@@ -110,9 +112,11 @@ export interface SearchConfig {
   using_rerank: boolean;
   embedding_weight: number;
   using_query_optimize: boolean;
+  /** 重排模型 ID；空字符串表示未指定（由服务端缺省自动选择首个启用 rerank 模型）。 */
   rerank_model: string;
   rerank_candidate_num: number;
   rerank_weight: number;
+  /** 问题优化模型 ID；空字符串表示未指定（由服务端缺省自动选择对话模型）。 */
   query_optimize_model: string;
   query_optimize_bg: string;
 }
@@ -138,32 +142,27 @@ export const SEARCH_MODE_OPTIONS: ReadonlyArray<{
 export const DEFAULT_SEARCH_CONFIG: SearchConfig = {
   search_mode: 'mixed',
   limit: 5,
-  similarity: 0,
+  similarity: 0.35,
   quote_max: 5000,
   using_rerank: false,
-  embedding_weight: 0.5,
-  using_query_optimize: false,
+  embedding_weight: 0.65,
+  using_query_optimize: true,
   rerank_model: '',
-  rerank_candidate_num: 100,
-  rerank_weight: 0.5,
+  rerank_candidate_num: 20,
+  rerank_weight: 1,
   query_optimize_model: '',
   query_optimize_bg: '',
 };
 
-function parseSearchMode(raw: unknown): SearchModeKey {
-  if (raw === 'embedding' || raw === 'vector') return 'embedding';
-  if (raw === 'local' || raw === 'keyword') return 'local';
-  if (raw === 'mixed' || raw === 'hybrid') return 'mixed';
-  return 'mixed';
-}
-
 function boundedInt(raw: unknown, fallback: number, min: number, max: number): number {
+  if (raw === null || raw === undefined) return fallback;
   const value = Number(raw);
   if (!Number.isFinite(value)) return fallback;
   return Math.min(max, Math.max(min, Math.round(value)));
 }
 
 function boundedFloat(raw: unknown, fallback: number, min: number, max: number): number {
+  if (raw === null || raw === undefined) return fallback;
   const value = Number(raw);
   if (!Number.isFinite(value)) return fallback;
   return Math.min(max, Math.max(min, value));
@@ -177,70 +176,51 @@ function pickString(raw: unknown, fallback: string): string {
   return typeof raw === 'string' ? raw : fallback;
 }
 
-/** Reads the persisted KB search settings or falls back to prototype defaults. */
-export function effectiveSearchConfig(
-  settings: Record<string, unknown> | null | undefined,
-): SearchConfig {
-  const raw = settings && typeof settings.search === 'object' ? settings.search : null;
-  if (!raw) return { ...DEFAULT_SEARCH_CONFIG };
+/** 把 GET /api/v1/settings/retrieval 的应用级配置映射为本次搜索测试表单初值。 */
+export function searchConfigFromRetrievalSettings(raw: unknown): SearchConfig {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { ...DEFAULT_SEARCH_CONFIG };
+  }
   const record = raw as Record<string, unknown>;
+  const mode =
+    record.searchMode === 'local' ||
+    record.searchMode === 'embedding' ||
+    record.searchMode === 'mixed'
+      ? record.searchMode
+      : DEFAULT_SEARCH_CONFIG.search_mode;
   return {
-    search_mode: parseSearchMode(record.search_mode ?? record.searchMode),
-    limit: boundedInt(record.limit ?? record.top_k, DEFAULT_SEARCH_CONFIG.limit, 1, 20),
-    similarity: boundedFloat(
-      record.similarity ?? record.threshold,
-      DEFAULT_SEARCH_CONFIG.similarity,
-      0,
-      1,
-    ),
-    quote_max: boundedInt(
-      record.quote_max ?? record.quoteMax,
-      DEFAULT_SEARCH_CONFIG.quote_max,
-      100,
-      20000,
-    ),
-    using_rerank: pickBool(
-      record.using_rerank ?? record.usingReRank,
-      DEFAULT_SEARCH_CONFIG.using_rerank,
-    ),
+    search_mode: mode,
+    limit: DEFAULT_SEARCH_CONFIG.limit,
+    similarity: boundedFloat(record.similarity, DEFAULT_SEARCH_CONFIG.similarity, 0, 1),
+    quote_max: boundedInt(record.limit, DEFAULT_SEARCH_CONFIG.quote_max, 100, 20000),
+    using_rerank: pickBool(record.usingReRank, DEFAULT_SEARCH_CONFIG.using_rerank),
     embedding_weight: boundedFloat(
-      record.embedding_weight ?? record.embeddingWeight,
+      record.embeddingWeight,
       DEFAULT_SEARCH_CONFIG.embedding_weight,
       0.1,
       0.9,
     ),
     using_query_optimize: pickBool(
-      record.using_query_optimize ?? record.usingQueryOptimize,
+      record.usingExtensionQuery,
       DEFAULT_SEARCH_CONFIG.using_query_optimize,
     ),
-    rerank_model: pickString(
-      record.rerank_model ?? record.rerankModel,
-      DEFAULT_SEARCH_CONFIG.rerank_model,
-    ),
+    rerank_model: pickString(record.rerankModelId, DEFAULT_SEARCH_CONFIG.rerank_model),
     rerank_candidate_num: boundedInt(
-      record.rerank_candidate_num ?? record.rerankCandidateNum,
+      record.rerankCandidateNum,
       DEFAULT_SEARCH_CONFIG.rerank_candidate_num,
       10,
       100,
     ),
-    rerank_weight: boundedFloat(
-      record.rerank_weight ?? record.rerankWeight,
-      DEFAULT_SEARCH_CONFIG.rerank_weight,
-      0.1,
-      1,
-    ),
+    rerank_weight: boundedFloat(record.rerankWeight, DEFAULT_SEARCH_CONFIG.rerank_weight, 0.1, 1),
     query_optimize_model: pickString(
-      record.query_optimize_model ?? record.queryOptimizeModel,
+      record.extensionModelId,
       DEFAULT_SEARCH_CONFIG.query_optimize_model,
     ),
-    query_optimize_bg: pickString(
-      record.query_optimize_bg ?? record.queryOptimizeBg,
-      DEFAULT_SEARCH_CONFIG.query_optimize_bg,
-    ),
+    query_optimize_bg: pickString(record.extensionBg, DEFAULT_SEARCH_CONFIG.query_optimize_bg),
   };
 }
 
-/** 规范化的搜索配置（写入 settings.search，字段名对齐原型）。 */
+/** 规范化并校验本次搜索测试表单配置（仅内存态，不落库）。 */
 export function validateSearchConfig(input: SearchConfig): {
   valid: boolean;
   error: string | null;
@@ -273,12 +253,6 @@ export function validateSearchConfig(input: SearchConfig): {
   if (!Number.isFinite(rerankWeight) || rerankWeight < 0.1 || rerankWeight > 1) {
     return { valid: false, error: '重排权重必须在 0.1 到 1 之间', value: input };
   }
-  if (input.using_rerank && !input.rerank_model) {
-    return { valid: false, error: '请选择重排模型', value: input };
-  }
-  if (input.using_query_optimize && !input.query_optimize_model) {
-    return { valid: false, error: '未配置[问题优化]模型', value: input };
-  }
   const round2 = (value: number) => Math.round(value * 100) / 100;
   return {
     valid: true,
@@ -297,24 +271,6 @@ export function validateSearchConfig(input: SearchConfig): {
       query_optimize_model: input.query_optimize_model.trim(),
       query_optimize_bg: input.query_optimize_bg.trim(),
     },
-  };
-}
-
-/** Throws the validated config into the settings.search JSON shape (原型同名字段)。 */
-export function serializeSearchConfig(config: SearchConfig): Record<string, unknown> {
-  return {
-    searchMode: config.search_mode,
-    limit: config.limit,
-    similarity: config.similarity,
-    quoteMax: config.quote_max,
-    usingReRank: config.using_rerank,
-    embeddingWeight: config.embedding_weight,
-    usingQueryOptimize: config.using_query_optimize,
-    rerankModel: config.rerank_model,
-    rerankCandidateNum: config.rerank_candidate_num,
-    rerankWeight: config.rerank_weight,
-    queryOptimizeModel: config.query_optimize_model,
-    queryOptimizeBg: config.query_optimize_bg,
   };
 }
 
@@ -360,17 +316,25 @@ export function normalizeSearchQuery(raw: string): {
 }
 
 /**
- * Request body for POST /knowledge-bases/{id}/search. Until the retrieval
- * contract carries rerank/query-optimize fields (P13), the new v43 config is
- * mapped onto the existing retrieval fields.
+ * Request body for POST /knowledge-bases/{id}/search：提交本次搜索测试表单的
+ * 11 项 FastGPT 对齐参数（仅影响本次请求，不写入知识库配置）。
  */
-/**
- * 测试检索请求体：只提交 query，让服务端按已保存的 settings.search（搜索方式、条数、最低相关度、
- * 重排、嵌入权重、问题优化）执行默认检索链路；未保存过配置时服务端回落全局 RAG 配置。
- */
-export function buildSearchRequestBody(query: string) {
+export function buildSearchRequestBody(query: string, config: SearchConfig) {
   const normalized = normalizeSearchQuery(query);
-  return { query: normalized.query };
+  return {
+    query: normalized.query,
+    searchMode: config.search_mode,
+    embeddingWeight: config.embedding_weight,
+    usingReRank: config.using_rerank,
+    rerankModelId: config.rerank_model.trim() || null,
+    rerankWeight: config.rerank_weight,
+    rerankCandidateNum: config.rerank_candidate_num,
+    similarity: config.similarity,
+    limit: config.quote_max,
+    usingExtensionQuery: config.using_query_optimize,
+    extensionModelId: config.query_optimize_model.trim() || null,
+    extensionBg: config.query_optimize_bg,
+  };
 }
 
 /** 资料列表服务端排序参数（时间按 updated_at）。 */
@@ -512,6 +476,7 @@ export function parseSearchResponse(payload: unknown): SearchResponse {
     degraded: record.degraded === true,
     top_k: typeof record.top_k === 'number' ? record.top_k : 0,
     threshold: typeof record.threshold === 'number' ? record.threshold : 0,
+    ...(typeof record.limit === 'number' ? { limit: record.limit } : {}),
     hit_count: typeof record.hit_count === 'number' ? record.hit_count : record.citations.length,
     latency_ms: typeof record.latency_ms === 'number' ? record.latency_ms : 0,
     citations: record.citations as SearchCitation[],
@@ -716,6 +681,7 @@ export function buildKnowledgeBaseModelPatch(
     return { embedding_model_id: modelId };
   }
   const next = { ...settings };
+  delete next.search;
   const key = kind === 'text' ? 'dataset_text_model_id' : 'dataset_image_model_id';
   if (modelId) {
     next[key] = modelId;

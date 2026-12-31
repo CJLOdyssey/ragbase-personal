@@ -1,5 +1,5 @@
 import 'server-only';
-import { and, desc, eq, sql } from 'drizzle-orm';
+import { and, desc, eq, isNull, sql } from 'drizzle-orm';
 import { getDb } from '@/lib/db/client';
 import { retrievalLogs } from '@/lib/db/schema';
 import type { PaginationDto } from '@/lib/knowledge/validation';
@@ -67,7 +67,8 @@ export async function listRetrievalLogs(
   query: RetrievalLogListQuery,
 ): Promise<RetrievalLogListResult> {
   const db = getDb();
-  const conditions = [eq(retrievalLogs.userId, userId)];
+  // 测试历史只返回独立搜索测试日志；对话问答的检索日志带 session_id，不在此接口暴露。
+  const conditions = [eq(retrievalLogs.userId, userId), isNull(retrievalLogs.sessionId)];
   if (query.kb_id) {
     conditions.push(sql`${retrievalLogs.kbIds} @> ARRAY[${query.kb_id}::uuid]`);
   }

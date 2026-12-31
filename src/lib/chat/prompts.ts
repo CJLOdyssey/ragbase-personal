@@ -82,7 +82,7 @@ export function estimateTextTokens(text: string): number {
   return Math.ceil(total);
 }
 
-function truncateToTokenBudget(text: string, budget: number): string {
+export function truncateToTokenBudget(text: string, budget: number): string {
   if (budget <= 0) {
     return '';
   }

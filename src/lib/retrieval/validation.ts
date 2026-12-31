@@ -21,6 +21,23 @@ export interface SearchRequestInput {
   top_k: number;
   threshold: number;
   search_mode: SearchMode;
+  /** 本次搜索测试表单覆盖项（camelCase 请求字段归一后的值）。 */
+  embedding_weight?: number;
+  using_rerank?: boolean;
+  rerank_model_id?: string | null;
+  rerank_weight?: number;
+  rerank_candidate_num?: number;
+  limit?: number;
+  using_extension_query?: boolean;
+  extension_model_id?: string | null;
+  extension_bg?: string;
+}
+
+/** Maps the FastGPT-aligned retrieval search mode onto the retrieval API mode. */
+export function retrievalSearchModeToSearchMode(mode: 'local' | 'embedding' | 'mixed'): SearchMode {
+  if (mode === 'local') return 'keyword';
+  if (mode === 'embedding') return 'vector';
+  return 'hybrid';
 }
 
 export interface RetrievalLogListQuery {
@@ -78,6 +95,52 @@ const searchRequestSchema = z
       .max(1, 'threshold 必须在 0 到 1 之间')
       .optional(),
     search_mode: z.enum(['keyword', 'vector', 'hybrid']).optional(),
+    searchMode: z.enum(['local', 'embedding', 'mixed']).optional(),
+    embeddingWeight: z
+      .number()
+      .finite('embeddingWeight 必须为有限数字')
+      .min(0.1, 'embeddingWeight 必须在 0.1 到 0.9 之间')
+      .max(0.9, 'embeddingWeight 必须在 0.1 到 0.9 之间')
+      .optional(),
+    usingReRank: z.boolean().optional(),
+    rerankModelId: z
+      .union([z.string().uuid('rerankModelId 必须为有效 UUID'), z.null()])
+      .transform((value) => (value === null ? null : value.toLowerCase()))
+      .optional(),
+    rerankWeight: z
+      .number()
+      .finite('rerankWeight 必须为有限数字')
+      .min(0.1, 'rerankWeight 必须在 0.1 到 1 之间')
+      .max(1, 'rerankWeight 必须在 0.1 到 1 之间')
+      .optional(),
+    rerankCandidateNum: z
+      .number()
+      .int('rerankCandidateNum 必须为整数')
+      .min(10, 'rerankCandidateNum 必须在 10 到 100 之间')
+      .max(100, 'rerankCandidateNum 必须在 10 到 100 之间')
+      .optional(),
+    similarity: z
+      .number()
+      .finite('similarity 必须为有限数字')
+      .min(0, 'similarity 必须在 0 到 1 之间')
+      .max(1, 'similarity 必须在 0 到 1 之间')
+      .optional(),
+    limit: z
+      .number()
+      .int('limit 必须为整数')
+      .min(100, 'limit 必须在 100 到 20000 之间')
+      .max(20000, 'limit 必须在 100 到 20000 之间')
+      .optional(),
+    usingExtensionQuery: z.boolean().optional(),
+    extensionModelId: z
+      .union([z.string().uuid('extensionModelId 必须为有效 UUID'), z.null()])
+      .transform((value) => (value === null ? null : value.toLowerCase()))
+      .optional(),
+    extensionBg: z
+      .string()
+      .max(2000, 'extensionBg 最多 2000 个字符')
+      .transform((value) => value.trim())
+      .optional(),
   })
   .strict();
 
@@ -90,11 +153,31 @@ export function parseSearchRequest(raw: unknown, defaults: SearchDefaults): Sear
   if (!result.success) {
     throw validationError(mapZodIssues(result.error));
   }
+  const data = result.data;
+  const threshold = data.similarity ?? data.threshold ?? defaults.threshold;
+  const searchMode =
+    (data.searchMode ? retrievalSearchModeToSearchMode(data.searchMode) : undefined) ??
+    data.search_mode ??
+    defaults.searchMode ??
+    'hybrid';
   return {
-    query: result.data.query,
-    top_k: result.data.top_k ?? defaults.topK,
-    threshold: roundThreshold(result.data.threshold ?? defaults.threshold),
-    search_mode: result.data.search_mode ?? defaults.searchMode ?? 'hybrid',
+    query: data.query,
+    top_k: data.top_k ?? defaults.topK,
+    threshold: roundThreshold(threshold),
+    search_mode: searchMode,
+    ...(data.embeddingWeight !== undefined ? { embedding_weight: data.embeddingWeight } : {}),
+    ...(data.usingReRank !== undefined ? { using_rerank: data.usingReRank } : {}),
+    ...(data.rerankModelId !== undefined ? { rerank_model_id: data.rerankModelId } : {}),
+    ...(data.rerankWeight !== undefined ? { rerank_weight: data.rerankWeight } : {}),
+    ...(data.rerankCandidateNum !== undefined
+      ? { rerank_candidate_num: data.rerankCandidateNum }
+      : {}),
+    ...(data.limit !== undefined ? { limit: data.limit } : {}),
+    ...(data.usingExtensionQuery !== undefined
+      ? { using_extension_query: data.usingExtensionQuery }
+      : {}),
+    ...(data.extensionModelId !== undefined ? { extension_model_id: data.extensionModelId } : {}),
+    ...(data.extensionBg !== undefined ? { extension_bg: data.extensionBg } : {}),
   };
 }
 

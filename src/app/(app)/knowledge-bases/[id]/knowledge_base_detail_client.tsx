@@ -17,7 +17,6 @@ import {
   buildKnowledgeBaseModelPatch,
   resolveKbEmbeddingModelItem,
   documentStatusMeta,
-  effectiveSearchConfig,
   fileIconKind,
   formatByteSize,
   formatDetailDate,
@@ -28,13 +27,13 @@ import {
   parseDocumentPage,
   parseRetrievalLogPage,
   parseSearchResponse,
+  searchConfigFromRetrievalSettings,
   documentServerSort,
   retrievalLogToHistoryEntry,
   resolveModelNames,
   resultExcerpt,
   SEARCH_MODE_OPTIONS,
   searchModeLabel,
-  serializeSearchConfig,
   tokensEstimate,
   toggleId,
   validateSearchConfig,
@@ -359,10 +358,10 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
 
   // Search test state
   const [searchConfig, setSearchConfig] = useState<SearchConfig>(() => ({
-    ...effectiveSearchConfig(null),
+    ...searchConfigFromRetrievalSettings(null),
   }));
   const [configDraft, setConfigDraft] = useState<SearchConfig>(() => ({
-    ...effectiveSearchConfig(null),
+    ...searchConfigFromRetrievalSettings(null),
   }));
   const [configTab, setConfigTab] = useState<'searchMode' | 'searchFilter' | 'queryOptimize'>(
     'searchMode',
@@ -488,19 +487,21 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
 
   const bootstrap = useCallback(async () => {
     try {
-      const [kbRaw, docsRaw, collectionsRaw, modelsRaw, servicesRaw] = await Promise.all([
-        apiRequest<unknown>(`/api/v1/knowledge-bases/${kbId}`),
-        apiRequest<unknown>(
-          `/api/v1/knowledge-bases/${kbId}/documents${buildQuery({
-            page: 1,
-            page_size: DOC_PAGE_SIZE,
-            sort: documentServerSort('time', 'desc'),
-          })}`,
-        ),
-        apiRequest<unknown>(`/api/v1/knowledge-bases/${kbId}/collections`),
-        apiRequest<unknown>('/api/v1/models'),
-        apiRequest<unknown>('/api/v1/model-services').catch(() => []),
-      ]);
+      const [kbRaw, docsRaw, collectionsRaw, modelsRaw, servicesRaw, retrievalRaw] =
+        await Promise.all([
+          apiRequest<unknown>(`/api/v1/knowledge-bases/${kbId}`),
+          apiRequest<unknown>(
+            `/api/v1/knowledge-bases/${kbId}/documents${buildQuery({
+              page: 1,
+              page_size: DOC_PAGE_SIZE,
+              sort: documentServerSort('time', 'desc'),
+            })}`,
+          ),
+          apiRequest<unknown>(`/api/v1/knowledge-bases/${kbId}/collections`),
+          apiRequest<unknown>('/api/v1/models'),
+          apiRequest<unknown>('/api/v1/model-services').catch(() => []),
+          apiRequest<unknown>('/api/v1/settings/retrieval').catch(() => null),
+        ]);
       if (!isRecord(kbRaw) || typeof kbRaw.id !== 'string') {
         throw new Error('知识库响应格式不正确');
       }
@@ -527,8 +528,9 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
       setCollections(cols);
       setModels(modelItems);
       setModelServices(serviceItems);
-      setSearchConfig(effectiveSearchConfig(kbItem.settings));
-      setConfigDraft(effectiveSearchConfig(kbItem.settings));
+      const initialSearchConfig = searchConfigFromRetrievalSettings(retrievalRaw);
+      setSearchConfig(initialSearchConfig);
+      setConfigDraft(initialSearchConfig);
       setFilters({ query: '', folderId: null });
       setQueryInput('');
       setSelectedIds([]);
@@ -803,6 +805,7 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
     setModalError(null);
     try {
       const nextSettings = { ...(kb.settings ?? {}) };
+      delete nextSettings.search;
       if (editAvatar) nextSettings.avatar = editAvatar;
       else delete nextSettings.avatar;
       const updated = await apiRequest<KnowledgeBaseDetailItem>(`/api/v1/knowledge-bases/${kbId}`, {
@@ -1165,40 +1168,18 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
     setModal({ type: 'searchcfg' });
   };
 
-  const saveSearchConfig = async () => {
-    if (!kb) return;
+  const confirmSearchConfig = () => {
     const checked = validateSearchConfig(configDraft);
     if (!checked.valid) {
       setConfigError(checked.error);
-      if (checked.error === '未配置[问题优化]模型') {
-        showToast(checked.error, 'warning');
-      } else if (checked.error === '请选择重排模型') {
-        showToast(checked.error, 'error');
-      }
       return;
     }
-    setBusy(true);
     setConfigError(null);
-    try {
-      const updated = await apiRequest<KnowledgeBaseDetailItem>(`/api/v1/knowledge-bases/${kbId}`, {
-        method: 'PATCH',
-        body: {
-          settings: {
-            ...(kb.settings ?? {}),
-            search: serializeSearchConfig(checked.value),
-          },
-        },
-      });
-      setKb(updated);
-      setSearchConfig(checked.value);
-      setConfigDraft(checked.value);
-      setModal({ type: 'none' });
-      showToast('搜索配置已保存', 'success');
-    } catch (error) {
-      setConfigError(getApiErrorMessage(error));
-    } finally {
-      setBusy(false);
-    }
+    setCfgModelMenu(null);
+    setSearchConfig(checked.value);
+    setConfigDraft(checked.value);
+    setModal({ type: 'none' });
+    showToast('搜索配置已更新', 'success');
   };
 
   const runSearch = async () => {
@@ -1224,7 +1205,7 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
     try {
       const raw = await apiRequest<unknown>(`/api/v1/knowledge-bases/${kbId}/search`, {
         method: 'POST',
-        body: buildSearchRequestBody(normalized.query),
+        body: buildSearchRequestBody(normalized.query, checked.value),
         signal: controller.signal,
       });
       const response = parseSearchResponse(raw);
@@ -2058,7 +2039,7 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
                         <tbody>
                           <tr>
                             <td>{searchModeLabel(activeResult.search_mode)}</td>
-                            <td>{activeResult.top_k}</td>
+                            <td>{activeResult.limit ?? activeResult.top_k}</td>
                             <td>{activeResult.threshold}</td>
                             <td className={activeResult.rerank_applied ? 'on' : 'close'}>
                               {activeResult.rerank_applied ? '开启' : '关闭'}
@@ -2986,13 +2967,8 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
             >
               关闭
             </button>
-            <button
-              type="button"
-              className="fg-btn-primary"
-              disabled={busy}
-              onClick={() => void saveSearchConfig()}
-            >
-              {busy ? '保存中…' : '完成'}
+            <button type="button" className="fg-btn-primary" onClick={confirmSearchConfig}>
+              完成
             </button>
           </>
         }
@@ -3158,7 +3134,7 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
                         >
                           {(() => {
                             const cur = rerankModelOptions.find(
-                              (o) => o.name === configDraft.rerank_model,
+                              (o) => o.id === configDraft.rerank_model,
                             );
                             return (
                               <>
@@ -3188,10 +3164,10 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
                                   key={o.id}
                                   type="button"
                                   className={`fg-cfg-mpick-item${
-                                    configDraft.rerank_model === o.name ? ' sel' : ''
+                                    configDraft.rerank_model === o.id ? ' sel' : ''
                                   }`}
                                   onClick={() => {
-                                    setConfigDraft((prev) => ({ ...prev, rerank_model: o.name }));
+                                    setConfigDraft((prev) => ({ ...prev, rerank_model: o.id }));
                                     setCfgModelMenu(null);
                                   }}
                                 >
@@ -3428,7 +3404,7 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
                         >
                           {(() => {
                             const cur = chatModelOptions.find(
-                              (o) => o.name === configDraft.query_optimize_model,
+                              (o) => o.id === configDraft.query_optimize_model,
                             );
                             return (
                               <>
@@ -3458,12 +3434,12 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
                                   key={o.id}
                                   type="button"
                                   className={`fg-cfg-mpick-item${
-                                    configDraft.query_optimize_model === o.name ? ' sel' : ''
+                                    configDraft.query_optimize_model === o.id ? ' sel' : ''
                                   }`}
                                   onClick={() => {
                                     setConfigDraft((prev) => ({
                                       ...prev,
-                                      query_optimize_model: o.name,
+                                      query_optimize_model: o.id,
                                     }));
                                     setCfgModelMenu(null);
                                   }}

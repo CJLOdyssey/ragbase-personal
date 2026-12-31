@@ -10,7 +10,6 @@ import {
   collectionChain,
   DEFAULT_SEARCH_CONFIG,
   documentStatusMeta,
-  effectiveSearchConfig,
   fileIconKind,
   formatDetailDate,
   formatSearchDuration,
@@ -23,7 +22,7 @@ import {
   resolveModelNames,
   resultExcerpt,
   searchModeLabel,
-  serializeSearchConfig,
+  searchConfigFromRetrievalSettings,
   sortDocuments,
   toggleId,
   tokensEstimate,
@@ -100,70 +99,74 @@ function kb(overrides: Partial<KnowledgeBaseDetailItem>): KnowledgeBaseDetailIte
 describe('search configuration', () => {
   const base = { ...DEFAULT_SEARCH_CONFIG };
 
-  it('uses prototype v43 defaults when settings have no search block', () => {
-    expect(effectiveSearchConfig(null)).toEqual(base);
-    expect(effectiveSearchConfig({})).toEqual(base);
+  it('uses app-level retrieval defaults when no retrieval settings payload is available', () => {
+    expect(searchConfigFromRetrievalSettings(null)).toEqual(base);
+    expect(searchConfigFromRetrievalSettings({})).toEqual(base);
+    expect(searchConfigFromRetrievalSettings({ searchMode: 'bogus', similarity: null })).toEqual(
+      base,
+    );
     expect(base).toMatchObject({
       search_mode: 'mixed',
       limit: 5,
-      similarity: 0,
+      similarity: 0.35,
       quote_max: 5000,
       using_rerank: false,
-      embedding_weight: 0.5,
-      rerank_candidate_num: 100,
-      rerank_weight: 0.5,
+      embedding_weight: 0.65,
+      using_query_optimize: true,
+      rerank_candidate_num: 20,
+      rerank_weight: 1,
     });
   });
 
-  it('reads prototype camelCase settings.search and legacy snake_case keys', () => {
+  it('maps application retrieval settings DTO fields into the in-memory test form', () => {
     expect(
-      effectiveSearchConfig({
-        search: {
-          searchMode: 'local',
-          limit: 12,
-          similarity: 0.4,
-          quoteMax: 3000,
-          usingReRank: true,
-          embeddingWeight: 0.7,
-          usingQueryOptimize: true,
-          rerankModel: 'bge-reranker',
-          rerankCandidateNum: 20,
-          rerankWeight: 0.8,
-          queryOptimizeModel: 'qwen-plus',
-          queryOptimizeBg: 'Python 问答',
-        },
+      searchConfigFromRetrievalSettings({
+        searchMode: 'local',
+        embeddingWeight: 0.7,
+        usingReRank: true,
+        rerankModelId: '11111111-1111-4111-8111-111111111111',
+        rerankWeight: 0.8,
+        rerankCandidateNum: 30,
+        similarity: 0.4,
+        limit: 3000,
+        usingExtensionQuery: false,
+        extensionModelId: '22222222-2222-4222-8222-222222222222',
+        extensionBg: 'Python 问答',
       }),
     ).toEqual({
       search_mode: 'local',
-      limit: 12,
+      limit: 5,
       similarity: 0.4,
       quote_max: 3000,
       using_rerank: true,
       embedding_weight: 0.7,
-      using_query_optimize: true,
-      rerank_model: 'bge-reranker',
-      rerank_candidate_num: 20,
+      using_query_optimize: false,
+      rerank_model: '11111111-1111-4111-8111-111111111111',
+      rerank_candidate_num: 30,
       rerank_weight: 0.8,
-      query_optimize_model: 'qwen-plus',
+      query_optimize_model: '22222222-2222-4222-8222-222222222222',
       query_optimize_bg: 'Python 问答',
     });
     expect(
-      effectiveSearchConfig({ search: { search_mode: 'keyword', top_k: 8, threshold: 0.3 } }),
-    ).toMatchObject({ search_mode: 'local', limit: 8, similarity: 0.3 });
-    expect(effectiveSearchConfig({ search: { search_mode: 'vector' } }).search_mode).toBe(
-      'embedding',
-    );
-  });
-
-  it('clamps out-of-range persisted values back into bounds', () => {
-    const clamped = effectiveSearchConfig({
-      search: { searchMode: 'bogus', limit: 0, similarity: 1.5, embeddingWeight: 0.95 },
+      searchConfigFromRetrievalSettings({
+        searchMode: 'embedding',
+        embeddingWeight: 0.95,
+        limit: 50,
+        rerankCandidateNum: 500,
+        rerankWeight: 0,
+      }),
+    ).toMatchObject({
+      search_mode: 'embedding',
+      quote_max: 100,
+      embedding_weight: 0.9,
+      rerank_candidate_num: 100,
+      rerank_weight: 0.1,
+      rerank_model: '',
+      query_optimize_model: '',
     });
-    expect(clamped).toMatchObject({ search_mode: 'mixed', limit: 1, similarity: 1 });
-    expect(clamped.embedding_weight).toBe(0.9);
   });
 
-  it('validates editable configuration at inclusive bounds', () => {
+  it('validates editable configuration at inclusive bounds without requiring explicit models', () => {
     const full = {
       ...base,
       search_mode: 'mixed' as const,
@@ -191,40 +194,14 @@ describe('search configuration', () => {
     expect(validateSearchConfig({ ...base, embedding_weight: 0.05 }).valid).toBe(false);
     expect(validateSearchConfig({ ...base, rerank_candidate_num: 5 }).valid).toBe(false);
     expect(validateSearchConfig({ ...base, rerank_weight: 0 }).valid).toBe(false);
-    expect(validateSearchConfig({ ...base, using_rerank: true }).error).toBe('请选择重排模型');
-    expect(validateSearchConfig({ ...base, using_query_optimize: true }).error).toBe(
-      '未配置[问题优化]模型',
-    );
+    expect(validateSearchConfig({ ...base, using_rerank: true }).valid).toBe(true);
+    expect(validateSearchConfig({ ...base, using_query_optimize: true }).valid).toBe(true);
     expect(
       validateSearchConfig({ ...base, using_rerank: true, rerank_model: 'bge-reranker' }).valid,
     ).toBe(true);
   });
 
-  it('serializes settings.search with prototype camelCase fields', () => {
-    expect(
-      serializeSearchConfig({
-        ...base,
-        search_mode: 'local',
-        using_rerank: true,
-        rerank_model: 'rr',
-      }),
-    ).toEqual({
-      searchMode: 'local',
-      limit: 5,
-      similarity: 0,
-      quoteMax: 5000,
-      usingReRank: true,
-      embeddingWeight: 0.5,
-      usingQueryOptimize: false,
-      rerankModel: 'rr',
-      rerankCandidateNum: 100,
-      rerankWeight: 0.5,
-      queryOptimizeModel: '',
-      queryOptimizeBg: '',
-    });
-  });
-
-  it('trims query, rejects empty and over-4000 inputs, and maps config onto retrieval fields', () => {
+  it('trims query, rejects empty and over-4000 inputs, and sends 11 form fields with the request', () => {
     expect(normalizeSearchQuery('   ')).toMatchObject({ ok: false });
     expect(normalizeSearchQuery(' 支持哪些格式 ')).toEqual({
       ok: true,
@@ -233,10 +210,34 @@ describe('search configuration', () => {
     });
     expect(normalizeSearchQuery('字'.repeat(4001)).ok).toBe(false);
     expect(normalizeSearchQuery('字'.repeat(4000)).ok).toBe(true);
-    // 测试请求只带 query，搜索方式/条数/阈值/重排/问题优化由服务端已保存的 settings.search 决定。
-    expect(buildSearchRequestBody(' 支持哪些格式 ')).toEqual({ query: '支持哪些格式' });
-    expect(buildSearchRequestBody('q')).toEqual({ query: 'q' });
-    expect(Object.keys(buildSearchRequestBody('q'))).toEqual(['query']);
+    const config = {
+      ...base,
+      search_mode: 'local' as const,
+      quote_max: 3200,
+      using_rerank: true,
+      rerank_model: '11111111-1111-4111-8111-111111111111',
+      using_query_optimize: true,
+      query_optimize_model: '22222222-2222-4222-8222-222222222222',
+      query_optimize_bg: '  Python 问答  ',
+    };
+    expect(buildSearchRequestBody(' 支持哪些格式 ', config)).toEqual({
+      query: '支持哪些格式',
+      searchMode: 'local',
+      embeddingWeight: 0.65,
+      usingReRank: true,
+      rerankModelId: '11111111-1111-4111-8111-111111111111',
+      rerankWeight: 1,
+      rerankCandidateNum: 20,
+      similarity: 0.35,
+      limit: 3200,
+      usingExtensionQuery: true,
+      extensionModelId: '22222222-2222-4222-8222-222222222222',
+      extensionBg: '  Python 问答  ',
+    });
+    expect(
+      buildSearchRequestBody('q', { ...base, rerank_model: '', query_optimize_model: '' }),
+    ).toMatchObject({ rerankModelId: null, extensionModelId: null });
+    expect(Object.keys(buildSearchRequestBody('q', base))).toHaveLength(12);
   });
 
   it('maps document sort keys onto server sort values', () => {
@@ -325,7 +326,10 @@ describe('knowledge-base model and folder helpers', () => {
     });
     expect(() => buildKnowledgeBaseModelPatch('embedding', '', {})).toThrow('请选择索引模型');
     expect(
-      buildKnowledgeBaseModelPatch('text', 'chat-1', { dataset_image_model_id: 'img-1' }),
+      buildKnowledgeBaseModelPatch('text', 'chat-1', {
+        dataset_image_model_id: 'img-1',
+        search: { searchMode: 'local' },
+      }),
     ).toEqual({
       settings: { dataset_image_model_id: 'img-1', dataset_text_model_id: 'chat-1' },
     });
@@ -391,7 +395,9 @@ describe('API response parsing', () => {
       rerank_applied: true,
       query_optimized: true,
       rewritten_query: '补全后的问题',
+      limit: 3200,
     });
+    expect(withFlags.limit).toBe(3200);
     expect(withFlags.rerank_applied).toBe(true);
     expect(withFlags.query_optimized).toBe(true);
     expect(withFlags.rewritten_query).toBe('补全后的问题');

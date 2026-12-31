@@ -99,7 +99,7 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 | 05 模型服务 > 前后端 > 模型类型 > rerank 模型类型与检索选择 | T67 | done（2027-01-01 B22A） | 模型类型仅 chat/embedding/image；补 rerank 类型、模型服务 UI、引用保护；不设默认重排模型绑定点，重排模型由检索配置（T65）选择，未选时取首个启用 rerank 模型 | 无 |
 | 01 知识库 > 前后端 > 检索配置 > 应用级检索参数与后端接口 | T65 | done（2027-01-01 B22B） | 新增用户级检索配置存储/API 与默认回落；锁定原型无检索页入口，不新增页面；契约/集成/守卫绿，原型 sha256 不变 | T67 |
 | 01 知识库 > 前后端 > 检索链路 > 问答与搜索读取应用级检索参数 | T66 | done（2027-01-01 B22B） | 问答写死 hybrid + `config.rag`；改读应用级参数，rerank 用 `rerankModelId`（缺省取首个启用 rerank 模型，无则关闭），问题优化用 `extensionModelId`（缺省复用 T120 自动选模），`limit` token 预算裁剪 | T65,T67,T120 |
-| 01 知识库 > 前后端 > 搜索测试 > 请求参数化、删库级搜索配置、测试历史来源 | T68 | pending | 基于 B19 v43 搜索配置弹窗删除 `kb.settings.search` 持久化读写与重复保存处理器（含原型），只回填本次测试表单并随 `/search` 请求带参；测试历史只取 `session_id IS NULL` | T65,T67 |
+| 01 知识库 > 前后端 > 搜索测试 > 请求参数化、删库级搜索配置、测试历史来源 | T68 | done（2027-01-01 B22C，截图拍板通过） | 基于 B19 v43 搜索配置弹窗删除 `kb.settings.search` 持久化读写与重复保存处理器（含原型），只回填本次测试表单并随 `/search` 请求带参；测试历史只取 `session_id IS NULL` | T65,T67 |
 | 01 知识库 > 前端 > 资料展示 > 处理模式与原文/分块计数 | T69 | pending | 处理模式写死「分块存储」→ 按真实契约 `parse_config.training_type`；统一 B19 原型样例 `parseConfig.processing_mode` 与后端字段映射；原文长度/分块数取 `raw_text_length`/`chunk_count` | 无 |
 | 01 知识库 > 前后端 > 资料导入 > 服务端重复判定 | T70 | pending | 前端只比前 100 条且仅本地文件；改服务端判定并回传结果，前端出跳过/覆盖/保留 | 无 |
 | 01 知识库 > 前后端 > 资料列表 > 训练中禁切索引与表单纯净化 | T71 | pending | 前端只看当前页 20 条；后端补「有 pending/processing 资料禁切索引模型」；在 T121 后仅文本理解模型去必填星号并写「自动选择」（嵌入/索引模型按 T121 必选）；删权限文案；删 `chunkLimitFromSettings` 死导出 | T121 |
@@ -416,7 +416,7 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 | T67 | 05 模型服务 > 前后端 > 模型类型 > rerank 模型类型与检索选择 | `model_type` 枚举增加 `rerank`（校验/契约/后端引用保护；B19 v44 模型编辑抽屉已含 rerank 类型，核对选择器与文案即可，不重画抽屉）；不新增默认模型页绑定点，检索配置 `rerankModelId` 为空时按模型服务启用顺序取首个 rerank 模型（无则关闭重排） | 契约双向守卫绿；模型服务与检索相关定向单测绿；原型无差异时不重复改 UI，有差异按改前/改后截图拍板 | 是（有界面改动时截图拍板后才验收） | 无 | done（2027-01-01 B22A） |
 | T65 | 01 知识库 > 前后端 > 检索配置 > 应用级检索参数与后端接口 | 新增用户级检索配置存储与 GET/PATCH 接口；11 项字段照搬 FastGPT（`searchMode`、`embeddingWeight`、`usingReRank`、`rerankModelId`、`rerankWeight`、`rerankCandidateNum`、`similarity`、`limit`=最大 token 引用上限、`usingExtensionQuery`、`extensionModelId`、`extensionBg`）；默认值回落 `config.rag`；锁定原型设置中心仅含 account/preferences/data 三页，不新增 `/settings/retrieval` 页面、路由、导航、README/预览参数，不改原型；设置页检索入口列为原型外缺口待人类确认 | 契约双向守卫与单测绿；配置默认值回落/消费集成用例绿；锁定原型 sha256 不变 | 是（后端接口评审） | T67 | done（2027-01-01 B22B） |
 | T66 | 01 知识库 > 前后端 > 检索链路 > 问答与搜索读取应用级检索参数 | `chat/service.ts` 检索改读应用级参数（不再写死 `hybrid` + `config.rag`）；rerank 用 `rerankModelId`（缺省取首个启用 rerank 模型，无则关闭）；问题优化用 `extensionModelId`（缺省复用 T120 自动选模）；`limit` 做 token 预算裁剪 | 检索相关单测与集成绿；本地 build 通过；不改变评测阈值 | 否 | T65,T67,T120 | done（2027-01-01 B22B） |
-| T68 | 01 知识库 > 前后端 > 搜索测试 > 请求参数化、删库级搜索配置、测试历史来源 | 基于锁定原型 v43 知识库搜索测试「搜索配置」弹窗（`DatasetParamsModal`，三页签：搜索方式 / 引用上限 / 问题优化，11 项参数）改 `src/` 行为：删除保存到 `kb.settings.search` 的持久化读写、旧入口与重复保存处理器；确认后只回填本次测试表单并随 `/search` 请求带参、不落库；测试历史只取 `session_id IS NULL`；不改原型/README/预览参数，按锁定原型现有视觉与文案呈现 | 刷新/重进后配置不落库且测试请求携带表单参数；测试历史不混问答日志；三视口改前/改后截图拍板；定向单测与守卫绿；锁定原型 sha256 不变 | 是（截图拍板后才验收） | T65,T67 | pending |
+| T68 | 01 知识库 > 前后端 > 搜索测试 > 请求参数化、删库级搜索配置、测试历史来源 | 基于锁定原型 v43 知识库搜索测试「搜索配置」弹窗（`DatasetParamsModal`，三页签：搜索方式 / 引用上限 / 问题优化，11 项参数）改 `src/` 行为：删除保存到 `kb.settings.search` 的持久化读写、旧入口与重复保存处理器；确认后只回填本次测试表单并随 `/search` 请求带参、不落库；测试历史只取 `session_id IS NULL`；不改原型/README/预览参数，按锁定原型现有视觉与文案呈现 | 刷新/重进后配置不落库且测试请求携带表单参数；测试历史不混问答日志；三视口改前/改后截图拍板；定向单测与守卫绿；锁定原型 sha256 不变 | 是（截图拍板后才验收） | T65,T67 | done（2027-01-01 B22C，截图拍板通过） |
 | T69 | 01 知识库 > 前端 > 资料展示 > 处理模式与原文/分块计数 | 资料列表「处理模式」按真实契约字段 `parse_config.training_type` 显示（分块存储/问答对提取），并同步修正 B19 原型样例中不一致的 `parseConfig.processing_mode`、统一前后端字段映射；资料详情原文长度用 `raw_text_length`、分块数用 `chunk_count` | 字段映射定向单测绿；截图拍板；不再用已加载分块求和 | 是（截图拍板后才验收） | 无 | pending |
 | T70 | 01 知识库 > 前后端 > 资料导入 > 服务端重复判定 | 重复判定改服务端（导入时判定并回传结果），前端按结果出「跳过/覆盖/保留」；覆盖本地与 URL/自定义文本 | 重复判定单测与集成绿；截图拍板；不再依赖前端拉前 100 条 | 是（截图拍板后才验收） | 无 | pending |
 | 01 知识库 > 前后端 > 模型绑定 > 嵌入模型必选与全局回退删除 | T121 | done（2026-12-31 人类拍板通过） | `resolveKbEmbeddingModel` 只读库内 `embedding_model_id`；创建/编辑必选启用嵌入模型；验证 T120 回填结果并提示；`resolveKbTextModel` 缺省自动选模；**不改锁定原型**，src 与原型文案/星号冲突登记待人类确认；单测/截图对照锁定原型拍板 | T120 |
@@ -529,7 +529,6 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 |---|---|---|---|---|---|---|
 | T119 | 05 模型服务 > 前端 > 默认模型功能删除 > 删除页签、卡片、温度与死代码 | 删除 `ai_services_client.tsx` 中默认模型 view/default panel/三卡/回答温度假控件与绑定请求，`lib/ui/ai_services` 中 `DEFAULT_MODEL_CARDS`/`BINDING_ROLE_META` 等默认模型常量，legacy 模型弹窗与 `buildCreateServicePayload` 死代码及相关样式（`fg-ai-default*`/`fg-cs-default*`/`fg-ai-temp*` 等）；对齐锁定原型布局：模型服务只保留服务商单页，不新增/恢复双页签，用量统计保持独立 `/usage` 页并修选中态与返回路径；清理测试/文案中默认模型引用；**禁止修改主原型、README、预览构建或删除原型死代码**，原型文件保持原样 sha256 不变 | `src/` 活动页面（模型服务服务商页、`/usage`、设置中心 v7 三页）无默认模型/回答温度/默认绑定入口与文案；源码检索无默认模型页面/文案/绑定回退残留；三视口改前/改后截图对照锁定原型拍板；锁定原型 sha256 不变；文档/预览参数守卫绿 | 是（截图拍板） | T58,T63 | done（2026-12-31 人类拍板通过） |
 | T121 | 01 知识库 > 前后端 > 模型绑定 > 嵌入模型必选与全局回退删除 | `resolveKbEmbeddingModel` 只读知识库 `embedding_model_id`，缺失抛出带修复指引错误；知识库创建/编辑表单必选已启用嵌入模型（未选阻止保存）；T121 验证 T120 回填结果，无旧绑定保留 null 并在列表/详情/导入前提示配置索引模型；`resolveKbTextModel` 改为 KB `dataset_text_model_id` 优先、缺省自动选模，仅用于导入 QA 抽取/自动索引增强；知识库详情文案区分「文本理解模型」与「问答对话模型」；**禁止修改锁定原型**；`src/` 按锁定原型当前视觉呈现，若原型仍有「未配置/跟随默认」等文案与实现规则冲突，登记原型差异待人类确认，不自行改原型；同步 `retrieval/service.ts`、`ingestion/import_processor.ts`、`model/kb_models.ts`、备份/引用保护与测试 | 回填校验/无旧绑定/缺失阻断/检索与导入解析/引用保护单测与集成；三视口截图对照锁定原型拍板；锁定原型 sha256 不变；差异清单已登记 | 是（截图拍板） | T120 | done（2026-12-31 人类拍板通过） |
-
 ### M18 B19 回流后全原型实现收口（2026-12-31 立项；批次 B29、B30、B31A/B、B32A–C、B33 引用）
 
 > 总原则：`docs/prototype/ragbase_personal.html` 已由用户锁定为只读（sha256=`43e392188eaa2ea9a89baba06b0605f52113d934df077e01f319adde64d9ad4a`），任何批次/窗口禁止编辑、覆盖或生成副本；所有页面效果、交互、文案、状态与功能范围严格按锁定原型实现与验收；原型与实现不符只能改 `src/` 与真实接口；原型未包含的页面/控件/功能（如 `/settings/retrieval`、`/settings/local-models`、占用列表弹窗、专属认证区、向量维度字段等）不擅自新增，统一列入「原型外缺口」待人类确认；所有界面改动仍须三视口/深色截图对照锁定原型并由用户拍板。知识库参照 FastGPT 源码，模型服务与用量统计参照 Cherry Studio 源码（仅用于真实实现细节，不改变原型视觉/功能范围）。 所有前端工作以锁定原型为唯一真源：现有前端代码是旧实现，可删除重写，不保留旧 UI/旧交互/旧文案/旧样式/旧路由/旧弹窗/旧状态与兼容壳，做到原型外旧前端零残留。
@@ -544,7 +543,6 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 | T128 | 00 工程环境 > 站点配置 > 站点配置页 > T60 v2 全量回流 | 对照 B19 T60 最终版（`?pv=site-config`）实现管理员站点配置页全部视觉与控件：仅「品牌标识」（站点名称/Logo 上传/Favicon 上传）与「备案信息」（ICP 备案号）两卡；不含公告、协议 URL、Logo/Favicon URL、账号安全卡；接真实 `/site-config`、`/admin/site-config` 与上传接口，普通用户无入口 | 三视口截图对原型 P0/P1=0；Logo/Favicon 刷新生效、上传类型/大小/尺寸校验、保存失败/权限测试绿；无假保存/无旧字段残留 | 是（截图拍板） | T60 | done（2026-12-31 人类拍板通过） |
 | T129 | 00 工程环境 > 关于与协议 > 关于/隐私政策/用户协议 > T61 v2 全量回流 | 对照 B19 T61（`?pv=about-legal`）实现 `/about`、`/privacy`、`/terms` 全部视觉、排版、返回/导航与响应式；版本/备案/合规信息全部来自站点配置真实接口，无硬编码假版本/假备案 | 三视口截图对原型 P0/P1=0；站点配置变更后页面实时反映；无横向溢出/pageerror | 是（截图拍板） | T61 | done（2026-12-31 人类拍板通过） |
 | T130 | 00 工程环境 > 全项目 > 全原型视觉与功能一致性验收 | 在 T122–T129、T131–T136 及既有实现批次全部完成后，按唯一主原型 `docs/prototype/ragbase_personal.html` 逐路由在云主机采集 1440×900、1000×760、390×844 及原型覆盖的深色视图，与原型逐屏比对；逐控件核对功能/状态/文案/真实接口；同时并入 T134 设计体系验收与 T136 功能体系审计证据；输出「路由→控件→实现→截图证据」验收表与残留清单，残留未清零不得进 T55 | 全路由三视口截图与原型比对 P0/P1=0、无缺失功能/控件/状态/文案、无假按钮/假数据/横向溢出/pageerror；T134/T136 验收表签署；对照验收表逐项签署；残留项全部转人工决策 | 是（全部截图总拍板） | T49–T54,T56–T63,T65–T87,T119–T121,T122–T136 | pending |
-
 ### M19 设计体系落地（2026-12-31 立项；批次 B34A–D 引用）
 
 > 依据 `docs/ui/design_system.md` 与 `docs/ui/design_tokens_draft.json`；锁定原型仍为唯一视觉基准；不修改原型、不引入新 UI 依赖；所有视觉变化须三视口（1440×900/1000×760/390×844）及深色截图拍板。
@@ -555,7 +553,6 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 | T132 | 00 工程环境 > 前端 > 组件库 > 共享组件补齐与组件 API 契约 | 按设计体系补齐并迁移 `src/components/ui` 共享组件：Button、Input/Textarea、Select、FormField、Checkbox、Switch、Card、Table、Drawer、Popover、Tooltip、EmptyState（按实际页面需要实现，不造无消费组件）；统一 variant/size/tone、forwardRef、portal/focus/ESC/focus restore、aria 与状态（default/hover/focus/disabled/loading/error/selected）；只使用语义令牌；补组件测试 | 各组件在真实页面使用并有单测（键盘/焦点/禁用/错误/关闭/焦点归还）；无内联 hex/任意阴影/z-index；无新 UI 依赖；不改变锁定原型视觉；类型检查/lint/定向测试通过 | 否（AI 自检 + 截图记录） | T131 | pending |
 | T133 | 00 工程环境 > 前端 > 样式 > 旧 legacy 样式与字面量迁移清零 | 全量扫描 `src/app/globals.css` 与 `src/**/*.tsx` 的字面色值/字号/字重/圆角/阴影/z-index；替换为 T131 语义令牌或 T132 组件变体；删除锁定原型无入口的旧样式、旧页面段、重复声明与死类；`@layer legacy` 只减不增；补/改守卫测试并修正；按三视口/深色截图回归 | 业务代码零新增字面量（令牌文件、品牌位图色值常量除外）；legacy 选择器与行数明显下降且有清单；无死样式/旧功能样式残留；三视口+深色截图对原型 P0/P1=0；守卫/测试通过 | 是（三视口/深色截图拍板） | T131,T132,B30,B31A/B,B32A/B/C | pending |
 | T134 | 00 工程环境 > 文档 > 设计体系 > 设计体系全领域落地验收 | 只读审查 `design_system.md` 全部体系域（基础令牌/主题色彩/品牌图标/组件/交互异步状态/内容文案/布局信息架构/数据可视化/可访问性/国际化格式化/组件API治理/业务模式/质量门禁）逐项给出证据：文件/测试/截图/守卫；缺口记录为任务不擅自改功能 | 交付《设计体系验收表》，每域有通过/缺口/不适用结论与证据；缺口进入台账或 T55 人工决策；不修改原型与业务代码 | 是（验收表确认） | T131,T132,T133 | pending |
-
 ### M20 功能体系与文档同步（2026-12-31 立项；批次 B35 引用）
 
 > 功能范围与冲突裁决以 `docs/product/functional_system.md` 为准；本轮只同步文档与审计，不新增锁定原型外功能；旧 ADR 仅标历史，不篡改历史决策正文。
@@ -564,7 +561,6 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 |---|---|---|---|---|---|---|
 | T135 | 00 工程环境 > 文档 > 功能体系 > 旧实现文档与功能体系同步、零旧术语守卫 | 在 T119/T120/T121/T122/T128/T129 完成后，同步 `docs/api/api.md`、`docs/api/api_contract.yaml` 说明、`docs/data/data.md`、`docs/platform/architecture.md`、`docs/platform/delivery.md`：删除/标记已移除的长期记忆、默认模型/绑定/备用、旧设置页、旧站点配置字段、全量备份、旧全局资料页；在 `docs/engineering/decisions.md` 顶部/相关 ADR 标注“历史决策，已被功能体系取代”而不篡改历史正文；新增文档守卫扫描活跃文档禁用旧功能词（允许标记为已移除/历史） | 活跃文档不再把旧功能写成当前能力；API/数据/架构/交付与 functional_system 一致；文档守卫绿；无编造接口/表；原型 sha256 不变 | 否 | T119,T120,T121,T122,T128,T129 | pending |
 | T136 | 00 工程环境 > 文档 > 功能体系 > 全模块权限/状态机/接口映射与已移除功能审计 | 按 `functional_system.md` §2 角色权限、§4 模块功能、§6 接口映射、§7 状态机、§9 已移除功能逐模块只读核对实际实现与文档：认证、对话/RAG、知识库、导入、模型服务、用量、设置三页、站点配置、关于协议、跨用户隔离/权限/状态/备份范围/旧功能残留；输出缺口表（路径|ID|状态|真实卡点|依赖） | 交付《功能体系验收/缺口表》；每项有源码/接口/测试/截图证据；已移除功能零入口/零调用/零旧文案；权限与状态机无越权/假状态；缺口进入台账或 T55 人工决策，不改业务代码 | 是（缺口表确认，涉及人类决策项） | T122–T129,T119–T121,T135 | pending |
-
 ## 6. 人类必须介入的节点汇总
 
 1. **T00/T02 环境**：远程仓库已创建为 `CJLOdyssey/ragbase-personal`（public）；若云主机无 root 或无法安装 PostgreSQL 19.0 + pgvector 1.0.0、Redis 8.12.2，需要人类安装或提供测试连接串。
@@ -585,7 +581,6 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 13. **模型服务三轮的人类节点（原批次 27；现 B27A–C）**：T118 校对前须先由人类确认 Web 部署形态下本地模型运行时承载方式（选项：A 服务端托管 Ollama/OVMS/本地推理进程并由 RagBase 管理下载与参数；B 仅管理远程本地运行时连接与模型目录，不提供下载；C 其他），确认后按 Cherry 本地模型页对齐；T115–T118 中带「是（截图拍板）」的界面改动（服务商费用计算抽屉、API 选项抽屉、首次配置向导、本地模型页与参数抽屉）须交改前/改后三视口（1440×900 / 1000×760 / 390×844）截图拍板后才验收；不做权限配置、协作者、标签、定时任务等团队功能；T114 已撤回，不重开翻译模型/绘画模型/快速模型/对话命名与翻译设置。
 14. **默认模型删除的人类节点（原批次 28；现 B28A、B28B）**：T119/T121 的界面改动（模型服务仅剩服务商/用量、用量页导航选中、知识库必选嵌入模型、知识库未配置嵌入模型提示、知识库模型文案区分）须交改前/改后三视口（1440×900 / 1000×760 / 390×844）截图拍板后才验收；T120 删表迁移前先备份并在执行窗报备，迁移须在 DROP `model_bindings` 前完成知识库 `embedding_model_id` 回填，执行后核对回填与自动选模规则；T119 修改原型前须与并行原型窗口协调，不覆盖其未提交改动。
 15. **全原型回流的人类节点（原批次 29–33；现 B29、B30、B31A/B、B32A–C、B33）**：T122–T129 的全部界面/交互改动须提交改前/改后三视口截图（原型覆盖深色时含深色）与原型比对并由人类拍板；T130 全站最终验收须由人类对全路由截图表总拍板；未拍板不得验收、不合入，T55 须待 T130 验收表签署后开工。
-
 ## 7. 进度记录模板
 
 每次触发结束在对应任务行更新状态，并在下方追加一条记录：
@@ -599,7 +594,6 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 - 阻塞或人类动作：
 - 下一步：
 ```
-
 ## 8. 执行记录
 
 （由定时任务按时间追加，禁止预填未执行结果）
@@ -699,7 +693,6 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 - 验证：`node scripts/generate_tokens.mjs --check` 通过；`npx vitest run tests/unit/design_tokens_guard.test.ts` 3/3 通过；其余定向门禁见本轮提交说明。
 - 标阻塞 1（需用户授权删除生产数据）：账号下验证残留——知识库「模型链路验证（临时）」`c55c4a33-906e-4044-a9b0-f5f2edec241c`、文档 `ragbase_test.txt` `0cc4ac5a-3a27-4cce-b663-d99b2d445b69`、会话 `b022741a-9bb2-488a-a430-c2ed72395f59` 及 run `d2e5b34c-9151-43e3-80f3-cf331ac2e72a`，另有大量 `MODEL_UNAVAILABLE` 失败 run。下一步：用户确认后按知识库→文档→会话顺序删并复验会话列表为空态。
 - 标阻塞 2（需单独一轮）：task#17「复核第二批断言并扩充真实执行覆盖」（batch3 KB/DOC/CHAT/设置/安全 + batch4 全路由契约扫描）未纳入本轮；原因是新增测试面与本次文档/机制改动无耦合，混批会拉长 CI 且不利回滚。下一步：作为独立一轮执行，先出 batch3 断言清单再实现。
-
 ## 2026-12-27（阻塞项执行）B3 第二阶段 + task#17 + 生产验证数据清理
 
 - 结果：done（三项全部执行，task#17 的登录态断言仍标阻塞）
@@ -1171,14 +1164,11 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 - 状态：用户 2026-12-31 确认「通过了」，T61 验收通过；批次 19 八个视图全部通过，未提交，待整批一次提交推送。
 ### 2026-12-31 批次 19 模型服务入口统一（待拍板）
 - 桌面+移动侧栏均移除模型服务；桌面与移动端统一为账号菜单网页浮层（6 项，移动端不再用底部抽屉或独立「我的」页）；随后修复个人菜单功能页顶栏：设置（手机壳内）/用量统计/模型服务/关于/站点配置的折叠按钮改为返回，桌面独立设置窗口保留右上角关闭，桌面功能页保留原侧栏布局、个人菜单浮层不含折叠按钮；专项 86 项、设置 101 项、五套回归全绿、切片+守卫 17 项通过；看板 output/ia_v2/personal_nav_fix/ 四张待拍板；未提交未推送。 另：关于页底部重复「返回对话」按钮已移除（仅留顶栏返回，相关样式清理），`test_about_legal_v2` 105 项通过，看板 `output/ia_v2/about_back_removal/` 四张待拍板；未提交未推送。 另：站点配置页功能取舍改版——仅保留「品牌标识」（站点名称 / Logo 上传 / 浏览器图标上传）与「备案信息」（ICP 备案号）两张卡片；移除 Logo 地址、Favicon 地址、隐私政策地址、用户协议地址、全站公告与账号安全卡片（协议地址回退站内页面）；`test_site_config_v2` 84 项、`test_about_legal_v2`/认证回归与文档守卫全绿，看板 `output/ia_v2/site_config_tradeoff/` 四张待拍板；未提交未推送。；最后轮审计：修移动模型名/时区截断与知识库深色主题，设置兼容 ragbase.theme；新增 final_round_audit 158 项，七套回归与守卫 17 项全绿，看板 output/ia_v2/final_round/ 六张待拍板，未提交未推送。
-
 ### 2026-12-31 批次 B17（T52→T53→T54 已拍板 A/A/A 并完成闭环）
 - T52：启动本地 PG19（55432）+pgvector 1.0.0 与 Redis（6379），`ragbase_test` 就绪；`TEST_DATABASE_URL` 写入 `config/.env.local`（600、不入库）；`package.json` 的 `test:integration` 改为 `node --env-file-if-exists=config/.env.local node_modules/vitest/vitest.mjs run ...` 自动加载本地配置（修复迁移测试顶层读取失败），README 补建库/迁移/清理步骤；16 个 integration 文件分 4 片串行共 108 用例全过，日志 `output/b17/integration_summary.txt`。
 - T53：`docs/prototype/README.md`「导出切片」补入仓口径（A 长期接受），守卫 17/17 通过。T54：三项均 A 口径落台账与 `docs/product/functional_system.md` §4.5，实现归下游批次。验证：prettier --check 通过；主原型 sha256 仍 `43e392188eaa2ea9a89baba06b0605f52113d934df077e01f319adde64d9ad4a` 未变；未改业务源码/契约/迁移/锁定原型；下一步 B14/B25/B26/B27 依赖已解锁。
-
 ### 2026-12-31 15:55 T119（B28A 前端清理，已验收）
 - 结果：done（2026-12-31 人类拍板通过）；改动：模型服务单页去默认模型与绑定、`/usage` 独立页选中态/返回、设置旧入口/旧路由清理、legacy 样式与测试同步、台账；锁定原型只读 sha256 `43e392188eaa2ea9a89baba06b0605f52113d934df077e01f319adde64d9ad4a`；验证：typecheck、改动文件 eslint、unit 85 文件 594 用例、build 全绿；证据：`output/ia_v2/b28a_cleanup/`（`review.md`、`board_{1440x900,1000x760,390x844}.png`、`impl_*.png`、`proto_*.png`、`interaction_check.json`）；人类动作：已完成拍板（2026-12-31，确认通过）；下一步：B28B(T120→T121)。
-
 ### 2026-12-31 B32B（T128 站点配置 v2 → T129 关于/隐私/协议 v2，已验收）
 - 结果：done（2026-12-31 人类拍板通过，三视口/深色截图对照通过）；改动：T128 站点配置页仅留「品牌标识」（站点名称/Logo/浏览器图标）与「备案信息」（ICP 备案号）两卡，接入真实 `/site-config`、`/admin/site-config` 与上传接口；上传后端向后兼容扩展 `kind=logo|favicon`（校验类型/大小/尺寸/SVG 消毒、审计与对应字段写回），普通用户无入口；T129 关于/隐私政策/用户协议按锁定原型回流（真实站点配置与 `APP_VERSION`，无硬编码假版本/假备案；吸顶返回、目录与滚动高亮、移动折叠目录、回到顶部、页脚备案/协议切换）。
 - 验证：定向 vitest 9 文件 53 用例通过（含契约、设计令牌、反馈契约、路由守卫）；`site_config.integration.test.ts` 5/5 通过；`npx tsc --noEmit`、改动文件 ESLint 通过；隔离生产构建通过；真实浏览器端到端验证 `ALL_CHECKS_PASSED`（Logo/Favicon 真实上传与校验、保存失败内联、403 权限拒绝、配置实时反映、目录/滚动/移动折叠、无 pageerror/横向溢出）；三视口截图差异 site_config 0.303%/0.425%/0.203%、about 0.499%/0.765%/0.656%、privacy 0.444%/0.755%/0.735%、terms 0.382%/0.651%/0.657%（残差来自原型演示版本/ICP/账号邮箱与真实数据差异）。
@@ -1189,7 +1179,6 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 - 验证：`node scripts/generate_tokens.mjs --check` 幂等一致；定向 vitest 5 文件 62 用例通过（设计令牌守卫、主题令牌守卫、认证表单、认证表单结构合同含 auth-v2 断言、反馈契约）；`tests/integration/auth.integration.test.ts` 14/14 通过（隔离测试库）；`npx tsc --noEmit`、改动文件 ESLint、改动文件 Prettier 检查、生产构建通过；`tests/e2e/auth.spec.ts` 10/10 通过（含新增「5 次错误后 429 倒计时锁定」「清除 reset_ticket 后提交回到邮箱步骤提示会话失效」）；三视口（1440×900 / 1000×760 / 390×844）× 浅/深 共 18 组截图对照锁定原型：P0/P1=0，最大差量 0.314%（残差仅剩原型未内嵌 `Outfit` 品牌字体回退系统字形的品牌字标字宽约 4px，属 P2），无 pageerror、无横向溢出。
 - 证据：`output/b32a/`（`prototype/`、`after/`、`diff/`、`diff_report.json`）；锁定原型只读 sha256 `43e392188eaa2ea9a89baba06b0605f52113d934df077e01f319adde64d9ad4a`。
 - 人类动作：已完成拍板（2026-12-31，确认通过）；下一步：继续 B32C（T130 收口链路前）。
-
 ### 2026-12-31 B14（T49 模型服务基础页核对与真实接口收口，已验收）
 - 结果：done（2026-12-31 用户回复「通过」拍板）；按锁定原型 v44 重写 `src/app/(app)/ai-services/`（服务商分组/搜索筛选/启停、密钥与地址动作、模型分组/能力标签/增删改、基础浮层，全部真实 `/api/v1/model-services*` 与 `/api/v1/models*` 接口；删除旧 `model_service_cherry.module.css`；`icons.tsx` +10 图标、`lib/ui/ai_services.ts` 增 `validateBaseUrlInput`、单测 +9 例），未改锁定原型（sha256 `43e39218…` 未变）；B25–B27 Cherry 增量留后续批次。验证：tsc/ESLint/Prettier、定向单测 7 文件 72 例、`models.integration.test.ts` 10/10、生产构建、三视口×浅/深截图（0.33%–0.65%，无溢出/pageerror/console error）、真实接口交互 22/22 通过；证据 `output/b14/`（`review.md`、`diff_report.json`、`api_flow_report.json` 及 `before/`、`prototype/`、`after/`、`diff/`、`states/`、`boards/`）。下一步：本批提交推送完成；后续 B22A/B25 等依赖已解锁。
 ### 2026-12-31 B28B/B29B 收口（T120/T121/T122，已验收）
@@ -1197,7 +1186,6 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 - 2027-01-01 B22A/T67：model_type 枚举新增 `rerank`（校验/0027 迁移 check/契约与测试/连接测试 POST `/rerank`/UI kinds→rerank 折算对齐 v44 无视觉差异）；新增 `resolveRerankModel`（显式 id 严格解析，缺省按服务启用顺序取首个启用 rerank，无则 null 关闭重排）；引用保护沿用知识库并在 T65 检索配置落库时接入检索引用；验证：定向单测 9 文件 81 用例、models 集成 11 用例（含 rerank 新建与缺省按服务顺序选择）、preflight 全绿，原型 sha256 未变；下一步 B22B/T65→T66 同窗。
 - **2027-01-01 B35-A/T135 旧实现文档同步与零旧术语守卫**（done）｜提交见 git 历史｜改动 `api.md`/`data.md`/`architecture.md`/`delivery.md`/`decisions.md`/台账 + 新增 `tests/unit/docs_legacy_terms_guard.test.ts`｜证据 `output/b35a/`（改动清单、守卫命中/例外清单、命令输出）；锁定原型 sha256 未变。
 - 2027-01-01 B22B/T65→T66：新增用户级检索配置表与 GET/PATCH `/api/v1/settings/retrieval`（11 字段、默认回落 config.rag、模型引用保护 409）；chat/service 与 KB search 改读应用级参数，rerank 走 `/rerank` 模型 API（缺省按服务顺序取首个启用 rerank，无则关闭），问题优化按 extensionModelId 选模，limit 走资料 token 预算裁剪，评测阈值未改；设置页检索入口登记为原型外缺口待人类确认，锁定原型未改（sha256 未变）。验证：tsc/ESLint/Prettier、定向单测 9 文件 86 例、retrieval_settings 3 例、retrieval 9 例、chat 11 例、models 11 例、database_migration 4 例、preflight 全绿；下一步 B22C/T68。
-
 ### 2027-01-01 B32C（T126 对话原型全量回流，实现完成待拍板）
 - 结果：**awaiting_human**（等待用户查看 `output/b32c/` 三视口/深色改前改后与锁定原型逐屏看板后拍板；拍板前不标 done）。
 - 改动：对话首页与 `/chat/[id]` 按锁定原型 `?pv=chat` 回流——用户附件全量卡片（不折叠）、暖米灰用户气泡、思考区动态状态（正在思考/思考完成/思考中断 + 计时 + 收起展开，不固定显示「回答依据」）、正文引用编号无底色、粗体/行内代码/链接、引用文件卡片与 `+N` 单行溢出展开、引用来源抽屉（引用计数/排名/上下条/原文档已删除态）、反馈保存与再次点击取消、等待/慢响应/失败/停止态；新增 `src/app/(app)/chat/[id]/chat_refs.tsx`、`src/lib/ui/file_type_icons.ts`、`src/components/composer/file_type_icon.tsx`；`src/components/shell/app_shell.tsx` 增加对话页顶栏居中标题（唯一目录清单外文件，纯展示）；`src/app/globals.css`/`design_tokens.json` 新增 `--color-user-bubble` 与对话令牌化样式；后端 `ChatRunDto` 增加 `attachments`，新增 `DELETE /api/v1/chat/runs/{id}/feedback`（`feedback_service.deleteRunFeedback`）并同步 `docs/api/api_contract.yaml`；定向单测 `tests/unit/ui_chat_page.test.ts` 更新旧断言并新增 4 条 T56 helpers 用例。
@@ -1205,4 +1193,6 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 - 证据：`output/b32c/`（`before/`、`after/`、`prototype/`、`diff/`、`diff_report.json`、`after_report.json`、`before_report.json`、`review.md`、`state_interaction_matrix.md`）；锁定原型 sha256 `43e392188eaa2ea9a89baba06b0605f52113d934df077e01f319adde64d9ad4a` 未变。
 - 已知缺口（只登记不改原型）：① 原型 T56 新类缺 CSS，按语义令牌补齐；② 原型/后端无 tool/skill 事件与数据模型，未新增 UI；③ 无积分体系；④ 后端无独立 contexts 计数；⑤ 管理记忆入口改为对话内长期记忆弹窗（`/settings/memory` 无路由）；⑥ 附件仅知识库文档；⑦ 思考时长近似与 SSR 确定性。
 - 人类动作：待拍板；下一步：拍板通过后标 done，再进 T130/后续批次。
-
+### 2027-01-01 B22C（T68 搜索测试请求参数化，已验收）
+- 结果：done（2027-01-01 用户回复「通过」拍板三视口改前/改后看板）；`POST /knowledge-bases/{kbId}/search` 接收 11 项搜索测试表单字段（仅覆盖本次请求、不落库），缺省取应用级检索配置并回落 `config.rag`；删除 `src/lib/retrieval/kb_search_config.ts` 与 `kb.settings.search` 读写/旧保存入口；`limit` 做引用 token 预算裁剪；重排走 `rerankModelId`（缺省首个启用 rerank、无则关闭），问题优化走 `extensionModelId`/`extensionBg`；前端确认后仅内存回填并随 `/search` 带参，刷新/重进回到应用级配置；`GET /retrieval-logs` 只返回 `session_id IS NULL` 记录。
+- 验证：定向单测 3 文件 63 例、`retrieval.integration.test.ts` 10 例、守卫 26 例、tsc/ESLint/Prettier 通过；`npm run ci:impact` 无 blockers；锁定原型 sha256 未变；证据 `output/b22c_t68/{before,after,boards}/`。本地 4GiB 主机 `next build` OOM，截图用同工作区 next dev；并行窗口 W1 未提交文件未触碰。

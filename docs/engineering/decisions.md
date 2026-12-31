@@ -94,6 +94,7 @@
 | ADR-0071 | 参照界面复刻取证纳入 `docs/ui/ui.md` §9，参考图与回归基线分离 |
 | ADR-0072 | 索引增强别名与源分块分池取候选（批次 13 T47） |
 | ADR-0073 | 冻结 v1 评测集不改，新建 v1.1 修正评测注记并重跑（批次 20） |
+| ADR-0074 | 知识库搜索测试参数化与不落库，历史仅取独立测试日志（B22C/T68，取代 ADR-0068） |
 
 已接受条目不可改写；被取代的条目在其「复审条件」中注明后仍保留。
 
@@ -1177,7 +1178,7 @@ AMD `DeepSeek-V4.1-Flash` 真实流式成功（首事件/首内容 9884ms、总 
 - 备选方案：①让搜索接口按请求体透传草稿配置——无法验证「保存后生效」，拒绝；②同步改造对话链路按 KB 配置——超出本批范围且影响已过门禁的评测基线，留待独立评估。
 - 影响：`src/lib/retrieval/{kb_search_config,query_optimize,rerank,service,validation}.ts`、`src/app/api/v1/knowledge-bases/[id]/search/route.ts`、`src/lib/ui/kb_detail.ts`、`src/app/(app)/knowledge-bases/[id]/knowledge_base_detail_client.tsx`、`docs/api/{api_contract.yaml,api.md}`。
 - 证据：定向单测 8 文件 84 例通过；3121 实测保存 `settings.search`（local/limit 3/similarity 0/关闭重排与问题优化）后默认检索返回 `search_mode=keyword/top_k=3/threshold=0/rerank_applied=false/query_optimized=false`；恢复原配置后返回 `rag` 命中 1 条。
-- 复审条件：若要求对话问答应用单 KB 搜索配置，需评估对 `RAG_*` 全局配置、评测基线（`output/eval_v2_batch9.json`）与既有会话的影响后另行立批。
+- 复审条件：若要求对话问答应用单 KB 搜索配置，需评估对 `RAG_*` 全局配置、评测基线（`output/eval_v2_batch9.json`）与既有会话的影响后另行立批。（ADR-0074 已取代本条的 `settings.search` 持久化口径：搜索测试参数随请求发送、不落库。）
 
 ## ADR-0069：索引增强、检索去重与质量分、回答置信度、索引版本回溯、切分规则扩展（批次 10）
 
@@ -1249,3 +1250,18 @@ AMD `DeepSeek-V4.1-Flash` 真实流式成功（首事件/首内容 9884ms、总 
 - 影响：新增 `tests/fixtures/ai_eval_v1_1.json`、`tests/unit/ai_eval_v1_1_dataset_guard.test.ts`；更新 `tests/fixtures/README.md`、`docs/product/product.md`、`docs/status/development_task_queue.md`、`docs/engineering/decisions.md`；未改 `ai_eval_v1.json`、评测脚本、阈值、生产代码、API、数据库迁移、依赖或环境变量。
 - 证据：`output/eval_v1_1_batch20_rerank.json`（最终 7/7 通过）、`output/eval_v1_1_batch20_rerank_annotation_v1.json`、`..._annotation_v1_run2.json`、`..._annotation_v2.json` 与 `tmp/eval_v1_1_batch20_rerank*.log`（均 gitignored）；守卫 3 例通过；真实 Key 未入库/入报告。
 - 复审条件：后续若再发现注记遗漏，继续新建 v1.2 而非修改 v1/v1.1；评测模型或检索配置变更后需重跑重新记录，不以本次结果外推所有配置；生产默认非重排配置仍按既有记录保留为非官方门禁口径。
+
+
+## ADR-0074：知识库搜索测试参数化与不落库，历史仅取独立测试日志（B22C/T68，取代 ADR-0068）
+
+- 背景：ADR-0068 让 `POST /api/v1/knowledge-bases/{kbId}/search` 读取知识库 `settings.search` 作为缺省；T65/T66 已改为应用级检索配置（`GET/PATCH /api/v1/settings/retrieval`，缺省回落 `config.rag`）并让问答检索读应用级参数。锁定原型 v43 搜索配置弹窗（`DatasetParamsModal`，三页签 11 项参数）只回填本次测试表单，不提供保存到知识库的动作；继续持久化 `kb.settings.search` 会与原型口径冲突并在刷新/重进后产生非预期配置残留。
+- 决定：
+  1. `POST /api/v1/knowledge-bases/{kbId}/search` 严格只接受 `query`、旧兼容字段 `top_k`/`threshold`/`search_mode` 与 11 个可选 camelCase 表单字段：`searchMode`（local/embedding/mixed）、`embeddingWeight`（0.1–0.9）、`usingReRank`、`rerankModelId`（UUID 或 null）、`rerankWeight`（0.1–1）、`rerankCandidateNum`（整数 10–100）、`similarity`（0–1）、`limit`（整数 100–20000）、`usingExtensionQuery`、`extensionModelId`（UUID 或 null）、`extensionBg`（≤2000 字符，trim）。表单字段仅覆盖本次请求，不落库；`searchMode`/`similarity` 优先于 `search_mode`/`threshold`；`searchMode` 映射 keyword/vector/hybrid。
+  2. 删除 `src/lib/retrieval/kb_search_config.ts` 及保存/读取 `kb.settings.search` 的代码；知识库搜索配置旧入口与重复保存处理器移除，`PATCH /knowledge-bases/{id}` 更新设置时剔除遗留 `search` 键；搜索路由缺省取用户应用级检索配置并回落 `config.rag`，忽略知识库 `settings.search`。
+  3. 重排使用 `rerankModelId`（缺省应用级配置；为空时取首个启用的 rerank 模型，无则关闭本次重排），调用 `/rerank` API，候选上限夹紧 100，`RAG_RERANK_THRESHOLD` 评测阈值不改；问题优化使用 `extensionModelId`（为空时由 `ModelGateway.resolveChatModel` 自动选模），仅 `usingExtensionQuery` 为真且 `extensionBg` 非空时调用，3 秒超时/失败回落原句；`limit` 作为引用正文总 token 预算裁剪 `citations`，日志的 `hit_count`/分数范围/`auto_index_hit_count` 均基于裁剪后的结果。
+  4. 前端搜索配置弹窗只把确认后的表单写入组件内存并随本次 `/search` 请求发送，刷新/重进后回到应用级配置；测试参数表引用上限优先展示响应 `limit`（历史无 `limit` 回落 `top_k`）。
+  5. `GET /api/v1/retrieval-logs` 仅返回 `session_id IS NULL` 的知识库独立搜索测试日志，排除带会话/run 的问答检索日志；不改锁定原型、README、预览参数与评测阈值。
+- 备选方案：①继续保存到 `kb.settings.search` 并把请求参数同时落库——与锁定原型无保存动作冲突且刷新后残留，拒绝；②新增知识库级配置表迁移——超出本批且应用级检索配置已覆盖默认值，拒绝；③只改前端不改路由——服务端仍会读取遗留 `kb.settings.search` 导致刷新/重进结果漂移，拒绝。
+- 影响：`src/lib/retrieval/{validation,service,logs}.ts`、`src/lib/chat/prompts.ts`（导出 `truncateToTokenBudget`）、`src/app/api/v1/knowledge-bases/[id]/search/route.ts`、`src/lib/ui/kb_detail.ts`、`src/app/(app)/knowledge-bases/[id]/knowledge_base_detail_client.tsx`、删除 `src/lib/retrieval/kb_search_config.ts`、`tests/unit/{ui_kb_detail,retrieval_scoring,query_optimize}.test.ts`、`tests/integration/retrieval.integration.test.ts`、`docs/api/{api_contract.yaml,api.md}`、`docs/{platform/architecture.md,engineering/decisions.md,status/development_task_queue.md}`。
+- 证据：定向单测 `ui_kb_detail`/`retrieval_scoring`/`query_optimize` 3 文件 63 例通过；`tests/integration/retrieval.integration.test.ts` 10 例通过（含 11 字段请求覆盖不落库、缺省回落应用级配置、带 `session_id` 问答日志不出现在测试历史）；`npx tsc --noEmit`、改动文件 ESLint/Prettier、`api_contract_guard`/`docs_structure_guard`/`prototype_preview_param` 守卫通过；锁定原型 sha256 复核为 `43e392188eaa2ea9a89baba06b0605f52113d934df077e01f319adde64d9ad4a`。三视口（1440×900、1000×760、390×844）改前/改后对比板见 `output/b22c_t68/boards/`（默认值/搜索过滤/本次结果/刷新不落库 4 组），已于 2027-01-01 用户回复「通过」拍板，回写台账并提交推送。本地 4GiB 主机 `next build` 被 OOM Kill，截图改用同工作区 next dev 服务拍摄，生产构建交由 CI。
+- 复审条件：若后续要求把搜索测试参数按知识库或个人持久化，须另立批次并新增显式配置接口/页面（锁定原型设置中心只有 account/preferences/data 三页，不得偷加 `/settings/retrieval` 页面或路由）；若新增/调整检索表单字段须同步更新请求校验、契约双向守卫与原型外缺口登记。

@@ -45,6 +45,10 @@ interface SearchBody {
   degraded: boolean;
   top_k: number;
   threshold: number;
+  limit?: number;
+  rerank_applied?: boolean;
+  query_optimized?: boolean;
+  rewritten_query?: string | null;
   hit_count: number;
   latency_ms: number;
   citations: Array<{
@@ -1125,6 +1129,98 @@ describe('hybrid retrieval and retrieval logs', () => {
     expect(rows.rows.filter((row) => row.user_id === userA.user.id)).toHaveLength(2);
     expect(rows.rows.filter((row) => row.user_id === userB.user.id)).toHaveLength(1);
     expect(rows.rows.find((row) => row.user_id === userB.user.id)?.query).toBe('logtoken beta');
+  });
+
+  it('applies request-scoped 11-field search test params without writing KB settings and hides chat logs from history', async () => {
+    const user = await login('retrieval-form-overrides@example.test');
+    const kbId = await createKb(user.cookie, 'Form Override KB');
+    const longText = `搜索测试参数覆盖命中内容${'甲'.repeat(300)}`;
+    await seedDocumentChunk({
+      userId: user.user.id,
+      kbId,
+      docName: 'policy.txt',
+      text: longText,
+      embedding: queryVector(),
+    });
+    const baselinePatch = await patchRetrievalRoute(
+      makeRequest('/api/v1/settings/retrieval', {
+        method: 'PATCH',
+        cookie: user.cookie,
+        body: {
+          searchMode: 'mixed',
+          similarity: 0.35,
+          limit: 5000,
+          usingReRank: false,
+          usingExtensionQuery: false,
+        },
+      }),
+    );
+    expect(baselinePatch.status).toBe(200);
+    embeddingServer.reset();
+    const overridden = await search(user.cookie, kbId, {
+      query: '搜索测试参数覆盖命中内容',
+      searchMode: 'local',
+      embeddingWeight: 0.4,
+      usingReRank: true,
+      rerankModelId: null,
+      rerankWeight: 0.5,
+      rerankCandidateNum: 30,
+      similarity: 0.6,
+      limit: 120,
+      usingExtensionQuery: false,
+      extensionModelId: null,
+      extensionBg: '不应调用',
+    });
+    expect(overridden.status).toBe(200);
+    const overriddenBody = overridden.body as SearchBody;
+    expect(overriddenBody.search_mode).toBe('keyword');
+    expect(overriddenBody.threshold).toBe(0.6);
+    expect(overriddenBody.limit).toBe(120);
+    expect(overriddenBody.top_k).toBe(5);
+    expect(overriddenBody.rerank_applied).toBe(false);
+    expect(overriddenBody.query_optimized).toBe(false);
+    expect(overriddenBody.citations).toHaveLength(1);
+    expect(overriddenBody.citations[0]!.text.length).toBeLessThanOrEqual(120);
+    expect(embeddingServer.requests).toHaveLength(0);
+    expect(retrievalEvents().at(-1)).toMatchObject({
+      search_mode: 'keyword',
+      threshold: 0.6,
+      answer_type: 'rag',
+    });
+    const kbSettings = await pool.query<{ settings: Record<string, unknown> | null }>(
+      'SELECT settings_json AS settings FROM knowledge_bases WHERE id = $1',
+      [kbId],
+    );
+    expect(kbSettings.rows[0]?.settings?.search).toBeUndefined();
+
+    const fallback = await search(user.cookie, kbId, { query: '搜索测试参数覆盖命中内容' });
+    expect(fallback.status).toBe(200);
+    const fallbackBody = fallback.body as SearchBody;
+    expect(fallbackBody.search_mode).toBe('hybrid');
+    expect(fallbackBody.threshold).toBe(0.35);
+    expect(fallbackBody.limit).toBe(5000);
+    expect(fallbackBody.top_k).toBe(5);
+    expect(fallbackBody.citations[0]!.text).toBe(longText);
+
+    const sessionResult = await pool.query<{ id: string }>(
+      "INSERT INTO chat_sessions (user_id, title) VALUES ($1, '问答会话') RETURNING id",
+      [user.user.id],
+    );
+    const sessionId = sessionResult.rows[0]!.id;
+    await pool.query(
+      `INSERT INTO retrieval_logs
+         (user_id, session_id, query, kb_ids, search_mode, top_k, threshold, hit_count, latency_ms, rerank_enabled, sources_json)
+       VALUES ($1, $2, '对话问答检索', ARRAY[$3::uuid], 'hybrid', 5, 0.35, 1, 20, false, '[]'::jsonb)`,
+      [user.user.id, sessionId, kbId],
+    );
+    const logs = await listLogs(user.cookie, `?kb_id=${kbId}`);
+    expect(logs.status).toBe(200);
+    const logBody = logs.body as RetrievalLogBody;
+    expect(logBody.pagination.total).toBe(2);
+    expect(logBody.items).toHaveLength(2);
+    expect(logBody.items.every((item) => item.query !== '对话问答检索')).toBe(true);
+    const allLogs = await listLogs(user.cookie);
+    expect((allLogs.body as RetrievalLogBody).pagination.total).toBe(2);
   });
 
   it('reads application-level retrieval settings and falls back to config.rag defaults without a saved row', async () => {

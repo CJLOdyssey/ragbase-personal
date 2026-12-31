@@ -8,6 +8,7 @@ import { ModelGateway } from '@/lib/model/gateway';
 import { resolveKbEmbeddingModel } from '@/lib/model/kb_models';
 import { EMBEDDING_DIMENSION } from '@/lib/model/provider_client';
 import type { ResolvedModelConfig } from '@/lib/model/service';
+import { estimateTextTokens, truncateToTokenBudget } from '@/lib/chat/prompts';
 import {
   applyRankingBoost,
   computeQualityScore,
@@ -78,6 +79,8 @@ export interface SearchKnowledgeResult {
   rewritten_query: string | null;
   /** 因内容重复被折叠、未占 topK 的候选数量。 */
   deduped_count: number;
+  /** 本次生效的最大 token 引用上限；仅搜索测试请求传入时返回。 */
+  limit?: number;
 }
 
 export interface RetrievalRerankConfig {
@@ -116,6 +119,31 @@ export interface SearchKnowledgeInput {
   rerank?: RetrievalRerankConfig;
   /** 复合问题拆解：开启后拆分问句并行检索并按 chunk 合并去重；缺省关闭。 */
   queryDecomposition?: { enabled: boolean };
+  /** 引用文本总 token 预算；缺省不裁剪（对话链路在 prompt 组装阶段按配置裁剪）。 */
+  limitTokens?: number;
+}
+
+function applyCitationTokenBudget(
+  citations: RetrievalCitation[],
+  limitTokens: number | undefined,
+): RetrievalCitation[] {
+  if (limitTokens === undefined) return citations;
+  let remaining = Math.max(0, Math.floor(limitTokens));
+  const trimmed: RetrievalCitation[] = [];
+  for (const citation of citations) {
+    if (remaining <= 0) break;
+    const fullCost = estimateTextTokens(citation.text);
+    if (fullCost <= remaining) {
+      trimmed.push(citation);
+      remaining -= fullCost;
+      continue;
+    }
+    const text = truncateToTokenBudget(citation.text, remaining);
+    if (!text) break;
+    trimmed.push({ ...citation, text });
+    remaining -= estimateTextTokens(text);
+  }
+  return trimmed;
 }
 
 interface CandidateRow {
@@ -832,7 +860,7 @@ export async function searchKnowledgeChunks(
   const rerankFallbackReason: RerankFallbackReason | null = selection.fallbackReason;
   const rerankScores = rerankApplied ? (rerankOutcome?.scores ?? null) : null;
 
-  const citations: RetrievalCitation[] = ranked.map(
+  const rankedCitations: RetrievalCitation[] = ranked.map(
     ({ candidate, score, keywordScore, vectorScore }) => ({
       kb_id: candidate.kbId,
       document_id: candidate.documentId,
@@ -854,6 +882,7 @@ export async function searchKnowledgeChunks(
       document_deleted: false,
     }),
   );
+  const citations = applyCitationTokenBudget(rankedCitations, input.limitTokens);
 
   const sources: RetrievalSourceSummary[] = citations.map((citation) => ({
     kb_id: citation.kb_id,
@@ -871,7 +900,9 @@ export async function searchKnowledgeChunks(
   const latencyMs = Math.max(0, Math.round(performance.now() - startedAt));
   const hitCount = citations.length;
   const orderedMinScore =
-    ranked.length > 0 ? roundScore(Math.min(...ranked.map((item) => item.score))) : null;
+    citations.length > 0
+      ? roundScore(Math.min(...citations.map((citation) => citation.similarity)))
+      : null;
   // 过滤前分布：用于区分“库里确实没有”和“只差分毫被阈值挡掉”。
   // 只统计过线候选的分数会让零命中时 max_score 为空，等于放弃诊断能力。
   // 未重排时，候选最终分含索引增强排序增益；max_score 必须与 selected 的 min_score 同口径，
@@ -989,5 +1020,6 @@ export async function searchKnowledgeChunks(
     query_optimized: Boolean(input.rewrittenQuery && input.rewrittenQuery !== input.query),
     rewritten_query: input.rewrittenQuery ?? null,
     deduped_count: dedupedCount,
+    ...(input.limitTokens !== undefined ? { limit: input.limitTokens } : {}),
   };
 }
