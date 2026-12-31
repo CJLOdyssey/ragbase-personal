@@ -1,10 +1,13 @@
 import 'server-only';
+import { and, eq, isNull } from 'drizzle-orm';
 import type { ReasoningEffort } from '@/lib/model/validation';
 import { getServerConfig } from '@/lib/config/server';
+import { getDb } from '@/lib/db/client';
+import { models } from '@/lib/db/schema';
 import { AppError } from '@/lib/errors/app_error';
 import { streamChatCompletion, type ChatMessage, type ChatStreamEvent } from './chat_client';
 import { EmbeddingRequestTooLargeError, requestEmbeddingBatch } from './embedding_client';
-import { EMBEDDING_DIMENSION } from './provider_client';
+import { resolveEmbeddingRequestConfig } from './embedding_dimension';
 import { resolveModelById, type ResolvedModelConfig } from './service';
 import { resolveAutoSelectedModel } from './auto_select';
 import { recordUsageEvent } from '@/lib/usage/record';
@@ -17,17 +20,49 @@ export interface EmbedTextsOptions {
   onBatch?: (progress: { completed: number; total: number }) => void | Promise<void>;
 }
 
+interface BatchEmbeddingOutcome {
+  vectors: number[][];
+  dimensionsRejected: boolean;
+}
+
+async function persistEmbeddingModelMeta(
+  userId: string,
+  modelId: string,
+  patch: { embeddingDimension?: number; embeddingDimensionsSupported?: boolean },
+): Promise<void> {
+  const updates: Partial<typeof models.$inferInsert> = {};
+  if (patch.embeddingDimension !== undefined) {
+    updates.embeddingDimension = patch.embeddingDimension;
+  }
+  if (patch.embeddingDimensionsSupported !== undefined) {
+    updates.embeddingDimensionsSupported = patch.embeddingDimensionsSupported;
+  }
+  if (Object.keys(updates).length === 0) return;
+  try {
+    await getDb()
+      .update(models)
+      .set(updates)
+      .where(and(eq(models.id, modelId), eq(models.userId, userId), isNull(models.deletedAt)));
+  } catch {
+    // Metadata persistence is best-effort; embedding results stay valid.
+  }
+}
+
 async function requestBatchWithSplit(input: {
   userId: string;
   baseUrl: string;
   apiKey: string;
   modelName: string;
   providerKey: string;
+  dimensions: number | null;
+  dimensionsSupported: boolean;
+  expectedDimension: number | null;
+  strictExpectedDimension: boolean;
   signal?: AbortSignal;
   timeoutMs?: number;
   extraHeaders?: Record<string, string>;
   batch: string[];
-}): Promise<number[][]> {
+}): Promise<BatchEmbeddingOutcome> {
   if (input.signal?.aborted) {
     throw new AppError({
       code: 'MODEL_UNAVAILABLE',
@@ -38,29 +73,57 @@ async function requestBatchWithSplit(input: {
   }
   const startedAt = Date.now();
   try {
-    const result = await requestEmbeddingBatch(
-      {
-        baseUrl: input.baseUrl,
-        apiKey: input.apiKey,
-        modelName: input.modelName,
-        providerKey: input.providerKey,
-        dimensions: EMBEDDING_DIMENSION,
-        ...(input.timeoutMs !== undefined ? { timeoutMs: input.timeoutMs } : {}),
-        ...(input.extraHeaders ? { extraHeaders: input.extraHeaders } : {}),
-        ...(input.signal ? { signal: input.signal } : {}),
-      },
-      input.batch,
-    );
+    const target = {
+      baseUrl: input.baseUrl,
+      apiKey: input.apiKey,
+      modelName: input.modelName,
+      providerKey: input.providerKey,
+      dimensions: input.dimensions,
+      dimensionsSupported: input.dimensionsSupported,
+      ...(input.timeoutMs !== undefined ? { timeoutMs: input.timeoutMs } : {}),
+      ...(input.extraHeaders ? { extraHeaders: input.extraHeaders } : {}),
+      ...(input.signal ? { signal: input.signal } : {}),
+    };
+    let vectors: number[][];
+    let dimensionsRejected = false;
+    try {
+      const result = await requestEmbeddingBatch(target, input.batch);
+      vectors = result.vectors;
+    } catch (error) {
+      const sentDimensions = input.dimensions !== null && input.dimensionsSupported;
+      if (sentDimensions && error instanceof AppError && error.code === 'MODEL_CONFIG_INVALID') {
+        const retry = await requestEmbeddingBatch(
+          { ...target, dimensions: null, dimensionsSupported: false },
+          input.batch,
+        );
+        vectors = retry.vectors;
+        dimensionsRejected = true;
+      } else {
+        throw error;
+      }
+    }
+    if (
+      input.expectedDimension !== null &&
+      (!dimensionsRejected || input.strictExpectedDimension) &&
+      vectors.some((vector) => vector.length !== input.expectedDimension)
+    ) {
+      throw new AppError({
+        code: 'MODEL_CONFIG_INVALID',
+        message: `Embedding 响应维度不正确（期望 ${input.expectedDimension} 维，实际 ${vectors[0]?.length ?? 0} 维）`,
+        status: 400,
+        details: { retryable: false },
+      });
+    }
     await recordUsageEvent({
       userId: input.userId,
       providerKey: input.providerKey,
       modelName: input.modelName,
       operation: 'embedding',
       status: 'success',
-      promptTokens: result.usage?.promptTokens ?? 0,
+      promptTokens: 0,
       latencyMs: Date.now() - startedAt,
     });
-    return result.vectors;
+    return { vectors, dimensionsRejected };
   } catch (error) {
     if (error instanceof EmbeddingRequestTooLargeError && input.batch.length > 1) {
       const middle = Math.ceil(input.batch.length / 2);
@@ -72,7 +135,10 @@ async function requestBatchWithSplit(input: {
         ...input,
         batch: input.batch.slice(middle),
       });
-      return [...left, ...right];
+      return {
+        vectors: [...left.vectors, ...right.vectors],
+        dimensionsRejected: left.dimensionsRejected || right.dimensionsRejected,
+      };
     }
     if (error instanceof EmbeddingRequestTooLargeError) {
       await recordUsageEvent({
@@ -128,15 +194,24 @@ export async function embedTextsWithModel(
     1,
     Math.min(64, options.batchSize ?? configuredBatchSize ?? DEFAULT_EMBEDDING_BATCH_SIZE),
   );
+  const requestConfig = resolveEmbeddingRequestConfig({
+    embedding_dimension: model.embedding_dimension ?? null,
+    embedding_dimensions_supported: model.embedding_dimensions_supported ?? null,
+  });
   const results: number[][] = [];
+  let dimensionsRejected = false;
   for (let offset = 0; offset < inputs.length; offset += batchSize) {
     const batch = inputs.slice(offset, offset + batchSize);
-    const vectors = await requestBatchWithSplit({
+    const outcome = await requestBatchWithSplit({
       userId,
       baseUrl: model.base_url,
       apiKey: model.api_key,
       modelName: model.model_name,
       providerKey: model.provider_key,
+      dimensions: requestConfig.requestDimensions,
+      dimensionsSupported: model.embedding_dimensions_supported !== false,
+      expectedDimension: requestConfig.expectedDimension,
+      strictExpectedDimension: model.embedding_dimension != null,
       ...(model.request_timeout_seconds ? { timeoutMs: model.request_timeout_seconds * 1000 } : {}),
       ...(Object.keys(model.custom_headers ?? {}).length > 0
         ? { extraHeaders: model.custom_headers }
@@ -144,9 +219,32 @@ export async function embedTextsWithModel(
       ...(options.signal ? { signal: options.signal } : {}),
       batch: [...batch],
     });
-    results.push(...vectors);
+    dimensionsRejected = dimensionsRejected || outcome.dimensionsRejected;
+    results.push(...outcome.vectors);
     if (options.onBatch) {
       await options.onBatch({ completed: results.length, total: inputs.length });
+    }
+  }
+  if (results.length > 0) {
+    const detectedDimension = results[0]!.length;
+    if (results.some((vector) => vector.length !== detectedDimension)) {
+      throw new AppError({
+        code: 'MODEL_CONFIG_INVALID',
+        message: 'Embedding 服务返回了不一致的向量维度，请检查模型配置',
+        status: 400,
+        details: { retryable: false },
+      });
+    }
+    if (dimensionsRejected) {
+      await persistEmbeddingModelMeta(userId, model.model_id, {
+        embeddingDimensionsSupported: false,
+        ...(model.embedding_dimension == null ? { embeddingDimension: detectedDimension } : {}),
+      });
+    } else if (model.embedding_dimension == null) {
+      // Probe mode / legacy default: remember the dimension observed from the provider.
+      await persistEmbeddingModelMeta(userId, model.model_id, {
+        embeddingDimension: detectedDimension,
+      });
     }
   }
   return results;

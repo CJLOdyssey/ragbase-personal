@@ -8,6 +8,27 @@ import type { IconName } from '@/components/icons';
 import { ProviderBrandIcon } from '@/components/model/provider_brand_icon';
 import { HexYIcon } from '@/components/model/kb_model_badge';
 import { ApiError, apiRequest, getApiErrorMessage } from '@/lib/ui/api_client';
+
+function modelInUseOccupancyText(details: unknown): string {
+  if (!details || typeof details !== 'object') return '';
+  const record = details as {
+    knowledge_bases?: Array<{ id?: unknown; name?: unknown }>;
+    knowledge_base_ids?: unknown[];
+    retrieval_settings?: { rerank_model?: boolean; extension_model?: boolean };
+  };
+  const parts: string[] = [];
+  const names = (record.knowledge_bases ?? [])
+    .map((item) => (typeof item?.name === 'string' ? `「${item.name}」` : ''))
+    .filter(Boolean);
+  if (names.length > 0) parts.push(`知识库 ${names.join('、')}`);
+  else if (Array.isArray(record.knowledge_base_ids) && record.knowledge_base_ids.length > 0) {
+    parts.push(`${record.knowledge_base_ids.length} 个知识库`);
+  }
+  if (record.retrieval_settings?.rerank_model) parts.push('检索设置（重排模型）');
+  if (record.retrieval_settings?.extension_model) parts.push('检索设置（问题优化模型）');
+  return parts.join('、');
+}
+
 import type { ToastTone } from '@/lib/ui/toast_policy';
 import {
   formatCustomHeadersInput,
@@ -91,6 +112,10 @@ const MAX_OUTPUT_GROUP = {
 /** Turns API failures into the message shown inside forms and toasts. */
 export function modelServiceErrorText(error: unknown, fallback: string): string {
   if (error instanceof ApiError) {
+    if (error.code === 'MODEL_IN_USE') {
+      const occupied = modelInUseOccupancyText(error.details);
+      if (occupied) return `该模型配置正被${occupied}引用，请先更换关联配置`;
+    }
     const details = error.details as { issues?: unknown } | undefined;
     const issues = details?.issues;
     if (Array.isArray(issues) && issues.length > 0) {

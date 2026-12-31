@@ -12,7 +12,7 @@ import {
 import { AppError, type ErrorCode } from '@/lib/errors/app_error';
 import { getLogger } from '@/lib/logger';
 import { ModelGateway } from '@/lib/model/gateway';
-import { EMBEDDING_DIMENSION } from '@/lib/model/provider_client';
+import { isValidEmbeddingVector, toStoredEmbedding } from '@/lib/model/embedding_dimension';
 import { hashChunkText, type DocumentChunk, type ParsedTextBlock } from './chunking';
 import { buildChunkIndexText, chunkWithImportParams } from './chunk_pipeline';
 import { parseDocument } from './document_parser';
@@ -483,9 +483,10 @@ async function commitSuccess(input: {
       );
     const rows: Array<typeof chunksTable.$inferInsert> = input.chunks.map((chunk, index) => {
       const embedding = input.embeddings[index];
-      if (!embedding || embedding.length !== EMBEDDING_DIMENSION) {
+      if (!embedding) {
         throw new Error('Invalid embedding vector');
       }
+      const stored = toStoredEmbedding(embedding);
       return {
         userId: input.userId,
         documentId: input.documentId,
@@ -497,7 +498,9 @@ async function commitSuccess(input: {
         metadataJson: chunk.metadata,
         enabled: true,
         contentHash: chunk.content_hash,
-        embedding,
+        embedding: stored.embedding,
+        embeddingFlex: stored.embeddingFlex,
+        embeddingDimension: stored.embeddingDimension,
         indexStatus: 'indexed',
       };
     });
@@ -510,9 +513,10 @@ async function commitSuccess(input: {
       }
       extra.specs.forEach((spec, specIndex) => {
         const embedding = extra.embeddings[specIndex];
-        if (!embedding || embedding.length !== EMBEDDING_DIMENSION) {
+        if (!embedding) {
           throw new Error('Invalid embedding vector');
         }
+        const stored = toStoredEmbedding(embedding);
         extraSequence += 1;
         rows.push({
           userId: input.userId,
@@ -529,7 +533,9 @@ async function commitSuccess(input: {
           },
           enabled: true,
           contentHash: hashChunkText(`${spec.kind}\u0000${spec.indexText}`),
-          embedding,
+          embedding: stored.embedding,
+          embeddingFlex: stored.embeddingFlex,
+          embeddingDimension: stored.embeddingDimension,
           indexStatus: 'indexed',
         });
       });
@@ -640,9 +646,15 @@ async function commitChunkRebuildSuccess(input: {
         .where(and(eq(importJobsTable.id, input.jobId), eq(importJobsTable.userId, input.userId)));
       return 'superseded' as const;
     }
+    const rebuiltEmbedding = toStoredEmbedding(input.embedding);
     await tx
       .update(chunksTable)
-      .set({ embedding: input.embedding, indexStatus: 'indexed' })
+      .set({
+        embedding: rebuiltEmbedding.embedding,
+        embeddingFlex: rebuiltEmbedding.embeddingFlex,
+        embeddingDimension: rebuiltEmbedding.embeddingDimension,
+        indexStatus: 'indexed',
+      })
       .where(and(eq(chunksTable.id, input.chunkId), eq(chunksTable.userId, input.userId)));
     const [docForVersion] = await tx
       .select({
@@ -953,12 +965,7 @@ export async function processImportJob(
         { signal: input.signal },
       );
       const vector = embeddings[0];
-      if (
-        embeddings.length !== 1 ||
-        !vector ||
-        vector.length !== EMBEDDING_DIMENSION ||
-        !vector.every((value) => typeof value === 'number' && Number.isFinite(value))
-      ) {
+      if (embeddings.length !== 1 || !vector || !isValidEmbeddingVector(vector)) {
         throw new AppError({
           code: 'MODEL_CONFIG_INVALID',
           message: 'Embedding 响应维度或数值不合法',
@@ -1398,10 +1405,7 @@ export async function processImportJob(
       throw new Error('Embedding count mismatch');
     }
     for (const vector of embeddings) {
-      if (
-        vector.length !== EMBEDDING_DIMENSION ||
-        !vector.every((value) => typeof value === 'number' && Number.isFinite(value))
-      ) {
+      if (!isValidEmbeddingVector(vector)) {
         throw new AppError({
           code: 'MODEL_CONFIG_INVALID',
           message: 'Embedding 响应维度或数值不合法',

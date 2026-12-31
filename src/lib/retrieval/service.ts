@@ -6,7 +6,11 @@ import { AppError } from '@/lib/errors/app_error';
 import { getLogger } from '@/lib/logger';
 import { ModelGateway } from '@/lib/model/gateway';
 import { resolveKbEmbeddingModel } from '@/lib/model/kb_models';
-import { EMBEDDING_DIMENSION } from '@/lib/model/provider_client';
+import {
+  EMBEDDING_STORAGE_DIMENSION,
+  formatVectorLiteral,
+  isValidEmbeddingVector,
+} from '@/lib/model/embedding_dimension';
 import type { ResolvedModelConfig } from '@/lib/model/service';
 import { estimateTextTokens, truncateToTokenBudget } from '@/lib/chat/prompts';
 import {
@@ -314,11 +318,8 @@ async function queryKeywordRows(input: {
   }));
 }
 
-function halfvecLiteral(vector: readonly number[]): string {
-  if (
-    vector.length !== EMBEDDING_DIMENSION ||
-    vector.some((value) => typeof value !== 'number' || !Number.isFinite(value))
-  ) {
+function vectorLiteral(vector: readonly number[]): string {
+  if (!isValidEmbeddingVector(vector)) {
     throw new AppError({
       code: 'MODEL_UNAVAILABLE',
       message: 'Embedding 响应维度不正确，暂时无法完成检索',
@@ -326,7 +327,7 @@ function halfvecLiteral(vector: readonly number[]): string {
       details: { retryable: true },
     });
   }
-  return `[${vector.map((value) => value.toFixed(8)).join(',')}]`;
+  return formatVectorLiteral(vector);
 }
 
 async function queryVectorRows(input: {
@@ -336,8 +337,17 @@ async function queryVectorRows(input: {
   limit: number;
   scope: 'source' | 'alias';
 }): Promise<CandidateRow[]> {
-  const vectorLiteral = halfvecLiteral(input.vector);
-  const scoreExpression = sql<number>`GREATEST(0, LEAST(1, 1 - (${chunks.embedding} <=> ${vectorLiteral}::halfvec(2048))))`;
+  const literal = vectorLiteral(input.vector);
+  const dimension = input.vector.length;
+  const useFlexibleStorage = dimension !== EMBEDDING_STORAGE_DIMENSION;
+
+  const scoreExpression = useFlexibleStorage
+    ? sql<number>`GREATEST(0, LEAST(1, 1 - (${sql`CASE WHEN ${chunks.embeddingDimension} = ${dimension} THEN ${chunks.embeddingFlex} <=> ${literal}::vector ELSE NULL END`})))`
+    : sql<number>`GREATEST(0, LEAST(1, 1 - (${chunks.embedding} <=> ${literal}::halfvec(2048))))`;
+
+  const orderExpression = useFlexibleStorage
+    ? sql`CASE WHEN ${chunks.embeddingDimension} = ${dimension} THEN ${chunks.embeddingFlex} <=> ${literal}::vector ELSE NULL END`
+    : sql`${chunks.embedding} <=> ${literal}::halfvec(2048)`;
 
   const rows = await getDb()
     .select({
@@ -357,14 +367,12 @@ async function queryVectorRows(input: {
       and(
         retrievalScopeCondition(input.userId, input.kbIds),
         candidateScopeCondition(input.scope),
-        isNotNull(chunks.embedding),
+        useFlexibleStorage
+          ? and(isNotNull(chunks.embeddingFlex), eq(chunks.embeddingDimension, dimension))
+          : isNotNull(chunks.embedding),
       ),
     )
-    .orderBy(
-      asc(sql`${chunks.embedding} <=> ${vectorLiteral}::halfvec(2048)`),
-      asc(chunks.chunkIndex),
-      asc(chunks.id),
-    )
+    .orderBy(asc(orderExpression), asc(chunks.chunkIndex), asc(chunks.id))
     .limit(input.limit);
 
   return rows.map((row) => ({

@@ -121,6 +121,14 @@ export const models = pgTable(
       .default(sql`'[]'::jsonb`),
     contextWindow: integer('context_window'),
     maxOutputTokens: integer('max_output_tokens'),
+    /**
+     * Embedding vector dimension configured for this model. NULL keeps the
+     * legacy 2048-dimension default (or triggers auto-probe when the provider
+     * is marked as not supporting the `dimensions` request field).
+     */
+    embeddingDimension: integer('embedding_dimension'),
+    /** Whether the upstream embedding endpoint accepts the `dimensions` field. */
+    embeddingDimensionsSupported: boolean('embedding_dimensions_supported'),
     capabilitiesJson: jsonb('capabilities_json')
       .notNull()
       .default(sql`'{}'::jsonb`),
@@ -143,13 +151,17 @@ export const models = pgTable(
     deletedAt: nullableTimestampColumn('deleted_at'),
   },
   (table) => [
-    uniqueIndex('models_service_name_type_unique')
-      .on(table.serviceId, table.name, table.modelType)
+    uniqueIndex('models_service_name_unique')
+      .on(table.serviceId, table.name)
       .where(sql`${table.deletedAt} IS NULL`),
     index('models_user_service_idx').on(table.userId, table.serviceId),
     check(
       'models_model_type_check',
-      sql`${table.modelType} IN ('chat', 'embedding', 'image', 'rerank')`,
+      sql`${table.modelType} IN ('chat', 'embedding', 'image', 'rerank', 'audio', 'video', 'speech', 'transcription')`,
+    ),
+    check(
+      'models_embedding_dimension_check',
+      sql`${table.embeddingDimension} IS NULL OR (${table.embeddingDimension} BETWEEN 1 AND 16000)`,
     ),
     check('models_name_not_blank_check', sql`char_length(btrim(${table.name})) > 0`),
     check(

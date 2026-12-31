@@ -1,9 +1,15 @@
 import 'server-only';
 import type { ErrorCode } from '@/lib/errors/app_error';
+import {
+  DEFAULT_EMBEDDING_DIMENSION,
+  isValidEmbeddingVector,
+  resolveEmbeddingRequestConfig,
+} from './embedding_dimension';
 import type { ModelType } from './validation';
 
 export const DEFAULT_CONNECTION_TEST_TIMEOUT_MS = 30_000;
-export const EMBEDDING_DIMENSION = 2048;
+/** @deprecated Legacy constant; use per-model dimension config helpers instead. */
+export const EMBEDDING_DIMENSION = DEFAULT_EMBEDDING_DIMENSION;
 const MAX_RESPONSE_BYTES = 1024 * 1024;
 
 export interface ProviderConnectionTarget {
@@ -12,7 +18,8 @@ export interface ProviderConnectionTarget {
   modelName: string;
   modelType: ModelType;
   providerKey?: string;
-  embeddingDimension?: number;
+  embeddingDimension?: number | null;
+  embeddingDimensionsSupported?: boolean | null;
   timeoutMs?: number;
   extraHeaders?: Record<string, string>;
   signal?: AbortSignal;
@@ -30,6 +37,8 @@ export interface ProviderConnectionOutcome {
   latency_ms: number;
   error_code: ErrorCode | null;
   message: string;
+  /** Dimension observed in a successful embedding response, when applicable. */
+  embedding_dimension?: number | null;
 }
 
 interface JsonRecord {
@@ -173,8 +182,8 @@ function validateRerankPayload(payload: unknown): boolean {
 
 function validateEmbeddingPayload(
   payload: unknown,
-  expectedDimension: number,
-): { ok: true } | { ok: false; code: ErrorCode; message: string } {
+  expectedDimension: number | null,
+): { ok: true; dimension: number } | { ok: false; code: ErrorCode; message: string } {
   if (!isRecord(payload) || !Array.isArray(payload.data) || payload.data.length === 0) {
     return { ok: false, code: 'MODEL_UNAVAILABLE', message: '模型服务返回了无效的 Embedding 响应' };
   }
@@ -183,17 +192,24 @@ function validateEmbeddingPayload(
     return { ok: false, code: 'MODEL_UNAVAILABLE', message: '模型服务返回了无效的 Embedding 响应' };
   }
   const embedding = first.embedding;
-  if (embedding.length !== expectedDimension) {
+  if (!embedding.every((value) => typeof value === 'number' && Number.isFinite(value))) {
+    return { ok: false, code: 'MODEL_UNAVAILABLE', message: '模型服务返回了无效的 Embedding 数值' };
+  }
+  if (!isValidEmbeddingVector(embedding)) {
+    return {
+      ok: false,
+      code: 'MODEL_UNAVAILABLE',
+      message: '模型服务返回了无效的 Embedding 响应',
+    };
+  }
+  if (expectedDimension !== null && embedding.length !== expectedDimension) {
     return {
       ok: false,
       code: 'MODEL_CONFIG_INVALID',
       message: `Embedding 响应维度不正确（期望 ${expectedDimension} 维，实际 ${embedding.length} 维）`,
     };
   }
-  if (!embedding.every((value) => typeof value === 'number' && Number.isFinite(value))) {
-    return { ok: false, code: 'MODEL_UNAVAILABLE', message: '模型服务返回了无效的 Embedding 数值' };
-  }
-  return { ok: true };
+  return { ok: true, dimension: embedding.length };
 }
 
 /**
@@ -206,7 +222,10 @@ export async function testProviderConnection(
 ): Promise<ProviderConnectionOutcome> {
   const startedAt = performance.now();
   const timeoutMs = target.timeoutMs ?? DEFAULT_CONNECTION_TEST_TIMEOUT_MS;
-  const dimension = target.embeddingDimension ?? EMBEDDING_DIMENSION;
+  const embeddingConfig = resolveEmbeddingRequestConfig({
+    embedding_dimension: target.embeddingDimension ?? null,
+    embedding_dimensions_supported: target.embeddingDimensionsSupported ?? null,
+  });
   const endpoint =
     target.modelType === 'chat'
       ? `${target.baseUrl}/chat/completions`
@@ -218,7 +237,13 @@ export async function testProviderConnection(
       ? buildChatRequest(target.modelName, target.providerKey)
       : target.modelType === 'rerank'
         ? { model: target.modelName, query: 'ping', documents: ['ping'], top_n: 1 }
-        : { model: target.modelName, input: ['ping'], dimensions: dimension };
+        : {
+            model: target.modelName,
+            input: ['ping'],
+            ...(embeddingConfig.requestDimensions !== null
+              ? { dimensions: embeddingConfig.requestDimensions }
+              : {}),
+          };
 
   const controller = new AbortController();
   let timedOut = false;
@@ -278,11 +303,20 @@ export async function testProviderConnection(
       if (!validateRerankPayload(payload)) {
         return failure(startedAt, 'MODEL_UNAVAILABLE', '模型服务返回了无效的 Rerank 响应');
       }
-    } else {
-      const embedded = validateEmbeddingPayload(payload, dimension);
+    } else if (target.modelType === 'embedding') {
+      const embedded = validateEmbeddingPayload(payload, embeddingConfig.expectedDimension);
       if (!embedded.ok) {
         return failure(startedAt, embedded.code, embedded.message);
       }
+      return {
+        ok: true,
+        latency_ms: latencySince(startedAt),
+        error_code: null,
+        message: '连接成功',
+        embedding_dimension: embedded.dimension,
+      };
+    } else {
+      return failure(startedAt, 'MODEL_CONFIG_INVALID', '该模型类型暂不支持连接测试');
     }
 
     return {

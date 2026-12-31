@@ -162,8 +162,42 @@ describe('model validation', () => {
     });
     expect(rerank.model_type).toBe('rerank');
     expect(defaultModelKindsForType('rerank')).toEqual(['rerank']);
+    const audio = parseCreateModel({
+      service_id: UUID_A,
+      name: 'whisper-1',
+      model_kinds: ['audio'],
+    });
+    expect(audio.model_type).toBe('audio');
+    expect(audio.model_kinds).toEqual(['audio']);
+    const derivedRerank = parseCreateModel({
+      service_id: UUID_A,
+      name: 'rerank-by-kinds',
+      model_type: 'chat',
+      model_kinds: ['rerank'],
+    });
+    expect(derivedRerank.model_type).toBe('rerank');
+    expect(defaultModelKindsForType('audio')).toEqual(['audio']);
+    const embedded = parseCreateModel({
+      service_id: UUID_A,
+      name: 'text-embedding-3-small',
+      model_type: 'embedding',
+      embedding_dimension: 1536,
+      embedding_dimensions_supported: false,
+    });
+    expect(embedded.embedding_dimension).toBe(1536);
+    expect(embedded.embedding_dimensions_supported).toBe(false);
     expectCode(
       () => parseCreateModel({ service_id: UUID_A, name: 'x', model_type: 'audio' }),
+      'MODEL_CONFIG_INVALID',
+    );
+    expectCode(
+      () =>
+        parseCreateModel({
+          service_id: UUID_A,
+          name: 'x',
+          model_type: 'embedding',
+          embedding_dimension: 16001,
+        }),
       'MODEL_CONFIG_INVALID',
     );
     expectCode(

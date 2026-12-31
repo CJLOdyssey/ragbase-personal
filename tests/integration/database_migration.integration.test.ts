@@ -69,6 +69,7 @@ const EXPECTED_EXPLICIT_INDEXES = [
   'chunks_auto_index_source_idx',
   'chunks_document_chunk_unique',
   'chunks_embedding_hnsw_idx',
+  'chunks_flex_dimension_idx',
   'chunks_kb_enabled_idx',
   'chunks_text_fts_idx',
   'chunks_user_kb_idx',
@@ -95,7 +96,7 @@ const EXPECTED_EXPLICIT_INDEXES = [
   'model_service_keys_service_idx',
   'model_services_user_created_idx',
   'model_services_user_provider_url_unique',
-  'models_service_name_type_unique',
+  'models_service_name_unique',
   'models_user_service_idx',
   'retrieval_logs_user_created_idx',
   'retrieval_logs_user_hit_count_idx',
@@ -174,7 +175,7 @@ describe('database migrations on fresh PostgreSQL 19 + pgvector 1.0.0', () => {
   });
 
   it('creates the full P0 table, index, and trigger catalog', async () => {
-    expect(firstRun).toEqual({ appliedMigrations: 29, totalMigrations: 29 });
+    expect(firstRun).toEqual({ appliedMigrations: 30, totalMigrations: 30 });
 
     const tables = await client.query<{ tablename: string }>(
       "SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename",
@@ -185,7 +186,7 @@ describe('database migrations on fresh PostgreSQL 19 + pgvector 1.0.0', () => {
       "SELECT indexname FROM pg_indexes WHERE schemaname = 'public' ORDER BY indexname",
     );
     const indexNames = indexes.rows.map((row) => row.indexname);
-    expect(indexNames).toHaveLength(89);
+    expect(indexNames).toHaveLength(90);
     expect(indexNames).toEqual(expect.arrayContaining(EXPECTED_EXPLICIT_INDEXES));
 
     const triggers = await client.query<{ count: number }>(
@@ -468,7 +469,7 @@ describe('database migrations on fresh PostgreSQL 19 + pgvector 1.0.0', () => {
       'SELECT count(*)::int AS count FROM users',
     );
     const secondRun = await runMigrations(testDatabaseUrl);
-    expect(secondRun).toEqual({ appliedMigrations: 29, totalMigrations: 29 });
+    expect(secondRun).toEqual({ appliedMigrations: 30, totalMigrations: 30 });
     const countAfter = await client.query<{ count: number }>(
       'SELECT count(*)::int AS count FROM users',
     );

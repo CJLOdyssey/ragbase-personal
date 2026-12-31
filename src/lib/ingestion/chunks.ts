@@ -213,6 +213,8 @@ export async function updateChunk(
     if (textChanged && nextHash) {
       updates.contentHash = nextHash;
       updates.embedding = null;
+      updates.embeddingFlex = null;
+      updates.embeddingDimension = null;
       updates.indexStatus = 'stale';
     }
     if (patch.enabled !== undefined) {

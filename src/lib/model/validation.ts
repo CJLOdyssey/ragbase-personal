@@ -2,6 +2,13 @@ import { z } from 'zod';
 import { AppError } from '@/lib/errors/app_error';
 
 export type ModelType = 'chat' | 'embedding' | 'image' | 'rerank';
+
+/**
+ * Persisted `model_type` value derived from canonical `model_kinds`. Keeps the
+ * four routable legacy types plus non-chat kinds so audio/video/speech models
+ * are no longer collapsed into `chat`.
+ */
+export type StoredModelType = ModelType | 'audio' | 'video' | 'speech' | 'transcription';
 export type ModelServiceStatus = 'active' | 'disabled';
 export type ModelLastTestStatus = 'untested' | 'testing' | 'ok' | 'failed';
 export type ModelServiceInterfaceType = 'openai' | 'anthropic' | 'custom';
@@ -72,10 +79,12 @@ export interface ModelDto {
   id: string;
   service_id: string;
   name: string;
-  model_type: ModelType;
+  model_type: StoredModelType;
   model_group: string;
   display_name: string;
   model_kinds: ModelKind[];
+  embedding_dimension: number | null;
+  embedding_dimensions_supported: boolean | null;
   context_window: number | null;
   max_output_tokens: number | null;
   enabled: boolean;
@@ -118,13 +127,15 @@ export interface UpdateModelServicePatch {
 export interface CreateModelInput {
   service_id: string;
   name: string;
-  model_type: ModelType;
+  model_type: StoredModelType;
   capabilities: ModelCapabilities;
   input_price_per_million: number;
   output_price_per_million: number;
   model_group?: string;
   display_name?: string;
   model_kinds?: ModelKind[];
+  embedding_dimension?: number | null;
+  embedding_dimensions_supported?: boolean | null;
   context_window?: number | null;
   max_output_tokens?: number | null;
 }
@@ -138,6 +149,8 @@ export interface UpdateModelPatch {
   model_group?: string;
   display_name?: string;
   model_kinds?: ModelKind[];
+  embedding_dimension?: number | null;
+  embedding_dimensions_supported?: boolean | null;
   context_window?: number | null;
   max_output_tokens?: number | null;
 }
@@ -169,6 +182,8 @@ export const MAX_MODEL_CONTEXT_TOKENS = 100_000_000;
 export const MAX_CUSTOM_HEADERS = 20;
 export const MAX_CUSTOM_HEADER_VALUE_LENGTH = 1000;
 export const MAX_SERVICE_KEYS = 10;
+export const MAX_EMBEDDING_DIMENSION = 16000;
+export const MIN_EMBEDDING_DIMENSION = 1;
 
 const PROVIDER_KEY_PATTERN = /^[a-z0-9][a-z0-9_-]*$/;
 const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/;
@@ -193,6 +208,12 @@ const tokenBoundSchema = z
   .int('必须为整数')
   .min(1, '必须大于 0')
   .max(MAX_MODEL_CONTEXT_TOKENS, '数值超出允许范围')
+  .nullable();
+const embeddingDimensionSchema = z
+  .number()
+  .int('向量维度必须为整数')
+  .min(MIN_EMBEDDING_DIMENSION, '向量维度必须大于 0')
+  .max(MAX_EMBEDDING_DIMENSION, `向量维度不能超过 ${MAX_EMBEDDING_DIMENSION}`)
   .nullable();
 const customHeadersSchema = z
   .record(
@@ -298,13 +319,15 @@ const createModelSchema = z
   .object({
     service_id: uuidSchema,
     name: modelNameSchema,
-    model_type: z.enum(['chat', 'embedding', 'image', 'rerank']),
+    model_type: z.enum(['chat', 'embedding', 'image', 'rerank']).optional(),
     capabilities: capabilitiesSchema.optional(),
     input_price_per_million: unitPriceSchema.optional(),
     output_price_per_million: unitPriceSchema.optional(),
     model_group: modelGroupSchema.optional(),
     display_name: displayNameSchema.optional(),
     model_kinds: modelKindsSchema.optional(),
+    embedding_dimension: embeddingDimensionSchema.optional(),
+    embedding_dimensions_supported: z.boolean().nullable().optional(),
     context_window: tokenBoundSchema.optional(),
     max_output_tokens: tokenBoundSchema.optional(),
   })
@@ -320,6 +343,8 @@ const updateModelSchema = z
     model_group: modelGroupSchema.optional(),
     display_name: displayNameSchema.optional(),
     model_kinds: modelKindsSchema.optional(),
+    embedding_dimension: embeddingDimensionSchema.optional(),
+    embedding_dimensions_supported: z.boolean().nullable().optional(),
     context_window: tokenBoundSchema.optional(),
     max_output_tokens: tokenBoundSchema.optional(),
   })
@@ -349,6 +374,8 @@ const MODEL_CONFIG_FIELDS = new Set([
   'model_group',
   'display_name',
   'model_kinds',
+  'embedding_dimension',
+  'embedding_dimensions_supported',
   'context_window',
   'max_output_tokens',
 ]);
@@ -526,29 +553,64 @@ export function parseUpdateModelServicePatch(raw: unknown): UpdateModelServicePa
 }
 
 /** Default multi-select kinds for a legacy single model_type. */
-export function defaultModelKindsForType(modelType: ModelType): ModelKind[] {
+export function defaultModelKindsForType(modelType: StoredModelType): ModelKind[] {
   if (modelType === 'image') return ['text', 'image'];
   if (modelType === 'embedding') return ['embedding'];
   if (modelType === 'rerank') return ['rerank'];
+  if (modelType === 'audio') return ['audio'];
+  if (modelType === 'video') return ['video'];
+  if (modelType === 'speech') return ['speech'];
+  if (modelType === 'transcription') return ['transcription'];
   return ['text'];
+}
+
+/**
+ * Single source of truth: derives the legacy routing `model_type` from the
+ * canonical Cherry model kinds. Keeps the existing multimodal precedence
+ * (image > embedding > rerank-without-text > text/chat) and stops mapping
+ * audio/video/speech/transcription-only models to `chat`.
+ */
+export function modelTypeFromKinds(kinds: readonly ModelKind[]): StoredModelType {
+  const set = new Set(kinds);
+  if (set.has('image')) return 'image';
+  if (set.has('embedding')) return 'embedding';
+  if (set.has('rerank') && !set.has('text')) return 'rerank';
+  if (set.has('text')) return 'chat';
+  for (const kind of MODEL_KINDS) {
+    if (set.has(kind)) return kind as StoredModelType;
+  }
+  return 'chat';
 }
 
 /** Validates and normalizes a model creation request body. */
 export function parseCreateModel(raw: unknown): CreateModelInput {
   const parsed = parseWithSchema(raw, createModelSchema, { configCode: true });
+  if (parsed.model_type === undefined && parsed.model_kinds === undefined) {
+    throw validationError(
+      [{ field: 'model_type', message: '必须提供 model_type 或 model_kinds' }],
+      'MODEL_CONFIG_INVALID',
+    );
+  }
+  const kinds = parsed.model_kinds ?? defaultModelKindsForType(parsed.model_type!);
   const input: CreateModelInput = {
     service_id: parsed.service_id.toLowerCase(),
     name: parsed.name,
-    model_type: parsed.model_type,
+    model_type: modelTypeFromKinds(kinds),
     capabilities: parsed.capabilities ?? {},
     input_price_per_million: parsed.input_price_per_million ?? 0,
     output_price_per_million: parsed.output_price_per_million ?? 0,
   };
+  if (parsed.model_kinds !== undefined) input.model_kinds = kinds;
   if (parsed.model_group !== undefined) input.model_group = parsed.model_group;
   if (parsed.display_name !== undefined) input.display_name = parsed.display_name;
-  if (parsed.model_kinds !== undefined) input.model_kinds = parsed.model_kinds;
   if (parsed.context_window !== undefined) input.context_window = parsed.context_window;
   if (parsed.max_output_tokens !== undefined) input.max_output_tokens = parsed.max_output_tokens;
+  if (parsed.embedding_dimension !== undefined) {
+    input.embedding_dimension = parsed.embedding_dimension;
+  }
+  if (parsed.embedding_dimensions_supported !== undefined) {
+    input.embedding_dimensions_supported = parsed.embedding_dimensions_supported;
+  }
   return input;
 }
 
@@ -579,6 +641,12 @@ export function parseUpdateModelPatch(raw: unknown): UpdateModelPatch {
   }
   if (parsed.model_kinds !== undefined) {
     patch.model_kinds = parsed.model_kinds;
+  }
+  if (parsed.embedding_dimension !== undefined) {
+    patch.embedding_dimension = parsed.embedding_dimension;
+  }
+  if (parsed.embedding_dimensions_supported !== undefined) {
+    patch.embedding_dimensions_supported = parsed.embedding_dimensions_supported;
   }
   if (parsed.context_window !== undefined) {
     patch.context_window = parsed.context_window;

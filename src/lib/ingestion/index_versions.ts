@@ -24,6 +24,8 @@ export interface IndexVersionChunkSnapshot {
   enabled: boolean;
   content_hash: string;
   embedding_text: string | null;
+  embedding_flex_text?: string | null;
+  embedding_dimension?: number | null;
   index_status: string;
 }
 
@@ -112,6 +114,10 @@ function snapshotChunks(value: unknown): IndexVersionChunkSnapshot[] {
       enabled: record.enabled !== false,
       content_hash: record.content_hash,
       embedding_text: typeof record.embedding_text === 'string' ? record.embedding_text : null,
+      embedding_flex_text:
+        typeof record.embedding_flex_text === 'string' ? record.embedding_flex_text : null,
+      embedding_dimension:
+        typeof record.embedding_dimension === 'number' ? record.embedding_dimension : null,
       index_status: typeof record.index_status === 'string' ? record.index_status : 'indexed',
     });
   }
@@ -143,6 +149,8 @@ export async function captureIndexVersion(
       contentHash: chunks.contentHash,
       indexStatus: chunks.indexStatus,
       embeddingText: sql<string | null>`${chunks.embedding}::text`,
+      embeddingFlexText: sql<string | null>`${chunks.embeddingFlex}::text`,
+      embeddingDimension: chunks.embeddingDimension,
     })
     .from(chunks)
     .where(
@@ -165,6 +173,8 @@ export async function captureIndexVersion(
     enabled: row.enabled,
     content_hash: row.contentHash,
     embedding_text: row.embeddingText,
+    embedding_flex_text: row.embeddingFlexText,
+    embedding_dimension: row.embeddingDimension,
     index_status: row.indexStatus,
   }));
   const [maxRow] = await tx
@@ -300,6 +310,9 @@ export async function restoreDocumentIndexVersion(input: {
       .delete(chunks)
       .where(and(eq(chunks.userId, input.userId), eq(chunks.documentId, input.documentId)));
     for (const chunk of snapshot) {
+      const dimension = chunk.embedding_dimension ?? null;
+      const useFlexStorage =
+        dimension !== null && dimension !== 2048 && chunk.embedding_flex_text != null;
       await tx.insert(chunks).values({
         userId: input.userId,
         documentId: input.documentId,
@@ -311,10 +324,19 @@ export async function restoreDocumentIndexVersion(input: {
         metadataJson: chunk.metadata_json,
         enabled: chunk.enabled,
         contentHash: chunk.content_hash,
-        embedding:
-          chunk.embedding_text === null
+        embedding: useFlexStorage
+          ? null
+          : chunk.embedding_text === null
             ? null
             : (sql`${chunk.embedding_text}::halfvec(2048)` as unknown as number[]),
+        embeddingFlex: useFlexStorage
+          ? (sql`${chunk.embedding_flex_text}::vector` as unknown as number[])
+          : null,
+        embeddingDimension: useFlexStorage
+          ? dimension
+          : chunk.embedding_text === null
+            ? null
+            : (dimension ?? 2048),
         indexStatus: chunk.index_status,
       });
     }

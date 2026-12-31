@@ -1,4 +1,5 @@
 export type ModelType = 'chat' | 'embedding' | 'image' | 'rerank';
+export type StoredModelType = ModelType | 'audio' | 'video' | 'speech' | 'transcription';
 
 export interface ModelServiceKeyDto {
   id: string;
@@ -35,6 +36,8 @@ export interface ModelDto {
   model_group?: string;
   display_name?: string;
   model_kinds?: string[];
+  embedding_dimension?: number | null;
+  embedding_dimensions_supported?: boolean | null;
   context_window?: number | null;
   max_output_tokens?: number | null;
   capabilities: Record<string, unknown>;
@@ -513,19 +516,10 @@ export function validateModelForm(
       (model) =>
         model.id !== options.editingId &&
         model.service_id === values.serviceId &&
-        model.model_type === values.modelType &&
         model.name === name,
     );
     if (duplicate) {
-      const typeLabel =
-        values.modelType === 'embedding'
-          ? '向量'
-          : values.modelType === 'rerank'
-            ? '重排'
-            : values.modelType === 'image'
-              ? '图片'
-              : '对话';
-      errors.name = `该服务下已存在同名${typeLabel}模型`;
+      errors.name = '该服务下已存在同名模型';
     }
   }
   return errors;
@@ -576,10 +570,8 @@ export function getMissingPresetModels(
   const preset = findPresetByService(service);
   if (!preset) return [];
   const serviceModels = getServiceModels(models, service.id);
-  const existing = new Set(serviceModels.map((model) => `${model.model_type}:${model.name}`));
-  return preset.models.filter(
-    (presetModel) => !existing.has(`${presetModel.type}:${presetModel.name}`),
-  );
+  const existing = new Set(serviceModels.map((model) => model.name));
+  return preset.models.filter((presetModel) => !existing.has(presetModel.name));
 }
 
 export function isServiceActive(service: Pick<ModelServiceDto, 'status'>): boolean {
@@ -745,6 +737,14 @@ export function getModelKinds(model: Pick<ModelDto, 'model_type' | 'model_kinds'
   if (model.model_type === 'embedding') return ['embedding'];
   if (model.model_type === 'image') return ['text', 'image'];
   if (model.model_type === 'rerank') return ['rerank'];
+  if (
+    model.model_type === 'audio' ||
+    model.model_type === 'video' ||
+    model.model_type === 'speech' ||
+    model.model_type === 'transcription'
+  ) {
+    return [model.model_type];
+  }
   return ['text'];
 }
 
@@ -752,11 +752,67 @@ export function getModelKinds(model: Pick<ModelDto, 'model_type' | 'model_kinds'
  * 多选类型折算为后端旧单值 model_type（image 优先于 chat，保证图片理解模型仍可被知识库选择；
  * 仅选重排时折算为 rerank，带文本能力时保留 chat）。
  */
-export function legacyModelTypeFromKinds(kinds: readonly string[]): ModelType {
+export function legacyModelTypeFromKinds(kinds: readonly string[]): StoredModelType {
   if (kinds.includes('image')) return 'image';
   if (kinds.includes('embedding')) return 'embedding';
   if (kinds.includes('rerank') && !kinds.includes('text')) return 'rerank';
-  return 'chat';
+  if (kinds.includes('text')) return 'chat';
+  const primary = kinds.find((kind) =>
+    ['audio', 'video', 'speech', 'transcription'].includes(kind),
+  );
+  return (primary as StoredModelType | undefined) ?? 'chat';
+}
+
+export interface ModelReferenceInfo {
+  knowledge_base_ids?: string[];
+  knowledge_bases?: Array<{ id: string; name: string }>;
+  retrieval_settings?: { rerank_model?: boolean; extension_model?: boolean };
+}
+
+export function modelReferencesOccupied(refs: ModelReferenceInfo | null | undefined): boolean {
+  if (!refs) return false;
+  return Boolean(
+    refs.knowledge_bases?.length ||
+    refs.knowledge_base_ids?.length ||
+    refs.retrieval_settings?.rerank_model ||
+    refs.retrieval_settings?.extension_model,
+  );
+}
+
+/** Formats structured backend occupancy info for existing confirm/toast surfaces. */
+export function formatModelReferenceText(refs: ModelReferenceInfo | null | undefined): string {
+  if (!refs) return '';
+  const parts: string[] = [];
+  const kbNames = (refs.knowledge_bases ?? []).map((item) => `「${item.name}」`);
+  if (kbNames.length > 0) {
+    parts.push(`知识库 ${kbNames.join('、')}`);
+  } else if (refs.knowledge_base_ids?.length) {
+    parts.push(`${refs.knowledge_base_ids.length} 个知识库`);
+  }
+  if (refs.retrieval_settings?.rerank_model) parts.push('检索设置（重排模型）');
+  if (refs.retrieval_settings?.extension_model) parts.push('检索设置（问题优化模型）');
+  return parts.join('、');
+}
+
+export function buildServiceDeleteConfirmText(
+  serviceName: string,
+  modelCount: number,
+  refs?: ModelReferenceInfo | null,
+): string {
+  const base = `删除服务商「${serviceName}」及其 ${modelCount} 个模型？`;
+  const occupied = formatModelReferenceText(refs);
+  if (!occupied) return base;
+  return `${base}\n\n以下配置正在引用：${occupied}。确认仍要删除吗？`;
+}
+
+export function modelReferenceBlockedMessage(
+  action: string,
+  refs?: ModelReferenceInfo | null,
+): string {
+  const occupied = formatModelReferenceText(refs);
+  return occupied
+    ? `${action}：正被${occupied}引用，请先更换关联配置`
+    : `${action}：仍被知识库或检索设置引用，请先更换关联配置`;
 }
 
 /** 服务商列表头像字：中文取首字，英数取前两位并大写。 */

@@ -204,6 +204,13 @@
       "when": 1798848000000,
       "tag": "0028_user_retrieval_settings",
       "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1798934400000,
+      "tag": "0029_embedding_dimension_and_model_kinds",
+      "breakpoints": true
     }
   ]
 }

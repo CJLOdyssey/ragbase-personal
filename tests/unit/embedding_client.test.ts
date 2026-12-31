@@ -208,4 +208,59 @@ describe('embedding provider client', () => {
       details: { retryable: false, cancelled: true },
     });
   });
+
+  it('omits the dimensions field when the provider does not support it and detects the returned dimension', async () => {
+    let observedBody: Record<string, unknown> = {};
+    const server = await startServer((_req, res, body) => {
+      observedBody = JSON.parse(body) as Record<string, unknown>;
+      sendJson(res, 200, {
+        data: [{ index: 0, embedding: [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8] }],
+      });
+    });
+    const { vectors } = await requestEmbeddingBatch(
+      {
+        baseUrl: server.baseUrl,
+        apiKey: API_KEY,
+        modelName: 'bge-m3',
+        providerKey: 'custom',
+        dimensions: 8,
+        dimensionsSupported: false,
+      },
+      ['hello'],
+    );
+    expect(observedBody).toEqual({ model: 'bge-m3', input: ['hello'] });
+    expect('dimensions' in observedBody).toBe(false);
+    expect(vectors[0]).toHaveLength(8);
+  });
+
+  it('auto-detects the dimension when dimensions is null and rejects inconsistent response dimensions', async () => {
+    const server = await startServer((_req, res) => {
+      sendJson(res, 200, {
+        data: [
+          { index: 0, embedding: [0.1, 0.2, 0.3, 0.4] },
+          { index: 1, embedding: [0.1, 0.2, 0.3, 0.4] },
+        ],
+      });
+    });
+    const { vectors } = await requestEmbeddingBatch(
+      { baseUrl: server.baseUrl, apiKey: API_KEY, modelName: 'm', dimensions: null },
+      ['a', 'b'],
+    );
+    expect(vectors.every((item) => item.length === 4)).toBe(true);
+
+    const mismatchServer = await startServer((_req, res) => {
+      sendJson(res, 200, {
+        data: [
+          { index: 0, embedding: [0.1, 0.2, 0.3, 0.4] },
+          { index: 1, embedding: [0.1, 0.2] },
+        ],
+      });
+    });
+    await expect(
+      requestEmbeddingBatch(
+        { baseUrl: mismatchServer.baseUrl, apiKey: API_KEY, modelName: 'm', dimensions: null },
+        ['a', 'b'],
+      ),
+    ).rejects.toMatchObject({ code: 'MODEL_CONFIG_INVALID' });
+  });
 });

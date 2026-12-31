@@ -1,6 +1,6 @@
 import 'server-only';
 import { AppError } from '@/lib/errors/app_error';
-import { EMBEDDING_DIMENSION } from './provider_client';
+import { DEFAULT_EMBEDDING_DIMENSION, isValidEmbeddingVector } from './embedding_dimension';
 
 export const EMBEDDING_REQUEST_TIMEOUT_MS = 60_000;
 export const MAX_EMBEDDING_RESPONSE_BYTES = 16 * 1024 * 1024;
@@ -21,7 +21,10 @@ export interface EmbeddingRequestTarget {
   apiKey: string;
   modelName: string;
   providerKey?: string;
-  dimensions?: number;
+  /** Requested/expected dimension. `null` omits `dimensions` and auto-detects. */
+  dimensions?: number | null;
+  /** When false the `dimensions` request field is never sent. */
+  dimensionsSupported?: boolean;
   timeoutMs?: number;
   extraHeaders?: Record<string, string>;
   signal?: AbortSignal;
@@ -144,7 +147,7 @@ function parseUsage(payload: unknown): EmbeddingUsage | null {
 function parseVectors(
   payload: unknown,
   expectedCount: number,
-  expectedDimension: number,
+  expectedDimension: number | null,
 ): number[][] {
   if (!isRecord(payload) || !Array.isArray(payload.data)) {
     throw embeddingError('MODEL_UNAVAILABLE', '模型服务返回了无效的 Embedding 响应', true);
@@ -153,6 +156,7 @@ function parseVectors(
     throw embeddingError('MODEL_UNAVAILABLE', '模型服务返回了无效的 Embedding 响应', true);
   }
   const vectors: Array<number[] | undefined> = new Array(expectedCount);
+  let resolvedDimension = expectedDimension;
   for (let position = 0; position < payload.data.length; position += 1) {
     const rawItem: unknown = payload.data[position];
     if (!isRecord(rawItem) || !Array.isArray(rawItem.embedding)) {
@@ -169,15 +173,21 @@ function parseVectors(
       throw embeddingError('MODEL_UNAVAILABLE', '模型服务返回了无效的 Embedding 响应', true);
     }
     const embedding: unknown[] = rawItem.embedding;
-    if (embedding.length !== expectedDimension) {
-      throw embeddingError(
-        'MODEL_CONFIG_INVALID',
-        `Embedding 响应维度不正确（期望 ${expectedDimension} 维，实际 ${embedding.length} 维）`,
-        false,
-      );
-    }
     if (!embedding.every((value) => typeof value === 'number' && Number.isFinite(value))) {
       throw embeddingError('MODEL_UNAVAILABLE', '模型服务返回了无效的 Embedding 数值', true);
+    }
+    if (!isValidEmbeddingVector(embedding)) {
+      throw embeddingError('MODEL_UNAVAILABLE', '模型服务返回了无效的 Embedding 响应', true);
+    }
+    if (resolvedDimension === null) {
+      resolvedDimension = embedding.length;
+    }
+    if (embedding.length !== resolvedDimension) {
+      throw embeddingError(
+        'MODEL_CONFIG_INVALID',
+        `Embedding 响应维度不正确（期望 ${resolvedDimension} 维，实际 ${embedding.length} 维）`,
+        false,
+      );
     }
     vectors[index] = embedding as number[];
   }
@@ -203,7 +213,13 @@ export async function requestEmbeddingBatch(
   target: EmbeddingRequestTarget,
   inputs: readonly string[],
 ): Promise<EmbeddingBatchResult> {
-  const dimension = target.dimensions ?? EMBEDDING_DIMENSION;
+  const configuredDimension =
+    target.dimensions === undefined ? DEFAULT_EMBEDDING_DIMENSION : target.dimensions;
+  const sendDimensions =
+    configuredDimension !== null && target.dimensionsSupported !== false
+      ? configuredDimension
+      : null;
+  const expectedDimension = configuredDimension;
   const timeoutMs = target.timeoutMs ?? EMBEDDING_REQUEST_TIMEOUT_MS;
   const controller = new AbortController();
   let timedOut = false;
@@ -244,7 +260,7 @@ export async function requestEmbeddingBatch(
       body: JSON.stringify({
         model: target.modelName,
         input: [...inputs],
-        dimensions: dimension,
+        ...(sendDimensions !== null ? { dimensions: sendDimensions } : {}),
       }),
       redirect: 'manual',
       signal: controller.signal,
@@ -270,7 +286,7 @@ export async function requestEmbeddingBatch(
       throw embeddingError('MODEL_UNAVAILABLE', '模型服务返回了无法解析的响应', true);
     }
     return {
-      vectors: parseVectors(payload, inputs.length, dimension),
+      vectors: parseVectors(payload, inputs.length, expectedDimension),
       usage: parseUsage(payload),
     };
   } catch (error) {

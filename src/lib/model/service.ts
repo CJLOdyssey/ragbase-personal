@@ -14,7 +14,7 @@ import {
 import { AppError } from '@/lib/errors/app_error';
 import { recordUsageEvent } from '@/lib/usage/record';
 import { decryptApiKey, encryptApiKey, getApiKeyLast4 } from './encryption';
-import { EMBEDDING_DIMENSION, listProviderModels, testProviderConnection } from './provider_client';
+import { listProviderModels, testProviderConnection } from './provider_client';
 import type {
   ConnectionTestResultDto,
   CreateModelInput,
@@ -39,6 +39,7 @@ import {
   MAX_SERVICE_KEYS,
   defaultModelKindsForType,
   MODEL_KINDS,
+  modelTypeFromKinds,
 } from './validation';
 
 type ModelTx = Parameters<Parameters<Database['transaction']>[0]>[0];
@@ -55,6 +56,8 @@ const modelSelection = {
   modelGroup: models.modelGroup,
   displayName: models.displayName,
   modelKinds: models.modelKinds,
+  embeddingDimension: models.embeddingDimension,
+  embeddingDimensionsSupported: models.embeddingDimensionsSupported,
   contextWindow: models.contextWindow,
   maxOutputTokens: models.maxOutputTokens,
   capabilitiesJson: models.capabilitiesJson,
@@ -203,15 +206,18 @@ export function toModelServiceDto(
 
 /** Maps a model row to the public DTO. */
 export function toModelDto(row: ModelRow): ModelDto {
-  const modelType = row.modelType as ModelType;
+  const storedType = row.modelType as ModelType;
+  const modelKinds = normalizeModelKinds(row.modelKinds, storedType);
   return {
     id: row.id,
     service_id: row.serviceId,
     name: row.name,
-    model_type: modelType,
+    model_type: modelTypeFromKinds(modelKinds),
     model_group: row.modelGroup ?? '',
     display_name: row.displayName ?? '',
-    model_kinds: normalizeModelKinds(row.modelKinds, modelType),
+    model_kinds: modelKinds,
+    embedding_dimension: row.embeddingDimension ?? null,
+    embedding_dimensions_supported: row.embeddingDimensionsSupported ?? null,
     context_window: row.contextWindow ?? null,
     max_output_tokens: row.maxOutputTokens ?? null,
     enabled: row.enabled,
@@ -243,12 +249,12 @@ async function getKnowledgeBaseIdsReferencingModels(
   tx: ModelTx,
   userId: string,
   modelIds: string[],
-): Promise<string[]> {
+): Promise<Array<{ id: string; name: string }>> {
   if (modelIds.length === 0) {
     return [];
   }
   const rows = await tx
-    .select({ id: knowledgeBases.id })
+    .select({ id: knowledgeBases.id, name: knowledgeBases.name })
     .from(knowledgeBases)
     .where(
       and(
@@ -268,7 +274,7 @@ async function getKnowledgeBaseIdsReferencingModels(
       ),
     )
     .orderBy(asc(knowledgeBases.id));
-  return rows.map((row) => row.id);
+  return rows;
 }
 
 export interface RetrievalModelReferenceFlags {
@@ -304,10 +310,14 @@ async function assertModelsNotInUse(
   userId: string,
   modelIds: string[],
 ): Promise<void> {
-  const kbIds = await getKnowledgeBaseIdsReferencingModels(tx, userId, modelIds);
+  const kbRefs = await getKnowledgeBaseIdsReferencingModels(tx, userId, modelIds);
   const retrieval = await getRetrievalModelReferenceFlags(tx, userId, modelIds);
-  if (kbIds.length > 0 || retrieval.rerank_model || retrieval.extension_model) {
-    throw modelInUse({ knowledge_base_ids: kbIds, retrieval_settings: retrieval });
+  if (kbRefs.length > 0 || retrieval.rerank_model || retrieval.extension_model) {
+    throw modelInUse({
+      knowledge_base_ids: kbRefs.map((row) => row.id),
+      knowledge_bases: kbRefs,
+      retrieval_settings: retrieval,
+    });
   }
 }
 
@@ -648,10 +658,14 @@ export async function createModel(userId: string, input: CreateModelInput): Prom
           userId,
           serviceId: input.service_id,
           name: input.name,
-          modelType: input.model_type,
+          modelType: modelTypeFromKinds(
+            input.model_kinds ?? defaultModelKindsForType(input.model_type),
+          ),
           modelGroup: input.model_group ?? '',
           displayName: input.display_name ?? '',
           modelKinds: input.model_kinds ?? defaultModelKindsForType(input.model_type),
+          embeddingDimension: input.embedding_dimension ?? null,
+          embeddingDimensionsSupported: input.embedding_dimensions_supported ?? null,
           contextWindow: input.context_window ?? null,
           maxOutputTokens: input.max_output_tokens ?? null,
           capabilitiesJson: input.capabilities,
@@ -667,8 +681,8 @@ export async function createModel(userId: string, input: CreateModelInput): Prom
       return toModelDto(created);
     });
   } catch (error) {
-    if (isUniqueConstraintViolation(error, ['models_service_name_type_unique'])) {
-      throw modelConfigConflict('该服务商下已存在同名同类型模型');
+    if (isUniqueConstraintViolation(error, ['models_service_name_unique'])) {
+      throw modelConfigConflict('该服务商下已存在同名模型');
     }
     throw error;
   }
@@ -730,6 +744,13 @@ export async function updateModel(
       }
       if (patch.model_kinds !== undefined) {
         updates.modelKinds = patch.model_kinds;
+        updates.modelType = modelTypeFromKinds(patch.model_kinds);
+      }
+      if (patch.embedding_dimension !== undefined) {
+        updates.embeddingDimension = patch.embedding_dimension;
+      }
+      if (patch.embedding_dimensions_supported !== undefined) {
+        updates.embeddingDimensionsSupported = patch.embedding_dimensions_supported;
       }
       if (patch.context_window !== undefined) {
         updates.contextWindow = patch.context_window;
@@ -758,8 +779,8 @@ export async function updateModel(
       return toModelDto(updated);
     });
   } catch (error) {
-    if (isUniqueConstraintViolation(error, ['models_service_name_type_unique'])) {
-      throw modelConfigConflict('该服务商下已存在同名同类型模型');
+    if (isUniqueConstraintViolation(error, ['models_service_name_unique'])) {
+      throw modelConfigConflict('该服务商下已存在同名模型');
     }
     throw error;
   }
@@ -1124,7 +1145,7 @@ export async function fetchProviderModels(
           .returning({ id: models.id });
         if (created) createdIds.push(created.id);
       } catch (error) {
-        if (!isUniqueConstraintViolation(error, ['models_service_name_type_unique'])) {
+        if (!isUniqueConstraintViolation(error, ['models_service_name_unique'])) {
           throw error;
         }
       }
@@ -1250,6 +1271,8 @@ export interface ResolvedModelConfig {
   model_id: string;
   model_name: string;
   model_type: ModelType;
+  embedding_dimension: number | null;
+  embedding_dimensions_supported: boolean | null;
   capabilities: ModelCapabilities;
   service_id: string;
   provider_key: string;
@@ -1276,6 +1299,8 @@ export async function resolveModelById(
       modelId: models.id,
       modelName: models.name,
       modelType: models.modelType,
+      embeddingDimension: models.embeddingDimension,
+      embeddingDimensionsSupported: models.embeddingDimensionsSupported,
       capabilitiesJson: models.capabilitiesJson,
       serviceId: modelServices.id,
       providerKey: modelServices.providerKey,
@@ -1315,6 +1340,8 @@ export async function resolveModelById(
     model_id: row.modelId,
     model_name: row.modelName,
     model_type: row.modelType as ModelType,
+    embedding_dimension: row.embeddingDimension ?? null,
+    embedding_dimensions_supported: row.embeddingDimensionsSupported ?? null,
     capabilities: normalizeCapabilities(row.capabilitiesJson),
     service_id: row.serviceId,
     provider_key: row.providerKey,
@@ -1454,12 +1481,29 @@ export async function testModelConnection(
       modelName: model.name,
       modelType: model.modelType as ModelType,
       providerKey: service.providerKey,
-      embeddingDimension: EMBEDDING_DIMENSION,
+      embeddingDimension: model.embeddingDimension ?? null,
+      embeddingDimensionsSupported: model.embeddingDimensionsSupported ?? null,
       timeoutMs: service.requestTimeoutSeconds ? service.requestTimeoutSeconds * 1000 : undefined,
       extraHeaders: normalizeCustomHeaders(service.customHeaders),
       signal: options.signal,
     });
     result = outcome;
+    if (
+      outcome.ok &&
+      typeof outcome.embedding_dimension === 'number' &&
+      model.embeddingDimension == null
+    ) {
+      await db
+        .update(models)
+        .set({ embeddingDimension: outcome.embedding_dimension })
+        .where(
+          and(
+            eq(models.id, model.id),
+            eq(models.userId, userId),
+            isNull(models.embeddingDimension),
+          ),
+        );
+    }
   } catch (error) {
     result = {
       ok: false,

@@ -4,6 +4,7 @@ import {
   bigint,
   boolean,
   check,
+  customType,
   halfvec,
   index,
   integer,
@@ -154,12 +155,27 @@ export const documents = pgTable(
 );
 
 /**
- * Searchable chunk stored with a fixed 2048-dimensional half-precision vector.
- *
- * The HNSW index uses `halfvec_cosine_ops`; pgvector caps `vector` HNSW at 2000
- * dimensions and `halfvec` HNSW at 4000 dimensions, so 4096-dimensional
- * embeddings must never be stored or indexed here. The GIN expression index
- * supports keyword retrieval without adding a denormalized tsvector column.
+ * Variable-dimension pgvector column (`vector` without a fixed typmod). Used by
+ * embedding models whose output dimension differs from the indexed 2048-dim
+ * halfvec column; retrieval filters by `embedding_dimension` before comparing.
+ */
+const flexibleVector = customType<{ data: number[]; driverData: string }>({
+  dataType() {
+    return 'vector';
+  },
+  toDriver(value: number[]): string {
+    return JSON.stringify(value);
+  },
+  fromDriver(value: string): number[] {
+    const inner = value.slice(1, -1);
+    return inner.length > 0 ? inner.split(',').map(Number) : [];
+  },
+});
+
+/**
+ * Searchable chunk. The primary `embedding` column stays `halfvec(2048)` for
+ * the HNSW index and legacy models; embeddings of other dimensions are stored
+ * in `embedding_flex` together with their `embedding_dimension`.
  */
 export const chunks = pgTable(
   'chunks',
@@ -185,6 +201,10 @@ export const chunks = pgTable(
     enabled: boolean('enabled').notNull().default(true),
     contentHash: varchar('content_hash', { length: 64 }).notNull(),
     embedding: halfvec('embedding', { dimensions: 2048 }),
+    /** Actual output dimension of the active embedding; 2048 for legacy rows. */
+    embeddingDimension: integer('embedding_dimension'),
+    /** Full-precision vector storage for dimensions other than 2048. */
+    embeddingFlex: flexibleVector('embedding_flex'),
     indexStatus: varchar('index_status', { length: 20 }).notNull().default('pending'),
     createdAt: createdAtColumn(),
     updatedAt: updatedAtColumn(),
@@ -197,6 +217,13 @@ export const chunks = pgTable(
     index('chunks_kb_enabled_idx').on(table.kbId, table.enabled),
     index('chunks_user_kb_idx').on(table.userId, table.kbId),
     index('chunks_embedding_hnsw_idx').using('hnsw', table.embedding.op('halfvec_cosine_ops')),
+    index('chunks_flex_dimension_idx')
+      .on(table.kbId, table.embeddingDimension)
+      .where(sql`${table.embeddingFlex} IS NOT NULL`),
+    check(
+      'chunks_embedding_dimension_check',
+      sql`${table.embeddingDimension} IS NULL OR (${table.embeddingDimension} BETWEEN 1 AND 16000)`,
+    ),
     index('chunks_text_fts_idx').using('gin', sql`to_tsvector('simple', ${table.text})`),
     // 中文按 bigram 做子串检索，必须走 trgm 索引，否则每次提问都是全表扫描。
     index('chunks_text_trgm_idx').using('gin', sql`${table.text} gin_trgm_ops`),

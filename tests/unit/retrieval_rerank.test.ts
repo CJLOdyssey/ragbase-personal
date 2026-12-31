@@ -27,6 +27,8 @@ const RERANK_MODEL: ResolvedModelConfig = {
   model_id: 'model-rerank-1',
   model_name: 'synthetic-rerank',
   model_type: 'rerank',
+  embedding_dimension: null,
+  embedding_dimensions_supported: null,
   capabilities: {},
   service_id: 'svc-rerank-1',
   provider_key: 'jina',

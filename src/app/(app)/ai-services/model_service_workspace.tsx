@@ -9,16 +9,19 @@ import { HexYIcon } from '@/components/model/kb_model_badge';
 import { apiRequest } from '@/lib/ui/api_client';
 import type { ToastTone } from '@/lib/ui/toast_policy';
 import {
+  buildServiceDeleteConfirmText,
   getBrandKeyForService,
   getModelCaps,
   getModelKindLabel,
   getModelKinds,
   groupModelsByGroup,
   isServiceActive,
+  modelReferenceBlockedMessage,
+  modelReferencesOccupied,
   normalizeBaseUrlInput,
   validateBaseUrlInput,
 } from '@/lib/ui/ai_services';
-import type { ModelDto, ModelServiceDto } from '@/lib/ui/ai_services';
+import type { ModelDto, ModelReferenceInfo, ModelServiceDto } from '@/lib/ui/ai_services';
 import {
   ApiSettingsDrawer,
   CheckModal,
@@ -312,6 +315,22 @@ export function ModelServiceWorkspace({
     const nextStatus = isServiceActive(service) ? 'disabled' : 'active';
     markServiceBusy(service.id, true);
     try {
+      if (nextStatus === 'disabled') {
+        try {
+          const refs = await apiRequest<ModelReferenceInfo>(
+            `/api/v1/model-services/${service.id}/references`,
+          );
+          if (modelReferencesOccupied(refs)) {
+            showToast(
+              modelReferenceBlockedMessage(`无法停用「${service.display_name}」`, refs),
+              'error',
+            );
+            return;
+          }
+        } catch {
+          // Fall through to the backend reference guard on PATCH.
+        }
+      }
       await apiRequest<ModelServiceDto>(`/api/v1/model-services/${service.id}`, {
         method: 'PATCH',
         body: { status: nextStatus },
@@ -332,6 +351,20 @@ export function ModelServiceWorkspace({
 
   async function deleteService(service: ModelServiceDto) {
     setMenu(null);
+    const serviceModelCount = models.filter((model) => model.service_id === service.id).length;
+    let refs: ModelReferenceInfo | null = null;
+    try {
+      refs = await apiRequest<ModelReferenceInfo>(
+        `/api/v1/model-services/${service.id}/references`,
+      );
+    } catch {
+      refs = null;
+    }
+    if (
+      !window.confirm(buildServiceDeleteConfirmText(service.display_name, serviceModelCount, refs))
+    ) {
+      return;
+    }
     try {
       await apiRequest(`/api/v1/model-services/${service.id}`, { method: 'DELETE' });
       await refreshAll();
@@ -397,10 +430,16 @@ export function ModelServiceWorkspace({
   }
 
   async function deleteModel(model: ModelDto) {
+    const label = model.display_name || model.name;
     try {
+      const refs = await apiRequest<ModelReferenceInfo>(`/api/v1/models/${model.id}/references`);
+      if (modelReferencesOccupied(refs)) {
+        showToast(modelReferenceBlockedMessage(`无法移除模型「${label}」`, refs), 'error');
+        return;
+      }
       await apiRequest(`/api/v1/models/${model.id}`, { method: 'DELETE' });
       await refreshAll();
-      showToast(`已移除模型 ${model.display_name || model.name}`, 'success');
+      showToast(`已移除模型 ${label}`, 'success');
     } catch (error) {
       showToast(modelServiceErrorText(error, '移除模型失败'), 'error');
     }

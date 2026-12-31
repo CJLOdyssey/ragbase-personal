@@ -296,7 +296,7 @@ async function restoreDocumentInTransaction(
         eq(chunks.documentId, documentId),
         isNull(chunks.deletedAt),
         eq(chunks.indexStatus, 'indexed'),
-        isNull(chunks.embedding),
+        and(isNull(chunks.embedding), isNull(chunks.embeddingFlex)),
       ),
     );
   await tx

@@ -170,13 +170,13 @@ describe('model service UI helpers', () => {
     ).toEqual({ display_name: '硅基流动主账号', api_key: 'sk-new-secret-key' });
   });
 
-  it('validates model names and prevents same-service duplicate type/name pairs', () => {
+  it('validates model names and prevents same-service duplicate model IDs regardless of type', () => {
     expect(
       validateModelForm(
         { serviceId: service.id, modelType: 'chat', name: chatModel.name },
         { existingModels: [chatModel] },
       ).name,
-    ).toBe('该服务下已存在同名对话模型');
+    ).toBe('该服务下已存在同名模型');
     expect(
       validateModelForm(
         { serviceId: service.id, modelType: 'chat', name: chatModel.name },
@@ -187,8 +187,8 @@ describe('model service UI helpers', () => {
       validateModelForm(
         { serviceId: service.id, modelType: 'embedding', name: chatModel.name },
         { existingModels: [chatModel] },
-      ),
-    ).toEqual({});
+      ).name,
+    ).toBe('该服务下已存在同名模型');
     expect(
       validateModelForm({
         serviceId: service.id,
@@ -271,6 +271,11 @@ describe('cherry model service ui helpers', () => {
     expect(legacyModelTypeFromKinds(['text'])).toBe('chat');
     expect(legacyModelTypeFromKinds(['rerank'])).toBe('rerank');
     expect(legacyModelTypeFromKinds(['text', 'rerank'])).toBe('chat');
+    expect(legacyModelTypeFromKinds(['audio'])).toBe('audio');
+    expect(legacyModelTypeFromKinds(['video'])).toBe('video');
+    expect(legacyModelTypeFromKinds(['speech'])).toBe('speech');
+    expect(legacyModelTypeFromKinds(['transcription'])).toBe('transcription');
+    expect(legacyModelTypeFromKinds(['rerank'])).toBe('rerank');
     expect(getServiceAvatarText('DeepSeek')).toBe('DE');
     expect(getServiceAvatarText('')).toBe('AI');
     expect(getServiceAvatarText('深度求索')).toBe('深');

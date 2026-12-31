@@ -34,3 +34,5 @@ ui-design-runs/
 
 # 本地 redis 快照
 dump.rdb
+
+!config/.env.local.example

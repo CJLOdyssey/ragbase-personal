@@ -101,10 +101,12 @@ interface ModelBody {
   id: string;
   service_id: string;
   name: string;
-  model_type: 'chat' | 'embedding' | 'image';
+  model_type: string;
   model_group?: string;
   display_name?: string;
   model_kinds?: string[];
+  embedding_dimension?: number | null;
+  embedding_dimensions_supported?: boolean | null;
   context_window?: number | null;
   max_output_tokens?: number | null;
   enabled: boolean;
@@ -815,12 +817,25 @@ describe('model services, models and reference protection APIs', () => {
       409,
       'CONFLICT',
     );
+    await expectError(
+      await createModel(owner.cookie, {
+        service_id: service.id,
+        name: 'chat-model',
+        model_type: 'embedding',
+      }),
+      409,
+      'CONFLICT',
+    );
     const embedding = await createModelOk(owner.cookie, {
       service_id: service.id,
-      name: 'chat-model',
+      name: 'embedding-model',
       model_type: 'embedding',
+      embedding_dimension: 1536,
+      embedding_dimensions_supported: false,
     });
     expect(embedding.capabilities).toEqual({});
+    expect(embedding.embedding_dimension).toBe(1536);
+    expect(embedding.embedding_dimensions_supported).toBe(false);
 
     const listResponse = await listModels(owner.cookie);
     expect(listResponse.status).toBe(200);
@@ -853,6 +868,15 @@ describe('model services, models and reference protection APIs', () => {
       enabled: false,
       capabilities: { streaming: true },
     });
+
+    const kindsPatchResponse = await patchModel(owner.cookie, chat.id, {
+      model_kinds: ['embedding'],
+    });
+    expect(kindsPatchResponse.status).toBe(200);
+    const kindsPatched = (await kindsPatchResponse.json()) as ModelBody;
+    expect(kindsPatched.model_kinds).toEqual(['embedding']);
+    expect(kindsPatched.model_type).toBe('embedding');
+    await patchModel(owner.cookie, chat.id, { model_kinds: ['text'] });
 
     const deleteResponse = await deleteModel(owner.cookie, chat.id);
     expect(deleteResponse.status).toBe(204);
@@ -976,7 +1000,10 @@ describe('model services, models and reference protection APIs', () => {
 
     const boundDisableModel = await patchModel(user.cookie, chatTwo.id, { enabled: false });
     const boundModelError = await expectError(boundDisableModel, 409, 'MODEL_IN_USE');
-    expect(boundModelError.details).toMatchObject({ knowledge_base_ids: [kb.id] });
+    expect(boundModelError.details).toMatchObject({
+      knowledge_base_ids: [kb.id],
+      knowledge_bases: [{ id: kb.id }],
+    });
     await expectError(await deleteModel(user.cookie, chatTwo.id), 409, 'MODEL_IN_USE');
     const renameBound = await patchModel(user.cookie, chatTwo.id, {
       name: 'chat-two-renamed',
@@ -988,7 +1015,10 @@ describe('model services, models and reference protection APIs', () => {
       status: 'disabled',
     });
     const boundServiceError = await expectError(disableBoundService, 409, 'MODEL_IN_USE');
-    expect(boundServiceError.details).toMatchObject({ knowledge_base_ids: [kb.id] });
+    expect(boundServiceError.details).toMatchObject({
+      knowledge_base_ids: [kb.id],
+      knowledge_bases: [{ id: kb.id }],
+    });
     await expectError(await deleteService(user.cookie, chatService.id), 409, 'MODEL_IN_USE');
 
     const disableEmbedding = await patchModel(user.cookie, embedding.id, { enabled: false });
