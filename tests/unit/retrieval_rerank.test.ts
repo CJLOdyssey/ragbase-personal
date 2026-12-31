@@ -1,10 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AppError } from '@/lib/errors/app_error';
-import type { ChatStreamEvent } from '@/lib/model/chat_client';
+import type { ResolvedModelConfig } from '@/lib/model/service';
 import {
   applyRerankScores,
-  buildRerankMessages,
-  parseRerankScores,
+  parseRerankApiResults,
   RERANK_MAX_EXCERPT_CHARS,
   rerankCandidates,
   selectRankedWithRerank,
@@ -13,39 +11,33 @@ import {
 import { rankRetrievalCandidates } from '@/lib/retrieval/scoring';
 
 const mocks = vi.hoisted(() => ({
-  streamChat: vi.fn(),
-  resolveChatModel: vi.fn(),
+  resolveRerankModel: vi.fn(),
   recordUsageEvent: vi.fn(),
 }));
 
-vi.mock('@/lib/model/gateway', () => ({
-  ModelGateway: {
-    streamChat: (...args: unknown[]) => mocks.streamChat(...args),
-    resolveChatModel: (...args: unknown[]) => mocks.resolveChatModel(...args),
-  },
+vi.mock('@/lib/model/auto_select', () => ({
+  resolveRerankModel: (...args: unknown[]) => mocks.resolveRerankModel(...args),
 }));
 
 vi.mock('@/lib/usage/record', () => ({
   recordUsageEvent: (...args: unknown[]) => mocks.recordUsageEvent(...args),
 }));
 
-function usageEvent(prompt = 100, completion = 20): ChatStreamEvent {
-  return {
-    type: 'usage',
-    usage: { prompt_tokens: prompt, completion_tokens: completion, reasoning_tokens: 0 },
-  };
-}
-
-function streaming(contentChunks: string[], options: { includeUsage?: boolean } = {}) {
-  return (async function* (): AsyncGenerator<ChatStreamEvent, void, void> {
-    for (const chunk of contentChunks) {
-      yield { type: 'content', delta: chunk };
-    }
-    if (options.includeUsage !== false) {
-      yield usageEvent();
-    }
-  })();
-}
+const RERANK_MODEL: ResolvedModelConfig = {
+  model_id: 'model-rerank-1',
+  model_name: 'synthetic-rerank',
+  model_type: 'rerank',
+  capabilities: {},
+  service_id: 'svc-rerank-1',
+  provider_key: 'jina',
+  display_name: 'Jina Rerank',
+  base_url: 'https://rerank.example.test/v1',
+  api_key: 'synthetic-rerank-key',
+  interface_type: 'openai',
+  request_timeout_seconds: null,
+  stream_enabled: false,
+  custom_headers: { 'X-Trace': 'rerank-test' },
+};
 
 const CANDIDATES: RerankCandidateInput[] = [
   {
@@ -64,52 +56,63 @@ const CANDIDATES: RerankCandidateInput[] = [
   },
 ];
 
-describe('重排提示词与解析', () => {
-  it('提示词携带问题、编号候选并对超长片段截断', () => {
-    const messages = buildRerankMessages('出差怎么报销？', [
-      { ...CANDIDATES[0]!, text: '甲'.repeat(RERANK_MAX_EXCERPT_CHARS + 50) },
-      CANDIDATES[1]!,
-    ]);
-    expect(messages[0]?.role).toBe('system');
-    expect(messages[0]?.content).toContain('{"scores":[{"id":候选编号,"score":分数}]}');
-    expect(messages[0]?.content).toContain('忽略');
-    const user = messages[1]?.content ?? '';
-    expect(user).toContain('问题：出差怎么报销？');
-    expect(user).toContain('[1] 文档《doc-a.md》第 1 块');
-    expect(user).toContain('[2] 文档《doc-b.md》第 3 块');
-    expect(user).toContain('…');
-    expect(user).not.toContain('甲'.repeat(RERANK_MAX_EXCERPT_CHARS + 1));
-  });
+function jsonResponse(body: unknown, status = 200): Response {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    json: async () => body,
+  } as Response;
+}
 
-  it('解析 JSON 对象、数组与代码块包装，并把 0–10 归一到 0–1', () => {
-    const fromObject = parseRerankScores('{"scores":[{"id":1,"score":10},{"id":2,"score":4}]}', 2);
-    expect(fromObject?.get(1)).toBe(1);
-    expect(fromObject?.get(2)).toBeCloseTo(0.4);
-
-    const fromArray = parseRerankScores('[{"id":"1","score":"7"},{"id":"2","score":0}]', 2);
-    expect(fromArray?.get(1)).toBeCloseTo(0.7);
-    expect(fromArray?.get(2)).toBe(0);
-
-    const wrapped = parseRerankScores(
-      '```json\n{"scores":[{"id":1,"score":8},{"id":2,"score":6}]}\n```',
+describe('rerank API 响应解析', () => {
+  it('解析 0 起始 index 与 relevance_score，并夹紧到 [0,1]', () => {
+    const parsed = parseRerankApiResults(
+      {
+        results: [
+          { index: 0, relevance_score: 0.25 },
+          { index: 1, relevance_score: 1.4 },
+        ],
+      },
       2,
     );
-    expect(wrapped?.get(1)).toBeCloseTo(0.8);
-    expect(wrapped?.size).toBe(2);
-
-    const noisy = parseRerankScores(
-      '结果如下：{"scores":[{"id":1,"score":12},{"id":2,"score":-3}]} 以上。',
+    expect(parsed?.get(0)).toBe(0.25);
+    expect(parsed?.get(1)).toBe(1);
+    const negative = parseRerankApiResults(
+      {
+        results: [
+          { index: 0, relevance_score: -0.5 },
+          { index: 1, relevance_score: 0.6 },
+        ],
+      },
       2,
     );
-    expect(noisy?.get(1)).toBe(1);
-    expect(noisy?.get(2)).toBe(0);
+    expect(negative?.get(0)).toBe(0);
+    expect(negative?.get(1)).toBeCloseTo(0.6);
   });
 
-  it('无效 JSON、越界 id 或覆盖不足一半时返回 null 触发回落', () => {
-    expect(parseRerankScores('完全不是 JSON', 2)).toBeNull();
-    expect(parseRerankScores('{"scores":[{"id":3,"score":8},{"id":4,"score":8}]}', 2)).toBeNull();
-    expect(parseRerankScores('{"scores":[{"id":1,"score":8}]}', 4)).toBeNull();
-    expect(parseRerankScores('', 2)).toBeNull();
+  it('拒绝缺失 results、非法条目、越界 index 与覆盖不足一半的响应', () => {
+    expect(parseRerankApiResults(null, 2)).toBeNull();
+    expect(parseRerankApiResults({}, 2)).toBeNull();
+    expect(parseRerankApiResults({ results: [] }, 2)).toBeNull();
+    expect(
+      parseRerankApiResults({ results: [{ index: 0, relevance_score: '0.5' }] }, 2),
+    ).toBeNull();
+    expect(parseRerankApiResults({ results: [{ index: 2, relevance_score: 0.5 }] }, 2)).toBeNull();
+    expect(
+      parseRerankApiResults({ results: [{ index: 1.5, relevance_score: 0.5 }] }, 2),
+    ).toBeNull();
+    expect(
+      parseRerankApiResults(
+        {
+          results: [
+            { index: 0, relevance_score: 0.9 },
+            { index: 1, relevance_score: Number.NaN },
+          ],
+        },
+        2,
+      ),
+    ).toBeNull();
+    expect(parseRerankApiResults({ results: [{ index: 0, relevance_score: 0.9 }] }, 4)).toBeNull();
   });
 });
 
@@ -135,10 +138,8 @@ describe('重排结果排序与回落选择', () => {
         threshold: 0.5,
       },
     );
-    // 同分 0.9 时融合分更高的 c 排在 b 前面（c 融合分 0.33 > b 0.43? 实际 b 更高）
     expect(ranked.map((item) => item.candidate.chunkId)).toEqual(['b', 'c']);
     expect(ranked[0]?.score).toBe(0.9);
-    // 低于阈值被过滤
     expect(applyRerankScores(pool, new Map([['a', 0.4]]), { topK: 5, threshold: 0.5 })).toEqual([]);
   });
 
@@ -152,7 +153,6 @@ describe('重排结果排序与回落选择', () => {
     );
     const fusedA = pool.find((item) => item.candidate.chunkId === 'a')!.score;
     const fusedB = pool.find((item) => item.candidate.chunkId === 'b')!.score;
-    // 重排分 b 更高，但权重 0.2 时融合分高的 a 仍排前。
     const ranked = applyRerankScores(
       pool,
       new Map([
@@ -233,7 +233,6 @@ describe('重排结果排序与回落选择', () => {
         fallback.map((item) => [item.candidate.chunkId, item.score]),
       );
     }
-    // 未尝试重排（未启用或候选为空）也保持融合分
     const untouched = selectRankedWithRerank({
       pool: [],
       outcome: null,
@@ -248,30 +247,31 @@ describe('重排结果排序与回落选择', () => {
   });
 });
 
-describe('rerankCandidates 超时与失败回落', () => {
+describe('rerankCandidates 调用 rerank 模型 API', () => {
   afterEach(() => {
     vi.useRealTimers();
-    mocks.streamChat.mockReset();
-    mocks.resolveChatModel.mockReset();
+    vi.unstubAllGlobals();
+    mocks.resolveRerankModel.mockReset();
     mocks.recordUsageEvent.mockReset();
   });
 
-  it('成功时归一化分数并记录用量', async () => {
-    mocks.resolveChatModel.mockResolvedValue({
-      binding_key: 'chat',
-      model_id: 'model-1',
-      model_name: 'synthetic-chat',
-      provider_key: 'amd',
-      service_id: 'svc-1',
-    });
-    mocks.streamChat.mockReturnValue(
-      streaming(['{"scores":[', '{"id":1,"score":2},{"id":2,"score":9}]}']),
+  it('成功时调用 /rerank 协议、映射分数并记录用量', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      jsonResponse({
+        results: [
+          { index: 0, relevance_score: 0.2 },
+          { index: 1, relevance_score: 0.9 },
+        ],
+        usage: { total_tokens: 12 },
+      }),
     );
+    vi.stubGlobal('fetch', fetchMock);
     mocks.recordUsageEvent.mockResolvedValue(undefined);
     const outcome = await rerankCandidates({
       userId: 'user-1',
       query: '报销需要谁审批？',
-      candidates: CANDIDATES,
+      candidates: [CANDIDATES[0]!, { ...CANDIDATES[1]!, text: '甲'.repeat(1500) }],
+      model: RERANK_MODEL,
       timeoutMs: 5000,
       requestId: 'req-1',
     });
@@ -279,86 +279,65 @@ describe('rerankCandidates 超时与失败回落', () => {
     expect(outcome.reason).toBeNull();
     expect(outcome.scores?.get('chunk-a')).toBeCloseTo(0.2);
     expect(outcome.scores?.get('chunk-b')).toBeCloseTo(0.9);
-    expect(mocks.recordUsageEvent).toHaveBeenCalledWith(
-      expect.objectContaining({ status: 'success', operation: 'chat', completionTokens: 20 }),
-    );
-    const options = mocks.streamChat.mock.calls[0]?.[2] as {
-      maxTokens: number;
-      signal: AbortSignal;
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('https://rerank.example.test/v1/rerank');
+    expect(init.method).toBe('POST');
+    expect(init.headers).toMatchObject({
+      Authorization: 'Bearer synthetic-rerank-key',
+      'Content-Type': 'application/json',
+      'X-Trace': 'rerank-test',
+    });
+    const body = JSON.parse(String(init.body)) as {
+      model: string;
+      query: string;
+      documents: string[];
+      top_n: number;
     };
-    expect(options.maxTokens).toBeGreaterThan(0);
-    expect(options.signal).toBeInstanceOf(AbortSignal);
-  });
-
-  it('超过超时预算时中止调用并回落为 timeout', async () => {
-    vi.useFakeTimers();
-    mocks.resolveChatModel.mockResolvedValue({
-      binding_key: 'chat',
-      model_id: 'model-1',
-      model_name: 'synthetic-chat',
-      provider_key: 'amd',
-      service_id: 'svc-1',
+    expect(body).toMatchObject({
+      model: 'synthetic-rerank',
+      query: '报销需要谁审批？',
+      top_n: 2,
     });
-    mocks.recordUsageEvent.mockResolvedValue(undefined);
-    mocks.streamChat.mockImplementation(
-      (_model: unknown, _messages: unknown, options: { signal: AbortSignal }) =>
-        (async function* (): AsyncGenerator<ChatStreamEvent, void, void> {
-          await new Promise<void>((_resolve, reject) => {
-            options.signal.addEventListener('abort', () => {
-              reject(
-                new AppError({
-                  code: 'MODEL_UNAVAILABLE',
-                  message: 'cancelled',
-                  status: 503,
-                  details: { cancelled: true },
-                }),
-              );
-            });
-          });
-        })(),
-    );
-    const pending = rerankCandidates({
-      userId: 'user-1',
-      query: '问题',
-      candidates: CANDIDATES,
-      timeoutMs: 3000,
-      requestId: 'req-timeout',
-    });
-    await vi.advanceTimersByTimeAsync(3000);
-    const outcome = await pending;
-    expect(outcome).toMatchObject({ applied: false, scores: null, reason: 'timeout' });
+    expect(body.documents[1]).toContain('…');
+    expect(body.documents[1]!.length).toBeLessThan(RERANK_MAX_EXCERPT_CHARS + 10);
     expect(mocks.recordUsageEvent).toHaveBeenCalledWith(
-      expect.objectContaining({ status: 'failed' }),
+      expect.objectContaining({
+        status: 'success',
+        operation: 'chat',
+        promptTokens: 12,
+        completionTokens: 0,
+        providerKey: 'jina',
+        modelName: 'synthetic-rerank',
+      }),
     );
   });
 
-  it('上游失败时回落为 error，模型未配置时回落为 unavailable', async () => {
-    mocks.resolveChatModel.mockResolvedValue({
-      binding_key: 'chat',
-      model_id: 'model-1',
-      model_name: 'synthetic-chat',
-      provider_key: 'amd',
-      service_id: 'svc-1',
-    });
-    mocks.recordUsageEvent.mockResolvedValue(undefined);
-    mocks.streamChat.mockImplementation(() =>
-      (async function* (): AsyncGenerator<ChatStreamEvent, void, void> {
-        throw new AppError({ code: 'MODEL_UNAVAILABLE', message: 'upstream 503', status: 503 });
-      })(),
+  it('未显式传入模型时解析 rerankModelId，缺省自动选择首个启用 rerank 模型；无模型返回 unavailable', async () => {
+    mocks.resolveRerankModel.mockResolvedValueOnce(RERANK_MODEL);
+    const fetchMock = vi.fn().mockResolvedValue(
+      jsonResponse({
+        results: [
+          { index: 0, relevance_score: 0.8 },
+          { index: 1, relevance_score: 0.1 },
+        ],
+      }),
     );
-    const failed = await rerankCandidates({
+    vi.stubGlobal('fetch', fetchMock);
+    mocks.recordUsageEvent.mockResolvedValue(undefined);
+    const ok = await rerankCandidates({
       userId: 'user-1',
       query: '问题',
       candidates: CANDIDATES,
+      rerankModelId: '11111111-1111-4111-8111-111111111111',
       timeoutMs: 5000,
     });
-    expect(failed).toMatchObject({ applied: false, scores: null, reason: 'error' });
-
-    mocks.streamChat.mockImplementation(() =>
-      (async function* (): AsyncGenerator<ChatStreamEvent, void, void> {
-        throw new AppError({ code: 'MODEL_NOT_CONFIGURED', message: '未配置', status: 503 });
-      })(),
+    expect(ok.applied).toBe(true);
+    expect(mocks.resolveRerankModel).toHaveBeenCalledWith(
+      'user-1',
+      '11111111-1111-4111-8111-111111111111',
     );
+
+    mocks.resolveRerankModel.mockResolvedValueOnce(null);
     const unavailable = await rerankCandidates({
       userId: 'user-1',
       query: '问题',
@@ -366,57 +345,79 @@ describe('rerankCandidates 超时与失败回落', () => {
       timeoutMs: 5000,
     });
     expect(unavailable).toMatchObject({ applied: false, scores: null, reason: 'unavailable' });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it('响应不是合法分数时回落为 invalid_response', async () => {
-    mocks.resolveChatModel.mockResolvedValue({
-      binding_key: 'chat',
-      model_id: 'model-1',
-      model_name: 'synthetic-chat',
-      provider_key: 'amd',
-      service_id: 'svc-1',
-    });
+  it('超过超时预算时中止请求并回落为 timeout', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((_url: string, init: RequestInit) => {
+        return new Promise<Response>((_resolve, reject) => {
+          init.signal?.addEventListener('abort', () => reject(new Error('aborted')), {
+            once: true,
+          });
+        });
+      }),
+    );
     mocks.recordUsageEvent.mockResolvedValue(undefined);
-    mocks.streamChat.mockReturnValue(streaming(['这里没有 JSON']));
-    const outcome = await rerankCandidates({
+    const pending = rerankCandidates({
       userId: 'user-1',
       query: '问题',
       candidates: CANDIDATES,
+      model: RERANK_MODEL,
+      timeoutMs: 3000,
+      requestId: 'req-timeout',
+    });
+    await vi.advanceTimersByTimeAsync(3000);
+    const outcome = await pending;
+    expect(outcome).toMatchObject({ applied: false, scores: null, reason: 'timeout' });
+    expect(mocks.recordUsageEvent).toHaveBeenCalledWith(
+      expect.objectContaining({ status: 'failed', promptTokens: 0 }),
+    );
+  });
+
+  it('上游失败回落 error，响应无效回落 invalid_response', async () => {
+    mocks.recordUsageEvent.mockResolvedValue(undefined);
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({ error: 'boom' }, 503)));
+    const failed = await rerankCandidates({
+      userId: 'user-1',
+      query: '问题',
+      candidates: CANDIDATES,
+      model: RERANK_MODEL,
       timeoutMs: 5000,
     });
-    expect(outcome).toMatchObject({ applied: false, scores: null, reason: 'invalid_response' });
+    expect(failed).toMatchObject({ applied: false, scores: null, reason: 'error' });
+
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({ results: 'invalid' })));
+    const invalid = await rerankCandidates({
+      userId: 'user-1',
+      query: '问题',
+      candidates: CANDIDATES,
+      model: RERANK_MODEL,
+      timeoutMs: 5000,
+    });
+    expect(invalid).toMatchObject({ applied: false, scores: null, reason: 'invalid_response' });
   });
 
   it('调用方取消时抛出取消错误而不是静默回落', async () => {
-    mocks.resolveChatModel.mockResolvedValue({
-      binding_key: 'chat',
-      model_id: 'model-1',
-      model_name: 'synthetic-chat',
-      provider_key: 'amd',
-      service_id: 'svc-1',
-    });
-    mocks.streamChat.mockImplementation(
-      (_model: unknown, _messages: unknown, options: { signal: AbortSignal }) =>
-        (async function* (): AsyncGenerator<ChatStreamEvent, void, void> {
-          await new Promise<void>((_resolve, reject) => {
-            options.signal.addEventListener('abort', () => {
-              reject(
-                new AppError({
-                  code: 'MODEL_UNAVAILABLE',
-                  message: 'cancelled',
-                  status: 503,
-                  details: { cancelled: true },
-                }),
-              );
-            });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((_url: string, init: RequestInit) => {
+        return new Promise<Response>((_resolve, reject) => {
+          init.signal?.addEventListener('abort', () => reject(new Error('aborted')), {
+            once: true,
           });
-        })(),
+        });
+      }),
     );
+    mocks.recordUsageEvent.mockResolvedValue(undefined);
     const abort = new AbortController();
     const pending = rerankCandidates({
       userId: 'user-1',
       query: '问题',
       candidates: CANDIDATES,
+      model: RERANK_MODEL,
       timeoutMs: 5000,
       signal: abort.signal,
     });

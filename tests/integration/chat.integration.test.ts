@@ -1,3 +1,5 @@
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { createHash } from 'node:crypto';
 import { Writable } from 'node:stream';
 import { Pool } from 'pg';
@@ -18,6 +20,7 @@ import { POST as createRunRoute } from '@/app/api/v1/chat/sessions/[id]/runs/rou
 import { POST as retryRunRoute } from '@/app/api/v1/chat/runs/[id]/retry/route';
 import { POST as createServiceRoute } from '@/app/api/v1/model-services/route';
 import { POST as createModelRoute } from '@/app/api/v1/models/route';
+import { PATCH as patchRetrievalRoute } from '@/app/api/v1/settings/retrieval/route';
 import { resetAuthForTests } from '@/lib/auth/auth';
 import { CHAT_SYSTEM_PROMPT } from '@/lib/chat/prompts';
 import { resetServerConfigCacheForTests } from '@/lib/config/server';
@@ -937,7 +940,7 @@ describe('chat sessions and streaming runs', () => {
     resetServerConfigCacheForTests();
   });
 
-  it('reorders retrieval citations with rerank scores and falls back to fused ranking on invalid output', async () => {
+  it('reorders retrieval citations with rerank model scores and falls back to fused ranking on invalid response', async () => {
     const user = await login('chat-rerank@example.test');
     const kbId = await createKb(user.cookie, 'Rerank Chat KB');
     const primaryChunk = await seedDocumentChunk({
@@ -955,100 +958,180 @@ describe('chat sessions and streaming runs', () => {
       embedding: queryVector(),
     });
     await configureModels(user.cookie, { chat: 'primary-chat' });
-    process.env.RAG_RERANK_ENABLED = 'true';
-    process.env.RAG_RERANK_THRESHOLD = '0.5';
-    process.env.RAG_RERANK_TIMEOUT_MS = '5000';
-    process.env.RAG_RERANK_CANDIDATE_LIMIT = '20';
-    resetServerConfigCacheForTests();
 
+    const rerankRequests: Array<{
+      url: string;
+      authorization: string | null;
+      body: { model?: string; query?: string; documents?: string[]; top_n?: number };
+    }> = [];
     let rerankMode: 'valid' | 'invalid' = 'valid';
-    const installHandler = () => {
-      chatServer.setHandler(({ body }) => {
-        const messages = body.messages as Array<{ role: string; content: string }>;
-        if ((messages[0]?.content ?? '').includes('检索结果重排器')) {
-          if (rerankMode === 'invalid') {
-            return { deltas: ['无法给出分数'] };
-          }
-          const userPrompt = messages[messages.length - 1]?.content ?? '';
-          const firstId = Number(/\[(\d+)\] 文档《expense\.txt》/.exec(userPrompt)?.[1] ?? '1');
-          const secondId = Number(/\[(\d+)\] 文档《handbook\.txt》/.exec(userPrompt)?.[1] ?? '2');
-          return {
-            deltas: [
-              JSON.stringify({
-                scores: [
-                  { id: firstId, score: 2 },
-                  { id: secondId, score: 10 },
-                ],
-              }),
-            ],
-          };
+    const rerankServer = createServer((request, response) => {
+      const chunks: Buffer[] = [];
+      request.on('data', (chunk: Buffer) => chunks.push(chunk));
+      request.on('end', () => {
+        const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as {
+          model?: string;
+          query?: string;
+          documents?: string[];
+          top_n?: number;
+        };
+        rerankRequests.push({
+          url: request.url ?? '',
+          authorization: request.headers.authorization ?? null,
+          body,
+        });
+        response.setHeader('content-type', 'application/json');
+        if (rerankMode === 'invalid') {
+          response.statusCode = 200;
+          response.end(JSON.stringify({ results: 'invalid' }));
+          return;
         }
-        return { deltas: ['按重排后的引用回答 [1]。'] };
+        const documents = body.documents ?? [];
+        response.statusCode = 200;
+        response.end(
+          JSON.stringify({
+            results: documents.map((document, index) => ({
+              index,
+              relevance_score: document.includes('报销标准') ? 0.2 : 1,
+            })),
+          }),
+        );
       });
-    };
-    installHandler();
-
-    const validSession = await createSession(user.cookie, { kb_ids: [kbId] });
-    const valid = await postRun(user.cookie, validSession.id, { question: '报销标准是什么？' });
-    expect(valid.status).toBe(200);
-    const validSse = await readSse(valid);
-    expect(validSse.doneSeen).toBe(true);
-    const done = validSse.events[validSse.events.length - 1]?.data as {
-      citations: Array<{ chunk_id: string; similarity: number }>;
-    };
-    expect(done.citations).toHaveLength(1);
-    expect(done.citations[0]).toMatchObject({ chunk_id: secondaryChunk.chunkId, similarity: 1 });
-    const rerankMessages = chatServer.requests[0]!.body.messages as Array<{ content: string }>;
-    expect(rerankMessages[0]?.content).toContain('检索结果重排器');
-    expect(chatServer.requests[1]!.body.messages).toBeTruthy();
-
-    const validRow = await pool.query(
-      'SELECT query, threshold, rerank_enabled FROM retrieval_logs WHERE run_id = $1',
-      [(validSse.events[0]?.data as { run_id?: string }).run_id ?? validSse.events[0]?.data.id],
-    );
-    expect(validRow.rows[0]).toMatchObject({
-      query: '报销标准是什么？',
-      threshold: '0.5000',
-      rerank_enabled: true,
     });
-    expect(capturedLogs.find((item) => item.event === 'retrieval.search')).toMatchObject({
-      threshold_mode: 'rerank',
-      rerank_requested: true,
-      rerank_applied: true,
-      rerank_fallback_reason: null,
-    });
+    await new Promise<void>((resolve) => rerankServer.listen(0, '127.0.0.1', resolve));
+    const rerankAddress = rerankServer.address() as AddressInfo;
+    const rerankBaseUrl = `http://127.0.0.1:${rerankAddress.port}/v1`;
+    const priorThreshold = process.env.RAG_RERANK_THRESHOLD;
+    const priorTimeout = process.env.RAG_RERANK_TIMEOUT_MS;
+    try {
+      const rerankServiceResponse = await createServiceRoute(
+        makeRequest('/api/v1/model-services', {
+          method: 'POST',
+          cookie: user.cookie,
+          body: {
+            provider_key: 'jina',
+            display_name: 'Local Rerank',
+            base_url: rerankBaseUrl,
+            api_key: 'synthetic-rerank-key-chat-123456',
+          },
+        }),
+      );
+      expect(rerankServiceResponse.status).toBe(201);
+      const rerankService = (await rerankServiceResponse.json()) as { id: string };
+      const rerankModelResponse = await createModelRoute(
+        makeRequest('/api/v1/models', {
+          method: 'POST',
+          cookie: user.cookie,
+          body: { service_id: rerankService.id, name: 'local-rerank', model_type: 'rerank' },
+        }),
+      );
+      expect(rerankModelResponse.status).toBe(201);
+      const rerankModelId = ((await rerankModelResponse.json()) as { id: string }).id;
+      const patchSettings = await patchRetrievalRoute(
+        makeRequest('/api/v1/settings/retrieval', {
+          method: 'PATCH',
+          cookie: user.cookie,
+          body: {
+            usingReRank: true,
+            rerankModelId,
+            rerankWeight: 1,
+            rerankCandidateNum: 20,
+            similarity: 0.35,
+          },
+        }),
+      );
+      expect(patchSettings.status).toBe(200);
+      process.env.RAG_RERANK_THRESHOLD = '0.5';
+      process.env.RAG_RERANK_TIMEOUT_MS = '5000';
+      resetServerConfigCacheForTests();
+      chatServer.setHandler(() => ({ deltas: ['按重排后的引用回答 [1]。'] }));
 
-    rerankMode = 'invalid';
-    chatServer.reset();
-    installHandler();
-    const fallbackSession = await createSession(user.cookie, { kb_ids: [kbId] });
-    const fallback = await postRun(user.cookie, fallbackSession.id, {
-      question: '报销标准是什么？',
-    });
-    expect(fallback.status).toBe(200);
-    const fallbackSse = await readSse(fallback);
-    expect(fallbackSse.doneSeen).toBe(true);
-    const fallbackRetrieval = fallbackSse.events.find((item) => item.event === 'retrieval')
-      ?.data as { citations: Array<{ chunk_id: string }> };
-    expect(fallbackRetrieval.citations.map((item) => item.chunk_id)).toEqual([
-      primaryChunk.chunkId,
-      secondaryChunk.chunkId,
-    ]);
-    const fallbackRow = await pool.query(
-      'SELECT threshold, rerank_enabled FROM retrieval_logs WHERE run_id = $1',
-      [
-        (fallbackSse.events[0]?.data as { run_id?: string }).run_id ??
-          fallbackSse.events[0]?.data.id,
-      ],
-    );
-    expect(fallbackRow.rows[0]).toMatchObject({ threshold: '0.3500', rerank_enabled: false });
-    expect(capturedLogs.find((item) => item.event === 'retrieval.rerank_fallback')).toMatchObject({
-      reason: 'invalid_response',
-      candidate_count: 2,
-    });
+      const validSession = await createSession(user.cookie, { kb_ids: [kbId] });
+      const valid = await postRun(user.cookie, validSession.id, { question: '报销标准是什么？' });
+      expect(valid.status).toBe(200);
+      const validSse = await readSse(valid);
+      expect(validSse.doneSeen).toBe(true);
+      const done = validSse.events[validSse.events.length - 1]?.data as {
+        citations: Array<{ chunk_id: string; similarity: number }>;
+      };
+      expect(done.citations).toHaveLength(1);
+      expect(done.citations[0]).toMatchObject({
+        chunk_id: secondaryChunk.chunkId,
+        similarity: 1,
+      });
+      expect(rerankRequests).toHaveLength(1);
+      expect(rerankRequests[0]?.url).toBe('/v1/rerank');
+      expect(rerankRequests[0]?.authorization).toBe('Bearer synthetic-rerank-key-chat-123456');
+      expect(rerankRequests[0]?.body).toMatchObject({
+        model: 'local-rerank',
+        query: '报销标准是什么？',
+        top_n: 2,
+      });
+      expect(rerankRequests[0]?.body.documents?.join('\n')).toContain('报销标准');
+      expect(chatServer.requests).toHaveLength(1);
 
-    process.env.RAG_RERANK_ENABLED = 'false';
-    resetServerConfigCacheForTests();
+      const validRow = await pool.query(
+        'SELECT query, threshold, rerank_enabled FROM retrieval_logs WHERE run_id = $1',
+        [(validSse.events[0]?.data as { run_id?: string }).run_id ?? validSse.events[0]?.data.id],
+      );
+      expect(validRow.rows[0]).toMatchObject({
+        query: '报销标准是什么？',
+        threshold: '0.5000',
+        rerank_enabled: true,
+      });
+      expect(capturedLogs.find((item) => item.event === 'retrieval.search')).toMatchObject({
+        threshold_mode: 'rerank',
+        rerank_requested: true,
+        rerank_applied: true,
+        rerank_fallback_reason: null,
+      });
+
+      rerankMode = 'invalid';
+      rerankRequests.length = 0;
+      chatServer.reset();
+      chatServer.setHandler(() => ({ deltas: ['按融合分引用回答 [1]。'] }));
+      const fallbackSession = await createSession(user.cookie, { kb_ids: [kbId] });
+      const fallback = await postRun(user.cookie, fallbackSession.id, {
+        question: '报销标准是什么？',
+      });
+      expect(fallback.status).toBe(200);
+      const fallbackSse = await readSse(fallback);
+      expect(fallbackSse.doneSeen).toBe(true);
+      const fallbackRetrieval = fallbackSse.events.find((item) => item.event === 'retrieval')
+        ?.data as { citations: Array<{ chunk_id: string }> };
+      expect(fallbackRetrieval.citations.map((item) => item.chunk_id)).toEqual([
+        primaryChunk.chunkId,
+        secondaryChunk.chunkId,
+      ]);
+      expect(rerankRequests).toHaveLength(1);
+      const fallbackRow = await pool.query(
+        'SELECT threshold, rerank_enabled FROM retrieval_logs WHERE run_id = $1',
+        [
+          (fallbackSse.events[0]?.data as { run_id?: string }).run_id ??
+            fallbackSse.events[0]?.data.id,
+        ],
+      );
+      expect(fallbackRow.rows[0]).toMatchObject({ threshold: '0.3500', rerank_enabled: false });
+      expect(capturedLogs.find((item) => item.event === 'retrieval.rerank_fallback')).toMatchObject(
+        {
+          reason: 'invalid_response',
+          candidate_count: 2,
+        },
+      );
+    } finally {
+      await new Promise<void>((resolve) => rerankServer.close(() => resolve()));
+      if (priorThreshold === undefined) {
+        delete process.env.RAG_RERANK_THRESHOLD;
+      } else {
+        process.env.RAG_RERANK_THRESHOLD = priorThreshold;
+      }
+      if (priorTimeout === undefined) {
+        delete process.env.RAG_RERANK_TIMEOUT_MS;
+      } else {
+        process.env.RAG_RERANK_TIMEOUT_MS = priorTimeout;
+      }
+      resetServerConfigCacheForTests();
+    }
   });
 
   it('supports attachment-only retrieval and blocks concurrent runs, retries and deletes while active', async () => {

@@ -8,6 +8,7 @@ import {
   models,
   modelServiceKeys,
   modelServices,
+  userRetrievalSettings,
   users,
 } from '@/lib/db/schema';
 import { AppError } from '@/lib/errors/app_error';
@@ -94,7 +95,7 @@ function modelConfigInvalid(message: string, details?: Record<string, unknown>):
 function modelInUse(details?: Record<string, unknown>): AppError {
   return new AppError({
     code: 'MODEL_IN_USE',
-    message: '该模型配置正被知识库引用，请先更换知识库的模型配置',
+    message: '该模型配置正被知识库或检索设置引用，请先更换关联配置',
     status: 409,
     details,
   });
@@ -270,14 +271,43 @@ async function getKnowledgeBaseIdsReferencingModels(
   return rows.map((row) => row.id);
 }
 
+export interface RetrievalModelReferenceFlags {
+  rerank_model: boolean;
+  extension_model: boolean;
+}
+
+async function getRetrievalModelReferenceFlags(
+  db: Pick<Database, 'select'>,
+  userId: string,
+  modelIds: string[],
+): Promise<RetrievalModelReferenceFlags> {
+  if (modelIds.length === 0) {
+    return { rerank_model: false, extension_model: false };
+  }
+  const [row] = await db
+    .select({
+      rerankModelId: userRetrievalSettings.rerankModelId,
+      extensionModelId: userRetrievalSettings.extensionModelId,
+    })
+    .from(userRetrievalSettings)
+    .where(eq(userRetrievalSettings.userId, userId))
+    .limit(1);
+  const ids = new Set(modelIds);
+  return {
+    rerank_model: row?.rerankModelId != null && ids.has(row.rerankModelId),
+    extension_model: row?.extensionModelId != null && ids.has(row.extensionModelId),
+  };
+}
+
 async function assertModelsNotInUse(
   tx: ModelTx,
   userId: string,
   modelIds: string[],
 ): Promise<void> {
   const kbIds = await getKnowledgeBaseIdsReferencingModels(tx, userId, modelIds);
-  if (kbIds.length > 0) {
-    throw modelInUse({ knowledge_base_ids: kbIds });
+  const retrieval = await getRetrievalModelReferenceFlags(tx, userId, modelIds);
+  if (kbIds.length > 0 || retrieval.rerank_model || retrieval.extension_model) {
+    throw modelInUse({ knowledge_base_ids: kbIds, retrieval_settings: retrieval });
   }
 }
 
@@ -1110,6 +1140,7 @@ export async function fetchProviderModels(
 
 export interface ModelReferenceDto {
   knowledge_bases: Array<{ id: string; name: string }>;
+  retrieval_settings: RetrievalModelReferenceFlags;
 }
 
 /** Lists the knowledge bases that currently prevent deleting or disabling one model. */
@@ -1143,11 +1174,13 @@ export async function getModelReferences(
     .orderBy(asc(knowledgeBases.name));
   return {
     knowledge_bases: kbRows.map((row) => ({ id: row.id, name: row.name })),
+    retrieval_settings: await getRetrievalModelReferenceFlags(db, userId, [modelId]),
   };
 }
 
 export interface ModelServiceReferenceDto {
   knowledge_bases: Array<{ id: string; name: string }>;
+  retrieval_settings: RetrievalModelReferenceFlags;
 }
 
 /**
@@ -1181,7 +1214,10 @@ export async function getModelServiceReferences(
     );
   const modelIds = serviceModels.map((row) => row.id);
   if (modelIds.length === 0) {
-    return { knowledge_bases: [] };
+    return {
+      knowledge_bases: [],
+      retrieval_settings: { rerank_model: false, extension_model: false },
+    };
   }
   const kbRows = await db
     .select({ id: knowledgeBases.id, name: knowledgeBases.name })
@@ -1206,6 +1242,7 @@ export async function getModelServiceReferences(
     .orderBy(asc(knowledgeBases.name));
   return {
     knowledge_bases: kbRows.map((row) => ({ id: row.id, name: row.name })),
+    retrieval_settings: await getRetrievalModelReferenceFlags(db, userId, modelIds),
   };
 }
 

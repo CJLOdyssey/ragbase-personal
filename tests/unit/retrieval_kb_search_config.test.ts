@@ -136,6 +136,28 @@ describe('搜索问题优化', () => {
     expect(result.reason).toBe('applied');
   });
 
+  it('可按应用级检索配置指定问题优化模型', async () => {
+    mocks.streamChat.mockImplementation(async function* () {
+      yield { type: 'content', delta: '知识库支持哪些文档格式' };
+      yield { type: 'usage', usage: { prompt_tokens: 10, completion_tokens: 8 } };
+    });
+    mocks.resolveChatModel.mockResolvedValue({
+      provider_key: 'deepseek',
+      model_name: 'deepseek-chat',
+    });
+    const result = await optimizeSearchQuery({
+      userId: 'u1',
+      query: '支持哪些格式',
+      background: '当前对话与知识库导入有关',
+      modelId: '22222222-2222-4222-8222-222222222222',
+    });
+    expect(result.optimized).toBe(true);
+    expect(mocks.resolveChatModel).toHaveBeenCalledWith(
+      'u1',
+      '22222222-2222-4222-8222-222222222222',
+    );
+  });
+
   it('模型失败时回落原句且不抛错', async () => {
     mocks.streamChat.mockImplementation(() => {
       throw new Error('upstream down');

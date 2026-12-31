@@ -106,6 +106,8 @@ export async function optimizeSearchQuery(input: {
   userId: string;
   query: string;
   background: string;
+  /** 应用级检索配置的问题优化模型；缺省复用自动选模。 */
+  modelId?: string | null;
   timeoutMs?: number;
   requestId?: string;
   signal?: AbortSignal;
@@ -136,7 +138,7 @@ export async function optimizeSearchQuery(input: {
   let resolvedModel: ResolvedModelConfig | null = null;
   try {
     const messages = buildQueryOptimizeMessages(query, background);
-    const model = await ModelGateway.resolveChatModel(input.userId);
+    const model = await ModelGateway.resolveChatModel(input.userId, input.modelId ?? null);
     resolvedModel = model;
     if (input.signal?.aborted) throw cancelledError();
     const stream = ModelGateway.streamChat(model, messages, {

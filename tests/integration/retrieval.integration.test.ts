@@ -9,6 +9,7 @@ import { POST as searchKnowledgeBaseRoute } from '@/app/api/v1/knowledge-bases/[
 import { GET as listRetrievalLogsRoute } from '@/app/api/v1/retrieval-logs/route';
 import { POST as createServiceRoute } from '@/app/api/v1/model-services/route';
 import { POST as createModelRoute } from '@/app/api/v1/models/route';
+import { PATCH as patchRetrievalRoute } from '@/app/api/v1/settings/retrieval/route';
 import { resetAuthForTests } from '@/lib/auth/auth';
 import { resetServerConfigCacheForTests } from '@/lib/config/server';
 import { closeDb } from '@/lib/db/client';
@@ -1124,6 +1125,75 @@ describe('hybrid retrieval and retrieval logs', () => {
     expect(rows.rows.filter((row) => row.user_id === userA.user.id)).toHaveLength(2);
     expect(rows.rows.filter((row) => row.user_id === userB.user.id)).toHaveLength(1);
     expect(rows.rows.find((row) => row.user_id === userB.user.id)?.query).toBe('logtoken beta');
+  });
+
+  it('reads application-level retrieval settings and falls back to config.rag defaults without a saved row', async () => {
+    const user = await login('retrieval-app-settings@example.test');
+    const kbId = await createKb(user.cookie, 'App Settings KB');
+    await seedDocumentChunk({
+      userId: user.user.id,
+      kbId,
+      docName: 'policy.txt',
+      text: '应用级检索配置关键词命中内容',
+      embedding: queryVector(),
+    });
+    const patch = await patchRetrievalRoute(
+      makeRequest('/api/v1/settings/retrieval', {
+        method: 'PATCH',
+        cookie: user.cookie,
+        body: {
+          searchMode: 'local',
+          similarity: 0.6,
+          embeddingWeight: 0.4,
+          usingReRank: true,
+          rerankModelId: null,
+          rerankCandidateNum: 30,
+          rerankWeight: 0.5,
+        },
+      }),
+    );
+    expect(patch.status).toBe(200);
+    embeddingServer.reset();
+    const saved = await search(user.cookie, kbId, { query: '应用级检索配置关键词命中内容' });
+    expect(saved.status).toBe(200);
+    const savedBody = saved.body as SearchBody;
+    expect(savedBody.search_mode).toBe('keyword');
+    expect(savedBody.threshold).toBe(0.6);
+    expect(embeddingServer.requests).toHaveLength(0);
+    expect(savedBody.answer_type).toBe('rag');
+    const logRows = await pool.query(
+      'SELECT search_mode, threshold, rerank_enabled FROM retrieval_logs WHERE user_id = $1',
+      [user.user.id],
+    );
+    expect(logRows.rows[0]).toMatchObject({
+      search_mode: 'keyword',
+      threshold: '0.6000',
+      rerank_enabled: false,
+    });
+    expect(retrievalEvents().at(-1)).toMatchObject({
+      threshold_mode: 'fusion',
+      rerank_requested: false,
+      rerank_applied: false,
+    });
+
+    process.env.RAG_SIMILARITY_THRESHOLD = '0.45';
+    resetServerConfigCacheForTests();
+    const defaultUser = await login('retrieval-app-defaults@example.test');
+    const defaultKbId = await createKb(defaultUser.cookie, 'Default Settings KB');
+    await seedDocumentChunk({
+      userId: defaultUser.user.id,
+      kbId: defaultKbId,
+      docName: 'default.txt',
+      text: '默认配置回落关键词内容',
+      embedding: queryVector(),
+    });
+    const fallback = await search(defaultUser.cookie, defaultKbId, {
+      query: '默认配置回落关键词内容',
+    });
+    expect(fallback.status).toBe(200);
+    const fallbackBody = fallback.body as SearchBody;
+    expect(fallbackBody.threshold).toBe(0.45);
+    expect(fallbackBody.search_mode).toBe('hybrid');
   });
 
   it('decomposes compound questions into parallel keyword arms, merges by chunk, and keeps single-hop whole', async () => {

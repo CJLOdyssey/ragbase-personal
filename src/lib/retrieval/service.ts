@@ -7,6 +7,7 @@ import { getLogger } from '@/lib/logger';
 import { ModelGateway } from '@/lib/model/gateway';
 import { resolveKbEmbeddingModel } from '@/lib/model/kb_models';
 import { EMBEDDING_DIMENSION } from '@/lib/model/provider_client';
+import type { ResolvedModelConfig } from '@/lib/model/service';
 import {
   applyRankingBoost,
   computeQualityScore,
@@ -87,6 +88,10 @@ export interface RetrievalRerankConfig {
   candidateLimit: number;
   /** 重排分与融合分混合权重（0–1，1 表示只用重排分）；缺省 1。 */
   weight?: number;
+  /** 应用级检索配置里的 rerank 模型 id；缺省自动选择首个启用 rerank 模型。 */
+  modelId?: string | null;
+  /** 调用方已解析的 rerank 模型（null 表示没有可用 rerank 模型，应关闭重排）。 */
+  model?: ResolvedModelConfig | null;
 }
 
 export interface SearchKnowledgeInput {
@@ -775,7 +780,7 @@ export async function searchKnowledgeChunks(
 
   if (input.rerank?.enabled && merged.size > 0) {
     const rerankConfig = input.rerank;
-    const candidateLimit = Math.max(1, Math.min(50, Math.round(rerankConfig.candidateLimit)));
+    const candidateLimit = Math.max(1, Math.min(100, Math.round(rerankConfig.candidateLimit)));
     const pool = rankRetrievalCandidates([...merged.values()], {
       mode: actualMode,
       topK: candidateLimit,
@@ -797,6 +802,8 @@ export async function searchKnowledgeChunks(
         text: item.candidate.text,
       })),
       timeoutMs: rerankConfig.timeoutMs,
+      rerankModelId: rerankConfig.modelId ?? null,
+      ...(rerankConfig.model !== undefined ? { model: rerankConfig.model } : {}),
       requestId: input.requestId,
       ...(input.signal ? { signal: input.signal } : {}),
     });

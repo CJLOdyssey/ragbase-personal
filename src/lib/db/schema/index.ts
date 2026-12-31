@@ -5,6 +5,7 @@ export * from './chat';
 export * from './knowledge';
 export * from './memory';
 export * from './models';
+export * from './retrieval_settings';
 export * from './site_config';
 export * from './trash';
 export * from './users';

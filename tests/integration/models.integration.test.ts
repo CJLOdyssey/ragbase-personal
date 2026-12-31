@@ -1008,7 +1008,10 @@ describe('model services, models and reference protection APIs', () => {
     );
     expect(modelRefs.status).toBe(200);
     const modelRefsBody = (await modelRefs.json()) as Record<string, unknown>;
-    expect(modelRefsBody).toEqual({ knowledge_bases: [{ id: kb.id, name: 'Model Reference KB' }] });
+    expect(modelRefsBody).toEqual({
+      knowledge_bases: [{ id: kb.id, name: 'Model Reference KB' }],
+      retrieval_settings: { rerank_model: false, extension_model: false },
+    });
     expect(modelRefsBody).not.toHaveProperty('binding_keys');
     const serviceRefs = await getModelServiceReferencesRoute(
       makeRequest(`/api/v1/model-services/${embeddingService.id}/references`, {
@@ -1019,6 +1022,7 @@ describe('model services, models and reference protection APIs', () => {
     expect(serviceRefs.status).toBe(200);
     expect(await serviceRefs.json()).toEqual({
       knowledge_bases: [{ id: kb.id, name: 'Model Reference KB' }],
+      retrieval_settings: { rerank_model: false, extension_model: false },
     });
 
     expect((await patchKb(user.cookie, kb.id, { settings: {} })).status).toBe(200);

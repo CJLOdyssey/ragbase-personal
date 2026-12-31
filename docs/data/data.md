@@ -356,11 +356,11 @@
 | answer_type | varchar(20) | NOT NULL DEFAULT 'rag' | `rag` / `no_hit`；未选择知识库/附件也记为 `no_hit` |
 | kb_ids | uuid[] | NOT NULL DEFAULT '{}' | 实际检索知识库（含附件所属知识库） |
 | attachment_document_ids | uuid[] | NOT NULL DEFAULT '{}' | 本次关联的文本资料 ID（最多 5 个） |
-| model_id | uuid | NULL | 实际使用模型（降级后为备用模型 ID）；无命中/未进入模型阶段为 NULL |
-| provider_fallback | boolean | NOT NULL DEFAULT false | 是否切换到备用对话模型 |
+| model_id | uuid | NULL | 实际使用模型（不再切换备用模型）；无命中/未进入模型阶段为 NULL |
+| provider_fallback | boolean | NOT NULL DEFAULT false | 兼容字段固定 false（不再切换到备用对话模型） |
 | status | varchar(20) | NOT NULL DEFAULT 'pending' | `pending` / `retrieving` / `generating` / `completed` / `failed` / `partial` / `cancelled` |
 | citations_json | jsonb | NOT NULL DEFAULT '[]' | 引用快照：kb_id、document_id、chunk_id、document_name、chunk_index、similarity、text、metadata、document_deleted；保存时仅保留回答中实际出现的合法 [编号]，响应展示时按当前资料是否删除动态覆盖 document_deleted |
-| memory_refs_json | jsonb | NOT NULL DEFAULT '[]' | 本次 run 实际加载进上下文的长期记忆快照（`[{id, content}]`）；在 `generating` 开始前写入，之后不随记忆编辑/删除变化，ChatRun DTO 以 `memory_refs` 返回 |
+| memory_refs_json | jsonb | NOT NULL DEFAULT '[]' | 已移除：长期记忆移出个人版，遗留列待迁移清理 |
 | error_code | varchar(64) | NULL | 终态失败/部分失败错误码；取消与成功为 NULL |
 | latency_ms | integer | NULL | |
 | prompt_tokens / completion_tokens / reasoning_tokens | integer | NOT NULL DEFAULT 0 | 本次 run 全部模型 HTTP 尝试（含失败/降级）累计 usage；未返回 usage 的尝试记 0 |
@@ -412,11 +412,11 @@
 
 索引：`INDEX(user_id, created_at DESC)`、`INDEX(user_id, model_name)`。
 
-会话问答实现语义补充：创建 run 在会话行锁事务中检查同一会话无其他进行中 run（`pending`/`retrieving`/`generating`），会话存在进行中 run 时禁止删除；会话细节按创建时间升序返回 runs。`Idempotency-Key` 以 `resource_type='chat_run'` 保存首次创建 run 的 `{run_id}`（`response_status=200`，TTL 24 小时），同键同 hash 重放原 run 的 SSE（不重复调用模型），同键异 hash 返回冲突，原 run 仍进行中返回 409。回复生成/取消/失败/部分失败均在同一行更新终态与 usage 累计值；每次主/备用模型 HTTP 尝试单独写 `usage_events`（`operation='chat'`、`status='success'/'failed'`、`estimated_cost` 由集中价格表计算，未核验单价记 0，不伪造费用）。用量摘要 `GET /api/v1/usage/summary` 按当前用户与 `24h`/`7d`/`30d` 滚动窗口聚合 `usage_events`（默认 `7d`）：`requests` 含成功和失败，tokens 与 `estimated_cost` 求和（成本保留 6 位小数），`avg_latency_ms` 仅平均非空值（无记录 0，保留 2 位），`error_rate=failed/requests`（无请求 0，保留 4 位）；`breakdown` 按 `operation + model_name` 聚合调用次数、输入/输出 Token 与最近调用时间（仅当前用户、同一窗口，按最近调用时间倒序），不返回逐条事件、请求正文、密钥或他人数据。
+会话问答实现语义补充：创建 run 在会话行锁事务中检查同一会话无其他进行中 run（`pending`/`retrieving`/`generating`），会话存在进行中 run 时禁止删除；会话细节按创建时间升序返回 runs。`Idempotency-Key` 以 `resource_type='chat_run'` 保存首次创建 run 的 `{run_id}`（`response_status=200`，TTL 24 小时），同键同 hash 重放原 run 的 SSE（不重复调用模型），同键异 hash 返回冲突，原 run 仍进行中返回 409。回复生成/取消/失败/部分失败均在同一行更新终态与 usage 累计值；每次模型 HTTP 尝试单独写 `usage_events`（`operation='chat'`、`status='success'/'failed'`、`estimated_cost` 由集中价格表计算，未核验单价记 0，不伪造费用）。用量摘要 `GET /api/v1/usage/summary` 按当前用户与 `24h`/`7d`/`30d` 滚动窗口聚合 `usage_events`（默认 `7d`）：`requests` 含成功和失败，tokens 与 `estimated_cost` 求和（成本保留 6 位小数），`avg_latency_ms` 仅平均非空值（无记录 0，保留 2 位），`error_rate=failed/requests`（无请求 0，保留 4 位）；`breakdown` 按 `operation + model_name` 聚合调用次数、输入/输出 Token 与最近调用时间（仅当前用户、同一窗口，按最近调用时间倒序），不返回逐条事件、请求正文、密钥或他人数据。
 
-### 7. 记忆、反馈、回收站与备份
+### 7. 反馈、回收站与备份（长期记忆已移除）
 
-#### memories
+#### memories（已移除：长期记忆移出个人版，遗留表待清理）
 
 | 字段 | 类型 | 约束 | 说明 |
 |---|---|---|---|
@@ -430,7 +430,7 @@
 
 索引：`INDEX(user_id, updated_at DESC) WHERE deleted_at IS NULL`。条数上限按未删除记录计数。API 语义：列表仅含当前用户 `deleted_at IS NULL`，按 `updated_at DESC, id DESC` 排序；创建/更新严格 trim，内容 1–500 字符；未删除总数受 `QUOTA_MAX_MEMORIES` 限制并在用户行锁事务内校验，超限或超长返回 `MEMORY_LIMIT_EXCEEDED`；跨用户/不存在/已删除统一 `MEMORY_NOT_FOUND`；DELETE 为软删除；提示词仅注入总开关与单条均启用且未删除的最近 20 条。
 
-#### memory_settings
+#### memory_settings（已移除：长期记忆移出个人版，遗留表待清理）
 
 | 字段 | 类型 | 约束 | 说明 |
 |---|---|---|---|
@@ -445,14 +445,36 @@ API 语义：登录初始化缺失时默认 `enabled=true`；`GET/PATCH /api/v1/
 | 字段 | 类型 | 约束 | 说明 |
 |---|---|---|---|
 | user_id | uuid | PK | |
-| theme | varchar(10) | NOT NULL DEFAULT 'light' | `light` / `dark` |
+| theme | varchar(10) | NOT NULL DEFAULT 'light' | `light` / `dark` / `system` |
 | font_size | smallint | NOT NULL DEFAULT 14 | 12–20 |
 | send_mode | varchar(10) | NOT NULL DEFAULT 'enter' | `enter` / `ctrl_enter` |
 | accent | varchar(20) | NOT NULL DEFAULT 'blue' | `indigo` / `blue` / `teal` / `violet` / `rose` |
 | reduce_motion | boolean | NOT NULL DEFAULT false | 减少动效 |
+| language | varchar(10) | NOT NULL DEFAULT 'zh-CN' | `zh-CN` / `zh-TW` / `en-US` |
+| timezone | varchar(64) | NOT NULL DEFAULT 'Asia/Shanghai' | IANA 时区，非空 |
 | updated_at | timestamptz | NOT NULL | |
 
-API 语义：`GET/PATCH /api/v1/settings/general` 仅读写本人行，缺失时自动补齐默认值 `light/14/enter/blue/false`；`PATCH` 为严格部分更新（至少一字段、未知字段整体 400）并在单事务内原子保存；`accent` 仅允许 `indigo/blue/teal/violet/rose`。无 schema 变更。
+API 语义：`GET/PATCH /api/v1/settings/general` 仅读写本人行，缺失时自动补齐默认值；`PATCH` 为严格部分更新（至少一字段、未知字段整体 400）并在单事务内原子保存；`accent` 仅允许 `indigo/blue/teal/violet/rose`；`theme` 追加 `system`，`language`/`timezone` 由迁移 `0025_settings_preferences_fields` 新增。
+
+#### user_retrieval_settings
+
+| 字段 | 类型 | 约束 | 说明 |
+|---|---|---|---|
+| user_id | uuid | PK | ON DELETE RESTRICT 引用 users(id) |
+| search_mode | varchar(20) | NOT NULL DEFAULT 'mixed' | `local` / `embedding` / `mixed` |
+| embedding_weight | double precision | NOT NULL DEFAULT 0.65 | 0.1–0.9 |
+| using_rerank | boolean | NOT NULL DEFAULT false | 是否启用重排 |
+| rerank_model_id | uuid | NULL | 引用 models(id)，可空；仅可引用已启用 rerank 模型 |
+| rerank_weight | double precision | NOT NULL DEFAULT 1 | 0.1–1 |
+| rerank_candidate_num | integer | NOT NULL DEFAULT 20 | 10–100 |
+| similarity | double precision | NOT NULL DEFAULT 0.35 | 0–1 |
+| limit_tokens | integer | NOT NULL DEFAULT 5000 | 100–20000，最大 token 引用上限（API 字段名 `limit`） |
+| using_extension_query | boolean | NOT NULL DEFAULT true | 是否启用问题优化 |
+| extension_model_id | uuid | NULL | 引用 models(id)，可空；仅可引用已启用 chat 模型 |
+| extension_bg | text | NOT NULL DEFAULT '' | ≤2000 字符 |
+| updated_at | timestamptz | NOT NULL DEFAULT now() | |
+
+API 语义：`GET/PATCH /api/v1/settings/retrieval` 仅读写当前用户行；无行时 GET 返回 `config.rag` 回落默认值（不自动建行），PATCH 首次保存时整行写入默认值与补丁并在同一事务原子提交。锁定原型设置中心无检索页，本表仅由后端 API 与检索读取链路使用，不新增前端页面/导航。被 `rerank_model_id`/`extension_model_id` 引用的模型停用或删除返回 409 `MODEL_IN_USE`。账号注销时删除本表行。
 
 #### feedbacks
 
@@ -507,7 +529,7 @@ API 语义：`GET/PATCH /api/v1/settings/general` 仅读写本人行，缺失时
 
 索引：`INDEX cleanup_jobs_user_status_idx (user_id, status)`、`INDEX cleanup_jobs_status_updated_idx (status, updated_at)`、`UNIQUE INDEX cleanup_jobs_active_resource_unique (resource_type, resource_id) WHERE status IN ('queued', 'running', 'failed')`。命名 CHECK：`cleanup_jobs_resource_type_check`、`cleanup_jobs_status_check`、`cleanup_jobs_retry_count_check`。
 
-实现语义补充（T12）：清理任务在 `documents`/`knowledge_bases` 彻底删除请求事务提交前写入；知识库置 `deleting` 后不再出现在回收站也不可恢复。Worker 对资料任务异步删除 `payload_json.oss_key` 对应私有对象；对知识库任务逐项删除所属全部资料的私有对象后，再在单事务内锁知识库、删除 `import_jobs`、`chunks`、`documents`、`collections`、`knowledge_bases` 并在同一事务将任务置 `succeeded`。存储失败时保留知识库 `deleting` 与对象，任务在 500ms/1500ms 退避下最多尝试 3 次；耗尽后状态为 `failed`、`retry_count=2`、`error_code=CLEANUP_FAILED`，由 `npm run trash:cleanup` 的定时清理重置为 `queued` 进入下一轮有界重试。资料/会话/记忆的数据库记录与分块/向量在 API 事务内立即物理删除，只有 OSS 删除异步执行。
+实现语义补充（T12）：清理任务在 `documents`/`knowledge_bases` 彻底删除请求事务提交前写入；知识库置 `deleting` 后不再出现在回收站也不可恢复。Worker 对资料任务异步删除 `payload_json.oss_key` 对应私有对象；对知识库任务逐项删除所属全部资料的私有对象后，再在单事务内锁知识库、删除 `import_jobs`、`chunks`、`documents`、`collections`、`knowledge_bases` 并在同一事务将任务置 `succeeded`。存储失败时保留知识库 `deleting` 与对象，任务在 500ms/1500ms 退避下最多尝试 3 次；耗尽后状态为 `failed`、`retry_count=2`、`error_code=CLEANUP_FAILED`，由 `npm run trash:cleanup` 的定时清理重置为 `queued` 进入下一轮有界重试。资料/会话的数据库记录与分块/向量在 API 事务内立即物理删除（旧长期记忆已移除），只有 OSS 删除异步执行。
 
 #### idempotency_keys
 
@@ -554,6 +576,8 @@ API 语义：`GET/PATCH /api/v1/settings/general` 仅读写本人行，缺失时
 - 原型 localStorage/IndexedDB 中旧数据迁移到服务端只作为可选导入工具，不能直接信任客户端传入的用户 ID 或密钥。
 
 ### 9. 已落地迁移对象清单（2026-12-22 基线）
+
+> 历史快照：以下对象清单为 2026-12-29 实测基线；迁移 `0026` 已删除 `model_bindings`（模型绑定/备用相关条目属已删除历史），长期记忆相关条目属已移除功能遗留；后续迁移以迁移文件为准。
 
 #### 9.1 迁移链
 
@@ -609,6 +633,7 @@ API 语义：`GET/PATCH /api/v1/settings/general` 仅读写本人行，缺失时
 | `usage_events` | `usage_events_operation_check`、`usage_events_status_check`、`usage_events_prompt_tokens_check`、`usage_events_completion_tokens_check`、`usage_events_reasoning_tokens_check`、`usage_events_estimated_cost_check`、`usage_events_latency_ms_check` |
 | `memories` | `memories_content_length_check`（`btrim(content)` 1–500） |
 | `user_settings` | `user_settings_theme_check`、`user_settings_font_size_check`（12–20）、`user_settings_send_mode_check`、`user_settings_accent_check` |
+| `user_retrieval_settings` | `user_retrieval_settings_search_mode_check`、`user_retrieval_settings_embedding_weight_check`（0.1–0.9）、`user_retrieval_settings_rerank_weight_check`（0.1–1）、`user_retrieval_settings_rerank_candidate_num_check`（10–100）、`user_retrieval_settings_similarity_check`（0–1）、`user_retrieval_settings_limit_tokens_check`（100–20000）、`user_retrieval_settings_extension_bg_length_check`（≤2000） |
 | `feedbacks` | `feedbacks_rating_check`、`feedbacks_status_check` |
 | `backup_jobs` | `backup_jobs_kind_check`、`backup_jobs_encryption_check`、`backup_jobs_status_check`、`backup_jobs_file_size_bytes_check` |
 | `idempotency_keys` | `idempotency_keys_resource_type_check`、`idempotency_keys_response_status_check`（NULL 或 100–599）、`idempotency_keys_endpoint_not_blank_check`、`idempotency_keys_key_not_blank_check` |
@@ -734,6 +759,7 @@ API 语义：`GET/PATCH /api/v1/settings/general` 仅读写本人行，缺失时
   12. `0022_rerank_and_rewrite.sql`：`retrieval_logs` 去掉仅允许 `rerank_enabled=false` 的占位 CHECK 并新增 `rewritten_query`（1–500 字符或 NULL）。
   13. `0023_index_enrichment_versions_confidence.sql`：`chat_runs` 新增 `confidence_json`（回答置信度快照，可空）；新增 `index_versions` 表（文档级索引版本快照：`version_no` 文档内唯一、`restored_from_version`、`chunk_count`、`parse_config_json`、`chunks_json`，含 `chunk_index/text/token_count/tags/metadata_json/enabled/content_hash/embedding_text/index_status`）及 `(user_id, document_id, version_no DESC)` 索引；新增部分索引 `chunks_auto_index_source_idx` 加速索引增强行按 `auto_index_source_chunk` 回链。`chunks_json` 保存 `embedding::text`（halfvec 字面量），回滚时以 `::halfvec(2048)` 参数化回写，保证检索分数可复现。
   14. `0024_model_service_cherry_fields.sql`：模型服务回流字段——`model_services` 增 `interface_type`（CHECK openai/anthropic/custom）、`request_timeout_seconds`、`stream_enabled`、`custom_headers`；`models` 增 `model_group`、`display_name`、`model_kinds`、`context_window`、`max_output_tokens`；新增 `model_service_keys` 表（多 API 密钥，含 `trg_model_service_keys_updated_at` 触发器与 `model_service_keys_service_idx` 索引）并回填旧单密钥。
+  15. `0028_user_retrieval_settings.sql`：新增 `user_retrieval_settings` 表（11 项应用级检索字段 + `updated_at`，`user_id` 主键、两个可空模型外键 `ON DELETE SET NULL` 与 7 个 CHECK 约束），缺省无行时由服务层回落 `config.rag`；属新建空表 Expand 变更，回滚优先保留空表或应用代码忽略，必要时备份后 `DROP TABLE user_retrieval_settings`。
 - `npm run db:migrate` 读取 `config/.env.local`（非生产环境，或 `CONFIG_ENV_FILE` 指定文件）中的校验后配置；连接后校验 PostgreSQL 主版本必须为 19，获取会话级 advisory lock `842736251` 防止并发迁移竞争，调用 Drizzle 迁移器记录到 `drizzle.__drizzle_migrations`，最后校验 `vector` 扩展版本为 `1.0.0`。重复执行由迁移表保护，不重复建对象。
 - 每个迁移文件头部均写有目的、影响对象、锁风险、回滚/前滚说明、验证查询与数据字典更新说明；已提交或已应用迁移不可修改/删除，只能追加前向迁移（即使是注释变更也会改变迁移哈希，禁止对已发布文件做“只改注释”的修改）。
 

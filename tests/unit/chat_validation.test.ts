@@ -107,6 +107,30 @@ describe('chat validation and prompt assembly', () => {
 
     const citations = ['a', 'b', 'c'];
     expect(selectReferencedCitations('结论[2]，补充[9]，重复[2]。', citations)).toEqual(['b']);
+
+    const budgetCitation = {
+      kb_id: UUID_A,
+      document_id: UUID_B,
+      chunk_id: 'chunk-budget',
+      document_name: 'long.txt',
+      chunk_index: 0,
+      similarity: 0.9,
+      text: `甲${'乙'.repeat(1500)}`,
+      metadata: {},
+      document_deleted: false,
+    };
+    const tightPrompt = buildChatPrompt({
+      question: '预算裁剪',
+      citations: [budgetCitation],
+      history: [],
+      attachments: [],
+      materialsTokenBudget: 120,
+    });
+    const tightUser = tightPrompt.messages[tightPrompt.messages.length - 1]?.content ?? '';
+    expect(tightUser).toContain('<untrusted_materials>');
+    expect(tightUser).not.toContain('乙'.repeat(1000));
+    expect(tightUser.length).toBeLessThan(400);
+
     expect(selectReferencedCitations('无引用', citations)).toEqual([]);
   });
 });

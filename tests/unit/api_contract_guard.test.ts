@@ -1,6 +1,7 @@
-import { readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { RETRIEVAL_SETTINGS_FIELDS } from '@/lib/settings/retrieval';
 
 /**
  * API 契约守卫（ADR-0063）。
@@ -151,7 +152,7 @@ function contractSchemaFields(name: string): string[] {
   const block = end === -1 ? rest : rest.slice(0, end);
   const fields: string[] = [];
   for (const line of block.split('\n')) {
-    const match = /^ {8}([a-z][a-z0-9_]*):\s*$/.exec(line);
+    const match = /^ {8}([A-Za-z][A-Za-z0-9_]*):\s*$/.exec(line);
     if (match?.[1]) fields.push(match[1]);
   }
   return fields;
@@ -167,7 +168,7 @@ function interfaceFields(file: string, name: string): string[] {
   const block = end === -1 ? rest : rest.slice(0, end);
   const fields: string[] = [];
   for (const line of block.split('\n')) {
-    const match = /^ {2}([a-z][a-z0-9_]*)\??:/.exec(line);
+    const match = /^ {2}([A-Za-z][A-Za-z0-9_]*)\??:/.exec(line);
     if (match?.[1]) fields.push(match[1]);
   }
   return fields;
@@ -268,5 +269,28 @@ describe('模型类型枚举契约与实现一致', () => {
     const fullEnums = contract.match(/enum: \[chat, embedding, image, rerank\]/g) ?? [];
     expect(fullEnums.length, 'Model 与创建模型请求都应声明四种模型类型').toBeGreaterThanOrEqual(2);
     expect(contract).toContain('enum: [chat, embedding, rerank]');
+  });
+});
+
+describe('应用级检索配置契约与实现一致', () => {
+  it('RetrievalSettings / RetrievalSettingsUpdate 字段与实现及更新白名单双向一致', () => {
+    const expected = [...RETRIEVAL_SETTINGS_FIELDS];
+    const contractFields = contractSchemaFields('RetrievalSettings');
+    const updateFields = contractSchemaFields('RetrievalSettingsUpdate');
+    const dtoFields = interfaceFields('src/lib/settings/retrieval.ts', 'RetrievalSettingsDto');
+    expect(contractFields).toEqual(expected);
+    expect(updateFields).toEqual(expected);
+    expect(dtoFields).toEqual(expected);
+  });
+
+  it('GET/PATCH /settings/retrieval 契约双向存在，且不新增前端检索设置页', () => {
+    const getBlock = contractOperationBlock('/settings/retrieval', 'get');
+    expect(getBlock).toContain("$ref: '#/components/schemas/RetrievalSettings'");
+    const patchBlock = contractOperationBlock('/settings/retrieval', 'patch');
+    expect(patchBlock).toContain("$ref: '#/components/schemas/RetrievalSettingsUpdate'");
+    expect(patchBlock).toContain('VALIDATION_FAILED');
+    expect(patchBlock).toContain('MODEL_CONFIG_INVALID');
+    expect(existsSync(join(ROOT, 'src/app/(app)/settings/retrieval'))).toBe(false);
+    expect(existsSync(join(ROOT, 'src/app/(app)/settings/retrieval/page.tsx'))).toBe(false);
   });
 });

@@ -28,12 +28,15 @@ import {
   type ChatMessage,
   type ChatUsage,
 } from '@/lib/model/chat_client';
+import { resolveRerankModel } from '@/lib/model/auto_select';
 import { ModelGateway } from '@/lib/model/gateway';
 import { resolveModelById, type ResolvedModelConfig } from '@/lib/model/service';
 import type { ReasoningEffort } from '@/lib/model/validation';
 import { recordUsageEvent } from '@/lib/usage/record';
+import { optimizeSearchQuery } from '@/lib/retrieval/query_optimize';
 import { rewriteRetrievalQuery } from '@/lib/retrieval/query_rewrite';
 import { searchKnowledgeChunks, type RetrievalCitation } from '@/lib/retrieval/service';
+import { getEffectiveRetrievalSettings } from '@/lib/settings/retrieval';
 import {
   buildChatPrompt,
   FALLBACK_NO_HIT_ANSWER,
@@ -1493,6 +1496,7 @@ export async function startPreparedRun(input: {
   const effortForRun = (run.reasoningEffort as ReasoningEffort | null) ?? null;
   const startedAt = performance.now();
   const config = getServerConfig();
+  const retrievalSettings = await getEffectiveRetrievalSettings(input.userId);
   await db
     .update(chatRuns)
     .set({ status: 'retrieving', updatedAt: new Date() })
@@ -1502,11 +1506,13 @@ export async function startPreparedRun(input: {
   // 多轮改写：仅在本次有知识库检索范围且存在历史轮次时尝试；800ms 内没结果就回落原句。
   let retrievalQuery = run.question;
   let rewrittenQuery: string | null = null;
-  if (config.rag.queryRewriteEnabled && run.kbIds.length > 0 && history.length > 0) {
+  const extensionModelId = retrievalSettings.extensionModelId;
+  if (retrievalSettings.usingExtensionQuery && run.kbIds.length > 0 && history.length > 0) {
     const rewrite = await rewriteRetrievalQuery({
       userId: input.userId,
       question: run.question,
       history,
+      modelId: extensionModelId,
       requestId: input.requestId,
       signal: input.signal,
     });
@@ -1527,6 +1533,52 @@ export async function startPreparedRun(input: {
       latency_ms: rewrite.latencyMs,
     });
   }
+  if (
+    retrievalSettings.usingExtensionQuery &&
+    run.kbIds.length > 0 &&
+    retrievalSettings.extensionBg.trim().length > 0
+  ) {
+    const optimized = await optimizeSearchQuery({
+      userId: input.userId,
+      query: retrievalQuery,
+      background: retrievalSettings.extensionBg,
+      modelId: extensionModelId,
+      requestId: input.requestId,
+      signal: input.signal,
+    });
+    if (optimized.optimized) {
+      retrievalQuery = optimized.query;
+      rewrittenQuery = optimized.query;
+    }
+    getLogger().info({
+      event: 'chat.query_optimize',
+      msg: optimized.optimized
+        ? 'query optimized with retrieval background'
+        : 'query optimization kept original query',
+      run_id: run.id,
+      session_id: run.sessionId,
+      optimized: optimized.optimized,
+      reason: optimized.reason,
+      latency_ms: optimized.latencyMs,
+    });
+  }
+
+  let rerankModel: ResolvedModelConfig | null = null;
+  if (retrievalSettings.usingReRank && run.kbIds.length > 0) {
+    try {
+      rerankModel = await resolveRerankModel(input.userId, retrievalSettings.rerankModelId);
+    } catch (error) {
+      rerankModel = null;
+      getLogger().warn({
+        event: 'chat.rerank_model_unavailable',
+        msg: 'configured rerank model is unavailable, rerank stays disabled',
+        run_id: run.id,
+        error_code: error instanceof AppError ? error.code : 'MODEL_UNAVAILABLE',
+      });
+    }
+  }
+  const rerankEnabled =
+    retrievalSettings.usingReRank && run.kbIds.length > 0 && rerankModel !== null;
 
   let retrieval: Awaited<ReturnType<typeof searchKnowledgeChunks>>;
   try {
@@ -1537,19 +1589,27 @@ export async function startPreparedRun(input: {
       originalQuery: run.question,
       rewrittenQuery,
       topK: config.rag.topK,
-      threshold: config.rag.similarityThreshold,
-      searchMode: 'hybrid',
-      keywordWeight: config.rag.hybridKeywordWeight,
-      vectorWeight: config.rag.hybridVectorWeight,
+      threshold: retrievalSettings.similarity,
+      searchMode:
+        retrievalSettings.searchMode === 'local'
+          ? 'keyword'
+          : retrievalSettings.searchMode === 'embedding'
+            ? 'vector'
+            : 'hybrid',
+      keywordWeight: 1 - retrievalSettings.embeddingWeight,
+      vectorWeight: retrievalSettings.embeddingWeight,
       requestId: input.requestId,
       signal: input.signal,
       sessionId: run.sessionId,
       runId: run.id,
       rerank: {
-        enabled: config.rag.rerankEnabled,
+        enabled: rerankEnabled,
         threshold: config.rag.rerankThreshold,
         timeoutMs: config.rag.rerankTimeoutMs,
-        candidateLimit: config.rag.rerankCandidateLimit,
+        candidateLimit: retrievalSettings.rerankCandidateNum,
+        weight: retrievalSettings.rerankWeight,
+        modelId: retrievalSettings.rerankModelId,
+        ...(rerankModel !== null ? { model: rerankModel } : {}),
       },
       queryDecomposition: { enabled: config.rag.queryDecompositionEnabled },
     });
@@ -1755,6 +1815,7 @@ export async function startPreparedRun(input: {
     attachments: attachmentExcerpts,
     memories,
     direct: answerType === 'direct',
+    materialsTokenBudget: retrievalSettings.limit,
   });
   if (prompt.memoriesIncluded > 0) {
     getLogger().info({

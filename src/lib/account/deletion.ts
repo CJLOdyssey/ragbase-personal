@@ -19,6 +19,7 @@ import {
   retrievalLogs,
   sessions,
   usageEvents,
+  userRetrievalSettings,
   userSettings,
   users,
   verifications,
@@ -161,6 +162,7 @@ export async function deleteAccountPermanently(input: {
     await tx.delete(retrievalLogs).where(eq(retrievalLogs.userId, input.userId));
     await tx.delete(memories).where(eq(memories.userId, input.userId));
     await tx.delete(userSettings).where(eq(userSettings.userId, input.userId));
+    await tx.delete(userRetrievalSettings).where(eq(userRetrievalSettings.userId, input.userId));
     await tx.delete(memorySettings).where(eq(memorySettings.userId, input.userId));
     await tx.delete(usageEvents).where(eq(usageEvents.userId, input.userId));
     await tx.delete(idempotencyKeys).where(eq(idempotencyKeys.userId, input.userId));

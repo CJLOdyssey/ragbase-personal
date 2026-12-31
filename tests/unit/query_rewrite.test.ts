@@ -143,6 +143,22 @@ describe('rewriteRetrievalQuery 超时与失败回落', () => {
     expect(options.signal).toBeInstanceOf(AbortSignal);
   });
 
+  it('可按应用级检索配置指定问题优化模型', async () => {
+    mockBinding();
+    mocks.streamChat.mockReturnValue(streaming(['核心数据库全量备份保留多久？']));
+    const result = await rewriteRetrievalQuery({
+      userId: 'user-1',
+      question: '它保留多久？',
+      history: HISTORY,
+      modelId: '33333333-3333-4333-8333-333333333333',
+    });
+    expect(result.rewritten).toBe(true);
+    expect(mocks.resolveChatModel).toHaveBeenCalledWith(
+      'user-1',
+      '33333333-3333-4333-8333-333333333333',
+    );
+  });
+
   it('改写结果与原句相同、为空或超长时回落原句', async () => {
     mockBinding();
     mocks.streamChat.mockReturnValue(streaming(['它保留多久？']));

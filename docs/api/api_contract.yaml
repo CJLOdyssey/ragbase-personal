@@ -1133,6 +1133,94 @@ components:
           enum: [zh-CN, zh-TW, en-US]
         timezone:
           type: string
+    RetrievalSettings:
+      type: object
+      additionalProperties: false
+      required: [searchMode, embeddingWeight, usingReRank, rerankModelId, rerankWeight, rerankCandidateNum, similarity, limit, usingExtensionQuery, extensionModelId, extensionBg]
+      properties:
+        searchMode:
+          type: string
+          enum: [local, embedding, mixed]
+        embeddingWeight:
+          type: number
+          minimum: 0.1
+          maximum: 0.9
+        usingReRank:
+          type: boolean
+        rerankModelId:
+          type: string
+          format: uuid
+          nullable: true
+        rerankWeight:
+          type: number
+          minimum: 0.1
+          maximum: 1
+        rerankCandidateNum:
+          type: integer
+          minimum: 10
+          maximum: 100
+        similarity:
+          type: number
+          minimum: 0
+          maximum: 1
+        limit:
+          type: integer
+          minimum: 100
+          maximum: 20000
+          description: 最大 token 引用上限
+        usingExtensionQuery:
+          type: boolean
+        extensionModelId:
+          type: string
+          format: uuid
+          nullable: true
+        extensionBg:
+          type: string
+          maxLength: 2000
+    RetrievalSettingsUpdate:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        searchMode:
+          type: string
+          enum: [local, embedding, mixed]
+        embeddingWeight:
+          type: number
+          minimum: 0.1
+          maximum: 0.9
+        usingReRank:
+          type: boolean
+        rerankModelId:
+          type: string
+          format: uuid
+          nullable: true
+        rerankWeight:
+          type: number
+          minimum: 0.1
+          maximum: 1
+        rerankCandidateNum:
+          type: integer
+          minimum: 10
+          maximum: 100
+        similarity:
+          type: number
+          minimum: 0
+          maximum: 1
+        limit:
+          type: integer
+          minimum: 100
+          maximum: 20000
+          description: 最大 token 引用上限
+        usingExtensionQuery:
+          type: boolean
+        extensionModelId:
+          type: string
+          format: uuid
+          nullable: true
+        extensionBg:
+          type: string
+          maxLength: 2000
     AccountProfile:
       type: object
       additionalProperties: false
@@ -1782,6 +1870,65 @@ paths:
                 $ref: '#/components/schemas/Error'
         '403':
           description: 缺少显式同源 Origin（FORBIDDEN）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /settings/retrieval:
+    get:
+      tags: [settings]
+      summary: 获取本人应用级检索配置（仅后端 API，无前端页面路由）
+      description: 要求登录；返回 11 项 FastGPT 对齐字段；未保存过配置时全部字段回落 config.rag：searchMode=mixed、embeddingWeight=RAG_HYBRID_VECTOR_WEIGHT（默认 0.65）、usingReRank=RAG_RERANK_ENABLED（默认 false）、rerankModelId=null、rerankWeight=1、rerankCandidateNum=RAG_RERANK_CANDIDATE_LIMIT（默认 20，10–100 夹紧）、similarity=RAG_SIMILARITY_THRESHOLD（默认 0.35）、limit=5000（最大 token 引用上限）、usingExtensionQuery=RAG_QUERY_REWRITE_ENABLED（默认 true）、extensionModelId=null、extensionBg 为空字符串。锁定原型设置中心只有 account/preferences/data 三页，本路径仅为后端接口，不新增 /settings/retrieval 前端页面、导航或预览参数。
+      responses:
+        '200':
+          description: 应用级检索配置
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RetrievalSettings'
+        '401':
+          description: 未登录（UNAUTHENTICATED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    patch:
+      tags: [settings]
+      summary: 更新本人应用级检索配置
+      description: 要求登录与显式同源 Origin；请求体为严格的部分更新且至少一个字段，未知字段/类型/范围错误返回 400 VALIDATION_FAILED 且不产生任何部分写入；rerankModelId 仅允许 null 或当前用户已启用的 rerank 模型（模型不存在或不属于当前用户返回 404 MODEL_NOT_FOUND，类型或启用状态不符返回 400 MODEL_CONFIG_INVALID）；extensionModelId 仅允许 null 或当前用户已启用的 chat 模型；同一事务原子保存，失败保留原值。被检索配置引用的模型在停用/删除时返回 409 MODEL_IN_USE。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RetrievalSettingsUpdate'
+      responses:
+        '200':
+          description: 已更新
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RetrievalSettings'
+        '400':
+          description: 请求体校验失败（VALIDATION_FAILED）或模型类型/状态不符（MODEL_CONFIG_INVALID）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: 未登录（UNAUTHENTICATED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 缺少显式同源 Origin（FORBIDDEN）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: 引用的模型不存在或不属于当前用户（MODEL_NOT_FOUND）
           content:
             application/json:
               schema:
@@ -4562,7 +4709,7 @@ paths:
     get:
       tags: [model]
       summary: 查询阻止停用/删除服务商的引用
-      description: 返回钉住该服务商下模型的知识库列表；界面用它解释停用/删除被 409 阻止的原因并给出跳转，而不是只弹一条失败提示。
+      description: 返回钉住该服务商下模型的知识库列表与应用级检索配置引用标记（retrieval_settings.rerank_model/extension_model）；界面用它解释停用/删除被 409 阻止的原因并给出跳转，而不是只弹一条失败提示。
       parameters:
         - $ref: '#/components/parameters/ResourceId'
       responses:
@@ -4582,6 +4729,16 @@ paths:
                           type: string
                         name:
                           type: string
+                  retrieval_settings:
+                    type: object
+                    required: [rerank_model, extension_model]
+                    properties:
+                      rerank_model:
+                        type: boolean
+                        description: 是否被应用级检索配置的 rerankModelId 引用
+                      extension_model:
+                        type: boolean
+                        description: 是否被应用级检索配置的 extensionModelId 引用
         '400':
           description: ID 非法（VALIDATION_FAILED）
           content:
@@ -4826,7 +4983,7 @@ paths:
     get:
       tags: [model]
       summary: 查询阻止停用/删除模型的引用
-      description: 返回钉住该模型的知识库列表；语义与服务商版一致，仅对象换成单个模型。
+      description: 返回钉住该模型的知识库列表与应用级检索配置引用标记（retrieval_settings.rerank_model/extension_model）；语义与服务商版一致，仅对象换成单个模型。
       parameters:
         - $ref: '#/components/parameters/ResourceId'
       responses:
@@ -4846,6 +5003,16 @@ paths:
                           type: string
                         name:
                           type: string
+                  retrieval_settings:
+                    type: object
+                    required: [rerank_model, extension_model]
+                    properties:
+                      rerank_model:
+                        type: boolean
+                        description: 是否被应用级检索配置的 rerankModelId 引用
+                      extension_model:
+                        type: boolean
+                        description: 是否被应用级检索配置的 extensionModelId 引用
         '400':
           description: ID 非法（VALIDATION_FAILED）
           content:

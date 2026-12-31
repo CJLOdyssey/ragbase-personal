@@ -211,6 +211,8 @@ export function buildChatPrompt(input: {
   memories?: PromptMemoryItem[];
   /** true 表示本次提问没有检索范围，使用通用对话人格。 */
   direct?: boolean;
+  /** 检索资料 token 预算（应用级检索配置 limit）；缺省沿用内部上限。 */
+  materialsTokenBudget?: number;
 }): BuiltChatPrompt {
   const messages: ChatMessage[] = [
     {
@@ -243,15 +245,18 @@ export function buildChatPrompt(input: {
     messages.push({ role: 'assistant', content: item.answer });
   }
 
-  const materialsBudget = Math.max(
-    0,
-    MATERIAL_TOKEN_BUDGET - Math.min(ATTACHMENT_TOKEN_BUDGET, MATERIAL_TOKEN_BUDGET),
-  );
+  const attachmentBudget = Math.min(ATTACHMENT_TOKEN_BUDGET, MATERIAL_TOKEN_BUDGET);
+  const defaultMaterialsBudget = Math.max(0, MATERIAL_TOKEN_BUDGET - attachmentBudget);
+  const configuredMaterialsBudget =
+    typeof input.materialsTokenBudget === 'number' && Number.isFinite(input.materialsTokenBudget)
+      ? Math.max(0, Math.round(input.materialsTokenBudget))
+      : null;
+  const materialsBudget =
+    configuredMaterialsBudget === null
+      ? defaultMaterialsBudget
+      : Math.min(defaultMaterialsBudget, configuredMaterialsBudget);
   const materialsText = formatRetrievalMaterials(input.citations, materialsBudget);
-  const attachmentText = formatAttachmentMaterials(
-    input.attachments,
-    Math.min(ATTACHMENT_TOKEN_BUDGET, MATERIAL_TOKEN_BUDGET),
-  );
+  const attachmentText = formatAttachmentMaterials(input.attachments, attachmentBudget);
 
   const userParts: string[] = [];
   if (materialsText) {

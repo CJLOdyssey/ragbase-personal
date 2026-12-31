@@ -290,8 +290,8 @@
 | 功能域 | 现有主要接口（`api_contract.yaml`） | 差异/待办 |
 |---|---|---|
 | 认证 | `/auth/email-code`、`/auth/verify`、`/auth/register`、`/auth/login/password`、`/auth/password-reset/verify`、`/auth/password-reset`、`/auth/me`、`/auth/logout`、`/auth/logout-all`、`/account/delete` | 契约与 auth-v2 前端回流需同步；注销两步验证码流程按实现核对 |
-| 设置/偏好 | `/settings/general` | 需补 account/preferences/data 三页真实读写接口；现有 general 字段需与原型语言/时区字段对齐 |
-| 知识库 | `/knowledge-bases`、`/{id}`、`/{id}/restore`、`/{kbId}/documents`、`/collections`、`/documents/batch`、`/documents/{id}`、`/chunks`、`/import-jobs` | 检索配置接口待 T65（`/settings/retrieval` 或应用级 config）；图片数据集/标签等字段按代码核对 |
+| 设置/偏好 | `/settings/general`、`/settings/retrieval`（仅后端 API） | account/preferences/data 三页真实读写已按原型回写；检索配置后端 API 落库但锁定原型设置中心无检索页入口，**原型外缺口待人类确认**，不新增 `/settings/retrieval` 页面/路由/导航/预览参数 |
+| 知识库 | `/knowledge-bases`、`/{id}`、`/{id}/restore`、`/{kbId}/documents`、`/collections`、`/documents/batch`、`/documents/{id}`、`/chunks`、`/import-jobs` | 检索配置走应用级 `/settings/retrieval` 后端 API（锁定原型无设置入口，挂原型外缺口待确认）；图片数据集/标签等字段按代码核对 |
 | 导入 | `/documents/upload`、`/import-url`、`/custom-text`、`/documents/{id}/reindex`、`/index-versions`、`/chunks/export` | 真实进度/取消/重试与原型对齐；重复策略参数核对 |
 | 对话/RAG | `/chat/sessions`、`/{id}`、`/{id}/runs`、`/chat/runs/{id}/retry`、`/feedback`、`/feedbacks` | SSE 事件/思考/停止/引用快照与前端 T126 联调；会话搜索接口核对 |
 | 模型服务 | `/model-services`、`/{id}`、`/{id}/keys`、`/{id}/fetch-models`、`/{id}/test`、`/{id}/references`、`/models`、`/models/{id}`、`/models/{id}/references` | `/model-bindings`、`/memories`、`/memory-settings` 为待删除旧契约；多端点/定价/费用/密钥轮换/模型批量接口待补 |
