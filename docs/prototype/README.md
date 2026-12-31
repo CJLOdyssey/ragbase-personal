@@ -56,7 +56,7 @@
 | `knowledge-base` | `knowledge_base_only.html` 跳转壳 | `^/knowledge-bases(?:/\|$)` | `/knowledge-bases` | 知识库 |
 | `model-service` | `model_service_only.html` 跳转壳 | `^/(?:ai-services\|usage)(?:/\|$)` | `/ai-services` | 模型服务 |
 | `chat` | `chat_only.html` 跳转壳 | `^/(?:$\|chat(?:/\|$))` | `/` | 无（隐藏全部） |
-| `settings` | `settings_only.html` 跳转壳 | `^/(?:settings/(?:general\|memory\|data)\|memories\|trash)(?:/\|$)` | `/settings/general` | 无 |
+| `settings` | `settings_only.html` 跳转壳 | `^/(?:settings/(?:account\|preferences\|general\|data\|memory)\|memories\|trash)(?:/\|$)` | `/settings/account` | 无 |
 | `usage` | `usage_only.html` 跳转壳 | `^/usage(?:/\|$)` | `/usage` | 无 |
 | `auth` | `auth_only.html` 跳转壳 | `^/(?:login\|register\|forgot)(?:/\|$)` | `/login` | 无侧栏 |
 | `site-config` | `site_config_only.html` 跳转壳 | `^/admin/site-config(?:/\|$)` | `/admin/site-config` | 无 |

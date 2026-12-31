@@ -89,13 +89,13 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 | 00 工程环境 > 文档 > 原型切片 > 入仓体积口径 | T53 | pending | 入仓切片 974KB，长期接受/按需生成/移出仓库三选一未定 | 无 |
 | 05 模型服务 > 前后端 > 模型服务页 > 三项扩展定案 | T54 | pending | 模型级启停状态、单价字段、「未检测」文案是否保留未逐项拍板 | T63 |
 | 00 工程环境 > 全项目 > 完工审计 > 全量门禁与范围外声明复核 | T55 | pending | 依赖功能批次 14–17、19、22–28 全部完成 | T49–T54,T56–T63,T65–T87,T119–T121 |
-| 00 工程环境 > 原型 > 单模块预览 > 设置调整 | T57 | pending | 待自动调整主原型设置视图（通用 / 长期记忆 / 数据与回收站）（`?pv=settings` 单模块预览下，入口 `output/preview/settings_only.html` 跳转壳）→ 三视口改前/改后截图用户确认 | 无 |
-| 00 工程环境 > 原型 > 单模块预览 > 用量统计调整 | T58 | pending | 待自动调整主原型用量统计视图（模型服务两页签之一；服务商页归 T63；默认模型页随默认模型功能删除，不保留）（`?pv=usage` 单模块预览下，入口 `output/preview/usage_only.html` 跳转壳）→ 三视口改前/改后截图用户确认 | 无 |
-| 00 工程环境 > 原型 > 单模块预览 > 登录注册调整 | T59 | pending | 待自动调整主原型登录 / 注册 / 找回密码视图（`?pv=auth` 单模块预览下，入口 `output/preview/auth_only.html` 跳转壳）→ 三视口改前/改后截图用户确认 | 无 |
-| 00 工程环境 > 原型 > 单模块预览 > 站点配置调整 | T60 | pending | 待自动调整主原型站点配置视图（`?pv=site-config` 单模块预览下，入口 `output/preview/site_config_only.html` 跳转壳）→ 三视口改前/改后截图用户确认 | 无 |
-| 00 工程环境 > 原型 > 单模块预览 > 关于与协议调整 | T61 | pending | 待自动调整主原型关于 / 隐私政策 / 用户协议视图（`?pv=about-legal` 单模块预览下，入口 `output/preview/about_legal_only.html` 跳转壳）→ 三视口改前/改后截图用户确认 | 无 |
-| 00 工程环境 > 原型 > 单模块预览 > 知识库调整 | T62 | pending | 待自动调整主原型知识库视图（列表 / 详情 / 导入）（`?pv=knowledge-base` 单模块预览下，入口 `output/preview/knowledge_base_only.html` 跳转壳）→ 三视口改前/改后截图用户确认 | 无 |
-| 00 工程环境 > 原型 > 单模块预览 > 模型服务调整 | T63 | pending | 待自动调整主原型模型服务视图（只保留服务商页；用量统计归 T58；默认模型页随默认模型功能删除）（`?pv=model-service` 单模块预览下，入口 `output/preview/model_service_only.html` 跳转壳）→ 三视口改前/改后截图用户确认 | 无 |
+| 00 工程环境 > 原型 > 单模块预览 > 设置调整 | T57 | done | 待自动调整主原型设置视图（通用 / 长期记忆 / 数据与回收站）（`?pv=settings` 单模块预览下，入口 `output/preview/settings_only.html` 跳转壳）→ 三视口改前/改后截图用户确认 | 无 |
+| 00 工程环境 > 原型 > 单模块预览 > 用量统计调整 | T58 | done（2026-12-31 批次 19，用户确认「这个模块也通过了」） | 待自动调整主原型用量统计视图（模型服务两页签之一；服务商页归 T63；默认模型页随默认模型功能删除，不保留）（`?pv=usage` 单模块预览下，入口 `output/preview/usage_only.html` 跳转壳）→ 三视口改前/改后截图用户确认 | 无 |
+| 00 工程环境 > 原型 > 单模块预览 > 登录注册调整 | T59 | done（2026-12-31 批次 19，用户确认「通过」） | 待自动调整主原型登录 / 注册 / 找回密码视图（`?pv=auth` 单模块预览下，入口 `output/preview/auth_only.html` 跳转壳）→ 三视口改前/改后截图用户确认 | 无 |
+| 00 工程环境 > 原型 > 单模块预览 > 站点配置调整 | T60 | done（2026-12-31 用户确认模块完成） | 待自动调整主原型站点配置视图（`?pv=site-config` 单模块预览下，入口 `output/preview/site_config_only.html` 跳转壳）→ 三视口改前/改后截图用户确认 | 无 |
+| 00 工程环境 > 原型 > 单模块预览 > 关于与协议调整 | T61 | done | 待自动调整主原型关于 / 隐私政策 / 用户协议视图（`?pv=about-legal` 单模块预览下，入口 `output/preview/about_legal_only.html` 跳转壳）→ 三视口改前/改后截图用户确认 | 无 |
+| 00 工程环境 > 原型 > 单模块预览 > 知识库调整 | T62 | done（2026-12-30 批次 19） | 待自动调整主原型知识库视图（列表 / 详情 / 导入）（`?pv=knowledge-base` 单模块预览下，入口 `output/preview/knowledge_base_only.html` 跳转壳）→ 三视口改前/改后截图用户确认 | 无 |
+| 00 工程环境 > 原型 > 单模块预览 > 模型服务调整 | T63 | done（2026-12-30 批次 19） | 待自动调整主原型模型服务视图（只保留服务商页；用量统计归 T58；默认模型页随默认模型功能删除）（`?pv=model-service` 单模块预览下，入口 `output/preview/model_service_only.html` 跳转壳）→ 三视口改前/改后截图用户确认 | 无 |
 | 05 模型服务 > 前后端 > 模型类型 > rerank 模型类型与检索选择 | T67 | pending | 模型类型仅 chat/embedding/image；补 rerank 类型、模型服务 UI、引用保护；不设默认重排模型绑定点，重排模型由检索配置（T65）选择，未选时取首个启用 rerank 模型 | 无 |
 | 01 知识库 > 前后端 > 检索配置 > 应用级检索参数与设置页「检索」分区 | T65 | pending | `settings.search` 为知识库级；改用户级存储与 GET/PATCH 接口，11 项照搬 FastGPT，默认回落 `config.rag`，设置页新增「检索」分区 | T67 |
 | 01 知识库 > 前后端 > 检索链路 > 问答与搜索读取应用级检索参数 | T66 | pending | 问答写死 hybrid + `config.rag`；改读应用级参数，rerank 用 `rerankModelId`（缺省取首个启用 rerank 模型，无则关闭），问题优化用 `extensionModelId`（缺省复用 T120 自动选模），`limit` token 预算裁剪 | T65,T67,T120 |
@@ -170,11 +170,11 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 
 口径：**一批 = 一个对话窗口 = 一个目标 = 一次推送**。路径编号与状态在 §4.1，任务正文在 §5；本表只引用 ID、逻辑序与验证方式，不重复任务正文。`done`/并入项仅留结论索引。
 
-### 推荐执行优先级（2026-12-30 冲突复核，B19 手动进行中）
+### 推荐执行优先级（2026-12-31 冲突复核，B19 已完成）
 
 | 顺序 | 批次 | 内容 | 为什么排这里 / 冲突约束 |
 |---|---|---|---|
-| 0 | B19（进行中） | T56–T63 单模块预览调主原型 | 用户手动调整中；占用唯一主原型与模型服务/KB 前端视图，任何其他批次不得并行；B19 全部收口（T58/T63 完成）后 B28 才能开工 |
+| 0 | B19（已完成） | T56–T63 单模块预览调主原型 | 2026-12-31 八个视图全部拍板通过并随批提交推送；后续批次以 B19 回流后的唯一主原型为基线 |
 | 1 | B17 | T52–T54 三项口径定案 | 纯决策批；T54 结果决定模型服务字段去留，须在 B28/B14/B25 前定案，避免返工 |
 | 2 | B28 | T119→T120→T121 删除默认模型 | 先移除默认模型页/绑定表并建立自动选模，B14 按干净原型落地，B22 T66 才能复用 T120 自动选模，B25 T105 依赖 T119；与 B14/B22/B23/B24/B25/B26 串行 |
 | 3 | B14 | T49 模型服务页落地 | 按 B19（T63）+ B28（T119）后的原型同步 `src/`；排在 B22/B25 前，避免后续对齐反复改同一页面 |
@@ -220,7 +220,7 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 | 17 | T52、T53、T54 | 待开工（决策批；排在 B19 后、B28/B14 前；T54 依赖 T63） | 三项口径逐项拍板并落文档/配置/契约，不新增范围 |
 | 18 | T55 | 待开工（依赖 14–17，且须在 B19、B22–B28 全部收口后） | 全量门禁复核 + 范围外声明逐条核对 + 残留项转人工决策 |
 | 21 | T64 | 已完成 | 图标来源核验清单 + 改前/改后三视口截图拍板 + 零 pageerror/破图/横向溢出 + `prototype_preview_param` / `docs_structure_guard` 绿 + 切片重导同 sha |
-| 19 | T56–T63 | 进行中（用户手动调整中；2026-12-30：T56 对话视图已拍板；下一个 T62 知识库；一次只做一个视图、拍板后才进下一个；顺序 T56→T62→T63→T57→T58→T59→T60→T61；全批结束一次提交推送；B19 完整收口前其他批次不得动主原型/模型服务/KB 前端） | 单模块预览 `?pv=` 下自动调整主原型 + 改前/改后三视口截图用户确认拍板 + `build_module_preview` 重导入口 + `prototype_preview_param` / `docs_structure_guard` 守卫 |
+| 19 | T56–T63 | 已完成（2026-12-31：T56 对话、T62 知识库、T63 模型服务、T57 设置、T58 用量统计、T59 登录/注册/找回密码、T60 站点配置、T61 关于与协议均已拍板通过；八个视图全部通过并整批提交推送；顺序 T56→T62→T63→T57→T58→T59→T60→T61） | 单模块预览 `?pv=` 下自动调整主原型 + 改前/改后三视口截图用户确认拍板 + `build_module_preview` 重导入口 + `prototype_preview_param` / `docs_structure_guard` 守卫 |
 | 20 | T36（遗留注记收口） | 已完成 | 新建 v1.1 注记版（冻结 v1 不变）+ 守卫测试 3 例 + v1.1 官方重排 7 项门禁全过（`output/eval_v1_1_batch20_rerank.json`） |
 | 22 | T65–T68 | 待开工（排在 B19、B17、B28、B14 后；与 B23/B24 串行；逻辑序 T67→T65→T66→T68；T66 依赖 T120） | 三视口改前/改后截图拍板 + 契约双向守卫 + 检索/设置/模型定向单测 + build + 守卫绿 + 一条推一次 |
 | 23 | T69–T71 | 待开工（排在 B22 后、B24 前；逻辑序 T69→T70→T71；T71 索引/嵌入模型保持必选以对齐 T121） | 三视口改前/改后截图拍板 + 定向单测 + build + 守卫绿 + 一条推一次 |
@@ -231,8 +231,8 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 | 28 | T119–T121 | 待开工（须在 B19 完成、B17 定案后，排在 B14/B22/B25/B26 前；单窗串行 T119→T120→T121；T120 删表迁移先回填 KB 再 DROP；删表迁移前备份） | 三视口改前/改后截图拍板 + 迁移/契约守卫 + 定向单测/集成 + build + 守卫绿 + 一条推一次 |
 
 批次结论索引：
-- 已完成：批次 1（2026-12-28，74/74 张基线已签署，`test:visual` 绿）、批次 2（2026-12-29，导入页截图与探针已拍板）、批次 3（2026-12-29，假控件与装饰字段 16 项落地并推送）、批次 6（2026-12-28，评测集 v2 基线）、批次 7（2026-12-29，T43 输出合规接入 + 资料标签残留删除与契约同步，`b4a8027`/`b4a4dad`/`96c2011`/`6dae1e7`）、批次 8（2026-12-29，重排 + 多轮改写）、批次 9（2026-12-29，T42 分类拆解 + T45 表格版面，自动门禁全过）、批次 10（2026-12-29，T44 索引增强 + T46 去重质量分/置信度/索引版本/切分扩展，官方重排门禁全过）、批次 11（2026-12-29，P09–P15 知识库视觉对齐与分页排序/搜索配置/编辑数据/测试历史全栈落地）、批次 12（2026-12-29，T34/T37/T35/T38 安全/CI/视觉/E2E/上线与 T36 新索引真实评测收尾，官方重排门禁全过并提交提示词第 2 条改写；见执行记录）、批次 13（2026-12-29，T47 非重排索引增强候选池隔离，源/别名分池并回填台账；见执行记录）、批次 20（2026-12-29，T36 遗留 v1 评测注记收口：v1 冻结不变，新建 v1.1 并重跑官方重排 7 项门禁全过；见执行记录）、批次 21（2026-12-30，T64 全原型图标体系：官方 Lucide/Fluent/厂商标/冻结 Logo 统一，截图拍板后提交推送；见执行记录）。
-- 进行中：批次 19（T56–T63 单模块预览下自动调整主原型 + 用户确认；2026-12-30 T56 已拍板通过，下一个 T62 知识库；未提交，全批结束一次提交推送）。
+- 已完成：批次 1（2026-12-28，74/74 张基线已签署，`test:visual` 绿）、批次 2（2026-12-29，导入页截图与探针已拍板）、批次 3（2026-12-29，假控件与装饰字段 16 项落地并推送）、批次 6（2026-12-28，评测集 v2 基线）、批次 7（2026-12-29，T43 输出合规接入 + 资料标签残留删除与契约同步，`b4a8027`/`b4a4dad`/`96c2011`/`6dae1e7`）、批次 8（2026-12-29，重排 + 多轮改写）、批次 9（2026-12-29，T42 分类拆解 + T45 表格版面，自动门禁全过）、批次 10（2026-12-29，T44 索引增强 + T46 去重质量分/置信度/索引版本/切分扩展，官方重排门禁全过）、批次 11（2026-12-29，P09–P15 知识库视觉对齐与分页排序/搜索配置/编辑数据/测试历史全栈落地）、批次 12（2026-12-29，T34/T37/T35/T38 安全/CI/视觉/E2E/上线与 T36 新索引真实评测收尾，官方重排门禁全过并提交提示词第 2 条改写；见执行记录）、批次 13（2026-12-29，T47 非重排索引增强候选池隔离，源/别名分池并回填台账；见执行记录）、批次 20（2026-12-29，T36 遗留 v1 评测注记收口：v1 冻结不变，新建 v1.1 并重跑官方重排 7 项门禁全过；见执行记录）、批次 21（2026-12-30，T64 全原型图标体系：官方 Lucide/Fluent/厂商标/冻结 Logo 统一，截图拍板后提交推送；见执行记录）、批次 19（2026-12-31，T56–T63 单模块预览回流主原型：对话/知识库/模型服务/设置/用量统计/登录注册找回/站点配置/关于与协议八视图拍板通过，整批一次提交推送）。
+- 进行中：无。
 - 待开工（按推荐优先级）：**B17**（T52–T54 决策，B19 后）→ **B28**（T119–T121 删除默认模型）→ **B14**（T49 模型服务落地）→ **B22**（T65–T68 检索配置）→ **B23**（T69–T71 KB 清理）→ **B24**（T72–T87 KB 复扫）→ **B25**（T88–T105 模型服务复扫）→ **B26**（T106–T113 模型服务二轮）→ **B27**（T115–T118 模型服务三轮）→ **B15/B16**（可选视觉 Showcase / L4 triage，待授权）→ **B18**（T55 完工审计，须在全部功能批次收口后）。
 
 ## 5. 任务清单
@@ -352,21 +352,20 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 
 | ID | 路径 | 任务/交付 | 验收标准 | 人类操作 | 依赖 | 状态 |
 |---|---|---|---|---|---|---|
-| T56 | 00 工程环境 > 原型 > 单模块预览 > 对话调整 | 用 `?pv=chat`（等价入口 `output/preview/chat_only.html` 跳转壳）打开单模块预览，自动调整 `docs/prototype/ragbase_personal.html` 的对话视图（首页新对话 + 对话页）；交改前/改后三视口截图由用户确认拍板 | 该视图无 pageerror、无横向溢出；1440/1000/390 截图拍板；`build_module_preview.py --module all` 与 `tests/unit/prototype_preview_param.test.ts`、`docs_structure_guard` 绿 | 是（用户确认截图拍板） | 无 | done（2026-12-30 用户拍板通过） |
-| T57 | 00 工程环境 > 原型 > 单模块预览 > 设置调整 | 用 `?pv=settings`（等价入口 `output/preview/settings_only.html` 跳转壳）打开单模块预览，自动调整 `docs/prototype/ragbase_personal.html` 的设置视图（通用 / 长期记忆 / 数据与回收站）；交改前/改后三视口截图由用户确认拍板 | 该视图无 pageerror、无横向溢出；1440/1000/390 截图拍板；`build_module_preview.py --module all` 与 `tests/unit/prototype_preview_param.test.ts`、`docs_structure_guard` 绿 | 是（用户确认截图拍板） | 无 | pending |
-| T58 | 00 工程环境 > 原型 > 单模块预览 > 用量统计调整 | 用 `?pv=usage`（等价入口 `output/preview/usage_only.html` 跳转壳）打开单模块预览，自动调整 `docs/prototype/ragbase_personal.html` 的用量统计视图（含模型服务两页签中的用量统计；服务商页归 T63，默认模型页删除）；交改前/改后三视口截图由用户确认拍板 | 该视图无 pageerror、无横向溢出；1440/1000/390 截图拍板；`build_module_preview.py --module all` 与 `tests/unit/prototype_preview_param.test.ts`、`docs_structure_guard` 绿 | 是（用户确认截图拍板） | 无 | pending |
-| T59 | 00 工程环境 > 原型 > 单模块预览 > 登录注册调整 | 用 `?pv=auth`（等价入口 `output/preview/auth_only.html` 跳转壳）打开单模块预览，自动调整 `docs/prototype/ragbase_personal.html` 的登录 / 注册 / 找回密码视图；交改前/改后三视口截图由用户确认拍板 | 该视图无 pageerror、无横向溢出；1440/1000/390 截图拍板；`build_module_preview.py --module all` 与 `tests/unit/prototype_preview_param.test.ts`、`docs_structure_guard` 绿 | 是（用户确认截图拍板） | 无 | pending |
-| T60 | 00 工程环境 > 原型 > 单模块预览 > 站点配置调整 | 用 `?pv=site-config`（等价入口 `output/preview/site_config_only.html` 跳转壳）打开单模块预览，自动调整 `docs/prototype/ragbase_personal.html` 的站点配置视图；交改前/改后三视口截图由用户确认拍板 | 该视图无 pageerror、无横向溢出；1440/1000/390 截图拍板；`build_module_preview.py --module all` 与 `tests/unit/prototype_preview_param.test.ts`、`docs_structure_guard` 绿 | 是（用户确认截图拍板） | 无 | pending |
-| T61 | 00 工程环境 > 原型 > 单模块预览 > 关于与协议调整 | 用 `?pv=about-legal`（等价入口 `output/preview/about_legal_only.html` 跳转壳）打开单模块预览，自动调整 `docs/prototype/ragbase_personal.html` 的关于 / 隐私政策 / 用户协议视图；交改前/改后三视口截图由用户确认拍板 | 该视图无 pageerror、无横向溢出；1440/1000/390 截图拍板；`build_module_preview.py --module all` 与 `tests/unit/prototype_preview_param.test.ts`、`docs_structure_guard` 绿 | 是（用户确认截图拍板） | 无 | pending |
-| T62 | 00 工程环境 > 原型 > 单模块预览 > 知识库调整 | 用 `?pv=knowledge-base`（等价入口 `output/preview/knowledge_base_only.html` 跳转壳）打开单模块预览，自动调整 `docs/prototype/ragbase_personal.html` 的知识库视图（列表 / 详情 / 导入）；交改前/改后三视口截图由用户确认拍板 | 该视图无 pageerror、无横向溢出；1440/1000/390 截图拍板；`build_module_preview.py --module all` 与 `tests/unit/prototype_preview_param.test.ts`、`docs_structure_guard` 绿 | 是（用户确认截图拍板） | 无 | pending |
-| T63 | 00 工程环境 > 原型 > 单模块预览 > 模型服务调整 | 用 `?pv=model-service`（等价入口 `output/preview/model_service_only.html` 跳转壳）打开单模块预览，自动调整 `docs/prototype/ragbase_personal.html` 的模型服务视图（只保留服务商页；用量统计归 T58；删除默认模型页）；交改前/改后三视口截图由用户确认拍板 | 该视图无 pageerror、无横向溢出；1440/1000/390 截图拍板；`build_module_preview.py --module all` 与 `tests/unit/prototype_preview_param.test.ts`、`docs_structure_guard` 绿 | 是（用户确认截图拍板） | 无 | pending |
+| T56 | 00 工程环境 > 原型 > 单模块预览 > 对话调整 | 用 `?pv=chat`（等价入口 `output/preview/chat_only.html` 跳转壳）打开单模块预览，自动调整 `docs/prototype/ragbase_personal.html` 的对话视图（首页新对话 + 对话页）；交改前/改后三视口截图由用户确认拍板 | 该视图无 pageerror、无横向溢出；1440/1000/390 截图拍板；`build_module_preview.py --module all` 与 `tests/unit/prototype_preview_param.test.ts`、`docs_structure_guard` 绿 | 是（用户确认截图拍板） | 无 | done（2026-12-30 用户拍板通过；含引用区白底层次、上传附件卡、思考内容自然化补充，用户确认「这个模块过了」） |
+| T57 | 00 工程环境 > 原型 > 单模块预览 > 设置调整 | 用 `?pv=settings`（等价入口 `output/preview/settings_only.html` 跳转壳）打开单模块预览，自动调整 `docs/prototype/ragbase_personal.html` 的设置视图（通用 / 长期记忆 / 数据与回收站）；交改前/改后三视口截图由用户确认拍板 | 该视图无 pageerror、无横向溢出；1440/1000/390 截图拍板；`build_module_preview.py --module all` 与 `tests/unit/prototype_preview_param.test.ts`、`docs_structure_guard` 绿 | 是（用户确认截图拍板） | 无 | done |
+| T58 | 00 工程环境 > 原型 > 单模块预览 > 用量统计调整 | 用 `?pv=usage`（等价入口 `output/preview/usage_only.html` 跳转壳）打开单模块预览，自动调整 `docs/prototype/ragbase_personal.html` 的用量统计视图（含模型服务两页签中的用量统计；服务商页归 T63，默认模型页删除）；交改前/改后三视口截图由用户确认拍板 | 该视图无 pageerror、无横向溢出；1440/1000/390 截图拍板；`build_module_preview.py --module all` 与 `tests/unit/prototype_preview_param.test.ts`、`docs_structure_guard` 绿 | 是（用户确认截图拍板） | 无 | done（2026-12-31 批次 19，用户确认用量模块通过） |
+| T59 | 00 工程环境 > 原型 > 单模块预览 > 登录注册调整 | 用 `?pv=auth`（等价入口 `output/preview/auth_only.html` 跳转壳）打开单模块预览，自动调整 `docs/prototype/ragbase_personal.html` 的登录 / 注册 / 找回密码视图；交改前/改后三视口截图由用户确认拍板 | 该视图无 pageerror、无横向溢出；1440/1000/390 截图拍板；`build_module_preview.py --module all` 与 `tests/unit/prototype_preview_param.test.ts`、`docs_structure_guard` 绿 | 是（用户确认截图拍板） | 无 | done（2026-12-31 批次 19，用户确认 auth 看板通过） |
+| T60 | 00 工程环境 > 原型 > 单模块预览 > 站点配置调整 | 用 `?pv=site-config`（等价入口 `output/preview/site_config_only.html` 跳转壳）打开单模块预览，自动调整 `docs/prototype/ragbase_personal.html` 的站点配置视图；交改前/改后三视口截图由用户确认拍板 | 该视图无 pageerror、无横向溢出；1440/1000/390 截图拍板；`build_module_preview.py --module all` 与 `tests/unit/prototype_preview_param.test.ts`、`docs_structure_guard` 绿 | 是（用户确认截图拍板） | 无 | done（2026-12-31 批次 19，用户确认「这个模块也做完了」） |
+| T61 | 00 工程环境 > 原型 > 单模块预览 > 关于与协议调整 | 用 `?pv=about-legal`（等价入口 `output/preview/about_legal_only.html` 跳转壳）打开单模块预览，自动调整 `docs/prototype/ragbase_personal.html` 的关于 / 隐私政策 / 用户协议视图；交改前/改后三视口截图由用户确认拍板 | 该视图无 pageerror、无横向溢出；1440/1000/390 截图拍板；`build_module_preview.py --module all` 与 `tests/unit/prototype_preview_param.test.ts`、`docs_structure_guard` 绿 | 是（用户确认截图拍板） | 无 | done |
+| T62 | 00 工程环境 > 原型 > 单模块预览 > 知识库调整 | 用 `?pv=knowledge-base`（等价入口 `output/preview/knowledge_base_only.html` 跳转壳）打开单模块预览，自动调整 `docs/prototype/ragbase_personal.html` 的知识库视图（列表 / 详情 / 导入）；交改前/改后三视口截图由用户确认拍板 | 该视图无 pageerror、无横向溢出；1440/1000/390 截图拍板；`build_module_preview.py --module all` 与 `tests/unit/prototype_preview_param.test.ts`、`docs_structure_guard` 绿 | 是（用户确认截图拍板） | 无 | done（2026-12-30 批次 19，用户确认「这个模块过了」） |
+| T63 | 00 工程环境 > 原型 > 单模块预览 > 模型服务调整 | 用 `?pv=model-service`（等价入口 `output/preview/model_service_only.html` 跳转壳）打开单模块预览，自动调整 `docs/prototype/ragbase_personal.html` 的模型服务视图（只保留服务商页；用量统计归 T58；删除默认模型页）；交改前/改后三视口截图由用户确认拍板 | 该视图无 pageerror、无横向溢出；1440/1000/390 截图拍板；`build_module_preview.py --module all` 与 `tests/unit/prototype_preview_param.test.ts`、`docs_structure_guard` 绿 | 是（用户确认截图拍板） | 无 | done |
 
 ### M11 全原型图标体系（2026-12-30 立项；批次 21 引用）
 
 | ID | 路径 | 任务/交付 | 验收标准 | 人类操作 | 依赖 | 状态 |
 |---|---|---|---|---|---|---|
 | T64 | 00 工程环境 > 原型 > 图标体系 > 全原型图标来源统一 | 唯一主原型 `docs/prototype/ragbase_personal.html` 全部图标改用官方/权威来源：线条图标 Lucide 1.96.0 官方路径内联；文件类型图标微软 Fluent 官方彩色 SVG（`assets/icons/file_types/`，18 个）；模型厂商标 `assets/icons/brands/`（10 个预设，含 custom 正六边形 Y）；品牌 Logo 引冻结 `assets/logo/default_logo.svg`；切片脚本改写外链前缀并重导 | 禁止自绘/字母占位替代图标；三视口（1440×900、1000×760、390×844）改前/改后截图用户拍板；零 pageerror、零破图、无横向溢出；`prototype_preview_param` / `docs_structure_guard` 绿；切片 sha 同步 | 是（截图拍板后才验收提交） | 无 | done（2026-12-30 批次 21） |
-
 
 ### M12 知识库检索配置 FastGPT 对齐（2026-12-30 立项；批次 22、23 引用；不做权限配置与协作者）
 
@@ -860,7 +859,6 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 - 状态：已完成并随本批提交推送 `develop`；后续批次 9/10 按原排期。
 - 遗留补齐（2026-12-29，单独提交）：`e7fe477` 补 `docs/api/api_contract.yaml` 的 `RetrievalLog.rewritten_query` 及 query/threshold/rerank_enabled 语义、检索与问答接口描述，`RetrievalLogDto` 同步返回 `rewritten_query`，`api_contract_guard` 增 RetrievalLog 字段双向断言；随后的文档提交同步 `docs/api/api.md`、`docs/product/product.md`、`docs/platform/architecture.md` 中「rerank_enabled=false / 检索服务不调用任何对话模型 / 不改变 API 契约」等旧口径及本文件批次 8 行。
 
-
 ### 2026-12-29 批次 3 假控件与装饰字段定性（已完成并提交推送）
 
 - 范围：P01（F01–F05）、P05 残余（F06/F07/R01）、F24/F25/F31，以及第 8 个决策点确认的扩展项（图片自动索引、分块策略、文本预处理规则、PDF 增强解析、详情页图片理解模型选择器），共 16 项功能 + 1 项契约清理。
@@ -1045,4 +1043,157 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 - 改动：用户气泡越界修复（去掉 `-115px` 负边距与 `min-width:348px`，按内容宽右对齐）、对话线程改为外宽 852 / 内容 812 与输入卡对齐、≤760 恢复 `14px 10px 20px` 留白；回答依据仅在有来源/记忆时显示并加检索范围徽标、无答案或生成中隐藏操作行；参考资料仅 >2 条显示「查看全部」且展示前 2 条，来源标题箭头改为单行 flex；发送按钮 ready 态同时覆盖首页 `.chat-input-card` 与对话页 `.composer-float`；新增 `<style id="t56-chat-style">` 全部走语义令牌。
 - 验证：改前/改后各 2 页×3 视口（1440×900、1000×760、390×844）截图，`pageerror=0`、破图=0、无横向溢出、线程内元素无越界；交互态（发送 ready、加号/知识库二级面板、模型面板、3 来源查看全部、无命中/生成中隐藏依据与操作）通过；`build_module_preview.py --module all` 重导入口；切片 `docs/prototype/slices/model_service_provider.html` 重导同 sha；`prototype_preview_param.test.ts` + `docs_structure_guard.test.ts` 2 文件 17 例全绿。
 - 已知边界：390 视口左边缘灰色渐变条为移动端侧栏抽屉投影（应用外壳级样式），本视图未越界改动；已向用户说明。
-- 状态：用户 2026-12-30 确认拍板通过；未提交，待批次 19 八个视图全部完成后一次提交推送。
+- 补充调整（2026-12-30，用户逐项确认后「这个模块过了」）：
+  - 引用区：按 FastGPT / Dify 实拍对齐为无图标纯文字「引用」+ 横线 + 文件芯片，Dify 式 `+N` 展开剩余，右侧引用抽屉；引用相关底色统一纯白，仅靠细描边与字号层级区分；编号与行内 `[n]` 角标改为中性灰。
+  - 用户上传文件：气泡上方独立白底细边文件卡（文件类型图标 + 文件名 + 类型 · 大小），宽度 `fit-content`、`min-width:200px`、`max-width:min(240px,88%/92%)`；发送后清空输入区附件，引用区不再混入「附件 · 文件名」。
+  - 思考内容：改为第一人称自然段落（问题理解 → 检索命中情况 → 整理回答），保留 `正在思考/思考完成/思考中断 + 用时` 外层状态，正文 `white-space:pre-wrap`。
+  - 证据：`tmp/refs_align_20261230/` 下 `v10_1440.png`、`v10_390.png`、`v11_1440.png`、`v11_390.png`、`attach_1440.png`、`attach_390.png`、`attach_multi_1440.png`、`attach_multi_390.png`、`think_text_1440.png`、`think_text_390.png`；`test_interact.mjs` / `test_user_attach.mjs` 回归通过、pageerror=0、overflow=false。
+- 状态：用户 2026-12-30 确认拍板通过（含补充调整）；未提交，待批次 19 八个视图全部完成后一次提交推送。
+- T62 状态：用户 2026-12-30 确认「这个模块过了」；详情见上文补充调整一/二/三；未提交，待批次 19 八个视图全部完成后一次提交推送。
+
+### 2026-12-30 批次 19 T62 知识库视图（待用户拍板）
+
+- 范围：唯一主原型 `docs/prototype/ragbase_personal.html` 的知识库视图（列表 / 详情 / 导入 / 搜索测试 / 配置与相关弹窗）；保留现有功能，仅按 FastGPT 手机端对齐样式；个人版不引入权限/协作者（沿用既有决策）；不改 `src/`、不改其他视图。
+- 口径：按 FastGPT 源码（`projects/app/src/pageComponents/dataset/detail/Import/commonProgress/PreviewData.tsx`、`Upload.tsx`）与其手机端实拍核对：数据预览保持左右 50/50 双栏，上传表按容器宽度排版；不新增 FastGPT 的「通用知识库 / 私有 / 关联」徽标（本产品无对应功能字段）。
+- 本轮改动：
+  - 修复导入数据预览 `ReferenceError: splitText is not defined`：v16 覆盖的 `fgiChunksFor` 改为调用 `fgSplitTextParts`，分块预览可正常显示。
+  - 修复数据预览手机端不可见：移除 `@media(max-width:980px)` 下把 `.fgi-prev-col` 改成 `flex:0 0 100%` 的覆盖（此前被 `.fgi-preview{overflow:hidden}` 裁掉右列），恢复 FastGPT 的 50/50 双栏；390 下收紧头部/列表内距与分块字号，避免标题与文件名被压碎。
+  - 修复导入第 1 步上传表 390 下文件名单字竖排：给 `.fgi-upload-table` 加 `.fgi-upload-scroll` 容器；≤980 改为 `table-layout:fixed` 四列紧凑排版（进度 104 / 大小 62 / 操作 48），文件名省略、全部列与删除按钮可见。
+  - 复核其余交互态：新建/卡片更多/导入菜单、编辑信息、模型选择、搜索配置、文件夹/文本/图片/空白/模板/备份导入、行更多与批量操作，390 无 pageerror、无页面级横向溢出。
+  - 补充调整（2026-12-30，用户确认「可以」）：数据预览 390 两列表头统一 58px 高度，右侧标题与「共 N 个分块，最多展示 10 个」改上下两行（计数 10.5px 灰色单行），左右分隔横线对齐；列表/正文内距收紧到 8px，文件名单行省略并加 `title` 完整提示；保持 FastGPT 的 50/50 双栏结构不变。
+  - 模型选择对齐 FastGPT：核对源码 `AIModelSelector.tsx` → `MultipleRowSelect.tsx`，FastGPT 不是居中弹窗，而是按钮触发、紧贴触发器的下拉选择器（同宽/最大宽 `calc(100vw - 24px)`、maxH 40vh、选中高亮）。已把知识库配置页三个模型字段从居中 `fgPickKbModel` 弹窗改为锚定下拉菜单：保留未配置/不设置选项、模型图标+名称+服务商、当前项高亮与勾选；索引模型切换仍保留重建确认弹窗；390/1440 实测菜单均在视口内且选择后正确落库。
+- 证据：改前 `tmp/t62_resume_before/`（1440/1000/390 × 列表/详情/导入）、改后 `tmp/t62_resume_after/`、对比图 `tmp/t62_resume_compare/`（`compare_kb_list_390.png`、`compare_kb_detail_390.png`、`compare_kb_import_390.png`、`compare_import_preview_390.png` 及 1440/1000 对比）、交互态与修复态 `tmp/t62_resume_audit/`（`11_import_step0_uploaded.png`、`12_import_step1.png`、`13_import_step2.png`、`14_import_step3.png`、`07_model_picker.png`、`40_model_menu_390_0/1/2.png`、`40_model_menu_1440_0/1/2.png`、`41_embed_confirm_390.png`、`20_a_*`、`21_row_more.png`、`22_batch_bar.png`、`30–32_import_*`、`contact_sheet_modals_390.png`）；脚本 `tmp/t62_kb_capture.mjs`、`tmp/t62_resume_audit.mjs`、`tmp/t62_resume_imports.mjs`、`tmp/t62_resume_desktop_import.mjs`、`tmp/t62_model_picker_check.mjs`。
+- 验证：1440/1000/390 三视口 `pageerror=0`、破图=0、页面级横向溢出=false（390 详情仅内部表格 `.fg-coll-table` 横向滚动）；390 上传→参数→预览→确认→提交全流程成功新增条目且无报错；1440/1000 导入预览成功渲染；`python3 scripts/build_module_preview.py --module all` 重导入口；`node scripts/build_model_service_slice.mjs` 重导切片同 sha；`npx vitest run tests/unit/prototype_preview_param.test.ts tests/unit/docs_structure_guard.test.ts` 2 文件 17 例全绿。
+- 已知边界：390 详情三列首屏与 FastGPT 一致，状态/启用/更多由内部表格横向滚动触达（功能保留）；应用外壳左侧抽屉投影为全局样式，本视图未改。
+- 补充调整（2026-12-30，用户反馈“知识库页面的截图不全，从功能出发解决一点，尤其是文件详情页”）：
+  - 全量补拍知识库视图并截全：列表 / 详情（含表格横向滚到右侧）/ 搜索测试 / 配置 / 导入 / 调整训练参数 / 文件详情（PDF、MD、DOCX），并补文件详情交互弹窗；证据 `tmp/t62_kb_full/`。
+  - 文件详情页手机端恢复元数据与「查看原始内容」入口（后在补充调整三按用户要求改为「配置」页入口）：390 下整页自然滚动（`fgd-list` 不再内部滚动），4 个分块可全部滚动查看；元数据功能保留，最终入口见补充调整三。
+  - 调整训练参数 390 步骤条改回完整显示全部步骤文字（数据预览、确认上传不再只剩序号），四步导入步骤条同步保留完整文字；`v10bStyles` 不再隐藏非当前步骤标题。
+  - 验证：文件详情 1440/1000/390、MD/DOCX 详情、编辑分块/插入分块弹窗、调整训练参数 390/1440 均 `pageerror=0`、页面级横向溢出=false；`build_module_preview.py --module all`、`build_model_service_slice.mjs`、17 个守卫测试全绿。
+- 补充调整二（2026-12-30，用户纠正“查看原始内容是下载按钮，下载原文件的；手机端数据集/搜索测试/配置好像常驻”）：
+  - 核对 FastGPT 源码：`readCollectionSource.ts` 的 `getCollectionSourceAndOpen` 先请求 `getCollectionSource` 取资料源 URL，再在新窗口 `location.href` 打开原始文件（上传文件带附件头时浏览器直接下载），没有提取正文的文本弹窗；`MetaDataCard.tsx` 按钮文案仍为「查看原始内容」、图标 `visible`。
+  - 原型对齐：`.fgd-meta-raw` 改为 `fgDownloadRawSource(itemId)`，桌面/手机点击均以原文件名触发下载（`Blob` + `a.download`；HTTP(S) 源地址则新窗口打开），不再弹 `rawContent` 文本预览；删除已无入口的 `renderRawContentModal` 与 `case 'rawContent'`。
+  - 核对 FastGPT 源码：`NavBar.tsx` 手机端 `LightRowTabs` 位于滚动容器之外，`pages/dataset/detail/index.tsx` 先渲染 `<NavBar>`、下方内容区才 `overflow:auto`，所以数据集/搜索测试/配置页签常驻。原型改为 `.fg-kb-detail{overflow:hidden}` + `.fg-kb-mainbody{overflow-y:auto}` + `.fg-kb-nav{flex:none}`（含配置页签），390 下三页签分别滚动 130px 后页签 `navTop` 始终为 44、内容区 `scrollTop=130`。
+  - 证据：`tmp/t62_item_revert/`（文件详情单页 + 元数据在底 + 下载/插入）、`tmp/t62_kb_full/board_tabs_sticky_390.png`、`board_kb_pages_390.png`、`download_1440_toast.png`、`tabs_sticky_{detail,search,config}_390_scrolled.png`。
+  - 验证：390/1440 点击下载得到 `产品使用手册.pdf`（826 bytes 模拟原件）、`modal=false`、`pageerror=0`；三页签常驻滚动验证通过、无页面级横向溢出。
+- 补充调整三（2026-12-30，用户最终确认）：文件详情手机端（≤980）顶部常驻「分块 / 信息」两页签（曾用名「数据 / 配置」，因第二页只放元数据显示为「配置」易误解，改名）；「分块」页放文件操作栏（导出分块 / 调整训练参数 / 插入）+ 计数/搜索 + 分块列表；「信息」页只展示元数据与「查看原始内容」（不显示文件操作栏和分块列表）。进入文件详情（列表点击 / 搜索结果 / hashchange）默认回「分块」页；桌面 >980 不显示手机页签，保留返回行 + 右侧元数据栏。
+  - 验证：390 分块页 3 个按钮可见、`metaDisplay=none`；信息页 `mainDisplay=none`、`metaDisplay=grid` 仅元数据+查看原始内容，下载 `产品使用手册.pdf`（826 bytes）；返回列表再进同一文件默认分块页；1440 桌面 `tabsDisplay=none`、右侧元数据 `block`、返回行 `flex`；`pageerror=0`、无横向溢出。
+  - 去重（用户反馈“顶栏标题和页内又有一个产品手册”）：移除文件详情 `.fgd-head-left` 里的重复文件名（图标+文件名），页面顶部只保留全局顶栏标题；`.fgd-head` 改为 `justify-content:flex-end` 仅放操作按钮，桌面/手机一致。
+  - 证据：`tmp/t62_item_tabs/board_item_tabs_390.png`、`item_390_data.png`、`item_390_data_scrolled.png`、`item_390_info.png`、`item_390_info_downloaded.png`、`item_1440.png`；清理过期 `tmp/t62_item_revert/`、`tmp/t62_item_config/` 及旧审计脚本。
+  - 验证：390/1440 点击下载得到 `产品使用手册.pdf`（826 bytes 模拟原件）、`modal=false`、`pageerror=0`；三页签常驻滚动验证通过、无页面级横向溢出。
+- 补充调整三（2026-12-30，用户纠正“手机端查看文件详情，它的元数据应该在配置页面，而不是在下面”）：
+  - 文件详情手机端（≤980）新增顶部「数据 / 配置」页签：数据页只展示分块列表；元数据与「查看原始内容」移入「配置」页；切换条目默认回到数据页。页签 sticky 常驻，数据页滚动时分块从页签下方滚过；桌面 >980 保持右侧元数据栏、不显示手机页签。
+  - 补充修复（用户反馈“看不到导出分块/插入按钮”）：数据页与配置页都保留文件操作栏（导出分块 / 调整训练参数 / 插入）；配置页只隐藏计数与搜索工具条、分块列表。进入文件详情（列表点击 / 搜索结果 / hashchange）统一重置回「数据」页，避免上次停在配置页导致误以为按钮消失；`openItem`、`fgOpenResultChunk` 与 `hashchange` 均重置。
+  - 验证：390 数据页 `metaDisplay=none`、配置页 `metaDisplay=grid` 一屏显示全部元数据与下载按钮，两页均显示 `导出分块/调整训练参数/插入` 三个按钮（配置页点插入可正常开弹窗）；数据页滚动后 `tabsTop=44` 不变；配置页下载 `产品使用手册.pdf`（826 bytes）、无弹窗；返回列表再次打开同一文件默认数据页、三按钮可见；MD/DOCX 切换条目默认数据页；1440/1000 桌面侧栏保留；全部 `pageerror=0`、页面级横向溢出=false。
+  - 证据：`tmp/t62_item_config/board_item_data_config_390.png`、`board_item_interactions_390.png`、`item_390_data.png`、`item_390_data_scrolled.png`、`item_390_config.png`、`item_390_config_downloaded.png`、`item_390_edit.png`、`item_390_insert.png`、`item_390_config_insert.png`、`item_1440_desktop.png`。
+- 状态：待用户对改后三视口与修复态截图拍板；未提交，批次 19 全批结束一次提交推送。
+
+### 2026-12-30 批次 19 T63 模型服务视图（已验收）
+
+- 范围：唯一主原型 `docs/prototype/ragbase_personal.html` 的模型服务视图（`?pv=model-service`，`#/ai-services`）；不改 `src/`、不改用量统计页内容（归 T58）、不改其他视图。
+- 口径：按 T63/T119 口径「模型服务只保留服务商页 + 用量统计，默认模型页随默认模型功能删除」；服务商页保持 Cherry Studio 2.2.12 主从结构（左服务商列表 + 右详情 + 四个抽屉）不动，本轮只做信息架构收口。
+- 改动：
+  - 模型服务顶部页签由「服务商 / 默认模型 / 用量统计」改为「服务商 / 用量统计」；默认入口固定为服务商页。
+  - 删除默认模型页入口与渲染分支：`shellHtml`、旧 `tabsHtml` 去掉默认模型页签；`viewAiService`（旧版与 msc 覆盖版）不再渲染默认模型页，`psAiTab='default'` 归位到 `service`；旧 `fgAiRenderCsNav` 去掉默认模型项。
+  - `?pv=model-service` 默认路由 `/ai-services`，保留 `/usage` 可点（用量统计页签可正常切换，内容由 T58 调整）。
+- 验证：1440/1000/390 `pageerror=0`、页面级横向溢出=false、页面正文无“默认模型”文案；三视口页签均为 `服务商 / 用量统计`；390 点「用量统计」进入 `#/usage` 且页签高亮正确，点「服务商」回到 `#/ai-services`；1440 点「添加服务商」抽屉正常打开；`build_module_preview.py --module all`、`build_model_service_slice.mjs` 重导完成，`prototype_preview_param` / `docs_structure_guard` 17 例全绿。
+- 证据：改前 `tmp/t63_before/ms_{1440,1000,390}.png`；改后 `tmp/t63_after/ms_{1440,1000,390}.png`、`ms_390_usage.png`、`ms_1440_add_drawer.png`；对比板 `tmp/t63_after/board_compare_{1440,1000,390}.png`。
+- 状态：已验收（2026-12-30 用户确认模块完成）；未提交，批次 19 全批结束一次提交推送。
+
+### 2026-12-30 批次 19 T63 补充：按 Cherry Studio 源码与截图细对齐模型服务页（已随模块验收）
+
+- 对照来源：Cherry Studio 源码 `tmp/cherry-studio/src/renderer/pages/settings/ProviderSettings/`：`ProviderList/ProviderList.tsx`（搜索匹配服务商+模型名、启停筛选菜单 `ProviderListHeaderFilterMenu`）、`ProviderList/ProviderListItemWithContextMenu.tsx` + `components/ProviderListItem.tsx`（拖拽手柄 `GripVertical` 悬停显示、启用圆点悬停让位、`MoreVertical` 更多菜单）、`ModelList/ModelListHeader.tsx`（模型搜索收起/展开、类型筛选按钮、文档/折叠全部/筛选图标）、`ModelList/ModelListGroup.tsx`（整行点击折叠、组删除按钮悬停显示）、`ModelList/ModelListItem.tsx` + `components/ModelListRow.tsx`（模型头像用模型 logo 否则首字母圆形、编辑用 Bolt 闪电图标、删除 Minus）；截图 `tmp/cherry3_1440.png`、`tmp/cherry3_1000.png`、`tmp/cherry-ref/`。
+- 本轮对齐改动（原型 `docs/prototype/ragbase_personal.html` msc 模型服务模块）：
+  - 模型行头像：由服务商品牌图标改为模型首字母圆形头像（对齐 `ModelListRow` 的 `useModelLogo` 无 logo 回退首字母）。
+  - 模型编辑按钮图标：齿轮改为闪电 Bolt（对齐 `ModelListItem` 的 `Bolt`）。
+  - 服务商列表：新增左侧拖拽手柄（悬停显示，支持 HTML5 拖拽排序并重渲染 `state.psAi.services`）；更多按钮改用竖排三点 `MoreVertical`；启用圆点悬停/聚焦时隐藏让位给更多按钮。
+  - 服务商搜索框：内嵌类型筛选按钮与下拉（全部 / 已启用 / 未启用），搜索同时匹配服务商名、服务商别名与其下模型名/ID。
+  - 模型列表分组头：整行可点击折叠/展开；组删除减号默认隐藏，悬停/聚焦显示（对齐 `ModelListGroup`）。
+- 验证：1440/1000/390 `pageerror=0`、页面级横向溢出=false、页签仅 `服务商 / 用量统计`；搜索 `DeepSeek-V4.1-Pro` 命中 DeepSeek；筛选「未启用」只剩「自建推理服务」；类型筛选「文本」命中 3 个文本模型；模型编辑抽屉可打开；模型头像字母 `D`、无 provider 品牌图；编辑按钮为闪电图标；`build_module_preview.py --module all`、`build_model_service_slice.mjs`、17 例守卫测试全绿。
+- 证据：`tmp/t63_align/board_cherry_vs_ragbase_1440.png`、`align_1440.png`、`align_1000.png`、`align_390.png`、`align_1440_pfilter.png`、`align_1440_filtertabs.png`、`align_1440_model_drawer.png`；审计脚本 `tmp/t63_align_audit.mjs`。
+- 边界：本轮只对齐原型模型服务页可视交互；更深的业务能力（模型检测弹窗 T94、同步模型抽屉 T95、模型编辑全字段 T97、定价阶梯 T98、OAuth/云凭证 T109、费用倍率 T115、首次配置向导 T117、本地模型 T118 等）已在台账 T88–T118 逐项跟踪，不在本轮擅造简化假控件。
+
+### 2026-12-30 批次 19 T63 补充三：展示形态按 Cherry 最新源码 d0eff33 修正（已随模块验收）
+
+- 核对口径（源码 `d0eff33`，2026-12-29）：
+  - `ProviderEditorDrawer.tsx:659-664`：仅 `mode.kind === 'edit'` 走 `ProviderSettingsDrawer`（右侧浮层）；`create-preset` / `create-custom` / `duplicate` 走 `Dialog`（居中弹窗），复制模式带「创建后再填密钥」提示且不复制密钥。
+  - `ModelDrawer/AddModelDrawer.tsx`：添加模型为 `DialogContent` 居中弹窗 `sm:max-w-[520px]`；`EditModelDrawer.tsx` 为 `PageSidePanel` 右侧浮层。
+  - `PageSidePanel`（`packages/ui/src/components/composites/page-side-panel/index.tsx`）：`fixed top-3 bottom-3 right-3 w-100 max-w-[calc(100%-1.5rem)] rounded-2xl bg-popover shadow-xl ring-1 ring-border`，即 12px 边距、圆角 16px 的浮层卡片，非贴边通高。
+  - 宽度：默认浮层 400px；同步模型 `620px`；费用计算 `640px`；单个检测弹窗 `520px`；全部检测弹窗 `580px`；配置向导 `576px`；添加服务商 `576px`。
+- 本轮落地：
+  - 服务商：添加（预设列表/预设表单/自定义）与复制改为居中 Dialog（576px）；编辑保留右侧 PageSidePanel（400px）；菜单「复制服务商」改为打开复制弹窗，保存后生成副本、不继承密钥并进入配置向导。
+  - 模型：添加改为居中 Dialog（520px）；编辑保留右侧 PageSidePanel（400px）。
+  - 全部抽屉改为 12px 边距浮层卡片（圆角 16px、描边、阴影）；同步 620px、计费 640px、请求配置/密钥/自定义请求头/编辑模型/编辑服务商 400px。
+  - 检测弹窗 520/580px、配置向导 576px；表单样式同步覆盖弹窗。
+- 验证：`tmp/t63_layout_fix_audit.mjs` 实测几何（添加服务商 576 居中、编辑服务商 400 浮层、复制服务商 576 居中、添加模型 520 居中、编辑模型 400 浮层、同步 620、计费 640、请求配置/密钥 400、单检 520、全检 580、向导 576），`pageerror=0`；`t63_deep_audit.mjs` 与 `t63_deep_audit_b.mjs` 全流程通过；`t63_deep_mobile.mjs` 390 场景无横向溢出；`build_module_preview.py --module all`、`build_model_service_slice.mjs`、17 例守卫测试全绿。
+- 证据（最新原型实拍）：`tmp/t63_layout_fix/01_add_provider_presets_dialog_1440.png`、`02_add_provider_form_dialog_1440.png`、`03_edit_provider_drawer_1440.png`、`04_duplicate_provider_dialog_1440.png`、`05_add_model_dialog_1440.png`、`06_edit_model_drawer_1440.png`、`07_api_options_drawer_1440.png`、`08_keys_drawer_1440.png`、`09_sync_drawer_1440.png`、`10_billing_drawer_1440.png`、`11_check_single_dialog_1440.png`、`12_check_all_dialog_1440.png`、`13_wizard_dialog_1440.png`；移动端 `tmp/t63_deep/*_390.png` 已重截。
+- Cherry Studio 官方实机截图（2026-12-30 实跑，非原型图）：官方最新发布版 v2.2.12（2026-12-25）Linux x64 AppImage，全新 profile，1440×900，源码快照 d0eff33（2026-12-29）比该发布版新 4 天；实拍位于 `tmp/cherry_latest_screens/`：01 模型服务主页、02 Add Custom Provider 居中弹窗、03 Edit provider 右侧 400 浮层、04 Add Model 居中 520 弹窗、05 Edit Model 右侧 400 浮层、06 Sync models 620 浮层、07 Cost calculation 640 浮层、08 API Settings 400 浮层、09 API Key Management 400 浮层、10 Provider setup 576 弹窗。
+- 状态：已验收（2026-12-30 用户确认模块完成）。
+
+### 2026-12-30 批次 19 T63 补充四：按 Cherry Studio v2.2.12 实机截图逐细对齐（已验收）
+
+- 对齐基准：用户指定以官方最新发布版 v2.2.12（2026-12-25）实机截图为准；实拍证据 `tmp/cherry_latest_screens/`（2026-12-30，1440×900，官方 AppImage 全新 profile，非原型图）。源码快照 `d0eff33` 仅作结构核对，本轮按实拍行为，不按 HEAD 预设列表流程。
+- 本轮最终深查修正 `docs/prototype/ragbase_personal.html`（v45.3/v45.3b）：
+  - 添加自定义服务商：576px 居中弹窗；头像行 48px 单独成行、图片上传/内置头像带描边、重置头像禁用态；服务商名称*、API 密钥、端点设置（OpenAI + Anthropic）、更多选项折叠、取消/添加。
+  - 编辑服务商：400px 浮层；头像独占一行、下方三个头像按钮；仅「服务商名称*」+ 取消/保存，输入 36px。
+  - 添加模型：520px 弹窗；模型 ID*/模型名称/分组名称采用左标签 7rem + 右输入水平布局（32px），更多设置默认收起，展开显示分类卡（类型/能力/输入模态）与上下文窗口卡（三组预设 chips + 数字输入）。
+  - 编辑模型：400px 浮层且无底栏；字段失焦/切换即自动保存（关闭抽屉也会提交）；更多设置默认展开，含分类卡、上下文窗口卡、流式输出开关卡、模型定价卡。
+  - 同步模型：620px 浮层；标题 `providerkey 模型 + 计数徽标`；头部刷新（红点）+「添加全部模型/移除全部模型/清理失效模型」动态文案；搜索框 36px 浅灰底无边框；全部类型页签常显（全部 + 失效 + 文本/图片/嵌入/音频/视频/重排），neutral 分段条 + 白底选中态；空态仅图标+「选择一个模型」；模型行为单行 44px（26px 圆头像 + 名称 + 能力图标条 + 增删按钮）；分组头 sticky 半透明底 + 下边线 + 折叠 chevron + 计数徽标 + 整组增删。
+  - API 密钥管理：400px 浮层；单卡列表容器；密钥行显示标签 + 等宽掩码值，右侧复制/编辑/删除 + 开关（无眼睛按钮、开关不在左侧）；新增/编辑草稿行为标签 + 密钥输入组（带眼睛）+ 保存/取消图标；空态单卡「未配置 API 密钥」+ 全宽「+ 添加 API 密钥」；底栏左侧 `n / n 已启用`（原右下已改左）。
+  - API 设置：400px 浮层且无底栏；4 项标签 14px + 帮助图标；阈值/最近 N 条 96px 输入、持续时间 128px 下拉、系统消息开关；修改即时写入服务商 `cache`，关闭仅用 X/遮罩。
+  - 费用计算：640px 浮层；去掉外层卡片描边与内边距，标签 14px/500、日期 36px、模型下拉 148px、meta 12px 灰、表格无外框仅表头浅灰底；底栏左重置、右取消/保存。
+  - 服务商 API 密钥配置弹窗：576px；标题为 24px 圆头像 + 服务商名 + · 添加 API 密钥（无 label、无帮助文案）；输入组 36px 带眼睛；底栏左「保存并关闭」/右「下一步」，未填密钥均禁用。
+  - 主页面：API 密钥标题与「获取 API 密钥」同行；Models 标题工具栏 5 个图标（文档/收起/搜索/筛选/费用计算）；右侧主按钮文案「管理模型」（刷新图标）；模型行能力标签改半透明色底胶囊（图标 + 文字）。
+- 图标与 Logo 修复（2026-12-30 追加）：恢复被覆盖的 T64 图标全局样式（`.msc-pitem-avatar.has-brand` / `.msc-mrow-avatar.has-brand` 透明底、品牌图标尺寸）；模型行头像恢复品牌图标；把 `assets/logo`、`assets/icons/brands`、`assets/icons/file_types` 内嵌为 data URI 写入主原型，上传为单 HTML 后不再因相对路径 404 出现破图/蓝底叠加。
+- 验证：`build_module_preview.py --module all`、`build_model_service_slice.mjs`（1038649 bytes，page errors 0）、`prototype_preview_param.test.ts` + `docs_structure_guard.test.ts` 17 例全绿；`tmp/t63_v2212_capture.mjs`（桌面 1440×900）、`tmp/t63_v2212_extra.mjs`（展开更多设置/编辑模型自动保存/密钥草稿/分组折叠）与 `tmp/t63_v2212_mobile.mjs`（390×844）均通过，pageerror 0。
+- 证据：对比板 `output/model_service_v2212/board_01_dialogs_cherry_vs_ragbase.jpg`、`board_02_drawers_cherry_vs_ragbase.jpg`；单品截图 `output/model_service_v2212/01_main_1440.png` 至 `11_add_model_1440.png`；完整原型截图 `tmp/t63_v2212/`、新增态 `tmp/t63_v2212/04b_add_model_more.png` `05b_edit_model_bottom.png` `09c_keys_add_draft.png`、移动端 `tmp/t63_v2212_mobile/`。
+- 状态：已验收（2026-12-30 用户确认模块完成）。
+
+### 2026-12-30 批次 19 T63 补充二：模型服务深层业务能力对齐（已随模块验收）
+
+- 对照来源：Cherry Studio 源码 `tmp/cherry-studio/src/renderer/pages/settings/ProviderSettings/`，按文件拆分如下：
+  - `ModelDrawer/EditModelDrawer.tsx`：用途 Radio 卡、端点类型多选、自定义参数 name/type/value、更多设置（主类型/能力与模态/上下文与最大输入输出/推理强度/流式/币种与计价单位/阶梯定价或按张单价/描述与文档链接）。
+  - `ModelList/ModelCheckDialog.tsx` + `ProviderModelCheck.tsx` + `ModelCheckStatus.tsx` + `ApiKeyCheckResults.tsx`：单个/全部弹窗、密钥范围、并发、超时、生成型跳过、逐 Key 结果与部分密钥失败徽标、检测失败筛选。
+  - `ModelList/ModelListSyncDrawer.tsx` 系列：搜索/类型筛选/失效 tab/分组批量/单行加减/清理失效/引用保护/100 配额。
+  - `ConnectionSettings/ProviderApiKeyListDrawer.tsx`：标签、显隐、复制、编辑、删除、逐把/全部检查、最后一把启用不可停用。
+  - `components/ProviderApiOptionsDrawer.tsx`：多端点增删/设为默认/请求预览、自定义请求头键值对与 JSON 双模式、OpenAI 方言 developerRole/streamOptions/reasoningSummary、Anthropic 提示词缓存开关/阈值/TTL/最近 N 条/系统消息。
+  - `BillingSettings/ProviderBillingDrawer.tsx`：默认倍率、分时计费、时区、时段增删、DeepSeek 峰谷预设、单价预览、`reportsActualCost` 口径提示。
+  - `ConnectionSettings/ProviderApiSetupDialog.tsx`：添加模型 → 检测模型 → 启用服务商三步向导，拉取/勾选/手动添加、跳过与重检。
+  - `ProviderList/ProviderEditorDrawer.tsx`：13 个预设可搜索选择 + 自定义服务商、≤32 名称、端点类型 chips、API 地址与实时请求预览、密钥显隐与官方密钥/文档外链、编辑只追加不覆盖密钥、复制不带密钥。
+- 本轮落地（原型 `docs/prototype/ragbase_personal.html` msc 模型服务模块，`ensure()` 补齐默认字段，重建抽屉/弹窗/保存与事件委托段）：
+  - 模型编辑抽屉：模型 ID 只读、显示名/模型组、4 种用途卡、对话协议、端点类型 chips、自定义参数（字符串/数字/布尔/JSON，增删）、更多设置（主类型/能力、上下文窗口与 16K–1M 预设、最大输入/输出、推理强度、流式、币种/计价单位、阶梯增删、缓存读写回退、按张单价、描述/文档链接）、启用开关、批量逗号新增模型与重复跳过。
+  - 同步模型抽屉：加载态、模型计数 Badge、搜索、全部/类型/失效 tab、分组整组添加/移除、单行添加/移除、清理失效、已添加与已失效徽标、被知识库引用模型不可移除、100 配额提示。
+  - 模型检测：单个/全部双视图弹窗；密钥范围单把/全部、并发、5–60 秒超时；生成型模型跳过；逐模型逐 Key 模拟结果（支持部分密钥失败）；行内徽标「检测中/通过/失败/部分密钥失败 x/y/已跳过」；「检测失败」筛选；详情头部检测完成摘要；点击失败/部分失败徽标 title 展示逐 Key 错误与延迟。
+  - 密钥列表抽屉：新增/编辑/删除/显隐/复制/逐把检查/检查全部、标签与掩码、结果徽标、空态、最后一把启用密钥不可停用、重复与空校验。
+  - 请求配置抽屉：多端点卡片（类型、默认对话徽标/切换、删除、URL、实时路径预览、添加端点）、自定义请求头键值对与 JSON 互转、保留头校验与非法名校验、超时与流式、OpenAI Chat/Responses 协议方言开关、Anthropic 提示词缓存（开关、阈值、TTL 5m/1h、最近 N 条、系统消息）。
+  - 费用计算抽屉：默认倍率、分时计费、中国工作日、时区、时段增删、DeepSeek 峰谷预设、模型单价折算预览、保存入 `state.psAi.services[].billing`。
+  - 添加/编辑/复制服务商：可搜索预设列表（DeepSeek/硅基流动/OpenAI/Anthropic/Google/Moonshot/百炼/智谱/MiniMax/xAI/OpenRouter/Groq/Ollama）+ 自定义；名称≤32、端点类型、地址实时请求预览、密钥显隐、官方密钥/文档外链、编辑保留并追加密钥、复制清空密钥；新增后进入三步配置向导（密钥预填、拉取并勾选模型、手动添加、检测通过/失败/跳过、返回跳过、配置完成并启用）。
+  - 详情区：有官方预设时展示真实 API 密钥/模型文档外链，自定义服务商不借用 DeepSeek 外链；同步模型按钮打开同步抽屉；请求配置/费用计算入口；多端点数量徽标；旧「检测」按钮不再 750ms 假通过，改走检测弹窗。
+- 验证：`tmp/t63_deep_audit.mjs`（桌面全流程）、`tmp/t63_deep_audit_b.mjs`（Anthropic 缓存/OpenAI 预设/自定义服务商/按张计价）`pageerror=0`；`tmp/t63_deep_mobile.mjs` 13 个 390 截图场景 `pageerror=0`、`scrollWidth=390` 无页面横向溢出；`t63_align_audit.mjs` 第一轮检查仍绿；`build_module_preview.py --module all`、`build_model_service_slice.mjs`、`prototype_preview_param.test.ts` + `docs_structure_guard.test.ts` 17 例全绿。
+- 证据：`tmp/t63_deep/model_drawer_1440.png`、`api_drawer_1440.png`、`api_drawer_anthropic_1440.png`、`keys_drawer_1440.png`、`sync_drawer_1440.png`、`sync_stale_1440.png`、`billing_drawer_1440.png`、`check_single_1440.png`、`check_all_1440.png`、`check_results_1440.png`、`provider_presets_1440.png`、`provider_form_1440.png`、`wizard_step1_1440.png`、`wizard_step1_fetched_1440.png`、`wizard_step2_1440.png`、`wizard_step3_1440.png`；390 对应同目录 `*_390.png`；日志 `audit_desktop.log`、`audit_mobile.log`。
+- 边界：OAuth/云凭证（Azure/Vertex/Bedrock/CherryIn 等，T109/T111/T114 部分撤回）与本地模型页/内置本地服务商（T118 需先确认 Web 部署承载形态）本轮不新增；默认模型删除（T119–T121）仍 pending；本轮只改原型不动 `src/`。
+- 状态：已验收（2026-12-30 用户确认模块完成）；未提交，批次 19 全批结束一次提交推送。
+
+### 2026-12-31 批次 19 T58 用量统计视图（已验收）
+
+- 范围：唯一主原型 `docs/prototype/ragbase_personal.html` 的用量统计视图（`?pv=usage`，`#/usage`），完全对齐 Cherry Studio 用量统计。 内容：概览 8 格指标、365 天热力图、分析区、请求明细、CSV/XLSX 导出；完成弹窗/导出菜单/浮层/间距复核修复。 验证：`scripts/test_usage_center_v8.mjs` 113 项通过；auth 改动后回归仍 113 项通过；`build_module_preview.py --module all` 与 17 例守卫绿；三视口无 pageerror、无横向溢出。 证据：`output/ia_v2/usage_center_v8/usage_review_desktop.png`、`usage_review_mobile.png`、`usage_audit_overlays.png`、`usage_audit_spacing.png`（已交付）。 状态：用户确认「这个模块也通过了」，2026-12-31 补记 done；未提交，批次 19 全批结束一次提交推送。
+
+### 2026-12-31 批次 19 T59 登录/注册/找回密码视图（已验收）
+
+- 范围：唯一主原型 `docs/prototype/ragbase_personal.html` 的 `?pv=auth` 三页（`#/login`、`#/register`、`#/forgot`、`#/forgot?from=settings`）；不改公开协议页（T61）与其他已通过模块。 对齐依据：DeepSeek 邮箱/验证码/密码登录页实拍（1440/1000/390、浅/深色），Kimi/豆包认证层级与触控参考；FastGPT 登录页实测 404，未作视觉基准。
+  改动：新增 `#rb-auth-v2-style` 补齐认证语义令牌与深色主题；修复输入框不可见、深色整页白底、页脚为空、校验错误被重复渲染清空、验证码倒计时跨页串锁、眼睛切换丢焦点、注册字段顺序及 128 位密码上限、找回密码两步步骤条与身份回显/更换邮箱、提交失败聚焦首个无效字段；桌面垂直居中、手机端边距与页脚贴底优化。
+  验证：`scripts/test_auth_pages_v2.mjs` 111 项通过；设置回归 102 项、用量回归 113 项、`prototype_preview_param` + `docs_structure_guard` 17 项通过；`build_module_preview.py --module all` 重新生成 8 个预览跳转壳；只读切片 `docs/prototype/slices/model_service_provider.html` 已按新主原型 sha256 重建。 证据：`output/ia_v2/auth_v2/auth_review_desktop_1440.png`、`auth_review_mid_1000.png`、`auth_review_mobile_390.png`、`auth_review_dark_1440.png`（已交付看板）。 状态：用户 2026-12-31 确认「通过」，T59 验收通过；未提交，批次 19 全批结束一次提交推送。
+
+### 2026-12-31 批次 19 T60 站点配置视图（已验收）
+
+- 范围：唯一主原型 `docs/prototype/ragbase_personal.html` 的 `?pv=site-config` 站点配置视图；不改其他已通过模块。 改动：保留顶栏标题「站点配置」，删除页内重复横幅/眉题；内容区唯一 h1「品牌与公开信息」；三卡片（品牌与外观 / 合规与公开内容 / 账号安全）；保存栏移出滚动区作为底部固定栏；补齐站点名称/Logo/Favicon/ICP/协议地址/公告校验与错误汇总聚焦；Logo 上传增加类型/2MB/空文件校验与 DataURL 预览；保存后同步侧栏品牌、登录/注册/找回页品牌与页脚 ICP、关于页、公告条、Favicon 与页面标题；新增语义令牌深色样式。 验证：`scripts/test_site_config_v2.mjs` 86 项通过；auth 111 项、设置 102 项、用量 113 项回归通过；`prototype_preview_param` + `docs_structure_guard` 17 项通过；只读切片已重建；1440/1000/390 与深色改前/改后看板已交付。 证据：`output/ia_v2/site_config_v2/site_config_review_desktop_1440.png`、`site_config_review_mid_1000.png`、`site_config_review_mobile_390.png`、`site_config_review_dark_1440.png`（已交付）。 状态：用户 2026-12-31 确认「这个模块也做完了」，T60 验收通过；未提交，批次 19 全批结束一次提交推送。
+
+### 2026-12-31 批次 19 T61 关于与协议视图（已验收）
+
+- 范围：唯一主原型 `docs/prototype/ragbase_personal.html` 的 `?pv=about-legal`（`#/about`、`#/privacy`、`#/terms`）；不改其他已验收模块。
+- 改动：关于页统一版本 7.0.0（读取 `RB_APP_INFO`），按「产品信息 / 能力与限制 / 协议与政策 / 支持与反馈」四卡重构并补齐壳内滚动与直达协议；隐私政策 / 用户协议改为独立法律页（吸顶返回、左侧目录 + 滚动高亮、手机折叠目录、回到顶部、页脚备案/协议切换、目录用 button 保持 hash 路由）；法律页动态读取站点名称、Logo、ICP 与站点配置的隐私政策/用户协议地址，正文/运营方/页脚同步替换，空 ICP 全页隐藏；未登录返回登录、已登录返回关于；补齐深色语义令牌与 44px 触控目标。
+- 验证：`scripts/test_about_legal_v2.mjs` 106 项通过；auth 111、设置 102、用量 113、站点配置 86、`prototype_preview_param` + `docs_structure_guard` 17 项回归通过；只读切片已重建；1440/1000/390/320 与深色无 pageerror、无横向溢出。
+- 证据：`output/ia_v2/about_legal_v2/about_legal_review_desktop_1440.png`、`about_legal_review_mid_1000.png`、`about_legal_review_mobile_390.png`、`about_legal_review_dark_1440.png`（已交付）。
+- 状态：用户 2026-12-31 确认「通过了」，T61 验收通过；批次 19 八个视图全部通过，未提交，待整批一次提交推送。
+### 2026-12-31 批次 19 模型服务入口统一（待拍板）
+- 桌面+移动侧栏均移除模型服务；桌面与移动端统一为账号菜单网页浮层（6 项，移动端不再用底部抽屉或独立「我的」页）；随后修复个人菜单功能页顶栏：设置（手机壳内）/用量统计/模型服务/关于/站点配置的折叠按钮改为返回，桌面独立设置窗口保留右上角关闭，桌面功能页保留原侧栏布局、个人菜单浮层不含折叠按钮；专项 86 项、设置 101 项、五套回归全绿、切片+守卫 17 项通过；看板 output/ia_v2/personal_nav_fix/ 四张待拍板；未提交未推送。 另：关于页底部重复「返回对话」按钮已移除（仅留顶栏返回，相关样式清理），`test_about_legal_v2` 105 项通过，看板 `output/ia_v2/about_back_removal/` 四张待拍板；未提交未推送。 另：站点配置页功能取舍改版——仅保留「品牌标识」（站点名称 / Logo 上传 / 浏览器图标上传）与「备案信息」（ICP 备案号）两张卡片；移除 Logo 地址、Favicon 地址、隐私政策地址、用户协议地址、全站公告与账号安全卡片（协议地址回退站内页面）；`test_site_config_v2` 84 项、`test_about_legal_v2`/认证回归与文档守卫全绿，看板 `output/ia_v2/site_config_tradeoff/` 四张待拍板；未提交未推送。；最后轮审计：修移动模型名/时区截断与知识库深色主题，设置兼容 ragbase.theme；新增 final_round_audit 158 项，七套回归与守卫 17 项全绿，看板 output/ia_v2/final_round/ 六张待拍板，未提交未推送。
