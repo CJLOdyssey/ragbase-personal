@@ -20,7 +20,7 @@ const contrast = (a, b) => {
 };
 async function open(route, viewport = { width: 1440, height: 900 }, opts = {}) {
   const ctx = await browser.newContext({ viewport, deviceScaleFactor: 1, reducedMotion: opts.reducedMotion || 'no-preference' });
-  if (opts.dark) await ctx.addInitScript(() => { try { localStorage.setItem('ragbase.theme', 'dark'); } catch (e) {} });
+  if (opts.dark) await ctx.addInitScript(() => { try { localStorage.setItem('ragbase.theme', 'dark'); } catch {} });
   const page = await ctx.newPage();
   const errs = [];
   page.on('pageerror', e => errs.push(e.message));

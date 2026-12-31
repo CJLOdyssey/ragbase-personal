@@ -1,5 +1,4 @@
 import { chromium } from 'playwright';
-import fs from 'fs';
 
 const exe = '/home/user/.cache/ms-playwright/chromium_headless_shell-1259/chrome-headless-shell-linux64/chrome-headless-shell';
 const url = 'file:///home/user/Doubao/chats/38461353245764866/docs/prototype/ragbase_personal.html#/settings/account';

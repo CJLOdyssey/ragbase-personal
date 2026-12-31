@@ -24,7 +24,7 @@ async function open(route = '#/login', viewport = { width: 1440, height: 900 }, 
   const errs = [];
   page.on('pageerror', e => errs.push(e.message));
   page.on('console', m => { if (m.type() === 'error') errs.push(m.text()); });
-  if (dark) await page.addInitScript(() => { try { localStorage.setItem('ragbase.theme', 'dark'); } catch (e) {} });
+  if (dark) await page.addInitScript(() => { try { localStorage.setItem('ragbase.theme', 'dark'); } catch {} });
   await page.goto((pv ? base : plain) + route);
   await page.waitForTimeout(450);
   return { ctx, page, errs };

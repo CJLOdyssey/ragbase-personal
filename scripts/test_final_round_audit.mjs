@@ -9,7 +9,7 @@ const darkRoutes = ['#/', '#/knowledge-bases', '#/knowledge-bases/kb_prod_docs_8
 
 async function newPage(w, h, dark = false) {
   const ctx = await browser.newContext({ viewport: { width: w, height: h } });
-  if (dark) await ctx.addInitScript(() => { try { localStorage.setItem('ragbase.theme', 'dark'); } catch (e) {} });
+  if (dark) await ctx.addInitScript(() => { try { localStorage.setItem('ragbase.theme', 'dark'); } catch {} });
   const page = await ctx.newPage();
   const errs = [];
   page.on('pageerror', e => errs.push(e.message));

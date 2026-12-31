@@ -264,7 +264,7 @@ for (const [w, h, cols, label] of [[1280, 800, 4, '1280'], [1000, 760, 2, '1000'
   await heatTarget.scrollIntoViewIfNeeded(); await pg.waitForTimeout(150);
   await heatTarget.hover(); await pg.waitForTimeout(120);
   const tipInfo = await pg.evaluate(() => {
-    const t = document.getElementById('cuTip'); const r = t.getBoundingClientRect(); const cs = getComputedStyle(t); const h = document.activeElement;
+    const t = document.getElementById('cuTip'); const r = t.getBoundingClientRect(); const cs = getComputedStyle(t);
     return { disp: cs.display, pad: cs.padding, l: r.left, r: r.right, t: r.top, b: r.bottom, vw: innerWidth, vh: innerHeight };
   });
   check('audit: tooltip padding uses tokens (8px 10px)', tipInfo.pad === '8px 10px', tipInfo.pad);
@@ -350,11 +350,9 @@ for (const [w, h, label] of [[390, 844, '390'], [320, 700, '320']]) {
 {
   const a = await openPage({ width: 1000, height: 760 });
   const ctl = await a.page.evaluate(() => {
-    const root = document.getElementById('rbUsageV8');
     const roll = document.querySelector('#rbUsageV8 .cu-control--rollup').getBoundingClientRect();
     const ctrls = document.querySelector('#rbUsageV8 .cu-controls').getBoundingClientRect();
     const heat = document.querySelector('#rbUsageV8 .cu-heatmap-scroll');
-    const chip = document.querySelector('#rbUsageV8 .cu-chip');
     const shell = getComputedStyle(document.querySelector('#rbUsageV8 .cu-shell'));
     return { rollW: roll.width, ctrlsW: ctrls.width, rollLeft: roll.left, ctrlsLeft: ctrls.left, marginRight: getComputedStyle(heat).marginRight, shellPadBottom: shell.paddingBottom };
   });

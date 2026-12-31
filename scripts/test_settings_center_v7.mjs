@@ -305,7 +305,7 @@ for (const w of [390, 320]) {
   await ip.click('#settingsCloseBtn'); await ip.waitForTimeout(400);
   check('desktop X exits settings to workspace', (await ip.evaluate(() => location.hash)) === '#/' && !(await ip.evaluate(() => document.getElementById('app').className)).includes('rb-settings-mode') && (await ip.locator('#app #rbSettingsV7').count()) === 0 && (await ip.locator('#app .mobile-nav-btn').count()) > 0);
   check('theme stays synced after closing settings', (await ip.evaluate(() => document.documentElement.dataset.theme)) === 'dark');
-  await ip.evaluate(() => { try { ui.userMenu = true; renderOverlays(); } catch (e) {} }); await ip.waitForTimeout(150);
+  await ip.evaluate(() => { try { ui.userMenu = true; renderOverlays(); } catch {} }); await ip.waitForTimeout(150);
   const menuText = await ip.locator('.user-menu').innerText().catch(() => '');
   check('desktop user menu follows IA v2 after exit', menuText.includes('设置') && menuText.includes('用量统计') && menuText.includes('关于') && menuText.includes('站点配置') && menuText.includes('退出登录') && !menuText.includes('长期记忆') && !menuText.includes('数据与隐私') && !menuText.includes('退出全部设备'), menuText.replace(/\n+/g, ' | '));
   check('desktop integration no page errors', ierrs.length === 0, ierrs.join('; '));
