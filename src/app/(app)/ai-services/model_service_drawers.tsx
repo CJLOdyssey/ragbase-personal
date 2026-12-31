@@ -1,0 +1,1736 @@
+'use client';
+
+import { useRef, useState } from 'react';
+import type { ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import { Icon } from '@/components/icons';
+import type { IconName } from '@/components/icons';
+import { ProviderBrandIcon } from '@/components/model/provider_brand_icon';
+import { HexYIcon } from '@/components/model/kb_model_badge';
+import { ApiError, apiRequest, getApiErrorMessage } from '@/lib/ui/api_client';
+import type { ToastTone } from '@/lib/ui/toast_policy';
+import {
+  formatCustomHeadersInput,
+  getBrandKeyForProvider,
+  getBrandKeyForService,
+  getModelCaps,
+  getModelKinds,
+  getPresetKeyByBaseUrl,
+  guessModelGroupFromName,
+  legacyModelTypeFromKinds,
+  normalizeBaseUrlInput,
+  parseCustomHeadersInput,
+  validateBaseUrlInput,
+} from '@/lib/ui/ai_services';
+import type { ModelDto, ModelServiceDto } from '@/lib/ui/ai_services';
+
+type ShowToast = (message: string, tone?: ToastTone) => void;
+
+export interface ModelCapBadge {
+  readonly label: string;
+  readonly icon: IconName;
+  readonly cls: 'reasoning' | 'tools' | 'vision' | 'video' | 'free';
+  readonly aliases?: readonly string[];
+}
+
+/** Row capability badges rendered on model rows (labels/icons follow the locked prototype). */
+export const MODEL_CAP_BADGES: Record<string, ModelCapBadge> = {
+  reasoning: { label: '推理', icon: 'bulb', cls: 'reasoning' },
+  tools: { label: '工具调用', icon: 'wrench', cls: 'tools' },
+  vision: { label: '视觉', icon: 'eye', cls: 'vision' },
+  audio: { label: '音频', icon: 'headset', cls: 'video' },
+  video: { label: '视频', icon: 'ms-video', cls: 'video' },
+  free: { label: '免费', icon: 'gift', cls: 'free' },
+};
+
+const KIND_CHIPS: readonly { value: string; label: string; icon: IconName }[] = [
+  { value: 'text', label: '文本', icon: 'file-text' },
+  { value: 'image', label: '图片', icon: 'image' },
+  { value: 'embedding', label: '嵌入', icon: 'layers' },
+  { value: 'rerank', label: '重排', icon: 'arrow-down' },
+];
+
+const CAPABILITY_CHIPS: readonly { value: string; label: string; icon: IconName }[] = [
+  { value: 'reasoning', label: '推理', icon: 'bulb' },
+  { value: 'tools', label: '工具调用', icon: 'wrench' },
+];
+
+const MODALITY_CHIPS: readonly { value: string; label: string; icon: IconName }[] = [
+  { value: 'vision', label: '视觉', icon: 'eye' },
+  { value: 'audio', label: '音频', icon: 'headset' },
+  { value: 'video', label: '视频', icon: 'ms-video' },
+];
+
+const CONTEXT_GROUP = {
+  key: 'ctx',
+  label: '上下文窗口',
+  chips: [
+    ['128K', '128000'],
+    ['200K', '200000'],
+    ['256K', '262144'],
+    ['400K', '400000'],
+    ['512K', '524288'],
+    ['1M', '1000000'],
+  ],
+  placeholder: '例如：128000',
+} as const;
+
+const MAX_OUTPUT_GROUP = {
+  key: 'maxOut',
+  label: '最大输出 Tokens',
+  chips: [
+    ['16K', '16384'],
+    ['32K', '32768'],
+    ['64K', '65536'],
+    ['128K', '128000'],
+    ['256K', '256000'],
+  ],
+  placeholder: '例如：8192',
+} as const;
+
+/** Turns API failures into the message shown inside forms and toasts. */
+export function modelServiceErrorText(error: unknown, fallback: string): string {
+  if (error instanceof ApiError) {
+    const details = error.details as { issues?: unknown } | undefined;
+    const issues = details?.issues;
+    if (Array.isArray(issues) && issues.length > 0) {
+      const first = issues[0] as { message?: unknown } | undefined;
+      if (typeof first?.message === 'string' && first.message.trim()) {
+        return first.message;
+      }
+    }
+    return error.message || fallback;
+  }
+  return getApiErrorMessage(error, fallback);
+}
+
+interface DrawerShellProps {
+  name: string;
+  title: ReactNode;
+  titleText: string;
+  onClose: () => void;
+  children: ReactNode;
+  foot?: ReactNode;
+  tools?: ReactNode;
+}
+
+function DrawerShell({ name, title, titleText, onClose, children, foot, tools }: DrawerShellProps) {
+  if (typeof document === 'undefined') return null;
+  return createPortal(
+    <>
+      <div className="msc-scrim" onClick={onClose} aria-hidden="true" />
+      <section
+        className={`msc-drawer msc-drawer--${name}`}
+        role="dialog"
+        aria-modal="true"
+        aria-label={titleText}
+      >
+        <div className="msc-drawer_head">
+          <h3>{title}</h3>
+          {tools ? <div className="msc-drawer_head-tools">{tools}</div> : null}
+          <button type="button" className="msc-ib" aria-label="关闭" onClick={onClose}>
+            <Icon name="x" size={14} />
+          </button>
+        </div>
+        <div className="msc-drawer_body">{children}</div>
+        {foot ? <div className="msc-drawer_foot">{foot}</div> : null}
+      </section>
+    </>,
+    document.body,
+  );
+}
+
+interface ModalShellProps {
+  className?: string;
+  title: string;
+  onClose: () => void;
+  children: ReactNode;
+  foot: ReactNode;
+}
+
+function ModalShell({ className = '', title, onClose, children, foot }: ModalShellProps) {
+  if (typeof document === 'undefined') return null;
+  return createPortal(
+    <>
+      <div className="msc-modal-scrim" onClick={onClose} aria-hidden="true" />
+      <section
+        className={`msc-modal ${className}`.trim()}
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+      >
+        <div className="msc-modal__head">
+          <h3>{title}</h3>
+          <button type="button" className="msc-ib" aria-label="关闭" onClick={onClose}>
+            <Icon name="x" size={14} />
+          </button>
+        </div>
+        <div className="msc-modal__body">{children}</div>
+        <div className="msc-modal__foot">{foot}</div>
+      </section>
+    </>,
+    document.body,
+  );
+}
+
+function parseOptionalTokenBound(
+  raw: string,
+  label: string,
+): { ok: true; value: number | null } | { ok: false; message: string } {
+  const trimmed = raw.trim();
+  if (!trimmed) return { ok: true, value: null };
+  if (!/^\d+$/.test(trimmed)) {
+    return { ok: false, message: `${label}需为 1 到 100000000 的整数或留空` };
+  }
+  const value = Number(trimmed);
+  if (!Number.isFinite(value) || value < 1 || value > 100_000_000) {
+    return { ok: false, message: `${label}需为 1 到 100000000 的整数或留空` };
+  }
+  return { ok: true, value };
+}
+
+function parsePriceField(
+  raw: string,
+): { ok: true; value: number } | { ok: false; message: string } {
+  const trimmed = raw.trim();
+  if (!trimmed) return { ok: false, message: '请输入 0 到 1000000 之间的数字' };
+  const value = Number(trimmed);
+  if (!Number.isFinite(value) || value < 0 || value > 1_000_000) {
+    return { ok: false, message: '单价需为 0 到 1000000 之间的数字' };
+  }
+  return { ok: true, value };
+}
+
+function initialOf(name: string): string {
+  const trimmed = name.trim();
+  if (!trimmed) return '?';
+  if (/[\u4e00-\u9fa5]/.test(trimmed)) return trimmed.slice(0, 1);
+  const ascii = trimmed.replace(/[^A-Za-z0-9]/g, '');
+  return ascii.slice(0, 2).toUpperCase() || '?';
+}
+
+function isCustomProvider(service: Pick<ModelServiceDto, 'provider_key' | 'display_name'>) {
+  const key = (service.provider_key || '').toLowerCase();
+  return key === 'custom' || /自建|自定义/.test(service.display_name);
+}
+
+export function resolveModelBrandKey(model: ModelDto, service: ModelServiceDto): string {
+  const byName = getBrandKeyForProvider(`${model.name} ${model.display_name ?? ''}`);
+  if (byName) return byName;
+  return isCustomProvider(service) ? '' : getBrandKeyForService(service);
+}
+
+export function modelInitialText(model: ModelDto): string {
+  const text = (model.display_name || model.name || '?').trim();
+  return text.charAt(0).toUpperCase() || '?';
+}
+
+/** Provider avatar for business rows: brand glyph, custom hex mark, or initial text. */
+export function ProviderAvatar({
+  service,
+  size = 20,
+}: {
+  service: ModelServiceDto;
+  size?: number;
+}) {
+  const custom = isCustomProvider(service);
+  const brandKey = custom ? '' : getBrandKeyForService(service);
+  return (
+    <ProviderAvatarByKey
+      brandKey={brandKey}
+      custom={custom}
+      fallback={initialOf(service.display_name)}
+      size={size}
+    />
+  );
+}
+
+function ProviderAvatarByKey({
+  brandKey,
+  custom,
+  fallback,
+  size,
+}: {
+  brandKey: string;
+  custom: boolean;
+  fallback: string;
+  size: number;
+}) {
+  if (custom) {
+    return (
+      <span style={{ display: 'inline-flex' }}>
+        <HexYIcon size={size} />
+      </span>
+    );
+  }
+  if (brandKey) {
+    return <ProviderBrandIcon brandKey={brandKey} size={size} />;
+  }
+  return <span>{fallback}</span>;
+}
+
+/* ------------------------------------------------------------------ */
+/* 添加自定义服务商                                                    */
+/* ------------------------------------------------------------------ */
+
+export interface ProviderAddModalProps {
+  onClose: () => void;
+  onDone: (serviceId: string) => Promise<void> | void;
+  showToast: ShowToast;
+}
+
+export function ProviderAddModal({ onClose, onDone, showToast }: ProviderAddModalProps) {
+  const [name, setName] = useState('');
+  const [apiKey, setApiKey] = useState('');
+  const [showKey, setShowKey] = useState(false);
+  const [host, setHost] = useState('');
+  const [hostAnthropic, setHostAnthropic] = useState('');
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [headers, setHeaders] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+
+  async function save() {
+    if (saving) return;
+    setError('');
+    const trimmedName = name.trim();
+    if (!trimmedName) {
+      setError('请填写服务商名称');
+      return;
+    }
+    if (trimmedName.length > 32) {
+      setError('服务商名称不能超过 32 个字符');
+      return;
+    }
+    const openaiHost = normalizeBaseUrlInput(host);
+    const anthropicHost = normalizeBaseUrlInput(hostAnthropic);
+    if (!openaiHost && !anthropicHost) {
+      setError('请输入 API 地址');
+      return;
+    }
+    if (openaiHost && anthropicHost) {
+      setError('当前版本每个服务商仅支持一个端点地址');
+      return;
+    }
+    const baseUrl = openaiHost || anthropicHost;
+    const hostError = validateBaseUrlInput(baseUrl);
+    if (hostError) {
+      setError(hostError);
+      return;
+    }
+    const trimmedKey = apiKey.trim();
+    if (trimmedKey && (trimmedKey.length < 8 || trimmedKey.length > 512 || /\s/.test(trimmedKey))) {
+      setError('API 密钥至少 8 位且不能包含空白字符');
+      return;
+    }
+    const parsedHeaders = parseCustomHeadersInput(headers);
+    if (!parsedHeaders.ok) {
+      setError(parsedHeaders.message);
+      return;
+    }
+    const providerKey =
+      getPresetKeyByBaseUrl(baseUrl) || getBrandKeyForProvider(trimmedName, baseUrl) || 'custom';
+    const interfaceType = anthropicHost
+      ? 'anthropic'
+      : providerKey === 'custom'
+        ? 'custom'
+        : 'openai';
+    const payload: Record<string, unknown> = {
+      provider_key: providerKey,
+      display_name: trimmedName,
+      base_url: baseUrl,
+      interface_type: interfaceType,
+    };
+    if (trimmedKey) payload.api_key = trimmedKey;
+    if (Object.keys(parsedHeaders.headers).length > 0) {
+      payload.custom_headers = parsedHeaders.headers;
+    }
+    setSaving(true);
+    try {
+      const created = await apiRequest<ModelServiceDto>('/api/v1/model-services', {
+        method: 'POST',
+        body: payload,
+      });
+      showToast('已添加服务商', 'success');
+      await onDone(created.id);
+    } catch (err) {
+      setError(modelServiceErrorText(err, '添加服务商失败'));
+      setSaving(false);
+    }
+  }
+
+  return (
+    <ModalShell
+      className="msc-modal--lg"
+      title="添加自定义服务商"
+      onClose={() => {
+        if (!saving) onClose();
+      }}
+      foot={
+        <div className="msc-modal__foot-right">
+          <button type="button" className="msc-btn" disabled={saving} onClick={onClose}>
+            取消
+          </button>
+          <button
+            type="button"
+            className="msc-btn msc-btn--primary"
+            disabled={saving}
+            onClick={() => void save()}
+          >
+            {saving ? '保存中…' : '添加'}
+          </button>
+        </div>
+      }
+    >
+      <div className="msc-field">
+        <label className="msc-field-title" htmlFor="mscPvName">
+          服务商名称<span className="msc-req">*</span>
+        </label>
+        <input
+          className="msc-inp"
+          id="mscPvName"
+          maxLength={32}
+          value={name}
+          onChange={(event) => {
+            setName(event.target.value);
+            setError('');
+          }}
+          placeholder="例如：OpenAI"
+          autoComplete="off"
+        />
+      </div>
+      <div className="msc-field">
+        <label className="msc-field-title" htmlFor="mscPvKey">
+          API 密钥
+        </label>
+        <div className="msc-group-input">
+          <input
+            id="mscPvKey"
+            type={showKey ? 'text' : 'password'}
+            value={apiKey}
+            onChange={(event) => {
+              setApiKey(event.target.value);
+              setError('');
+            }}
+            placeholder="输入 API 密钥"
+            autoComplete="off"
+          />
+          <button
+            type="button"
+            className="msc-ib msc-ib--h20"
+            aria-label="显示或隐藏密钥"
+            onClick={() => setShowKey((prev) => !prev)}
+          >
+            <Icon name={showKey ? 'eye-off' : 'eye'} size={14} />
+          </button>
+        </div>
+      </div>
+      <div className="msc-form-section">
+        <div className="msc-form-section__title">端点设置</div>
+        <div className="msc-form-section__fields">
+          <div className="msc-field">
+            <label className="msc-field-title" htmlFor="mscPvHost">
+              OpenAI
+            </label>
+            <input
+              className="msc-inp"
+              id="mscPvHost"
+              value={host}
+              onChange={(event) => {
+                setHost(event.target.value);
+                setError('');
+              }}
+              placeholder="Base URL: https://example.com"
+            />
+            <span className="msc-field-help">输入 API 根地址以预览最终请求路径</span>
+          </div>
+          <div className="msc-field">
+            <label className="msc-field-title" htmlFor="mscPvAnth">
+              Anthropic
+            </label>
+            <input
+              className="msc-inp"
+              id="mscPvAnth"
+              value={hostAnthropic}
+              onChange={(event) => {
+                setHostAnthropic(event.target.value);
+                setError('');
+              }}
+              placeholder="Base URL: https://example.com"
+            />
+            <span className="msc-field-help">输入 API 根地址以预览最终请求路径</span>
+          </div>
+        </div>
+      </div>
+      <button
+        type="button"
+        className="msc-more-toggle"
+        aria-expanded={moreOpen}
+        onClick={() => setMoreOpen((prev) => !prev)}
+      >
+        <span>更多选项</span>
+        <Icon name={moreOpen ? 'chevron-up' : 'chevron-down'} size={14} />
+      </button>
+      {moreOpen ? (
+        <div className="msc-form-card">
+          <label className="msc-field-title" htmlFor="mscPvHeaders">
+            自定义请求头（JSON）
+          </label>
+          <textarea
+            className="msc-textarea"
+            id="mscPvHeaders"
+            value={headers}
+            onChange={(event) => {
+              setHeaders(event.target.value);
+              setError('');
+            }}
+            placeholder='{"X-Custom-Header":"value"}'
+          />
+        </div>
+      ) : null}
+      {error ? (
+        <p className="msc-form-error" role="alert">
+          {error}
+        </p>
+      ) : null}
+    </ModalShell>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* 编辑服务商（仅名称，按锁定原型）                                    */
+/* ------------------------------------------------------------------ */
+
+export interface ProviderEditDrawerProps {
+  service: ModelServiceDto;
+  onClose: () => void;
+  onSaved: () => Promise<void> | void;
+  showToast: ShowToast;
+}
+
+export function ProviderEditDrawer({
+  service,
+  onClose,
+  onSaved,
+  showToast,
+}: ProviderEditDrawerProps) {
+  const [name, setName] = useState(service.display_name);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+
+  async function save() {
+    if (saving) return;
+    setError('');
+    const trimmed = name.trim();
+    if (!trimmed) {
+      setError('服务商名称不能为空');
+      return;
+    }
+    if (trimmed.length > 32) {
+      setError('服务商名称不能超过 32 个字符');
+      return;
+    }
+    if (trimmed === service.display_name) {
+      onClose();
+      return;
+    }
+    setSaving(true);
+    try {
+      await apiRequest<ModelServiceDto>(`/api/v1/model-services/${service.id}`, {
+        method: 'PATCH',
+        body: { display_name: trimmed },
+      });
+      showToast(`已保存「${trimmed}」`, 'success');
+      await onSaved();
+    } catch (err) {
+      setError(modelServiceErrorText(err, '保存服务商失败'));
+      setSaving(false);
+    }
+  }
+
+  return (
+    <DrawerShell
+      name="provider"
+      title="编辑"
+      titleText="编辑服务商"
+      onClose={() => {
+        if (!saving) onClose();
+      }}
+      foot={
+        <div className="msc-modal__foot-right">
+          <button type="button" className="msc-btn" disabled={saving} onClick={onClose}>
+            取消
+          </button>
+          <button
+            type="button"
+            className="msc-btn msc-btn--primary"
+            disabled={saving}
+            onClick={() => void save()}
+          >
+            {saving ? '保存中…' : '保存'}
+          </button>
+        </div>
+      }
+    >
+      <div className="msc-field">
+        <label className="msc-field-title" htmlFor="mscPvName">
+          服务商名称<span className="msc-req">*</span>
+        </label>
+        <input
+          className="msc-inp"
+          id="mscPvName"
+          maxLength={32}
+          value={name}
+          onChange={(event) => {
+            setName(event.target.value);
+            setError('');
+          }}
+          placeholder="例如：OpenAI"
+          autoComplete="off"
+        />
+      </div>
+      {error ? (
+        <p className="msc-form-error" role="alert">
+          {error}
+        </p>
+      ) : null}
+    </DrawerShell>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* 模型添加 / 编辑                                                     */
+/* ------------------------------------------------------------------ */
+
+function ChipsGroup({
+  label,
+  items,
+  selected,
+  disabled,
+  onToggle,
+}: {
+  label: string;
+  items: readonly { value: string; label: string; icon: IconName }[];
+  selected: readonly string[];
+  disabled?: boolean;
+  onToggle: (value: string) => void;
+}) {
+  return (
+    <div className="msc-edit-group">
+      <div className="msc-edit-label">{label}</div>
+      <div className="msc-chips" role="group" aria-label={label}>
+        {items.map((item) => {
+          const on = selected.includes(item.value);
+          return (
+            <button
+              key={item.value}
+              type="button"
+              className="msc-chip msc-chip--icon"
+              aria-pressed={on}
+              disabled={disabled}
+              onClick={() => onToggle(item.value)}
+            >
+              <Icon name={item.icon} size={14} />
+              <span>{item.label}</span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function ContextCard({
+  ctx,
+  maxOut,
+  disabled,
+  onCtxChange,
+  onCtxBlur,
+  onCtxChip,
+  onMaxOutChange,
+  onMaxOutBlur,
+  onMaxOutChip,
+}: {
+  ctx: string;
+  maxOut: string;
+  disabled?: boolean;
+  onCtxChange: (value: string) => void;
+  onCtxBlur: () => void;
+  onCtxChip: (value: string) => void;
+  onMaxOutChange: (value: string) => void;
+  onMaxOutBlur: () => void;
+  onMaxOutChip: (value: string) => void;
+}) {
+  const groups = [
+    {
+      ...CONTEXT_GROUP,
+      value: ctx,
+      onChange: onCtxChange,
+      onBlur: onCtxBlur,
+      onChip: onCtxChip,
+    },
+    {
+      ...MAX_OUTPUT_GROUP,
+      value: maxOut,
+      onChange: onMaxOutChange,
+      onBlur: onMaxOutBlur,
+      onChip: onMaxOutChip,
+    },
+  ];
+  return (
+    <div className="msc-ctx-card">
+      {groups.map((group) => (
+        <div key={group.key} className="msc-ctx-field">
+          <div className="msc-edit-label">{group.label}</div>
+          <div className="msc-ctx-chips">
+            {group.chips.map(([chipLabel, chipValue]) => (
+              <button
+                key={chipValue}
+                type="button"
+                className="msc-ctx-chip"
+                aria-pressed={group.value === chipValue}
+                title={chipValue}
+                disabled={disabled}
+                onClick={() => group.onChip(chipValue)}
+              >
+                {chipLabel}
+              </button>
+            ))}
+          </div>
+          <input
+            className="msc-inp msc-ctx-num"
+            type="number"
+            min={1}
+            step={1}
+            value={group.value}
+            disabled={disabled}
+            onChange={(event) => group.onChange(event.target.value)}
+            onBlur={group.onBlur}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') (event.target as HTMLInputElement).blur();
+            }}
+            placeholder="例如：128000"
+            aria-label={group.label}
+          />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export interface ModelAddModalProps {
+  service: ModelServiceDto;
+  onClose: () => void;
+  onDone: () => Promise<void> | void;
+  showToast: ShowToast;
+}
+
+export function ModelAddModal({ service, onClose, onDone, showToast }: ModelAddModalProps) {
+  const [modelId, setModelId] = useState('');
+  const [modelName, setModelName] = useState('');
+  const [group, setGroup] = useState('');
+  const [kinds, setKinds] = useState<string[]>(['text']);
+  const [caps, setCaps] = useState<string[]>([]);
+  const [ctx, setCtx] = useState('');
+  const [maxOut, setMaxOut] = useState('');
+  const [moresOpen, setMoresOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+
+  function toggle(list: string[], value: string): string[] {
+    return list.includes(value) ? list.filter((item) => item !== value) : [...list, value];
+  }
+
+  async function save() {
+    if (saving) return;
+    setError('');
+    const trimmedId = modelId.trim();
+    if (!trimmedId) {
+      setError('请填写模型 ID');
+      return;
+    }
+    if (trimmedId.length > 160) {
+      setError('模型 ID 不能超过 160 个字符');
+      return;
+    }
+    const finalKinds = kinds.length > 0 ? kinds : ['text'];
+    const ctxParsed = parseOptionalTokenBound(ctx, '上下文窗口');
+    if (!ctxParsed.ok) {
+      setError(ctxParsed.message);
+      return;
+    }
+    const maxOutParsed = parseOptionalTokenBound(maxOut, '最大输出');
+    if (!maxOutParsed.ok) {
+      setError(maxOutParsed.message);
+      return;
+    }
+    const trimmedName = modelName.trim();
+    const payload: Record<string, unknown> = {
+      service_id: service.id,
+      name: trimmedId,
+      model_type: legacyModelTypeFromKinds(finalKinds),
+      model_group: group.trim() || guessModelGroupFromName(trimmedId),
+      model_kinds: finalKinds,
+    };
+    if (trimmedName) payload.display_name = trimmedName;
+    if (caps.length > 0) payload.capabilities = { caps };
+    if (ctxParsed.value !== null) payload.context_window = ctxParsed.value;
+    if (maxOutParsed.value !== null) payload.max_output_tokens = maxOutParsed.value;
+    setSaving(true);
+    try {
+      await apiRequest<ModelDto>('/api/v1/models', { method: 'POST', body: payload });
+      showToast('已添加模型', 'success');
+      await onDone();
+    } catch (err) {
+      setError(modelServiceErrorText(err, '添加模型失败'));
+      setSaving(false);
+    }
+  }
+
+  return (
+    <ModalShell
+      className="msc-modal--md msc-modal--model"
+      title="添加模型"
+      onClose={() => {
+        if (!saving) onClose();
+      }}
+      foot={
+        <div className="msc-modal__foot-right">
+          <button type="button" className="msc-btn" disabled={saving} onClick={onClose}>
+            取消
+          </button>
+          <button
+            type="button"
+            className="msc-btn msc-btn--primary"
+            disabled={saving}
+            onClick={() => void save()}
+          >
+            {saving ? '保存中…' : '添加模型'}
+          </button>
+        </div>
+      }
+    >
+      <div className="msc-model-form">
+        <div className="msc-model-field-list">
+          <div className="msc-mfield--h">
+            <label className="msc-field-title" htmlFor="mscMId">
+              模型 ID<span className="msc-req">*</span>
+            </label>
+            <input
+              className="msc-inp"
+              id="mscMId"
+              maxLength={160}
+              value={modelId}
+              onChange={(event) => {
+                setModelId(event.target.value);
+                setError('');
+              }}
+              placeholder="例如：gpt-5.5"
+              autoComplete="off"
+            />
+          </div>
+          <div className="msc-mfield--h">
+            <label className="msc-field-title" htmlFor="mscMName">
+              模型名称
+            </label>
+            <input
+              className="msc-inp"
+              id="mscMName"
+              maxLength={160}
+              value={modelName}
+              onChange={(event) => setModelName(event.target.value)}
+              placeholder="例如：GPT-5.5"
+            />
+          </div>
+          <div className="msc-mfield--h">
+            <label className="msc-field-title" htmlFor="mscMGroup">
+              分组名称
+            </label>
+            <input
+              className="msc-inp"
+              id="mscMGroup"
+              maxLength={60}
+              value={group}
+              onChange={(event) => setGroup(event.target.value)}
+              placeholder="例如：ChatGPT"
+            />
+          </div>
+        </div>
+        <button
+          type="button"
+          className="msc-model-more"
+          aria-expanded={moresOpen}
+          onClick={() => setMoresOpen((prev) => !prev)}
+        >
+          更多设置
+          <Icon name={moresOpen ? 'chevron-up' : 'chevron-down'} size={16} />
+        </button>
+        {moresOpen ? (
+          <div className="msc-model-fields">
+            <div className="msc-edit-card">
+              <ChipsGroup
+                label="模型类型"
+                items={KIND_CHIPS}
+                selected={kinds}
+                disabled={saving}
+                onToggle={(value) => setKinds((prev) => toggle(prev, value))}
+              />
+              <ChipsGroup
+                label="模型能力"
+                items={CAPABILITY_CHIPS}
+                selected={caps}
+                disabled={saving}
+                onToggle={(value) => setCaps((prev) => toggle(prev, value))}
+              />
+              <ChipsGroup
+                label="输入模态"
+                items={MODALITY_CHIPS}
+                selected={caps}
+                disabled={saving}
+                onToggle={(value) => setCaps((prev) => toggle(prev, value))}
+              />
+            </div>
+            <ContextCard
+              ctx={ctx}
+              maxOut={maxOut}
+              disabled={saving}
+              onCtxChange={setCtx}
+              onCtxBlur={() => undefined}
+              onCtxChip={setCtx}
+              onMaxOutChange={setMaxOut}
+              onMaxOutBlur={() => undefined}
+              onMaxOutChip={setMaxOut}
+            />
+          </div>
+        ) : null}
+        {error ? (
+          <p className="msc-form-error" role="alert">
+            {error}
+          </p>
+        ) : null}
+      </div>
+    </ModalShell>
+  );
+}
+
+interface ModelDraft {
+  displayName: string;
+  group: string;
+  kinds: string[];
+  caps: string[];
+  capabilities: Record<string, unknown>;
+  ctx: string;
+  maxOut: string;
+  inputPrice: string;
+  outputPrice: string;
+}
+
+function buildModelDraft(model: ModelDto): ModelDraft {
+  return {
+    displayName: model.display_name || model.name,
+    group: model.model_group ?? '',
+    kinds: getModelKinds(model),
+    caps: getModelCaps(model),
+    capabilities: { ...model.capabilities },
+    ctx: model.context_window != null ? String(model.context_window) : '',
+    maxOut: model.max_output_tokens != null ? String(model.max_output_tokens) : '',
+    inputPrice:
+      Number(model.input_price_per_million ?? 0) > 0 ? String(model.input_price_per_million) : '',
+    outputPrice:
+      Number(model.output_price_per_million ?? 0) > 0 ? String(model.output_price_per_million) : '',
+  };
+}
+
+function draftTokenNumber(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const value = Number(trimmed);
+  return Number.isFinite(value) ? value : null;
+}
+
+export interface ModelEditDrawerProps {
+  service: ModelServiceDto;
+  model: ModelDto;
+  onClose: () => void;
+  refreshAll: () => Promise<unknown>;
+  showToast: ShowToast;
+}
+
+export function ModelEditDrawer({
+  service,
+  model,
+  onClose,
+  refreshAll,
+  showToast,
+}: ModelEditDrawerProps) {
+  const committedRef = useRef<ModelDraft>(buildModelDraft(model));
+  const busyRef = useRef(false);
+  const [draft, setDraft] = useState<ModelDraft>(() => buildModelDraft(model));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [moresOpen, setMoresOpen] = useState(true);
+
+  async function commit(next: ModelDraft, patch: Record<string, unknown>) {
+    if (busyRef.current) return;
+    if (Object.keys(patch).length === 0) {
+      setDraft(next);
+      setError('');
+      return;
+    }
+    const previous = committedRef.current;
+    busyRef.current = true;
+    setBusy(true);
+    setError('');
+    setDraft(next);
+    try {
+      await apiRequest<ModelDto>(`/api/v1/models/${model.id}`, {
+        method: 'PATCH',
+        body: patch,
+      });
+      committedRef.current = next;
+      await refreshAll();
+    } catch (err) {
+      setDraft(previous);
+      setError(modelServiceErrorText(err, '保存模型失败'));
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
+  }
+
+  function toggleCapFrom(list: string[], value: string): string[] {
+    return list.includes(value) ? list.filter((item) => item !== value) : [...list, value];
+  }
+
+  function toggleKind(value: string) {
+    if (busyRef.current) return;
+    const has = draft.kinds.includes(value);
+    const nextKinds = has ? draft.kinds.filter((item) => item !== value) : [...draft.kinds, value];
+    if (nextKinds.length === 0) {
+      setError('至少选择一个模型类型');
+      return;
+    }
+    void commit({ ...draft, kinds: nextKinds }, { model_kinds: nextKinds });
+  }
+
+  function toggleCap(value: string) {
+    if (busyRef.current) return;
+    setError('');
+    const nextCaps = toggleCapFrom(draft.caps, value);
+    const nextCapabilities = { ...draft.capabilities, caps: nextCaps };
+    void commit(
+      { ...draft, caps: nextCaps, capabilities: nextCapabilities },
+      { capabilities: nextCapabilities },
+    );
+  }
+
+  function setTokenValue(field: 'ctx' | 'maxOut', value: string) {
+    if (busyRef.current) return;
+    const next = { ...draft, [field]: value };
+    const nextNumber = value.trim() === '' ? null : Number(value);
+    const committedNumber = draftTokenNumber(committedRef.current[field]);
+    if (nextNumber === committedNumber) {
+      setDraft(next);
+      setError('');
+      return;
+    }
+    const patchKey = field === 'ctx' ? 'context_window' : 'max_output_tokens';
+    void commit(next, { [patchKey]: nextNumber });
+  }
+
+  function commitTokenInput(field: 'ctx' | 'maxOut') {
+    const label = field === 'ctx' ? '上下文窗口' : '最大输出';
+    const parsed = parseOptionalTokenBound(draft[field], label);
+    if (!parsed.ok) {
+      setError(parsed.message);
+      setDraft((prev) => ({ ...prev, [field]: committedRef.current[field] }));
+      return;
+    }
+    const next = { ...draft, [field]: parsed.value === null ? '' : String(parsed.value) };
+    const committedNumber = draftTokenNumber(committedRef.current[field]);
+    if (parsed.value === committedNumber) {
+      setDraft(next);
+      setError('');
+      return;
+    }
+    const patchKey = field === 'ctx' ? 'context_window' : 'max_output_tokens';
+    void commit(next, { [patchKey]: parsed.value });
+  }
+
+  function commitDisplayName() {
+    if (busyRef.current) return;
+    const trimmed = draft.displayName.trim();
+    const previous = committedRef.current.displayName;
+    if (trimmed === previous) {
+      setDraft((prev) => ({ ...prev, displayName: previous }));
+      setError('');
+      return;
+    }
+    if (!trimmed) {
+      setError('模型名称不能为空');
+      setDraft((prev) => ({ ...prev, displayName: previous }));
+      return;
+    }
+    if (trimmed.length > 160) {
+      setError('模型名称不能超过 160 个字符');
+      setDraft((prev) => ({ ...prev, displayName: previous }));
+      return;
+    }
+    void commit({ ...draft, displayName: trimmed }, { display_name: trimmed });
+  }
+
+  function commitGroup() {
+    if (busyRef.current) return;
+    const trimmed = draft.group.trim();
+    const previous = committedRef.current.group;
+    if (trimmed === previous) {
+      setDraft((prev) => ({ ...prev, group: previous }));
+      setError('');
+      return;
+    }
+    if (trimmed.length > 60) {
+      setError('分组名称不能超过 60 个字符');
+      setDraft((prev) => ({ ...prev, group: previous }));
+      return;
+    }
+    void commit({ ...draft, group: trimmed }, { model_group: trimmed });
+  }
+
+  function commitPrice(field: 'inputPrice' | 'outputPrice') {
+    if (busyRef.current) return;
+    const raw = draft[field].trim();
+    const previous = committedRef.current[field];
+    if (raw === previous) {
+      setDraft((prev) => ({ ...prev, [field]: previous }));
+      setError('');
+      return;
+    }
+    const parsed = parsePriceField(raw);
+    if (!parsed.ok) {
+      setError(parsed.message);
+      setDraft((prev) => ({ ...prev, [field]: previous }));
+      return;
+    }
+    const normalized = String(parsed.value);
+    const next = { ...draft, [field]: normalized };
+    const patchKey =
+      field === 'inputPrice' ? 'input_price_per_million' : 'output_price_per_million';
+    void commit(next, { [patchKey]: parsed.value });
+  }
+
+  async function copyModelId() {
+    try {
+      await navigator.clipboard.writeText(model.name);
+      showToast('已复制', 'success');
+    } catch {
+      showToast('复制失败', 'error');
+    }
+  }
+
+  return (
+    <DrawerShell name="model" title="编辑模型" titleText="编辑模型" onClose={onClose}>
+      <div className="msc-mfield-v">
+        <span className="msc-field-title">模型 ID</span>
+        <div className="msc-readonly-row">
+          <input className="msc-inp" value={model.name} disabled aria-label="模型 ID" />
+          <button
+            type="button"
+            className="msc-ib"
+            aria-label="复制模型 ID"
+            title="复制模型 ID"
+            onClick={() => void copyModelId()}
+          >
+            <Icon name="copy" size={14} />
+          </button>
+        </div>
+      </div>
+      <div className="msc-mfield-v">
+        <label className="msc-field-title" htmlFor="mscMfName">
+          模型名称
+        </label>
+        <input
+          className="msc-inp"
+          id="mscMfName"
+          maxLength={160}
+          value={draft.displayName}
+          disabled={busy}
+          onChange={(event) => {
+            setDraft((prev) => ({ ...prev, displayName: event.target.value }));
+            setError('');
+          }}
+          onBlur={commitDisplayName}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') (event.target as HTMLInputElement).blur();
+          }}
+          placeholder="模型名称"
+        />
+      </div>
+      <div className="msc-mfield-v">
+        <label className="msc-field-title" htmlFor="mscMfGroup">
+          分组名称
+        </label>
+        <input
+          className="msc-inp"
+          id="mscMfGroup"
+          maxLength={60}
+          value={draft.group}
+          disabled={busy}
+          onChange={(event) => {
+            setDraft((prev) => ({ ...prev, group: event.target.value }));
+            setError('');
+          }}
+          onBlur={commitGroup}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') (event.target as HTMLInputElement).blur();
+          }}
+          placeholder="例如：deepseek-chat"
+        />
+      </div>
+      <button
+        type="button"
+        className="msc-model-more msc-model-more-toggle--drawer"
+        aria-expanded={moresOpen}
+        onClick={() => setMoresOpen((prev) => !prev)}
+      >
+        更多设置
+        <Icon name={moresOpen ? 'chevron-up' : 'chevron-down'} size={16} />
+      </button>
+      {error ? (
+        <p className="msc-form-error" role="alert">
+          {error}
+        </p>
+      ) : null}
+      {moresOpen ? (
+        <div className="msc-model-fields">
+          <div className="msc-edit-card">
+            <ChipsGroup
+              label="模型类型"
+              items={KIND_CHIPS}
+              selected={draft.kinds}
+              disabled={busy}
+              onToggle={toggleKind}
+            />
+            <ChipsGroup
+              label="模型能力"
+              items={CAPABILITY_CHIPS}
+              selected={draft.caps}
+              disabled={busy}
+              onToggle={toggleCap}
+            />
+            <ChipsGroup
+              label="输入模态"
+              items={MODALITY_CHIPS}
+              selected={draft.caps}
+              disabled={busy}
+              onToggle={toggleCap}
+            />
+          </div>
+          <ContextCard
+            ctx={draft.ctx}
+            maxOut={draft.maxOut}
+            disabled={busy}
+            onCtxChange={(value) => setDraft((prev) => ({ ...prev, ctx: value }))}
+            onCtxBlur={() => commitTokenInput('ctx')}
+            onCtxChip={(value) => setTokenValue('ctx', value)}
+            onMaxOutChange={(value) => setDraft((prev) => ({ ...prev, maxOut: value }))}
+            onMaxOutBlur={() => commitTokenInput('maxOut')}
+            onMaxOutChip={(value) => setTokenValue('maxOut', value)}
+          />
+          <div className="msc-price-card">
+            <div className="msc-edit-label" style={{ fontWeight: 600, color: 'var(--color-text)' }}>
+              模型定价
+            </div>
+            <div className="msc-price-grid">
+              <label>
+                输入价格
+                <input
+                  className="msc-inp"
+                  type="number"
+                  step="any"
+                  min={0}
+                  value={draft.inputPrice}
+                  disabled={busy}
+                  onChange={(event) => {
+                    setDraft((prev) => ({ ...prev, inputPrice: event.target.value }));
+                    setError('');
+                  }}
+                  onBlur={() => commitPrice('inputPrice')}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter') (event.target as HTMLInputElement).blur();
+                  }}
+                  placeholder="0.32"
+                />
+              </label>
+              <label>
+                输出价格
+                <input
+                  className="msc-inp"
+                  type="number"
+                  step="any"
+                  min={0}
+                  value={draft.outputPrice}
+                  disabled={busy}
+                  onChange={(event) => {
+                    setDraft((prev) => ({ ...prev, outputPrice: event.target.value }));
+                    setError('');
+                  }}
+                  onBlur={() => commitPrice('outputPrice')}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter') (event.target as HTMLInputElement).blur();
+                  }}
+                  placeholder="0.89"
+                />
+              </label>
+            </div>
+            <div className="msc-edit-note">单位：¥ / 百万 Tokens</div>
+          </div>
+        </div>
+      ) : null}
+      <span className="msc-field-help">所属服务商：{service.display_name}</span>
+    </DrawerShell>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* API 密钥抽屉（基础：列表 / 启停 / 删除 / 新增，按契约能力）         */
+/* ------------------------------------------------------------------ */
+
+export interface KeysDrawerProps {
+  service: ModelServiceDto;
+  onClose: () => void;
+  refreshAll: () => Promise<unknown>;
+  showToast: ShowToast;
+}
+
+export function KeysDrawer({ service, onClose, refreshAll, showToast }: KeysDrawerProps) {
+  const keys = service.keys ?? [];
+  const enabledCount = keys.filter((item) => item.enabled).length;
+  const [adding, setAdding] = useState(false);
+  const [newKey, setNewKey] = useState('');
+  const [showNew, setShowNew] = useState(false);
+  const busyRef = useRef(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  async function addKey() {
+    if (busyRef.current) return;
+    setError('');
+    const value = newKey.trim();
+    if (!value) {
+      setError('请输入 API 密钥');
+      return;
+    }
+    if (value.length < 8 || value.length > 512 || /\s/.test(value)) {
+      setError('API 密钥至少 8 位且不能包含空白字符');
+      return;
+    }
+    busyRef.current = true;
+    setBusy(true);
+    try {
+      await apiRequest<ModelServiceDto>(`/api/v1/model-services/${service.id}/keys`, {
+        method: 'POST',
+        body: { api_key: value },
+      });
+      setNewKey('');
+      setAdding(false);
+      showToast('已新增密钥', 'success');
+      await refreshAll();
+    } catch (err) {
+      setError(modelServiceErrorText(err, '新增密钥失败'));
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
+  }
+
+  async function toggleKey(keyId: string, enabled: boolean) {
+    if (busyRef.current) return;
+    setError('');
+    busyRef.current = true;
+    setBusy(true);
+    try {
+      await apiRequest<ModelServiceDto>(`/api/v1/model-services/${service.id}/keys/${keyId}`, {
+        method: 'PATCH',
+        body: { enabled },
+      });
+      await refreshAll();
+    } catch (err) {
+      setError(modelServiceErrorText(err, '更新密钥失败'));
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
+  }
+
+  async function deleteKey(keyId: string) {
+    if (busyRef.current) return;
+    setError('');
+    busyRef.current = true;
+    setBusy(true);
+    try {
+      await apiRequest<ModelServiceDto>(`/api/v1/model-services/${service.id}/keys/${keyId}`, {
+        method: 'DELETE',
+      });
+      showToast('已删除密钥', 'success');
+      await refreshAll();
+    } catch (err) {
+      setError(modelServiceErrorText(err, '删除密钥失败'));
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
+  }
+
+  const title = (
+    <>
+      API 密钥管理{' '}
+      <span className="msc-help-ico" title="管理该服务商可用的 API 密钥">
+        <Icon name="circle-help" size={14} />
+      </span>
+    </>
+  );
+
+  return (
+    <DrawerShell
+      name="keys"
+      title={title}
+      titleText="API 密钥管理"
+      onClose={onClose}
+      foot={<span className="msc-help-inline">{`${enabledCount} / ${keys.length} 已启用`}</span>}
+    >
+      <div className="msc-keys-wrap">
+        <div className="msc-keys-box">
+          {keys.length === 0 && !adding ? (
+            <div className="msc-keys-empty">未配置 API 密钥</div>
+          ) : null}
+          {keys.map((key) => {
+            const isLastEnabled = key.enabled && enabledCount <= 1;
+            return (
+              <div key={key.id} className="msc-keyrow">
+                <div className="msc-key-row-main">
+                  <span className="msc-key-value">{`••••••••••••${key.api_key_last4}`}</span>
+                </div>
+                <div className="msc-key-acts">
+                  <button
+                    type="button"
+                    className="msc-ib is-danger"
+                    aria-label="删除密钥"
+                    title="删除"
+                    disabled={busy}
+                    onClick={() => void deleteKey(key.id)}
+                  >
+                    <Icon name="trash" size={12} />
+                  </button>
+                  <button
+                    type="button"
+                    className="msc-switch msc-switch--sm"
+                    role="switch"
+                    aria-checked={key.enabled}
+                    aria-label="启用或停用密钥"
+                    title={isLastEnabled ? '至少保留一把启用的密钥' : '启用或停用'}
+                    disabled={busy || isLastEnabled}
+                    onClick={() => void toggleKey(key.id, !key.enabled)}
+                  />
+                </div>
+              </div>
+            );
+          })}
+          {adding ? (
+            <div className="msc-keyrow">
+              <div className="msc-keys-draft-row">
+                <div className="msc-keys-draft msc-keys-draft--single">
+                  <div className="msc-group-input">
+                    <input
+                      type={showNew ? 'text' : 'password'}
+                      value={newKey}
+                      disabled={busy}
+                      onChange={(event) => {
+                        setNewKey(event.target.value);
+                        setError('');
+                      }}
+                      placeholder="API 密钥"
+                      aria-label="新的 API 密钥"
+                      autoComplete="off"
+                    />
+                    <button
+                      type="button"
+                      className="msc-ib msc-ib--h20"
+                      aria-label="显示或隐藏"
+                      onClick={() => setShowNew((prev) => !prev)}
+                    >
+                      <Icon name={showNew ? 'eye-off' : 'eye'} size={14} />
+                    </button>
+                  </div>
+                </div>
+                <div className="msc-keys-draft-acts">
+                  <button
+                    type="button"
+                    className="msc-key-icon-btn"
+                    aria-label="保存"
+                    title="保存"
+                    disabled={busy}
+                    onClick={() => void addKey()}
+                  >
+                    <Icon name="check" size={12} />
+                  </button>
+                  <button
+                    type="button"
+                    className="msc-key-icon-btn is-danger"
+                    aria-label="取消"
+                    title="取消"
+                    disabled={busy}
+                    onClick={() => {
+                      setAdding(false);
+                      setNewKey('');
+                      setError('');
+                    }}
+                  >
+                    <Icon name="x" size={12} />
+                  </button>
+                </div>
+              </div>
+            </div>
+          ) : null}
+        </div>
+        {error ? (
+          <p className="msc-form-error" role="alert">
+            {error}
+          </p>
+        ) : null}
+        <button
+          type="button"
+          className="msc-full-add"
+          disabled={adding || busy}
+          onClick={() => {
+            setAdding(true);
+            setError('');
+          }}
+        >
+          <Icon name="plus" size={14} />
+          添加 API 密钥
+        </button>
+      </div>
+    </DrawerShell>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* API 设置抽屉（连接与流式 / 自定义请求头，均为契约真实字段）          */
+/* ------------------------------------------------------------------ */
+
+export interface ApiSettingsDrawerProps {
+  service: ModelServiceDto;
+  onClose: () => void;
+  onSaved: () => Promise<void> | void;
+  showToast: ShowToast;
+}
+
+export function ApiSettingsDrawer({
+  service,
+  onClose,
+  onSaved,
+  showToast,
+}: ApiSettingsDrawerProps) {
+  const [timeout, setTimeoutValue] = useState(
+    service.request_timeout_seconds != null ? String(service.request_timeout_seconds) : '',
+  );
+  const [stream, setStream] = useState(service.stream_enabled !== false);
+  const [headersText, setHeadersText] = useState(formatCustomHeadersInput(service.custom_headers));
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+
+  async function save() {
+    if (saving) return;
+    setError('');
+    const rawTimeout = timeout.trim();
+    let timeoutValue: number | null = null;
+    if (rawTimeout) {
+      if (!/^\d+$/.test(rawTimeout)) {
+        setError('请求超时需为 1 到 600 之间的整数或留空');
+        return;
+      }
+      const parsed = Number(rawTimeout);
+      if (!Number.isFinite(parsed) || parsed < 1 || parsed > 600) {
+        setError('请求超时需为 1 到 600 之间的整数或留空');
+        return;
+      }
+      timeoutValue = parsed;
+    }
+    const parsedHeaders = parseCustomHeadersInput(headersText);
+    if (!parsedHeaders.ok) {
+      setError(parsedHeaders.message);
+      return;
+    }
+    setSaving(true);
+    try {
+      await apiRequest<ModelServiceDto>(`/api/v1/model-services/${service.id}`, {
+        method: 'PATCH',
+        body: {
+          request_timeout_seconds: timeoutValue,
+          stream_enabled: stream,
+          custom_headers: parsedHeaders.headers,
+        },
+      });
+      showToast('已保存请求配置', 'success');
+      await onSaved();
+    } catch (err) {
+      setError(modelServiceErrorText(err, '保存请求配置失败'));
+      setSaving(false);
+    }
+  }
+
+  return (
+    <DrawerShell
+      name="apiopt"
+      title="高级请求配置"
+      titleText="高级请求配置"
+      onClose={() => {
+        if (!saving) onClose();
+      }}
+      foot={
+        <>
+          <button type="button" className="msc-btn" disabled={saving} onClick={onClose}>
+            取消
+          </button>
+          <button
+            type="button"
+            className="msc-btn msc-btn--primary"
+            disabled={saving}
+            onClick={() => void save()}
+          >
+            {saving ? '保存中…' : '保存'}
+          </button>
+        </>
+      }
+    >
+      <section className="msc-section">
+        <div className="msc-field-title is-strong">连接与流式</div>
+        <div className="msc-editor-row">
+          <div>
+            <b style={{ fontSize: 13, fontWeight: 500 }}>请求超时（秒）</b>
+            <div className="msc-help-inline">留空使用全局默认值</div>
+          </div>
+          <input
+            className="msc-inp msc-api-num"
+            type="number"
+            min={1}
+            max={600}
+            value={timeout}
+            disabled={saving}
+            onChange={(event) => {
+              setTimeoutValue(event.target.value);
+              setError('');
+            }}
+            placeholder="120"
+            aria-label="请求超时（秒）"
+          />
+        </div>
+        <div className="msc-switch-row">
+          <div className="msc-switch-row__txt">
+            <b>流式响应</b>
+            <small>关闭后所有请求使用非流式返回</small>
+          </div>
+          <button
+            type="button"
+            className="msc-switch msc-switch--sm"
+            role="switch"
+            aria-checked={stream}
+            aria-label="流式响应"
+            disabled={saving}
+            onClick={() => setStream((prev) => !prev)}
+          />
+        </div>
+      </section>
+      <section className="msc-section">
+        <div className="msc-field-title is-strong">自定义请求头</div>
+        <textarea
+          className="msc-textarea"
+          value={headersText}
+          disabled={saving}
+          onChange={(event) => {
+            setHeadersText(event.target.value);
+            setError('');
+          }}
+          placeholder={'{\n  "X-Custom-Header": "value"\n}'}
+          aria-label="自定义请求头 JSON"
+        />
+        <div className="msc-help-inline">
+          受保护的请求头（如
+          Authorization、Content-Type）不可覆盖，非法请求头名称会在保存时阻止提交。
+        </div>
+      </section>
+      {error ? (
+        <p className="msc-form-error" role="alert">
+          {error}
+        </p>
+      ) : null}
+    </DrawerShell>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* 模型检测弹窗（基础：单模型检测，真实调用 POST /model-services/:id/test） */
+/* ------------------------------------------------------------------ */
+
+export interface CheckModalProps {
+  serviceName: string;
+  models: readonly ModelDto[];
+  initialModelId: string;
+  onClose: () => void;
+  onStart: (modelId: string) => void;
+}
+
+export function CheckModal({
+  serviceName,
+  models,
+  initialModelId,
+  onClose,
+  onStart,
+}: CheckModalProps) {
+  const [modelId, setModelId] = useState(initialModelId || models[0]?.id || '');
+  return (
+    <ModalShell
+      className="msc-modal--md"
+      title="模型检测"
+      onClose={onClose}
+      foot={
+        <div className="msc-modal__foot-right">
+          <button type="button" className="msc-btn" onClick={onClose}>
+            取消
+          </button>
+          <button
+            type="button"
+            className="msc-btn msc-btn--primary"
+            disabled={!modelId}
+            onClick={() => onStart(modelId)}
+          >
+            <Icon name="play" size={13} />
+            开始检测
+          </button>
+        </div>
+      }
+    >
+      <div className="msc-field">
+        <label className="msc-field-title" htmlFor="mscCheckModel">
+          选择模型
+        </label>
+        <select
+          className="msc-select"
+          id="mscCheckModel"
+          value={modelId}
+          onChange={(event) => setModelId(event.target.value)}
+        >
+          {models.map((item) => (
+            <option key={item.id} value={item.id}>
+              {item.display_name || item.name}
+            </option>
+          ))}
+        </select>
+      </div>
+      <div className="msc-alert msc-alert--info">
+        <Icon name="info" size={15} />
+        <span>将向「{serviceName}」的所选模型发送一条最小请求，可能产生少量 Token 消耗。</span>
+      </div>
+    </ModalShell>
+  );
+}

@@ -6,7 +6,7 @@ export const metadata: Metadata = {
   description: '配置模型服务商与模型。',
 };
 
-/** Model services workspace with master-detail providers and default model roles. */
+/** Model services single-page workspace (provider list, models, keys and connection checks). */
 export default function AiServicesPage() {
   return <AiServicesClient />;
 }

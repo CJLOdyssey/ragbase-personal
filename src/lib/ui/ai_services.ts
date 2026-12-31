@@ -225,6 +225,27 @@ export function normalizeBaseUrlInput(raw: string): string {
   return raw.trim().replace(/\/+$/, '');
 }
 
+/** Validates an inline API Base URL draft; returns a field message or null when valid. */
+export function validateBaseUrlInput(raw: string): string | null {
+  const value = raw.trim();
+  if (!value) return '请输入 API 地址';
+  if (value.length > BASE_URL_MAX_LENGTH) {
+    return `API 地址不能超过 ${BASE_URL_MAX_LENGTH} 个字符`;
+  }
+  try {
+    const parsed = new URL(value);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return 'API 地址仅支持 http 或 https 协议';
+    }
+    if (parsed.username || parsed.password) return 'API 地址不能包含用户名或密码';
+    if (parsed.search || parsed.hash) return 'API 地址不能包含查询参数或片段';
+    if (!parsed.hostname) return 'API 地址必须包含主机名';
+  } catch {
+    return 'API 地址必须为合法 URL';
+  }
+  return null;
+}
+
 export function getPresetKeyByBaseUrl(baseUrl: string | null | undefined): string {
   const normalized = normalizeBaseUrlInput(baseUrl ?? '');
   if (!normalized) return '';

@@ -248,6 +248,7 @@ import {
   legacyModelTypeFromKinds,
   maskStoredKey,
   parseCustomHeadersInput,
+  validateBaseUrlInput,
 } from '@/lib/ui/ai_services';
 
 describe('cherry model service ui helpers', () => {
@@ -304,5 +305,18 @@ describe('cherry model service ui helpers', () => {
       JSON.stringify({ 'X-Trace': 'ragbase' }, null, 2),
     );
     expect(formatCustomHeadersInput({})).toBe('');
+  });
+});
+
+describe('inline base url validation', () => {
+  it('accepts http(s) endpoints and rejects unsafe or malformed values', () => {
+    expect(validateBaseUrlInput('https://api.deepseek.com/v1')).toBeNull();
+    expect(validateBaseUrlInput('http://127.0.0.1:11434/v1')).toBeNull();
+    expect(validateBaseUrlInput('   ')).toBe('请输入 API 地址');
+    expect(validateBaseUrlInput('ftp://example.com')).toContain('http 或 https');
+    expect(validateBaseUrlInput('https://user:pass@example.com/v1')).toContain('用户名或密码');
+    expect(validateBaseUrlInput('https://example.com/v1?x=1')).toContain('查询参数');
+    expect(validateBaseUrlInput(`https://example.com/${'a'.repeat(500)}`)).toContain('500');
+    expect(validateBaseUrlInput('not a url')).toContain('合法 URL');
   });
 });

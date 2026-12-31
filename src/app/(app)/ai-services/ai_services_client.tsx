@@ -1,14 +1,12 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Icon } from '@/components/icons';
 import { PageErrorState } from '@/components/ui/page_error_state';
 import { useToast } from '@/components/ui/toast';
 import { ApiError, apiRequest, getApiErrorMessage } from '@/lib/ui/api_client';
 import type { ModelDto, ModelServiceDto } from '@/lib/ui/ai_services';
 import { ModelServiceWorkspace } from './model_service_workspace';
-
-const PAGE_SIZE = 100;
+import './model_service.css';
 
 function detailedErrorMessage(error: unknown, fallback: string): string {
   if (error instanceof ApiError) {
@@ -20,15 +18,12 @@ function detailedErrorMessage(error: unknown, fallback: string): string {
         return first.message;
       }
     }
-    if (error.code === 'MODEL_IN_USE') {
-      return error.message || '该资源正被知识库引用，无法删除';
-    }
-    return getApiErrorMessage(error, fallback);
+    return error.message || fallback;
   }
   return getApiErrorMessage(error, fallback);
 }
 
-/** 模型服务：锁定原型 v44 的单页服务商工作区，所有动作走真实接口。 */
+/** 模型服务：锁定原型的服务商单页工作区，所有动作走真实接口。 */
 export function AiServicesClient() {
   const { showToast } = useToast();
   const [loading, setLoading] = useState(true);
@@ -39,16 +34,13 @@ export function AiServicesClient() {
   const [pendingEditModelId, setPendingEditModelId] = useState<string | null>(null);
   const refreshSeqRef = useRef(0);
 
-  const refreshAll = useCallback(async (): Promise<{
-    services: ModelServiceDto[];
-    models: ModelDto[];
-  } | null> => {
+  const refreshAll = useCallback(async (): Promise<void> => {
     const seq = ++refreshSeqRef.current;
     const [nextServices, nextModels] = await Promise.all([
-      apiRequest<ModelServiceDto[]>(`/api/v1/model-services?page=1&page_size=${PAGE_SIZE}`),
-      apiRequest<ModelDto[]>(`/api/v1/models?page=1&page_size=${PAGE_SIZE}`),
+      apiRequest<ModelServiceDto[]>('/api/v1/model-services'),
+      apiRequest<ModelDto[]>('/api/v1/models'),
     ]);
-    if (seq !== refreshSeqRef.current) return null;
+    if (seq !== refreshSeqRef.current) return;
     setServices(nextServices);
     setModels(nextModels);
     setSelectedId((current) =>
@@ -56,7 +48,6 @@ export function AiServicesClient() {
         ? current
         : (nextServices[0]?.id ?? ''),
     );
-    return { services: nextServices, models: nextModels };
   }, []);
 
   const loadInitial = useCallback(async () => {
@@ -76,13 +67,9 @@ export function AiServicesClient() {
     return () => window.clearTimeout(timer);
   }, [loadInitial]);
 
-  const selectService = useCallback(
-    (id: string) => {
-      if (!services.some((service) => service.id === id)) return;
-      setSelectedId(id);
-    },
-    [services],
-  );
+  const selectService = useCallback((id: string) => {
+    setSelectedId(id);
+  }, []);
 
   const deepLinkModelRef = useRef(false);
   useEffect(() => {
@@ -94,7 +81,7 @@ export function AiServicesClient() {
     const target = models.find((item) => item.id === modelId);
     queueMicrotask(() => {
       if (!target) {
-        showToast('未找到要配置的模型，可能已被删除');
+        showToast('未找到要配置的模型，可能已被删除', 'error');
         return;
       }
       selectService(target.service_id);
@@ -104,15 +91,21 @@ export function AiServicesClient() {
 
   if (loading) {
     return (
-      <div className="page fg-st-page fg-cs-page">
-        <h1 className="fg-cs-sr">模型服务</h1>
-        <div className="fg-st-scroll">
-          <div className="fg-v9-single fg-ai-page">
-            <div className="fg-ai-empty" role="status">
-              <span className="fg-ai-emptyico">
-                <Icon name="refresh-cw" size={16} />
-              </span>
-              <span>正在加载模型服务…</span>
+      <div className="page-shell ms-page-shell">
+        <div className="page-shell__panel">
+          <div className="psai-page">
+            <div className="psai-card">
+              <div className="msc">
+                <div className="msc-app">
+                  <main className="msc-detail">
+                    <div className="msc-detail-scroll">
+                      <div className="msc-empty" role="status">
+                        正在加载模型服务…
+                      </div>
+                    </div>
+                  </main>
+                </div>
+              </div>
             </div>
           </div>
         </div>
@@ -122,16 +115,24 @@ export function AiServicesClient() {
 
   if (loadError) {
     return (
-      <div className="page fg-st-page fg-cs-page">
-        <h1 className="fg-cs-sr">模型服务</h1>
-        <div className="fg-st-scroll">
-          <div className="fg-v9-single fg-ai-page">
-            <PageErrorState
-              className="fg-ai-empty"
-              title="模型服务加载失败"
-              message={loadError}
-              onRetry={() => void loadInitial()}
-            />
+      <div className="page-shell ms-page-shell">
+        <div className="page-shell__panel">
+          <div className="psai-page">
+            <div className="psai-card">
+              <div className="msc">
+                <div className="msc-app">
+                  <main className="msc-detail">
+                    <div className="msc-detail-scroll">
+                      <PageErrorState
+                        title="模型服务加载失败"
+                        message={loadError}
+                        onRetry={() => void loadInitial()}
+                      />
+                    </div>
+                  </main>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
       </div>
@@ -139,23 +140,24 @@ export function AiServicesClient() {
   }
 
   return (
-    <div className="page-shell fg-ai-page-shell">
+    <div className="page-shell ms-page-shell">
       <div className="page-shell__panel">
-        <div className="page fg-st-page fg-cs-page">
-          <h1 className="fg-cs-sr">模型服务</h1>
-          <div className="fg-st-scroll">
-            <div className="fg-v9-single fg-ai-page fg-msc-single">
-              <ModelServiceWorkspace
-                services={services}
-                models={models}
-                selectedServiceId={selectedId}
-                onSelectService={selectService}
-                refreshAll={refreshAll}
-                showToast={showToast}
-                pendingEditModelId={pendingEditModelId}
-                onPendingEditHandled={() => setPendingEditModelId(null)}
-              />
-            </div>
+        <div className="psai-page">
+          <div className="psai-card">
+            <ModelServiceWorkspace
+              services={services}
+              models={models}
+              selectedServiceId={
+                selectedId && services.some((service) => service.id === selectedId)
+                  ? selectedId
+                  : (services[0]?.id ?? '')
+              }
+              onSelectService={selectService}
+              refreshAll={refreshAll}
+              showToast={showToast}
+              pendingEditModelId={pendingEditModelId}
+              onPendingEditHandled={() => setPendingEditModelId(null)}
+            />
           </div>
         </div>
       </div>
