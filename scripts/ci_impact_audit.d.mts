@@ -7,6 +7,7 @@ export interface JobPlan {
   runVisual: boolean;
   runE2e: boolean;
   runBuild: boolean;
+  fullPipeline: boolean;
   integrationShardCount: number;
   e2eShardCount: number;
   integrationShards: number[];

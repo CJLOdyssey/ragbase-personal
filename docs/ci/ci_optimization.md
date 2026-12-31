@@ -69,6 +69,8 @@ npm run ci:impact -- --working-tree --output output/ci/impact-report.json
 
 `jobPlan` 会写入 GitHub Actions `outputs`，供后续 job 的 `if` 和动态 `matrix` 使用。命中的测试文件少于默认分片数时，分片数会收敛到实际文件数，避免启动没有测试的数据库容器。
 
+`.github/workflows/` 或 `.github/actions/` 自身变更时 `fullPipeline=true`：所有 job 都会运行，定向测试清单被清空并回退到全量分片，确保改动后的工作流至少被完整验证一次。
+
 审计会识别：
 
 - `src/app/api/v1/**/route.ts` 被删除后，旧路径是否仍被引用；

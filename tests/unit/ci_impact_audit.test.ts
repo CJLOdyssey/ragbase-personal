@@ -66,4 +66,21 @@ describe('CI 影响面审计', () => {
     expect(apiPlan.runIntegration).toBe(true);
     expect(apiPlan.runE2e).toBe(true);
   });
+
+  it('CI 工作流或 action 变更必须跑完整流水线验证自身', () => {
+    const files = ['.github/workflows/ci.yml', '.github/actions/setup-ci/action.yml'];
+    const plan = buildJobPlan(files, classifyFiles(files));
+
+    expect(plan.runStatic).toBe(true);
+    expect(plan.runUnit).toBe(true);
+    expect(plan.runIntegration).toBe(true);
+    expect(plan.runMigration).toBe(true);
+    expect(plan.runSecurity).toBe(true);
+    expect(plan.runVisual).toBe(true);
+    expect(plan.runE2e).toBe(true);
+    expect(plan.runBuild).toBe(true);
+    expect(plan.fullPipeline).toBe(true);
+    expect(plan.integrationShards).toEqual([1, 2, 3, 4]);
+    expect(plan.e2eShards).toEqual([1, 2]);
+  });
 });

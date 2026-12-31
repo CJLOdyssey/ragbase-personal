@@ -351,14 +351,18 @@ export function buildJobPlan(files, classification) {
   const backend = sourceFiles.some((file) => /^src\/(?:lib|app\/api|workers)\//.test(file));
   const dependency = labels.has('dependencies');
   const migration = labels.has('migration');
+  // 工作流或 composite action 自身变更必须跑完整流水线，否则没有任何任务验证改动后的 workflow。
+  const fullPipeline = labels.has('ci');
 
-  const runUnit = checks.has('unit') || sourceFiles.length > 0 || labels.has('scripts');
-  const runIntegration = checks.has('integration') || migration || backend;
-  const runMigration = migration;
-  const runSecurity = checks.has('security') || dependency;
-  const runVisual = checks.has('visual') || frontend;
-  const runE2e = checks.has('e2e') || frontend;
+  const runUnit =
+    fullPipeline || checks.has('unit') || sourceFiles.length > 0 || labels.has('scripts');
+  const runIntegration = fullPipeline || checks.has('integration') || migration || backend;
+  const runMigration = fullPipeline || migration;
+  const runSecurity = fullPipeline || checks.has('security') || dependency;
+  const runVisual = fullPipeline || checks.has('visual') || frontend;
+  const runE2e = fullPipeline || checks.has('e2e') || frontend;
   const runBuild =
+    fullPipeline ||
     checks.has('e2e') ||
     frontend ||
     dependency ||
@@ -366,9 +370,15 @@ export function buildJobPlan(files, classification) {
       /^(?:next\.config\.ts|tsconfig\.json|package\.json|package-lock\.json)$/.test(file),
     );
   const integrationCount = runIntegration
-    ? Math.min(4, Math.max(1, classification.affectedIntegration.length || 4))
+    ? fullPipeline
+      ? 4
+      : Math.min(4, Math.max(1, classification.affectedIntegration.length || 4))
     : 1;
-  const e2eCount = runE2e ? Math.min(2, Math.max(1, classification.affectedE2e.length || 2)) : 1;
+  const e2eCount = runE2e
+    ? fullPipeline
+      ? 2
+      : Math.min(2, Math.max(1, classification.affectedE2e.length || 2))
+    : 1;
   const runStatic =
     runUnit ||
     runIntegration ||
@@ -390,6 +400,7 @@ export function buildJobPlan(files, classification) {
     runVisual,
     runE2e,
     runBuild,
+    fullPipeline,
     integrationShardCount: integrationCount,
     e2eShardCount: e2eCount,
     integrationShards: Array.from({ length: integrationCount }, (_, index) => index + 1),
@@ -452,6 +463,13 @@ function main() {
   ];
 
   const jobPlan = buildJobPlan(changedFiles, classification);
+  if (jobPlan.fullPipeline) {
+    // CI 自身变更走全量验证：清空定向清单，让各 job 回退到全量测试与全量分片。
+    classification.affectedUnit = [];
+    classification.affectedIntegration = [];
+    classification.affectedE2e = [];
+    classification.affectedVisual = [];
+  }
   const report = {
     version: 1,
     generatedAt: new Date().toISOString(),

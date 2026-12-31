@@ -1,3 +1,4 @@
+# 工作流或 composite action 自身变更时，影响面审计强制全量流水线验证。
 name: CI
 
 on:
