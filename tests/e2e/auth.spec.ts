@@ -80,7 +80,6 @@ async function cleanupCreatedAccounts(): Promise<void> {
       for (const table of [
         'memory_settings',
         'memories',
-        'model_bindings',
         'model_services',
         'models',
         'retrieval_logs',

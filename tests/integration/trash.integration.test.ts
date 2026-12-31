@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { Pool } from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { POST as sendEmailCodeRoute } from '@/app/api/v1/auth/email-code/route';
@@ -116,6 +117,30 @@ async function flushRedis(): Promise<void> {
   await redis.flushdb();
 }
 
+const testUserIdByCookie = new Map<string, string>();
+const testEmbeddingByUser = new Map<string, string>();
+
+async function ensureEmbeddingModel(userId: string): Promise<string> {
+  const cached = testEmbeddingByUser.get(userId);
+  if (cached) return cached;
+  const service = await pool.query<{ id: string }>(
+    `INSERT INTO model_services
+       (user_id, provider_key, display_name, base_url, api_key_ciphertext, api_key_last4, status)
+     VALUES ($1, $2, 'Test Provider', 'https://api.example.test', 'cipher-text', '1234', 'active')
+     RETURNING id`,
+    [userId, `provider-${randomUUID().slice(0, 8)}`],
+  );
+  const model = await pool.query<{ id: string }>(
+    `INSERT INTO models (user_id, service_id, name, model_type, enabled)
+     VALUES ($1, $2, $3, 'embedding', true)
+     RETURNING id`,
+    [userId, service.rows[0]!.id, `embedding-${randomUUID().slice(0, 8)}`],
+  );
+  const id = model.rows[0]!.id;
+  testEmbeddingByUser.set(userId, id);
+  return id;
+}
+
 async function login(email: string): Promise<UserSession> {
   await flushRedis();
   sink.clear();
@@ -138,12 +163,21 @@ async function login(email: string): Promise<UserSession> {
   );
   expect(verifyResponse.status).toBe(200);
   const body = (await verifyResponse.json()) as { user: UserSession['user'] };
-  return { cookie: sessionCookiePair(verifyResponse), user: body.user };
+  const cookie = sessionCookiePair(verifyResponse);
+  testUserIdByCookie.set(cookie, body.user.id);
+  return { cookie, user: body.user };
 }
 
 async function createKb(cookie: string, name: string): Promise<string> {
+  const userId = testUserIdByCookie.get(cookie);
+  if (!userId) throw new Error('session not found for KB test cookie');
+  const embedding_model_id = await ensureEmbeddingModel(userId);
   const response = await createKbRoute(
-    makeRequest('/api/v1/knowledge-bases', { method: 'POST', cookie, body: { name } }),
+    makeRequest('/api/v1/knowledge-bases', {
+      method: 'POST',
+      cookie,
+      body: { name, embedding_model_id },
+    }),
   );
   expect(response.status).toBe(201);
   const body = (await response.json()) as { id: string };

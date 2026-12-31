@@ -300,7 +300,6 @@ async function cleanupCreatedAccounts(): Promise<void> {
       for (const table of [
         'memory_settings',
         'memories',
-        'model_bindings',
         'model_services',
         'models',
         'retrieval_logs',
@@ -610,16 +609,6 @@ test('runs the full product flow through the real UI and backing services', asyn
       'chat and embedding models',
     );
     expect(createdModels.map((row) => row.name)).toEqual([CHAT_MODEL_NAME, EMBED_MODEL_NAME]);
-    // T119 移除默认模型页签后不再有绑定 UI：通过真实绑定接口恢复全流程所需的默认对话/向量模型
-    const bindResponse = await page.request.put(`${ORIGIN}/api/v1/model-bindings`, {
-      headers: { Origin: ORIGIN },
-      data: {
-        chat: createdModels.find((row) => row.name === CHAT_MODEL_NAME)?.id ?? null,
-        embedding: createdModels.find((row) => row.name === EMBED_MODEL_NAME)?.id ?? null,
-        fallback_chat: null,
-      },
-    });
-    expect(bindResponse.status()).toBe(200);
   });
 
   await runStage('create_knowledge_base', page, async () => {

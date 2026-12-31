@@ -789,7 +789,7 @@ async function main(): Promise<void> {
   const upstreamCalls: UpstreamCallRecord[] = [];
   const observer = installFirstChunkObserver(upstreamCalls);
   let primaryMeta: { provider: string; model: string } | null = null;
-  let fallbackMeta: { provider: string; model: string } | null = null;
+  const fallbackMeta: { provider: string; model: string } | null = null;
   let embeddingMeta: { provider: string; model: string } | null = null;
   const caseResults: CaseResult[] = [];
   let corpusChunkCount = 0;
