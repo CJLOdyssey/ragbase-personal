@@ -18,7 +18,7 @@ interface RouteContext {
   params: Promise<{ id: string; keyId: string }>;
 }
 
-/** Enables or disables one API key (the last enabled key cannot be disabled). */
+/** Edits one API key (enable/disable, label, and/or key value). */
 export async function PATCH(request: Request, context: RouteContext): Promise<Response> {
   return runApiRoute(
     '/api/v1/model-services/{id}/keys/{keyId}',
@@ -37,13 +37,17 @@ export async function PATCH(request: Request, context: RouteContext): Promise<Re
         ipHash,
       });
       getLogger().info({
-        event: 'model.service_key_toggle',
+        event: 'model.service_key_update',
         msg: 'model service key updated',
         request_id: requestId,
         actor_user_id: session.user.id,
         service_id: updated.id,
         key_id: parsedKeyId,
-        enabled: patch.enabled,
+        changed_fields: [
+          patch.enabled !== undefined ? 'enabled' : null,
+          patch.label !== undefined ? 'label' : null,
+          patch.api_key !== undefined ? 'api_key' : null,
+        ].filter((field): field is string => field !== null),
       });
       return createJsonResponse({
         body: updated,

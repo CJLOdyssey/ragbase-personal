@@ -26,7 +26,7 @@
 
 数据库：PostgreSQL 19.0 + pgvector 1.0.0（版本核验日期 2026-12-22）。ORM：Drizzle。所有表主键默认 `uuid`（`gen_random_uuid()`），时间默认 `timestamptz`。字段名使用 `snake_case`，接口 JSON 也保持 `snake_case`。
 
-实现与迁移基线（2026-12-28 复核）：Drizzle schema 位于 `src/lib/db/schema/`（按 domain 分模块，由 `index.ts` 聚合），迁移文件位于 `src/lib/db/migrations/`，Drizzle 配置为 `drizzle.config.ts`。当前已落地 **31 个迁移**（`0000_enable_pgvector` … `0030_model_service_endpoints`），在全新 PostgreSQL 19.0 + pgvector 1.0.0 上创建 **30 张表**（`pg_tables` 实测）、**94 个索引**（`pg_indexes` 含主键实测）、全部命名 CHECK 约束与 21 个 `updated_at` 触发器（2027-01-01 迁移集成测试实测）。Better Auth 1.7.31 认证表与独立的注销验证码表 `account_deletion_codes` 已在 T03 随迁移落地；`0005` 修正文件夹同父目录唯一索引，物理字段与逻辑契约的映射见第 2 节及第 9 节。历史基线快照：迁移 `0026` 已删除 `model_bindings` 表，长期记忆相关表/字段已随功能体系 §9 移出当前个人版并待清理；后续迁移以 `src/lib/db/migrations/` 为准。
+实现与迁移基线（2026-12-28 复核）：Drizzle schema 位于 `src/lib/db/schema/`（按 domain 分模块，由 `index.ts` 聚合），迁移文件位于 `src/lib/db/migrations/`，Drizzle 配置为 `drizzle.config.ts`。当前已落地 **32 个迁移**（`0000_enable_pgvector` … `0031_model_service_key_label`），在全新 PostgreSQL 19.0 + pgvector 1.0.0 上创建 **30 张表**（`pg_tables` 实测）、**94 个索引**（`pg_indexes` 含主键实测）、全部命名 CHECK 约束与 21 个 `updated_at` 触发器（2027-01-01 迁移集成测试实测）。Better Auth 1.7.31 认证表与独立的注销验证码表 `account_deletion_codes` 已在 T03 随迁移落地；`0005` 修正文件夹同父目录唯一索引，物理字段与逻辑契约的映射见第 2 节及第 9 节。历史基线快照：迁移 `0026` 已删除 `model_bindings` 表，长期记忆相关表/字段已随功能体系 §9 移出当前个人版并待清理；后续迁移以 `src/lib/db/migrations/` 为准。
 
 ### 1. 通用约束
 
@@ -295,7 +295,7 @@
 | display_name | varchar(80) | NOT NULL | 用户可见名称 |
 | base_url | text | NOT NULL | 已废弃（迁移 0030）：端点迁至 `model_service_endpoints`，本列仅作默认对话端点兼容镜像；服务端校验 URL 合法性 |
 | api_key_ciphertext | text | NOT NULL | AES-256-GCM 密文，实现格式 `v1.<iv base64url>.<tag base64url>.<ciphertext base64url>`（12 字节随机 IV、16 字节 tag，AAD `ragbase:model_api_key:v1`）；主密钥来自 KMS/`APP_ENCRYPTION_KEY`（base64 32 字节）；任何接口/日志不返回密文或明文 |
-| api_key_last4 | varchar(4) | NOT NULL | 仅用于展示掩码（API Key 最后 4 个字符）；接口仅返回该字段 |
+| api_key_last4 | varchar(4) | NOT NULL | 仅用于展示掩码（API Key 最后 4 个字符）；列表/详情仅返回该字段，完整值仅显式 reveal 端点返回 |
 | status | varchar(20) | NOT NULL DEFAULT 'active' | `active` / `disabled` |
 | last_test_status | varchar(20) | NOT NULL DEFAULT 'untested' | `untested` / `testing` / `ok` / `failed` |
 | last_test_at | timestamptz | NULL | |
@@ -307,6 +307,21 @@
 索引：`INDEX(user_id, created_at)`、`UNIQUE(user_id, provider_key, base_url) WHERE deleted_at IS NULL`。
 
 说明：迁移 0030 起 `interface_type` 列不再对外暴露（仅保留为兼容镜像，已加废弃注释）；服务商端点改由 `model_service_endpoints` 表达，旧 `base_url` 列仅作默认对话端点地址的兼容镜像（写入端点时同步回写）。
+
+#### model_service_keys
+
+| 字段 | 类型 | 约束 | 说明 |
+|---|---|---|---|
+| id | uuid | PK | |
+| user_id | uuid | FK users.id NOT NULL | `ON DELETE RESTRICT` |
+| service_id | uuid | FK model_services.id NOT NULL | `ON DELETE CASCADE` |
+| api_key_ciphertext | text | NOT NULL | AES-256-GCM 密文（与 `model_services.api_key_ciphertext` 同一 envelope 与 AAD）；任何列表/详情/日志/错误不返回，仅显式 reveal 在服务端解密 |
+| api_key_last4 | varchar(4) | NOT NULL | 掩码尾号，用于列表/详情展示 |
+| label | varchar(64) | NULL, CHECK `model_service_keys_label_length_check` | 可选密钥标签，trim 后 1–64 字符，空串/未填归一为 NULL（迁移 0031） |
+| enabled | boolean | NOT NULL DEFAULT true | 启用状态；同一服务商至少保留一把启用密钥，停用/删除最后一把启用密钥返回 400 `MODEL_CONFIG_INVALID` |
+| created_at / updated_at | timestamptz | NOT NULL | `updated_at` 由 `trg_model_service_keys_updated_at` 维护 |
+
+索引：`model_service_keys_service_idx (service_id, created_at, id)`。业务约束：每个服务商最多 10 把密钥；同服务商内重复密钥（解密后明文比较）由服务层拒绝并返回 `409 CONFLICT`；标签编辑与密钥改值均原地更新同一行，不新增记录、不改变 `enabled` 状态；`model_services` 的主密钥密文/尾号镜像跟随第一条启用密钥并在值变化时重置连接测试状态。
 
 #### model_service_endpoints
 
@@ -780,12 +795,13 @@ API 语义：`GET/PATCH /api/v1/settings/retrieval` 仅读写当前用户行；�
   14. `0024_model_service_cherry_fields.sql`：模型服务回流字段——`model_services` 增 `interface_type`（CHECK openai/anthropic/custom）、`request_timeout_seconds`、`stream_enabled`、`custom_headers`；`models` 增 `model_group`、`display_name`、`model_kinds`、`context_window`、`max_output_tokens`；新增 `model_service_keys` 表（多 API 密钥，含 `trg_model_service_keys_updated_at` 触发器与 `model_service_keys_service_idx` 索引）并回填旧单密钥。
   15. `0028_user_retrieval_settings.sql`：新增 `user_retrieval_settings` 表（11 项应用级检索字段 + `updated_at`，`user_id` 主键、两个可空模型外键 `ON DELETE SET NULL` 与 7 个 CHECK 约束），缺省无行时由服务层回落 `config.rag`；属新建空表 Expand 变更，回滚优先保留空表或应用代码忽略，必要时备份后 `DROP TABLE user_retrieval_settings`。
   16. `0030_model_service_endpoints.sql`：新增 `model_service_endpoints` 表（多端点：`service_id`、`type`、`base_url`、`is_default_chat`，含 3 个 CHECK、3 个显式索引与 `trg_model_service_endpoints_updated_at` 触发器），将既有非空 `model_services.base_url` 回填为 `openai-chat` 默认对话端点；旧 `base_url`/`interface_type` 列暂保留作兼容镜像并加废弃注释（Expand 变更，不锁旧表已有行；回滚优先回退应用代码并保留新表）。
+  17. `0031_model_service_key_label.sql`：`model_service_keys` 新增可空 `label varchar(64)` 与命名 CHECK `model_service_keys_label_length_check`（`label IS NULL OR char_length(btrim(label)) BETWEEN 1 AND 64`），不回填既有行、不改索引/触发器；属元数据级 Expand 变更，回滚优先回退应用并保留可空列（一次性环境备份后可删列与约束）。
 - `npm run db:migrate` 读取 `config/.env.local`（非生产环境，或 `CONFIG_ENV_FILE` 指定文件）中的校验后配置；连接后校验 PostgreSQL 主版本必须为 19，获取会话级 advisory lock `842736251` 防止并发迁移竞争，调用 Drizzle 迁移器记录到 `drizzle.__drizzle_migrations`，最后校验 `vector` 扩展版本为 `1.0.0`。重复执行由迁移表保护，不重复建对象。
 - 每个迁移文件头部均写有目的、影响对象、锁风险、回滚/前滚说明、验证查询与数据字典更新说明；已提交或已应用迁移不可修改/删除，只能追加前向迁移（即使是注释变更也会改变迁移哈希，禁止对已发布文件做“只改注释”的修改）。
 
 #### 9.2 验证、回滚与前滚
 
-- 全新环境验证：准备 PostgreSQL 19 空库并安装 pgvector 1.0.0，执行 `npm run db:migrate`，应输出 `31/31 applied`（30 张表、94 个 `pg_indexes`（含主键）、21 个 `updated_at` 触发器）；再次执行仍输出 `31/31 applied` 且对象数量不变。
+- 全新环境验证：准备 PostgreSQL 19 空库并安装 pgvector 1.0.0，执行 `npm run db:migrate`，应输出 `32/32 applied`（30 张表、94 个 `pg_indexes`（含主键）、21 个 `updated_at` 触发器）；再次执行仍输出 `32/32 applied` 且对象数量不变。
 - 独立集成测试：`TEST_DATABASE_URL` 必须指向数据库名包含 `test` 的专用测试库；`npm run test:integration` 会清理专用库后验证迁移、表/索引/触发器目录（含 T03 认证表与注销验证码表）、约束/部分唯一索引、`updated_at` 触发器、2048 维 `halfvec` 读写与 HNSW/GIN 查询计划、重复迁移幂等；认证集成测试另在同一测试库验证真实迁移、Redis 限流与本地 SMTP sink 的完整验证码登录链路。测试前需由管理员在测试库预先 `CREATE EXTENSION vector`。
 - 前滚（首选）：对已运行环境的修正，使用新序号迁移文件，先备份，再执行 `npm run db:migrate`；结构加列/加索引优先可空/带默认值/非阻塞方式，长回填拆后台任务。
 - 回滚：禁止直接删除已写入业务数据来逆向迁移；优先回滚应用代码并保留兼容结构，或恢复迁移前备份并评估数据丢失范围。仅在一次性开发/测试环境可按 `docs/data/data.md` 第 9 节清理 public 对象与 `drizzle` schema 后重跑完整迁移链。

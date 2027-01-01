@@ -462,11 +462,47 @@ describe('model validation', () => {
     expect(parseCreateModelServiceKey({ api_key: '  synthetic-key-123456  ' })).toEqual({
       api_key: 'synthetic-key-123456',
     });
+    expect(
+      parseCreateModelServiceKey({ api_key: 'synthetic-key-123456', label: '  主账号  ' }),
+    ).toEqual({ api_key: 'synthetic-key-123456', label: '主账号' });
+    expect(parseCreateModelServiceKey({ api_key: 'synthetic-key-123456', label: '   ' })).toEqual({
+      api_key: 'synthetic-key-123456',
+      label: null,
+    });
+    expect(parseCreateModelServiceKey({ api_key: 'synthetic-key-123456', label: null })).toEqual({
+      api_key: 'synthetic-key-123456',
+      label: null,
+    });
+    expect(
+      parseCreateModelServiceKey({
+        api_key: 'synthetic-key-123456',
+        label: 'x'.repeat(64),
+      }).label,
+    ).toHaveLength(64);
+    expectCode(
+      () =>
+        parseCreateModelServiceKey({
+          api_key: 'synthetic-key-123456',
+          label: 'x'.repeat(65),
+        }),
+      'VALIDATION_FAILED',
+    );
     expect(parseUpdateModelServiceKeyPatch({ enabled: false })).toEqual({ enabled: false });
+    expect(parseUpdateModelServiceKeyPatch({ label: '  备用  ' })).toEqual({ label: '备用' });
+    expect(parseUpdateModelServiceKeyPatch({ label: '   ' })).toEqual({ label: null });
+    expect(
+      parseUpdateModelServiceKeyPatch({ api_key: '  rotated-key-123456  ', label: null }),
+    ).toEqual({ api_key: 'rotated-key-123456', label: null });
     expectCode(
       () => parseUpdateModelServiceKeyPatch({ enabled: true, name: 'x' }),
       'VALIDATION_FAILED',
     );
+    expectCode(() => parseUpdateModelServiceKeyPatch({}), 'VALIDATION_FAILED');
+    expectCode(
+      () => parseUpdateModelServiceKeyPatch({ label: 'x'.repeat(65) }),
+      'VALIDATION_FAILED',
+    );
+    expectCode(() => parseUpdateModelServiceKeyPatch({ api_key: 'short' }), 'VALIDATION_FAILED');
     expect(
       parseCreateModel({
         service_id: UUID_A,

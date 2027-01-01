@@ -36,6 +36,9 @@ import {
   DELETE as deleteServiceKeyRoute,
   PATCH as patchServiceKeyRoute,
 } from '@/app/api/v1/model-services/[id]/keys/[keyId]/route';
+import { POST as revealServiceKeyRoute } from '@/app/api/v1/model-services/[id]/keys/[keyId]/reveal/route';
+import { POST as checkServiceKeyRoute } from '@/app/api/v1/model-services/[id]/keys/[keyId]/check/route';
+import { POST as checkAllServiceKeysRoute } from '@/app/api/v1/model-services/[id]/keys/check-all/route';
 import { POST as fetchModelsRoute } from '@/app/api/v1/model-services/[id]/fetch-models/route';
 import { GET as listModelsRoute, POST as createModelRoute } from '@/app/api/v1/models/route';
 import {
@@ -98,7 +101,7 @@ interface ServiceBody {
   request_timeout_seconds: number | null;
   stream_enabled: boolean;
   custom_headers: Record<string, string>;
-  keys?: Array<{ id: string; api_key_last4: string; enabled: boolean }>;
+  keys?: Array<{ id: string; api_key_last4: string; label?: string | null; enabled: boolean }>;
   status: string;
   last_test_status: string;
   last_test_at: string | null;
@@ -322,6 +325,42 @@ function deleteServiceKey(cookie: string, id: string, keyId: string): Promise<Re
   return deleteServiceKeyRoute(
     makeRequest(`/api/v1/model-services/${id}/keys/${keyId}`, { method: 'DELETE', cookie }),
     { params: Promise.resolve({ id, keyId }) },
+  );
+}
+
+function revealServiceKey(
+  cookie: string,
+  id: string,
+  keyId: string,
+  options: { origin?: string | null } = {},
+): Promise<Response> {
+  return revealServiceKeyRoute(
+    makeRequest(`/api/v1/model-services/${id}/keys/${keyId}/reveal`, {
+      method: 'POST',
+      cookie,
+      origin: options.origin,
+    }),
+    { params: Promise.resolve({ id, keyId }) },
+  );
+}
+
+function checkServiceKey(cookie: string, id: string, keyId: string): Promise<Response> {
+  return checkServiceKeyRoute(
+    makeRequest(`/api/v1/model-services/${id}/keys/${keyId}/check`, {
+      method: 'POST',
+      cookie,
+    }),
+    { params: Promise.resolve({ id, keyId }) },
+  );
+}
+
+function checkAllServiceKeys(cookie: string, id: string): Promise<Response> {
+  return checkAllServiceKeysRoute(
+    makeRequest(`/api/v1/model-services/${id}/keys/check-all`, {
+      method: 'POST',
+      cookie,
+    }),
+    { params: Promise.resolve({ id }) },
   );
 }
 
@@ -2258,5 +2297,322 @@ describe('model services, models and reference protection APIs', () => {
         .slice(beforeFail)
         .map((item) => item.headers.authorization),
     ).toEqual(failingKeys.map((key) => `Bearer ${keyByLast4[key.api_key_last4] as string}`));
+  });
+
+  it('supports key labels, in-place value edit, explicit reveal, key checks and last-key guard', async () => {
+    const logs = captureLogs();
+    try {
+      const goodOne = 'synthetic-label-key-1111';
+      const goodTwo = 'synthetic-label-key-2222';
+      const rotatedKey = 'synthetic-label-key-3333';
+      const badKey = 'synthetic-label-key-5555';
+      const provider = await startMultiKeyProvider([goodOne, goodTwo, rotatedKey]);
+      const user = await login('model-key-label-t93@example.test', { firstLogin: true });
+      const created = await createServiceOk(user.cookie, {
+        provider_key: 'multi-label',
+        display_name: 'Key Label Provider',
+        endpoints: [{ type: 'openai-chat', base_url: provider.baseUrl, is_default_chat: true }],
+      });
+      expect(created.keys).toEqual([]);
+      expect(await (await listServiceKeys(user.cookie, created.id)).json()).toEqual([]);
+      await expectError(
+        await checkAllServiceKeys(user.cookie, created.id),
+        400,
+        'MODEL_CONFIG_INVALID',
+      );
+
+      const createFirst = await createServiceKey(user.cookie, created.id, {
+        api_key: goodOne,
+        label: '  主账号  ',
+      });
+      expect(createFirst.status).toBe(201);
+      const firstText = await createFirst.text();
+      expect(firstText).not.toContain(goodOne);
+      const firstBody = JSON.parse(firstText) as ServiceBody;
+      expect(firstBody.api_key_last4).toBe('1111');
+      expect(firstBody.keys).toHaveLength(1);
+      expect(firstBody.keys?.[0]).toMatchObject({ label: '主账号', enabled: true });
+      const firstKeyId = firstBody.keys?.[0]?.id ?? '';
+
+      const duplicateCreate = await expectError(
+        await createServiceKey(user.cookie, created.id, { api_key: goodOne, label: '重复密钥' }),
+        409,
+        'CONFLICT',
+      );
+      expect(duplicateCreate.message).toBe('该密钥已存在');
+      await expectError(
+        await createServiceKey(user.cookie, created.id, {
+          api_key: goodTwo,
+          label: 'x'.repeat(65),
+        }),
+        400,
+        'VALIDATION_FAILED',
+      );
+      const afterRejected = (await (
+        await listServiceKeys(user.cookie, created.id)
+      ).json()) as Array<{ id: string }>;
+      expect(afterRejected.map((key) => key.id)).toEqual([firstKeyId]);
+
+      const createSecond = await createServiceKey(user.cookie, created.id, {
+        api_key: goodTwo,
+        label: '   ',
+      });
+      expect(createSecond.status).toBe(201);
+      const secondBody = (await createSecond.json()) as ServiceBody;
+      expect(secondBody.keys).toHaveLength(2);
+      const secondKey = secondBody.keys?.find((key) => key.id !== firstKeyId);
+      expect(secondKey).toMatchObject({ api_key_last4: '2222', label: null, enabled: true });
+      const secondKeyId = secondKey?.id ?? '';
+
+      await createModelOk(user.cookie, {
+        service_id: created.id,
+        name: 'label-key-chat',
+        model_type: 'chat',
+      });
+
+      const relabeled = await patchServiceKey(user.cookie, created.id, firstKeyId, {
+        label: '  备用主账号  ',
+      });
+      expect(relabeled.status).toBe(200);
+      const relabeledBody = (await relabeled.json()) as ServiceBody;
+      expect(relabeledBody.keys?.find((key) => key.id === firstKeyId)?.label).toBe('备用主账号');
+      expect(relabeledBody.api_key_last4).toBe('1111');
+
+      const clearedLabel = await patchServiceKey(user.cookie, created.id, firstKeyId, {
+        label: '   ',
+      });
+      expect(clearedLabel.status).toBe(200);
+      expect(
+        ((await clearedLabel.json()) as ServiceBody).keys?.find((key) => key.id === firstKeyId)
+          ?.label,
+      ).toBeNull();
+      const restoredLabel = await patchServiceKey(user.cookie, created.id, firstKeyId, {
+        label: '主账号',
+      });
+      expect(restoredLabel.status).toBe(200);
+      expect(
+        ((await restoredLabel.json()) as ServiceBody).keys?.find((key) => key.id === firstKeyId)
+          ?.label,
+      ).toBe('主账号');
+
+      const rotated = await patchServiceKey(user.cookie, created.id, secondKeyId, {
+        api_key: rotatedKey,
+      });
+      expect(rotated.status).toBe(200);
+      const rotatedText = await rotated.text();
+      expect(rotatedText).not.toContain(goodOne);
+      expect(rotatedText).not.toContain(goodTwo);
+      expect(rotatedText).not.toContain(rotatedKey);
+      const rotatedBody = JSON.parse(rotatedText) as ServiceBody;
+      expect(rotatedBody.keys).toHaveLength(2);
+      expect(rotatedBody.keys?.find((key) => key.id === secondKeyId)).toMatchObject({
+        id: secondKeyId,
+        api_key_last4: '3333',
+        label: null,
+        enabled: true,
+      });
+      expect(rotatedBody.api_key_last4).toBe('1111');
+      const rotatedRow = await pool.query<{
+        api_key_ciphertext: string;
+        api_key_last4: string;
+        label: string | null;
+      }>('SELECT api_key_ciphertext, api_key_last4, label FROM model_service_keys WHERE id = $1', [
+        secondKeyId,
+      ]);
+      expect(rotatedRow.rows[0]?.api_key_last4).toBe('3333');
+      expect(rotatedRow.rows[0]?.label).toBeNull();
+      expect(decryptApiKey(rotatedRow.rows[0]?.api_key_ciphertext as string)).toBe(rotatedKey);
+
+      const duplicateRotate = await expectError(
+        await patchServiceKey(user.cookie, created.id, firstKeyId, { api_key: rotatedKey }),
+        409,
+        'CONFLICT',
+      );
+      expect(duplicateRotate.message).toBe('该密钥已存在');
+      await expectError(
+        await patchServiceKey(user.cookie, created.id, firstKeyId, { label: 'x'.repeat(65) }),
+        400,
+        'VALIDATION_FAILED',
+      );
+      await expectError(
+        await patchServiceKey(user.cookie, created.id, firstKeyId, {}),
+        400,
+        'VALIDATION_FAILED',
+      );
+
+      await expectError(
+        await revealServiceKey(user.cookie, created.id, firstKeyId, { origin: null }),
+        403,
+        'FORBIDDEN',
+      );
+      const revealFirst = await revealServiceKey(user.cookie, created.id, firstKeyId);
+      expect(revealFirst.status).toBe(200);
+      expect(revealFirst.headers.get('cache-control')).toBe('no-store');
+      const revealFirstText = await revealFirst.text();
+      expect(JSON.parse(revealFirstText)).toEqual({ api_key: goodOne });
+      const revealSecond = await revealServiceKey(user.cookie, created.id, secondKeyId);
+      expect(revealSecond.status).toBe(200);
+      expect(await revealSecond.json()).toEqual({ api_key: rotatedKey });
+
+      const checkFirst = await checkServiceKey(user.cookie, created.id, firstKeyId);
+      expect(checkFirst.status).toBe(200);
+      const checkFirstText = await checkFirst.text();
+      expect(checkFirstText).not.toContain(goodOne);
+      const firstCheck = JSON.parse(checkFirstText) as ConnectionResultBody;
+      expect(firstCheck).toMatchObject({ ok: true, error_code: null, message: '连接成功' });
+      expect(firstCheck.latency_ms).toBeGreaterThanOrEqual(0);
+      expect(provider.requests().at(-1)?.headers.authorization).toBe(`Bearer ${goodOne}`);
+      expect(provider.requests().at(-1)?.body.model).toBe('label-key-chat');
+
+      const disableSecond = await patchServiceKey(user.cookie, created.id, secondKeyId, {
+        enabled: false,
+      });
+      expect(disableSecond.status).toBe(200);
+      const disabledBody = (await disableSecond.json()) as ServiceBody;
+      expect(disabledBody.keys?.find((key) => key.id === secondKeyId)?.enabled).toBe(false);
+      expect(disabledBody.api_key_last4).toBe('1111');
+
+      const checkSecond = await checkServiceKey(user.cookie, created.id, secondKeyId);
+      expect(checkSecond.status).toBe(200);
+      expect(await checkSecond.json()).toMatchObject({ ok: true, error_code: null });
+      expect(provider.requests().at(-1)?.headers.authorization).toBe(`Bearer ${rotatedKey}`);
+      const afterSecondCheck = (await (
+        await listServiceKeys(user.cookie, created.id)
+      ).json()) as Array<{ id: string; enabled: boolean }>;
+      expect(afterSecondCheck.find((key) => key.id === secondKeyId)?.enabled).toBe(false);
+
+      const createThird = await createServiceKey(user.cookie, created.id, {
+        api_key: badKey,
+        label: '坏密钥',
+      });
+      expect(createThird.status).toBe(201);
+      const thirdBody = (await createThird.json()) as ServiceBody;
+      const thirdKey = thirdBody.keys?.find(
+        (key) => key.id !== firstKeyId && key.id !== secondKeyId,
+      );
+      expect(thirdKey).toMatchObject({ api_key_last4: '5555', label: '坏密钥', enabled: true });
+      const thirdKeyId = thirdKey?.id ?? '';
+
+      const checkThird = await checkServiceKey(user.cookie, created.id, thirdKeyId);
+      expect(checkThird.status).toBe(200);
+      const checkThirdText = await checkThird.text();
+      expect(checkThirdText).not.toContain(badKey);
+      const thirdCheck = JSON.parse(checkThirdText) as ConnectionResultBody;
+      expect(thirdCheck.ok).toBe(false);
+      expect(thirdCheck.error_code).toBe('MODEL_CONFIG_INVALID');
+      expect(thirdCheck.message).toContain('HTTP 401');
+
+      const beforeCheckAll = provider.requests().length;
+      const checkAll = await checkAllServiceKeys(user.cookie, created.id);
+      expect(checkAll.status).toBe(200);
+      const checkAllText = await checkAll.text();
+      for (const secret of [goodOne, goodTwo, rotatedKey, badKey]) {
+        expect(checkAllText).not.toContain(secret);
+      }
+      const checkAllBody = JSON.parse(checkAllText) as {
+        results: Array<{
+          key_id: string;
+          ok: boolean;
+          latency_ms: number;
+          error_code: string | null;
+          message: string;
+        }>;
+      };
+      expect(checkAllBody.results.map((item) => item.key_id)).toEqual([
+        firstKeyId,
+        secondKeyId,
+        thirdKeyId,
+      ]);
+      expect(checkAllBody.results.map((item) => item.ok)).toEqual([true, true, false]);
+      expect(checkAllBody.results[2]).toMatchObject({
+        error_code: 'MODEL_CONFIG_INVALID',
+      });
+      expect(checkAllBody.results[2]?.message).toContain('HTTP 401');
+      expect(
+        provider
+          .requests()
+          .slice(beforeCheckAll)
+          .map((item) => item.headers.authorization),
+      ).toEqual([`Bearer ${goodOne}`, `Bearer ${rotatedKey}`, `Bearer ${badKey}`]);
+
+      const afterCheckRows = await pool.query<{
+        last_test_status: string;
+        last_test_at: Date | null;
+        last_test_error: string | null;
+      }>(
+        'SELECT last_test_status, last_test_at, last_test_error FROM model_services WHERE id = $1',
+        [created.id],
+      );
+      expect(afterCheckRows.rows[0]).toEqual({
+        last_test_status: 'untested',
+        last_test_at: null,
+        last_test_error: null,
+      });
+
+      const disableThird = await patchServiceKey(user.cookie, created.id, thirdKeyId, {
+        enabled: false,
+      });
+      expect(disableThird.status).toBe(200);
+      const lastKeyDisableError = await expectError(
+        await patchServiceKey(user.cookie, created.id, firstKeyId, { enabled: false }),
+        400,
+        'MODEL_CONFIG_INVALID',
+      );
+      expect(lastKeyDisableError.message).toContain('至少保留一把启用的密钥');
+      const lastKeyDeleteError = await expectError(
+        await deleteServiceKey(user.cookie, created.id, firstKeyId),
+        400,
+        'MODEL_CONFIG_INVALID',
+      );
+      expect(lastKeyDeleteError.message).toContain('至少保留一把启用的密钥');
+
+      const auditRows = await pool.query<{
+        action: string;
+        operation: string | null;
+        key_id: string | null;
+        metadata: string;
+      }>(
+        `SELECT action, metadata_json->>'operation' AS operation, metadata_json->>'key_id' AS key_id,
+                metadata_json::text AS metadata
+         FROM audit_logs
+         WHERE resource_type = 'model_service' AND resource_id = $1
+         ORDER BY created_at ASC, id ASC`,
+        [created.id],
+      );
+      const keyUpdateAudits = auditRows.rows.filter((row) => row.action === 'model.api_key_update');
+      expect(
+        keyUpdateAudits.some((row) => row.operation === 'rotate' && row.key_id === secondKeyId),
+      ).toBe(true);
+      expect(
+        keyUpdateAudits.filter(
+          (row) => row.operation === 'update_label' && row.key_id === firstKeyId,
+        ).length,
+      ).toBeGreaterThanOrEqual(3);
+      expect(
+        keyUpdateAudits.filter((row) => row.operation === 'disable' && row.key_id === secondKeyId),
+      ).toHaveLength(1);
+      expect(
+        keyUpdateAudits.filter((row) => row.operation === 'disable' && row.key_id === thirdKeyId),
+      ).toHaveLength(1);
+      const revealAudits = auditRows.rows.filter((row) => row.action === 'model.api_key_reveal');
+      expect(revealAudits).toHaveLength(2);
+      expect(revealAudits.map((row) => row.key_id).sort()).toEqual(
+        [firstKeyId, secondKeyId].sort(),
+      );
+      const allAuditMetadata = auditRows.rows.map((row) => row.metadata).join(' ');
+      for (const secret of [goodOne, goodTwo, rotatedKey, badKey]) {
+        expect(allAuditMetadata).not.toContain(secret);
+      }
+
+      const logText = logs.text();
+      expect(logText).toContain('model.service_key_reveal');
+      expect(logText).toContain('model.service_key_check');
+      expect(logText).toContain('model.service_key_check_all');
+      for (const secret of [goodOne, goodTwo, rotatedKey, badKey]) {
+        expect(logText).not.toContain(secret);
+      }
+    } finally {
+      logs.restore();
+    }
   });
 });

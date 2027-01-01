@@ -23,7 +23,12 @@ import {
   normalizeBaseUrlInput,
   validateBaseUrlInput,
 } from '@/lib/ui/ai_services';
-import type { ModelDto, ModelReferenceInfo, ModelServiceDto } from '@/lib/ui/ai_services';
+import type {
+  ModelDto,
+  ModelReferenceInfo,
+  ModelServiceDto,
+  ModelServiceKeyRevealDto,
+} from '@/lib/ui/ai_services';
 import {
   ApiSettingsDrawer,
   CheckModal,
@@ -101,7 +106,8 @@ export function ModelServiceWorkspace({
   const [pFilter, setPFilter] = useState<'all' | 'enabled' | 'disabled'>('all');
   const [pFilterOpen, setPFilterOpen] = useState(false);
   const [menu, setMenu] = useState<{ serviceId: string; left: number; top: number } | null>(null);
-  const [revealKey, setRevealKey] = useState(false);
+  const [revealedPrimaryKey, setRevealedPrimaryKey] = useState<string | null>(null);
+  const [primaryKeyRevealBusy, setPrimaryKeyRevealBusy] = useState(false);
   const [hostDraft, setHostDraft] = useState('');
   const [hostBusy, setHostBusy] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -117,6 +123,7 @@ export function ModelServiceWorkspace({
   const pFilterRef = useRef<HTMLDivElement | null>(null);
   const queryRef = useRef<HTMLInputElement | null>(null);
   const mInputRef = useRef<HTMLInputElement | null>(null);
+  const primaryRevealRequestRef = useRef(0);
 
   const orderedServices = useMemo(() => {
     const enabled = services.filter((item) => isServiceActive(item));
@@ -160,7 +167,9 @@ export function ModelServiceWorkspace({
 
   useEffect(() => {
     queueMicrotask(() => {
-      setRevealKey(false);
+      primaryRevealRequestRef.current += 1;
+      setRevealedPrimaryKey(null);
+      setPrimaryKeyRevealBusy(false);
       setHostDraft(selectedBaseUrl);
       setSearchOpen(false);
       setMQuery('');
@@ -168,6 +177,14 @@ export function ModelServiceWorkspace({
       setFilterTab('all');
     });
   }, [selectedService?.id, selectedBaseUrl]);
+
+  useEffect(() => {
+    primaryRevealRequestRef.current += 1;
+    queueMicrotask(() => {
+      setRevealedPrimaryKey(null);
+      setPrimaryKeyRevealBusy(false);
+    });
+  }, [selectedService?.keys]);
 
   useEffect(() => {
     if (!pendingEditModelId) return;
@@ -518,11 +535,35 @@ export function ModelServiceWorkspace({
 
   const keys = selectedService?.keys ?? [];
   const primaryKey = keys.find((item) => item.enabled) ?? keys[0] ?? null;
-  const keyText = primaryKey
-    ? revealKey
-      ? `••••••••••••${primaryKey.api_key_last4}`
-      : '••••••••••••••••'
-    : '';
+  const keyText = primaryKey ? (revealedPrimaryKey ?? '••••••••••••••••') : '';
+
+  async function togglePrimaryKeyReveal() {
+    if (primaryKeyRevealBusy || !selectedService || !primaryKey) return;
+    if (revealedPrimaryKey) {
+      setRevealedPrimaryKey(null);
+      return;
+    }
+    const serviceId = selectedService.id;
+    const keyId = primaryKey.id;
+    const requestToken = primaryRevealRequestRef.current + 1;
+    primaryRevealRequestRef.current = requestToken;
+    setPrimaryKeyRevealBusy(true);
+    try {
+      const result = await apiRequest<ModelServiceKeyRevealDto>(
+        `/api/v1/model-services/${serviceId}/keys/${keyId}/reveal`,
+        { method: 'POST' },
+      );
+      if (primaryRevealRequestRef.current !== requestToken) return;
+      setRevealedPrimaryKey(result.api_key);
+    } catch (error) {
+      if (primaryRevealRequestRef.current !== requestToken) return;
+      showToast(modelServiceErrorText(error, '读取密钥失败'), 'error');
+    } finally {
+      if (primaryRevealRequestRef.current === requestToken) {
+        setPrimaryKeyRevealBusy(false);
+      }
+    }
+  }
 
   return (
     <>
@@ -728,10 +769,12 @@ export function ModelServiceWorkspace({
                               <button
                                 type="button"
                                 className="msc-ib msc-ib--h20"
-                                aria-label="显示或隐藏"
-                                onClick={() => setRevealKey((prev) => !prev)}
+                                aria-label={revealedPrimaryKey ? '隐藏密钥' : '显示密钥'}
+                                title={revealedPrimaryKey ? '隐藏' : '显示'}
+                                disabled={primaryKeyRevealBusy}
+                                onClick={() => void togglePrimaryKeyReveal()}
                               >
-                                <Icon name={revealKey ? 'eye-off' : 'eye'} size={14} />
+                                <Icon name={revealedPrimaryKey ? 'eye-off' : 'eye'} size={14} />
                               </button>
                             </div>
                             <button

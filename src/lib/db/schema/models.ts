@@ -134,12 +134,18 @@ export const modelServiceKeys = pgTable(
       .references(() => modelServices.id, { onDelete: 'cascade' }),
     apiKeyCiphertext: text('api_key_ciphertext').notNull(),
     apiKeyLast4: varchar('api_key_last4', { length: 4 }).notNull(),
+    /** Optional human-readable label (trimmed, 1–64 chars after trim; null when unset). */
+    label: varchar('label', { length: 64 }),
     enabled: boolean('enabled').notNull().default(true),
     createdAt: createdAtColumn(),
     updatedAt: updatedAtColumn(),
   },
   (table) => [
     index('model_service_keys_service_idx').on(table.serviceId, table.createdAt, table.id),
+    check(
+      'model_service_keys_label_length_check',
+      sql`${table.label} IS NULL OR char_length(btrim(${table.label})) BETWEEN 1 AND 64`,
+    ),
   ],
 );
 

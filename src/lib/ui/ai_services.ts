@@ -21,6 +21,7 @@ export type StoredModelType = ModelType | 'audio' | 'video' | 'speech' | 'transc
 export interface ModelServiceKeyDto {
   id: string;
   api_key_last4: string;
+  label: string | null;
   enabled: boolean;
   created_at: string;
   updated_at: string;
@@ -96,6 +97,25 @@ export interface ConnectionTestResultDto {
   message?: string | null;
 }
 
+export interface ModelServiceKeyRevealDto {
+  api_key: string;
+}
+
+export interface ModelServiceKeyCheckResultDto {
+  ok: boolean;
+  latency_ms: number;
+  error_code: string | null;
+  message: string;
+}
+
+export interface ModelServiceKeyCheckAllItemDto extends ModelServiceKeyCheckResultDto {
+  key_id: string;
+}
+
+export interface ModelServiceKeyCheckAllDto {
+  results: ModelServiceKeyCheckAllItemDto[];
+}
+
 import type { ProviderPreset } from '@/lib/model/provider_presets';
 
 export type { ProviderPreset } from '@/lib/model/provider_presets';
@@ -105,6 +125,28 @@ export const MODEL_NAME_MAX_LENGTH = 160;
 export const BASE_URL_MAX_LENGTH = 500;
 export const API_KEY_MIN_LENGTH = 8;
 export const API_KEY_MAX_LENGTH = 512;
+export const KEY_LABEL_MAX_LENGTH = 64;
+
+/** Trims an optional key label; blank becomes null and overlong labels are rejected. */
+export function normalizeKeyLabelInput(
+  raw: string,
+): { ok: true; label: string | null } | { ok: false; message: string } {
+  const trimmed = raw.trim();
+  if (trimmed.length > KEY_LABEL_MAX_LENGTH) {
+    return { ok: false, message: `标签不能超过 ${KEY_LABEL_MAX_LENGTH} 个字符` };
+  }
+  return { ok: true, label: trimmed.length > 0 ? trimmed : null };
+}
+
+/** Validates an API key draft value (non-empty, 8–512 chars, no whitespace). */
+export function validateApiKeyInput(raw: string): string | null {
+  const value = raw.trim();
+  if (!value) return '请输入 API 密钥';
+  if (value.length < API_KEY_MIN_LENGTH || value.length > API_KEY_MAX_LENGTH || /\s/.test(value)) {
+    return 'API 密钥至少 8 位且不能包含空白字符';
+  }
+  return null;
+}
 
 export interface GroupedServices {
   readonly enabled: readonly ModelServiceDto[];

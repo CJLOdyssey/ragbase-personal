@@ -41,7 +41,11 @@ import type {
   ModelKind,
   ModelServiceDto,
   ModelServiceEndpointDto,
+  ModelServiceKeyCheckAllDto,
+  ModelServiceKeyCheckAllItemDto,
+  ModelServiceKeyCheckResultDto,
   ModelServiceKeyDto,
+  ModelServiceKeyRevealDto,
   ModelServiceStatus,
   ModelType,
   TestConnectionInput,
@@ -176,6 +180,7 @@ export function toModelServiceKeyDto(row: ModelServiceKeyRow): ModelServiceKeyDt
   return {
     id: row.id,
     api_key_last4: row.apiKeyLast4,
+    label: row.label ?? null,
     enabled: row.enabled,
     created_at: row.createdAt.toISOString(),
     updated_at: row.updatedAt.toISOString(),
@@ -1160,6 +1165,39 @@ export async function listModelServiceKeys(
   return rows.map(toModelServiceKeyDto);
 }
 
+function normalizeKeyLabel(label: string | null | undefined): string | null {
+  if (label === undefined || label === null) return null;
+  const trimmed = label.trim();
+  if (!trimmed) return null;
+  if (trimmed.length > 64) {
+    throw modelConfigInvalid('密钥标签不能超过 64 个字符');
+  }
+  return trimmed;
+}
+
+async function assertApiKeyNotDuplicate(
+  tx: ModelTx,
+  serviceId: string,
+  apiKey: string,
+  excludeKeyId?: string,
+): Promise<void> {
+  const rows = await tx
+    .select({ id: modelServiceKeys.id, apiKeyCiphertext: modelServiceKeys.apiKeyCiphertext })
+    .from(modelServiceKeys)
+    .where(eq(modelServiceKeys.serviceId, serviceId));
+  for (const row of rows) {
+    if (excludeKeyId && row.id === excludeKeyId) continue;
+    try {
+      if (decryptApiKey(row.apiKeyCiphertext) === apiKey) {
+        throw modelConfigConflict('该密钥已存在');
+      }
+    } catch (error) {
+      if (error instanceof AppError && error.code === 'CONFLICT') throw error;
+      // Unreadable historical rows must not block adding or rotating another key.
+    }
+  }
+}
+
 /** Adds an enabled API key; becomes the primary key when the service had none. */
 export async function createModelServiceKey(
   userId: string,
@@ -1174,6 +1212,7 @@ export async function createModelServiceKey(
     if (existing.length >= MAX_SERVICE_KEYS) {
       throw modelConfigInvalid(`每个服务商最多保存 ${MAX_SERVICE_KEYS} 个 API 密钥`);
     }
+    await assertApiKeyNotDuplicate(tx, serviceId, input.api_key);
     const ciphertext = encryptApiKey(input.api_key);
     const last4 = getApiKeyLast4(input.api_key);
     await tx.insert(modelServiceKeys).values({
@@ -1181,6 +1220,7 @@ export async function createModelServiceKey(
       serviceId,
       apiKeyCiphertext: ciphertext,
       apiKeyLast4: last4,
+      label: normalizeKeyLabel(input.label),
       enabled: true,
     });
     const updated = existing.some((key) => key.enabled)
@@ -1203,7 +1243,7 @@ export async function createModelServiceKey(
   });
 }
 
-/** Enables or disables one API key; refuses to leave the service without an enabled key. */
+/** Edits one API key in place: enable/disable, label, and/or encrypted key value. */
 export async function updateModelServiceKey(
   userId: string,
   serviceId: string,
@@ -1223,7 +1263,9 @@ export async function updateModelServiceKey(
     if (!key) {
       throw modelKeyNotFound();
     }
-    if (key.enabled !== patch.enabled) {
+
+    const operations: Array<'enable' | 'disable' | 'update_label' | 'rotate'> = [];
+    if (patch.enabled !== undefined && patch.enabled !== key.enabled) {
       if (!patch.enabled) {
         const enabledKeys = await loadServiceKeys(tx, serviceId);
         if (enabledKeys.filter((item) => item.enabled).length <= 1) {
@@ -1234,20 +1276,61 @@ export async function updateModelServiceKey(
         .update(modelServiceKeys)
         .set({ enabled: patch.enabled })
         .where(eq(modelServiceKeys.id, keyId));
-      await tx.insert(auditLogs).values({
-        actorUserId: userId,
-        targetUserId: userId,
-        action: 'model.api_key_update',
-        resourceType: 'model_service',
-        resourceId: serviceId,
-        metadataJson: {
-          operation: patch.enabled ? 'enable' : 'disable',
-          provider_key: service.providerKey,
-        },
-        ipHash: options.ipHash,
-      });
+      operations.push(patch.enabled ? 'enable' : 'disable');
     }
-    const updated = await syncPrimaryKey(tx, serviceId);
+
+    if (patch.label !== undefined) {
+      const nextLabel = normalizeKeyLabel(patch.label);
+      if (nextLabel !== (key.label ?? null)) {
+        await tx
+          .update(modelServiceKeys)
+          .set({ label: nextLabel })
+          .where(eq(modelServiceKeys.id, keyId));
+        operations.push('update_label');
+      }
+    }
+
+    if (patch.api_key !== undefined) {
+      let currentPlain: string | null = null;
+      try {
+        currentPlain = decryptApiKey(key.apiKeyCiphertext);
+      } catch {
+        currentPlain = null;
+      }
+      if (currentPlain !== patch.api_key) {
+        await assertApiKeyNotDuplicate(tx, serviceId, patch.api_key, keyId);
+        const nextCiphertext = encryptApiKey(patch.api_key);
+        const nextLast4 = getApiKeyLast4(patch.api_key);
+        await tx
+          .update(modelServiceKeys)
+          .set({ apiKeyCiphertext: nextCiphertext, apiKeyLast4: nextLast4 })
+          .where(eq(modelServiceKeys.id, keyId));
+        operations.push('rotate');
+      }
+    }
+
+    if (operations.length > 0) {
+      for (const operation of operations) {
+        await tx.insert(auditLogs).values({
+          actorUserId: userId,
+          targetUserId: userId,
+          action: 'model.api_key_update',
+          resourceType: 'model_service',
+          resourceId: serviceId,
+          metadataJson: {
+            operation,
+            provider_key: service.providerKey,
+            key_id: keyId,
+          },
+          ipHash: options.ipHash,
+        });
+      }
+    }
+
+    const updated =
+      operations.length > 0
+        ? await syncPrimaryKey(tx, serviceId)
+        : await lockOwnedService(tx, userId, serviceId);
     return toModelServiceDto(
       updated,
       await loadServiceKeys(tx, serviceId),
@@ -1288,6 +1371,184 @@ export async function deleteModelServiceKey(
       await loadServiceEndpoints(tx, serviceId),
     );
   });
+}
+
+/** Decrypts one owned key for an explicit reveal request and audits it without the secret. */
+export async function revealModelServiceKey(
+  userId: string,
+  serviceId: string,
+  keyId: string,
+  options: { ipHash: string | null },
+): Promise<ModelServiceKeyRevealDto> {
+  return getDb().transaction(async (tx) => {
+    await lockUser(tx, userId);
+    const service = await lockOwnedService(tx, userId, serviceId);
+    const [key] = await tx
+      .select()
+      .from(modelServiceKeys)
+      .where(and(eq(modelServiceKeys.id, keyId), eq(modelServiceKeys.serviceId, serviceId)))
+      .limit(1);
+    if (!key) {
+      throw modelKeyNotFound();
+    }
+    const apiKey = decryptApiKey(key.apiKeyCiphertext);
+    await tx.insert(auditLogs).values({
+      actorUserId: userId,
+      targetUserId: userId,
+      action: 'model.api_key_reveal',
+      resourceType: 'model_service',
+      resourceId: serviceId,
+      metadataJson: { provider_key: service.providerKey, key_id: keyId },
+      ipHash: options.ipHash,
+    });
+    return { api_key: apiKey };
+  });
+}
+
+interface KeyCheckContext {
+  service: ModelServiceRow;
+  endpoints: ServiceEndpointView[];
+  modelName: string;
+}
+
+async function buildKeyCheckContext(
+  db: Database,
+  userId: string,
+  service: ModelServiceRow,
+): Promise<KeyCheckContext> {
+  const endpointRows = await loadServiceEndpoints(db, service.id);
+  const endpoints = resolveServiceEndpointViews(service.baseUrl, endpointRows);
+  const [chatModel] = await db
+    .select({ name: models.name })
+    .from(models)
+    .where(
+      and(
+        eq(models.userId, userId),
+        eq(models.serviceId, service.id),
+        eq(models.modelType, 'chat'),
+        eq(models.enabled, true),
+        isNull(models.deletedAt),
+      ),
+    )
+    .orderBy(asc(models.createdAt), asc(models.id))
+    .limit(1);
+  return { service, endpoints, modelName: chatModel?.name ?? 'ping' };
+}
+
+async function probeServiceKey(
+  context: KeyCheckContext,
+  ciphertext: string,
+  signal?: AbortSignal,
+): Promise<ModelServiceKeyCheckResultDto> {
+  try {
+    const target = selectDefaultChatEndpoint(context.endpoints);
+    if (!target) {
+      throw modelConfigInvalid(endpointSelectionErrorMessage('chat'));
+    }
+    if (!isEndpointProtocolReady(target.type)) {
+      throw modelConfigInvalid(endpointProtocolNotAdaptedMessage(target.type));
+    }
+    const apiKey = decryptApiKey(ciphertext);
+    const outcome = await testProviderConnection({
+      baseUrl: target.base_url,
+      apiKey,
+      modelName: context.modelName,
+      modelType: 'chat',
+      providerKey: context.service.providerKey,
+      endpointType: target.type,
+      timeoutMs: context.service.requestTimeoutSeconds
+        ? context.service.requestTimeoutSeconds * 1000
+        : undefined,
+      extraHeaders: normalizeCustomHeaders(context.service.customHeaders),
+      signal,
+    });
+    return {
+      ok: outcome.ok,
+      latency_ms: outcome.latency_ms,
+      error_code: outcome.error_code ?? null,
+      message: outcome.message,
+    };
+  } catch (error) {
+    const isConfigError = error instanceof AppError && error.code === 'MODEL_CONFIG_INVALID';
+    return {
+      ok: false,
+      latency_ms: 0,
+      error_code: isConfigError ? 'MODEL_CONFIG_INVALID' : 'ENCRYPTION_FAILED',
+      message: isConfigError ? error.message : '密钥解密失败，请重新保存 API Key',
+    };
+  }
+}
+
+/** Checks one key (enabled or disabled) without persisting last-test or usage state. */
+export async function checkModelServiceKey(
+  userId: string,
+  serviceId: string,
+  keyId: string,
+  options: { signal?: AbortSignal } = {},
+): Promise<ModelServiceKeyCheckResultDto> {
+  const db = getDb();
+  const [service] = await db
+    .select()
+    .from(modelServices)
+    .where(
+      and(
+        eq(modelServices.id, serviceId),
+        eq(modelServices.userId, userId),
+        isNull(modelServices.deletedAt),
+      ),
+    )
+    .limit(1);
+  if (!service) {
+    throw modelServiceNotFound();
+  }
+  const [key] = await db
+    .select()
+    .from(modelServiceKeys)
+    .where(and(eq(modelServiceKeys.id, keyId), eq(modelServiceKeys.serviceId, serviceId)))
+    .limit(1);
+  if (!key) {
+    throw modelKeyNotFound();
+  }
+  const context = await buildKeyCheckContext(db, userId, service);
+  return probeServiceKey(context, key.apiKeyCiphertext, options.signal);
+}
+
+/** Checks every key of a service in list order; a failed key does not stop the rest. */
+export async function checkAllModelServiceKeys(
+  userId: string,
+  serviceId: string,
+  options: { signal?: AbortSignal } = {},
+): Promise<ModelServiceKeyCheckAllDto> {
+  const db = getDb();
+  const [service] = await db
+    .select()
+    .from(modelServices)
+    .where(
+      and(
+        eq(modelServices.id, serviceId),
+        eq(modelServices.userId, userId),
+        isNull(modelServices.deletedAt),
+      ),
+    )
+    .limit(1);
+  if (!service) {
+    throw modelServiceNotFound();
+  }
+  const keys = await db
+    .select()
+    .from(modelServiceKeys)
+    .where(eq(modelServiceKeys.serviceId, serviceId))
+    .orderBy(asc(modelServiceKeys.createdAt), asc(modelServiceKeys.id));
+  if (keys.length === 0) {
+    throw modelConfigInvalid('该服务商尚未配置 API 密钥，请先在密钥列表新增密钥');
+  }
+  const context = await buildKeyCheckContext(db, userId, service);
+  const results: ModelServiceKeyCheckAllItemDto[] = [];
+  for (const key of keys) {
+    const result = await probeServiceKey(context, key.apiKeyCiphertext, options.signal);
+    results.push({ key_id: key.id, ...result });
+  }
+  return { results };
 }
 
 /** Derives the display group from an upstream model id (e.g. deepseek-chat -> deepseek). */

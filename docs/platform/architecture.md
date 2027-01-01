@@ -108,9 +108,9 @@ flowchart LR
 
 > 口径提示：本节保留旧实现记录；默认模型绑定、备用模型与 `resolveBoundModel` 已移除，当前模型服务以功能体系 §4.5 与 API §8.1 为准。
 
-`POST/PATCH/DELETE /api/v1/model-services`、`/api/v1/models` 与 `PUT /api/v1/model-bindings` 走统一 `runApiRoute`：校验登录与显式同源 Origin → 严格解析请求体 → 用户行锁事务（`for update`）串行化配额、唯一约束、绑定校验与引用检查 → 模型 Key 以 AES-256-GCM 加密入库并只返回 `api_key_last4`；创建/轮换写 `audit_logs`（`model.api_key_update`）。`resolveBoundModel` 每次直接 join `model_bindings`/`models`/`model_services` 校验未删除、启用、服务商 active 与类型匹配，成功后仅在服务端内存解密，不缓存，确保绑定变更对下一次请求立即生效；缺失或失效返回 `503 MODEL_NOT_CONFIGURED`。知识库创建/更新与模型停用/删除均锁定用户行，防止并发把 `embedding_model_id` 指向已删除模型。
+`POST/PATCH/DELETE /api/v1/model-services`、`/api/v1/models` 与 `/api/v1/model-services/{id}/keys/*` 走统一 `runApiRoute`：校验登录与显式同源 Origin → 严格解析/校验请求体 → 用户行锁事务（`for update`）串行化配额、唯一约束与引用检查 → 模型 Key 以 AES-256-GCM 加密入库，列表/详情只返回 `api_key_last4` 与可选 `label`，完整密钥仅由显式 reveal 端点在服务端解密返回（响应 `no-store`）；新增/编辑/删除密钥、停用或删除最后一把启用密钥（400 `MODEL_CONFIG_INVALID`）与同服务商重复密钥（409 `CONFLICT`）在同一事务内校验，密钥改值原地更新不新增行。`audit_logs` 写 `model.api_key_update`（`operation=create|add|rotate|update_label|enable|disable|preset_init`，不含密钥）与 `model.api_key_reveal`（仅 `provider_key`/`key_id`）；密钥单条/全部检查复用连接测试探测口径，不写 `last_test_*`、不落库、不写审计。知识库创建/更新与模型停用/删除均锁定用户行，防止并发把 `embedding_model_id` 指向已删除模型。
 
-连接测试 `POST /api/v1/model-services/{id}/test` 由服务端调用 `provider_client.ts` 单次探测 OpenAI 兼容接口（不自动重试、默认总预算 30 秒），并把 `testing` → `ok`/`failed`、测试时间与脱敏错误（≤500 字符）写回 `model_services`；上游失败以 HTTP 200 + `ok=false` 的脱敏结果返回，不暴露上游响应体或密钥。首次邮箱验证登录成功后若用户无任何 `model_services`（含软删除），`service.ts` 在独立事务里按环境预设创建服务商/模型/绑定（共享 endpoint 复用同一服务商），初始化异常只记录 `model.preset_init` 失败日志而不阻断登录。
+连接测试 `POST /api/v1/model-services/{id}/test` 由服务端调用 `provider_client.ts` 单次探测 OpenAI 兼容接口（不自动重试、默认总预算 30 秒），并把 `testing` → `ok`/`failed`、测试时间与脱敏错误（≤500 字符）写回 `model_services`；上游失败以 HTTP 200 + `ok=false` 的脱敏结果返回，不暴露上游响应体或密钥。密钥检查 `POST /api/v1/model-services/{id}/keys/{keyId}/check` 与 `POST /api/v1/model-services/{id}/keys/check-all` 复用默认对话端点与同一脱敏口径，但不修改连接测试状态、不落库。首次邮箱验证登录成功后若用户无任何 `model_services`（含软删除），`service.ts` 在独立事务里按环境预设创建服务商/模型/绑定（共享 endpoint 复用同一服务商），初始化异常只记录 `model.preset_init` 失败日志而不阻断登录。
 
 当前边界：Base URL 校验限制为 http/https、拒绝用户名密码/查询串/片段与末尾斜杠；尚未在连接测试层拦截私有网段/回环地址的 SSRF 目标，生产部署需用出站网络策略限制服务端可达范围，并在后续安全加固中统一收敛模型调用出站校验。
 
@@ -326,7 +326,7 @@ bash scripts/deploy_prod.sh
 ### 3. 密钥与敏感配置
 
 - 基础设施与系统预设密钥只从环境变量读取：模型预设 Key、SMTP 密码、数据库密码、Redis 密码、会话密钥、加密主密钥、OSS AccessKey；禁止硬编码。
-- 用户模型服务商 API Key 仅由服务端接收并加密保存（AES-256-GCM），主密钥与数据库分离；环境预设 Key 只在首次登录初始化时由服务端加密写入用户 `model_services`，不覆盖用户已有配置；页面只返回掩码尾号。
+- 用户模型服务商 API Key 仅由服务端接收并加密保存（AES-256-GCM），主密钥与数据库分离；环境预设 Key 只在首次登录初始化时由服务端加密写入用户 `model_services`，不覆盖用户已有配置；页面/列表/详情默认只返回掩码尾号与可选标签，完整值仅经显式同源 reveal 端点返回（`cache-control: no-store` 并写审计）。
 - 禁止把密钥写入：Git、日志、前端 bundle、错误上报、测试 fixture、文档、URL 查询参数。
 - 生产配置文件权限 600，仅部署用户可读；CI/CD 使用 Secret 注入；日志脱敏规则覆盖 `Authorization`、`api_key`、`password`、`code`、Cookie。
 - 密钥定期轮换；员工/开发者离职立即轮换；发现泄露立即吊销并检查调用日志。
@@ -477,7 +477,9 @@ bash scripts/deploy_prod.sh
 - 回收站与清理能力（T12）日志事件：`trash.restore`（request_id、actor_user_id、resource_type、resource_id）、`trash.purge_accepted`（request_id、actor_user_id、resource_type、resource_id）、`trash.empty_accepted`（request_id、actor_user_id、accepted、cleanup_job_count）、`trash.expiration_sweep`（request_id、scanned_users、expired、counts）、`trash.cleanup_sweep`（request_id、expired、requeued、recovered）、`trash.cleanup_enqueue_failed` / `trash.cleanup_queue_recovered` / `trash.cleanup_requeued_failed`（cleanup_job_id、resource_type、recovered_count/requeued_count）、`trash.cleanup_retry_scheduled` / `trash.cleanup_failed`（request_id、cleanup_job_id、resource_type、attempt、retry_count、error_code、cause_code）、`trash.cleanup_succeeded`（cleanup_job_id、resource_type、request_id、elapsed_ms）、`trash.cleanup_failure_persist_failed`、
 `trash.cleanup_bullmq_failed`、`trash.cleanup_worker_error`、`trash.cleanup_unexpected_worker_error`、`trash.cleanup_queue_recovery_failed`、`trash.import_job_remove_failed`、`trash.cleanup_worker_started` / `trash.cleanup_worker_stopping`。
 不记录 `oss_key`、对象内容、资料正文、检索问题、向量、存储签名 URL 或底层异常堆栈；用户自助回收站操作不写 `audit_logs`。
-- 模型服务能力已落地日志事件：`model.service_create`、`model.service_update`、`model.service_delete`、`model.create`、`model.update`、`model.delete`、`model.bindings_update`、`model.connection_test`；记录 `request_id`、`actor_user_id`、`service_id`/`model_id`、`provider_key`、`model_type`、`changed_fields` 或 `active_binding_keys`，连接测试仅记录 `ok`、`latency_ms`、`error_code`，不记录 API Key、密文、Authorization、上游响应体或完整 Base URL 查询串。首次登录预设初始化失败仅记录 `model.preset_init`（`status=failed`、`user_id`、`error_code`），不阻断登录；成功初始化不写普通日志。审计写 `audit_logs` 的事件为 `model.api_key_update`（`resource_type=model_service`，`metadata_json.operation=create|rotate|preset_init`、`provider_key`、`ip_hash`），不写密钥或密文；用户自助模型 CRUD/绑定/连接测试不写 `audit_logs`（Key 创建/轮换除外）。
+- 模型服务能力已落地日志事件：`model.service_create`、`model.service_update`、`model.service_delete`、`model.service_key_add`、`model.service_key_update`、`model.service_key_delete`、`model.service_key_reveal`、`model.service_key_check`、`model.service_key_check_all`、`model.create`、`model.update`、`model.delete`、`model.bindings_update`、`model.connection_test`；记录 `request_id`、`actor_user_id`、`service_id`/`model_id`、`provider_key`、`model_type`、`changed_fields` 或 `active_binding_keys`，密钥更新/检查仅记录字段名、`ok`、`latency_ms`、`error_code`，不记录 API Key、密文、Authorization、上游响应体或完整 Base URL 查询串。
+首次登录预设初始化失败仅记录 `model.preset_init`（`status=failed`、`user_id`、`error_code`），不阻断登录；成功初始化不写普通日志。
+审计写 `audit_logs` 的事件为 `model.api_key_update`（`resource_type=model_service`，`metadata_json.operation=create|add|rotate|update_label|enable|disable|preset_init`、`provider_key`、可选 `key_id`、`ip_hash`）与 `model.api_key_reveal`（`provider_key`、`key_id`、`ip_hash`），不写密钥或密文；用户自助模型 CRUD/绑定/连接测试/密钥检查不写 `audit_logs`（Key 创建/改值/标签/启停与 reveal 除外）。
 - 混合检索与检索日志能力（T13）日志事件：`retrieval.search`（request_id、actor_user_id、kb_ids 仅有效本人 active 知识库、search_mode 实际模式、requested_mode、degraded、top_k、threshold、hit_count、min_score、max_score、latency_ms、candidate_count、answer_type、threshold_mode、query_rewritten、rerank_requested、rerank_applied、rerank_fallback_reason、rerank_latency_ms、rerank_candidate_count、query_type、query_classification、sub_query_count、retrieval_query_count）、`retrieval.embedding_fallback`（request_id、actor_user_id、requested_mode、fallback_mode=keyword、error_code、kb_count）、`retrieval.embedding_failed`（request_id、actor_user_id、requested_mode、error_code、kb_count）；不记录检索问题文本、分块正文、向量、Embedding 密钥、Authorization 或上游响应体。用户自助检索与查看本人检索日志不写 `audit_logs`；检索问题和引用摘要仅按用户隔离保存在 `retrieval_logs`。
 - 会话问答能力日志事件：`chat.session_created`（session_id、kb_count）、`chat.session_updated`（session_id）、`chat.session_deleted`（session_id）、`chat.run_created`（run_id、session_id、kb_count、attachment_count）、`chat.run_replayed`（run_id、session_id）、`chat.run_retried`（source_run_id、run_id、session_id）、`chat.model_retry`（run_id、session_id、binding_key、attempt、delay_ms、error_code）、`chat.provider_fallback`（run_id、session_id、primary_model_id、fallback_model_id、error_code）、`chat.model_not_configured`（run_id、session_id、error_code）、`chat.fallback_config_invalid`（run_id、error_code）、`chat.retrieval_failed`（run_id、session_id、error_code）、`chat.retrieval_no_hit`（run_id、session_id）、`chat.run_completed` / `chat.run_failed` / `chat.run_cancelled`（run_id、session_id、status、answer_type、provider_fallback、error_code、latency_ms）。
 不记录用户问题原文、回答原文、思考过程正文、检索资料/附件正文、引用快照片段、模型密钥、Authorization、上游响应体或提示词原文；用户自助会话与问答操作不写 `audit_logs`。
@@ -644,7 +646,7 @@ bash scripts/deploy_prod.sh
 2. 分发：通过加密通道或平台 Secret 注入；不在聊天、工单、文档、截图或提交中传递真实值。
 3. 使用：只在服务端最小范围内解密/读取；模型 Key 入库用 AES-256-GCM，主密钥与数据库分离；接口仅返回掩码尾号。
 4. 轮换：定期轮换；人员变动、泄露迹象、历史暴露或上线前必须轮换。历史对话中出现过的 AMD/天翼/SMTP 凭据上线前必须吊销并更换。
-5. 加密主密钥轮换：必须先在备份与维护窗口内重加密所有模型 Key 并验证，再切换新密钥；禁止直接替换导致已存密钥不可解密。模型 Key 密文格式版本为 `v1`，格式/主密钥/篡改错误映射 `ENCRYPTION_FAILED`（500），日志与 API 响应只可出现 `api_key_last4`，禁止记录密文、明文、Authorization 或上游响应体。
+5. 加密主密钥轮换：必须先在备份与维护窗口内重加密所有模型 Key 并验证，再切换新密钥；禁止直接替换导致已存密钥不可解密。模型 Key 密文格式版本为 `v1`，格式/主密钥/篡改错误映射 `ENCRYPTION_FAILED`（500），日志与 API 响应默认只可出现 `api_key_last4` 与标签，完整明文仅由显式 reveal 端点返回，禁止记录密文、明文、Authorization 或上游响应体。
 6. 会话密钥轮换：轮换会使已有会话失效，需提前记录影响并在维护窗口执行。
 7. 安全事故：立即吊销、轮换、检查调用与访问日志，按 `docs/platform/architecture.md` 处理并记录决策。
 

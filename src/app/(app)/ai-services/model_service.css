@@ -3159,6 +3159,100 @@ v44-model-service-cherry
   display: flex;
   align-items: center;
   gap: 4px;
+  flex: 0 0 auto;
+}
+.msc-keys-box .msc-keyrow {
+  padding: 12px 16px;
+  gap: 8px;
+}
+.msc-key-label {
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--color-text);
+}
+.msc-key-value {
+  display: block;
+  max-width: 100%;
+  color: var(--color-text);
+}
+.msc-key-value:disabled {
+  opacity: 1;
+  cursor: default;
+}
+.msc-key-acts {
+  gap: 6px;
+}
+.msc-keys-box .msc-key-acts .msc-ib {
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+}
+.msc-keys-box .msc-key-acts .msc-ib svg {
+  width: 12px;
+  height: 12px;
+}
+.msc-keys-box .msc-key-acts .msc-ib:hover {
+  background: var(--color-surface-high);
+}
+.msc-key-result {
+  display: block;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--color-text-variant);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.msc-key-result.is-ok {
+  color: var(--color-success);
+}
+.msc-key-result.is-failed {
+  color: var(--color-text-danger);
+}
+.msc-keys-draft-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+.msc-keys-draft {
+  flex: 1;
+  min-width: 0;
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: 8px;
+}
+.msc-keys-draft .msc-group-input {
+  height: 32px;
+  border-radius: 8px;
+}
+.msc-keys-draft .msc-group-input input {
+  height: 32px;
+  font-size: 13px;
+}
+.msc-key-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--color-text-variant);
+  cursor: pointer;
+}
+.msc-key-icon-btn:hover {
+  background: color-mix(in srgb, var(--color-success) 14%, transparent);
+  color: var(--color-success);
+}
+.msc-key-icon-btn.is-danger:hover {
+  background: color-mix(in srgb, var(--color-text-danger) 12%, transparent);
+  color: var(--color-text-danger);
+}
+.msc-full-add[disabled] {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 /* 费用计算：无外层卡片描边、标签 14、日期 36 */
@@ -3564,20 +3658,12 @@ v44-model-service-cherry
   opacity: 0.55;
 }
 
-/* ---------- 基础页补充：内联错误、单字段密钥草稿、非按钮密钥展示 ---------- */
+/* ---------- 基础页补充：内联错误、非按钮密钥展示 ---------- */
 .msc-form-error {
   margin: 0;
   font-size: 12px;
   line-height: 1.5;
   color: var(--color-text-danger);
-}
-.msc-keys-draft--single {
-  display: flex;
-  flex: 1;
-  min-width: 0;
-}
-.msc-keys-draft--single .msc-group-input {
-  flex: 1;
 }
 span.msc-key-value {
   cursor: default;

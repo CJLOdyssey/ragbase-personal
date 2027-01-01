@@ -436,7 +436,7 @@ components:
           type: string
           minLength: 0
           maxLength: 4
-          description: 当前主密钥的掩码尾号（未配置密钥时为空串），永不返回完整密钥、密文或主密钥
+          description: 当前主密钥的掩码尾号（未配置密钥时为空串）；完整值仅在显式 reveal 端点返回，列表、详情、日志与错误不回显完整值或密文
         status:
           type: string
           enum: [active, disabled]
@@ -455,7 +455,7 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/ModelServiceKey'
-          description: 该服务商的 API 密钥列表（按创建时间升序，仅掩码尾号）
+          description: 该服务商的 API 密钥列表（按创建时间升序，仅返回掩码尾号与标签；完整值仅在显式 reveal 端点返回）
         created_at:
           type: string
           format: date-time
@@ -465,7 +465,7 @@ components:
     ModelServiceKey:
       type: object
       additionalProperties: false
-      required: [id, api_key_last4, enabled, created_at, updated_at]
+      required: [id, api_key_last4, label, enabled, created_at, updated_at]
       properties:
         id:
           type: string
@@ -474,7 +474,12 @@ components:
           type: string
           minLength: 4
           maxLength: 4
-          description: 密钥尾号，永不返回完整密钥或密文
+          description: 密钥尾号，列表与详情不返回完整密钥或密文
+        label:
+          type: string
+          nullable: true
+          maxLength: 64
+          description: 可选标签，去除首尾空白后 ≤64 字符；未填为 null
         enabled:
           type: boolean
         created_at:
@@ -4929,7 +4934,7 @@ paths:
     patch:
       tags: [model]
       summary: 编辑服务商（密钥/端点可选更新）
-      description: 至少提供一个可修改字段，拒绝未知字段与 provider_key；endpoints 传数组时按全量替换处理（携带现有端点 id 原地更新、不带 id 新增、未出现的现有端点删除，未知 id 返回 400 MODEL_CONFIG_INVALID）；兼容旧客户端的 base_url 等价于修改默认对话端点地址（与 endpoints 互斥）；端点或 base_url 变化会同步更新兼容镜像列并重置连接测试状态为 untested、清空测试时间/错误；仅 api_key 变化时写 model.api_key_update 审计（operation=rotate），不含密钥；将 status 设为 disabled 前会校验其模型未被知识库引用，存在引用返回 409 MODEL_IN_USE。
+      description: 至少提供一个可修改字段，拒绝未知字段与 provider_key；endpoints 传数组时按全量替换处理（携带现有端点 id 原地更新、不带 id 新增、未出现的现有端点删除，未知 id 返回 400 MODEL_CONFIG_INVALID）；兼容旧客户端的 base_url 等价于修改默认对话端点地址（与 endpoints 互斥）；端点或 base_url 变化会同步更新兼容镜像列并重置连接测试状态为 untested、清空测试时间/错误；提交 api_key 时仅更新主密钥（第一条启用密钥）密文与尾号，无启用密钥时新增一条启用密钥，不清空/不删除其他密钥；主密钥变更重置连接测试状态并写 model.api_key_update 审计（operation=rotate），不含密钥；将 status 设为 disabled 前会校验其模型未被知识库引用，存在引用返回 409 MODEL_IN_USE。
       requestBody:
         required: true
         content:
@@ -4961,7 +4966,7 @@ paths:
                   writeOnly: true
                   minLength: 8
                   maxLength: 512
-                  description: 不可包含空白字符；仅响应尾号
+                  description: 不可包含空白字符；提交时仅更新主密钥（第一条启用密钥）密文与尾号，无启用密钥时新增一条启用密钥，不清空/不删除其他密钥；响应仅回显尾号
                 status:
                   type: string
                   enum: [active, disabled]
@@ -5051,7 +5056,7 @@ paths:
     get:
       tags: [model]
       summary: 服务商 API 密钥列表
-      description: 仅返回掩码尾号；密钥密文、完整值与主密钥永不下发。按创建时间升序排列。
+      description: 仅返回掩码尾号与 label；完整值仅在显式 POST /model-services/{id}/keys/{keyId}/reveal 端点返回，列表、详情、日志与错误不回显完整值或密文。按创建时间升序排列。
       responses:
         '200':
           description: 密钥列表
@@ -5076,7 +5081,7 @@ paths:
     post:
       tags: [model]
       summary: 新增 API 密钥
-      description: 新密钥默认启用，每个服务商最多 10 个密钥；服务商原本没有任何启用密钥时，新密钥成为主密钥并重置连接测试状态。响应返回更新后的服务商（含 keys 列表）。
+      description: 新密钥默认启用，label 可选并去除首尾空白（≤64 字符，空串/全空白归一为 null），每个服务商最多 10 个密钥；同一服务商内重复密钥返回 409 CONFLICT（该密钥已存在）；服务商原本没有任何启用密钥时，新密钥成为主密钥并重置连接测试状态。响应返回更新后的服务商（含 keys 列表）。
       requestBody:
         required: true
         content:
@@ -5092,6 +5097,11 @@ paths:
                   minLength: 8
                   maxLength: 512
                   description: 不可包含空白字符；仅回显尾号
+                label:
+                  type: string
+                  nullable: true
+                  maxLength: 64
+                  description: 可选标签，去除首尾空白；空串/全空白归一为 null
       responses:
         '201':
           description: 已新增
@@ -5123,6 +5133,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '409':
+          description: 同一服务商内已存在相同密钥（CONFLICT）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /model-services/{id}/keys/{keyId}:
     parameters:
       - $ref: '#/components/parameters/ResourceId'
@@ -5134,8 +5150,8 @@ paths:
           format: uuid
     patch:
       tags: [model]
-      summary: 启停 API 密钥
-      description: 停用密钥时若它是最后一个启用密钥，返回 400 MODEL_CONFIG_INVALID；主密钥变更时同步更新 model_services 缓存的主密钥并重置连接测试状态。响应返回更新后的服务商。
+      summary: 编辑 API 密钥（启停 / 标签 / 密钥值）
+      description: 至少提供 enabled / label / api_key 之一，拒绝未知字段；停用最后一个启用密钥返回 400 MODEL_CONFIG_INVALID（至少保留一把启用的密钥）；label 去除首尾空白后 ≤64 字符，传 null 或空串清除标签；api_key 校验同新增（8–512、不可含空白），原地更新该条 api_key_ciphertext/api_key_last4，不新增行；同一服务商内与其他密钥重复返回 409 CONFLICT（该密钥已存在）；若该条为当前主密钥（第一条启用密钥）且密钥值变化，同步 model_services 主密钥镜像列并重置连接测试状态，写 model.api_key_update 审计（operation: rotate，不含密钥）；修改 label 写 operation: update_label 审计；操作成功返回更新后的服务商（含 keys 列表）；label/api_key 字段校验失败返回 400 VALIDATION_FAILED。
       requestBody:
         required: true
         content:
@@ -5143,10 +5159,24 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              required: [enabled]
+              anyOf:
+                - required: [enabled]
+                - required: [label]
+                - required: [api_key]
               properties:
                 enabled:
                   type: boolean
+                label:
+                  type: string
+                  nullable: true
+                  maxLength: 64
+                  description: 传 null 或空串清除标签；去除首尾空白后 ≤64 字符
+                api_key:
+                  type: string
+                  writeOnly: true
+                  minLength: 8
+                  maxLength: 512
+                  description: 不可包含空白字符；仅更新该条密钥密文与尾号（原地更新，不新增行），仅回显尾号
       responses:
         '200':
           description: 已更新
@@ -5178,10 +5208,16 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '409':
+          description: 同一服务商内已存在相同密钥（CONFLICT）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
     delete:
       tags: [model]
       summary: 删除 API 密钥
-      description: 删除最后一个启用密钥返回 400 MODEL_CONFIG_INVALID；若删除的是主密钥，自动切换到下一个启用密钥并重置连接测试状态。响应返回更新后的服务商。
+      description: 删除最后一个启用密钥返回 400 MODEL_CONFIG_INVALID（提示至少保留一把启用的密钥，可先新增再删除）；若删除的是主密钥，自动切换到下一个启用密钥并重置连接测试状态。响应返回更新后的服务商。
       responses:
         '200':
           description: 已删除
@@ -5190,7 +5226,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ModelService'
         '400':
-          description: 试图删除最后一个启用密钥（MODEL_CONFIG_INVALID）
+          description: 试图删除最后一个启用密钥（MODEL_CONFIG_INVALID，提示至少保留一把启用的密钥，可先新增再删除）
           content:
             application/json:
               schema:
@@ -5213,13 +5249,180 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /model-services/{id}/keys/{keyId}/reveal:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+      - name: keyId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    post:
+      tags: [model]
+      summary: 显式读取完整 API 密钥
+      description: 校验同源 Origin、服务商与密钥归属后解密返回完整密钥；响应 Cache-Control 为 no-store；写 model.api_key_reveal 审计但不包含密钥；日志与错误不回显完整密钥或密文。服务商详情主密钥单元格与密钥抽屉的完整值显隐/复制均走本端点（主密钥取第一条启用密钥的 id）。
+      responses:
+        '200':
+          description: 完整密钥
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [api_key]
+                properties:
+                  api_key:
+                    type: string
+                    minLength: 8
+                    maxLength: 512
+                    description: 完整 API 密钥，仅本次显式请求返回，不缓存
+        '401':
+          description: 未登录
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 写请求缺少同源 Origin / Sec-Fetch-Site
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: 服务商或密钥不存在（MODEL_SERVICE_NOT_FOUND / MODEL_NOT_FOUND）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: 密钥密文无法解密（MODEL_CREDENTIAL_UNAVAILABLE）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /model-services/{id}/keys/{keyId}/check:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+      - name: keyId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    post:
+      tags: [model]
+      summary: 检查单条 API 密钥
+      description: 使用指定密钥（无论启停）向服务商默认对话端点发送一次最小 OpenAI 兼容请求（对齐 POST /model-services/{id}/test 的协议路由/30 秒超时/脱敏口径；不自动重试、不写 last_test 字段、不落库）；连接或业务失败以 HTTP 200 返回 ok=false 与固定脱敏 error_code/message，不回显密钥/上游响应体/请求头。
+      responses:
+        '200':
+          description: 检查完成（ok 表示该密钥是否通过）
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [ok, latency_ms, error_code, message]
+                properties:
+                  ok:
+                    type: boolean
+                  latency_ms:
+                    type: integer
+                    minimum: 0
+                  error_code:
+                    type: string
+                    nullable: true
+                    enum: [MODEL_CONFIG_INVALID, MODEL_UNAVAILABLE, ENCRYPTION_FAILED, null]
+                  message:
+                    type: string
+                    description: 固定中文摘要，不含密钥或上游响应体
+        '401':
+          description: 未登录
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 写请求缺少同源 Origin / Sec-Fetch-Site
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: 服务商或密钥不存在（MODEL_SERVICE_NOT_FOUND / MODEL_NOT_FOUND）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /model-services/{id}/keys/check-all:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    post:
+      tags: [model]
+      summary: 检查服务商全部 API 密钥
+      description: 对服务商下所有密钥（含停用）逐条执行单条检查口径，按 keys 列表顺序返回逐条结果；单条失败不影响其余密钥；至少存在一个密钥时返回全部结果，不写 last_test 字段也不落库。
+      responses:
+        '200':
+          description: 检查完成
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [results]
+                properties:
+                  results:
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: false
+                      required: [key_id, ok, latency_ms, error_code, message]
+                      properties:
+                        key_id:
+                          type: string
+                          format: uuid
+                        ok:
+                          type: boolean
+                        latency_ms:
+                          type: integer
+                          minimum: 0
+                        error_code:
+                          type: string
+                          nullable: true
+                          enum: [MODEL_CONFIG_INVALID, MODEL_UNAVAILABLE, ENCRYPTION_FAILED, null]
+                        message:
+                          type: string
+        '400':
+          description: 未配置任何密钥（MODEL_CONFIG_INVALID）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: 未登录
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 写请求缺少同源 Origin / Sec-Fetch-Site
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: 服务商不存在或不属于当前用户（MODEL_SERVICE_NOT_FOUND）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /model-services/{id}/fetch-models:
     parameters:
       - $ref: '#/components/parameters/ResourceId'
     post:
       tags: [model]
       summary: 拉取上游模型列表
-      description: 使用当前主密钥向服务商的 OpenAI Chat 端点请求上游 GET {base_url}/models（遵循服务商的超时与自定义请求头），把尚未登记的模型以文本/对话类型（按模型 ID 前缀分组）导入；服务商未配置密钥或未配置 OpenAI Chat 端点时返回 400 MODEL_CONFIG_INVALID；上游失败返回 503 MODEL_UNAVAILABLE；超过模型上限返回 409 QUOTA_EXCEEDED。
+      description: 按启用顺序使用已启用密钥向服务商的 OpenAI Chat 端点请求上游 GET {base_url}/models（遵循服务商的超时与自定义请求头）；单把密钥 HTTP 401/429 时切换下一把启用密钥，全部失败或非轮换错误时返回原错误（不再把单把失败当整次失败）；其余口径不变（协议适配/超时/自定义请求头/分组导入/未配置密钥或端点 400 MODEL_CONFIG_INVALID/上游失败 503 MODEL_UNAVAILABLE/超上限 409 QUOTA_EXCEEDED），把尚未登记的模型以文本/对话类型（按模型 ID 前缀分组）导入。
       responses:
         '200':
           description: 拉取结果
@@ -5284,7 +5487,7 @@ paths:
     post:
       tags: [model]
       summary: 测试服务商连接
-      description: 按模型类型路由到所选端点后直接向上游发起单次 OpenAI 兼容请求，不自动重试，默认总超时 30 秒（对话/图片理解走默认对话端点，嵌入/重排走 OpenAI Chat 端点；所选端点非 openai-chat 协议时返回 ok=false、error_code=MODEL_CONFIG_INVALID「暂未接入协议适配」，不回落到其它端点）；对话模型发送 max_tokens=16（teleai 使用 max_completion_tokens=16），Embedding 发送 dimensions=2048 并校验向量维度与数值，Rerank 发送 POST /rerank（query=ping、documents=[ping]、top_n=1）并校验 results 中的 index 与 relevance_score。提供 model_id 时测试指定模型（可测试已禁用的模型，但服务商须归属当前用户且未删除）；省略 model_id 时按 model_type 自动选择该服务商下首个已启用对应类型模型；两者都提供时类型必须一致；两者都未提供返回 400。上游业务失败以 HTTP 200 返回 ok=false 与固定脱敏 error_code/message，并持久化 last_test_status=failed 与 ≤500 字符的 last_test_error；成功持久化 last_test_status=ok 并清空错误；接口与日志不回显密钥、上游响应体或请求头。
+      description: 按模型类型路由到所选端点后直接向上游发起单次 OpenAI 兼容请求，单把密钥内不自动重试，HTTP 401/429 时按启用顺序切换下一把启用密钥（全部失败返回原错误）；默认总超时 30 秒（对话/图片理解走默认对话端点，嵌入/重排走 OpenAI Chat 端点；所选端点非 openai-chat 协议时返回 ok=false、error_code=MODEL_CONFIG_INVALID「暂未接入协议适配」，不回落到其它端点）；对话模型发送 max_tokens=16（teleai 使用 max_completion_tokens=16），Embedding 发送 dimensions=2048 并校验向量维度与数值，Rerank 发送 POST /rerank（query=ping、documents=[ping]、top_n=1）并校验 results 中的 index 与 relevance_score。提供 model_id 时测试指定模型（可测试已禁用的模型，但服务商须归属当前用户且未删除）；省略 model_id 时按 model_type 自动选择该服务商下首个已启用对应类型模型；两者都提供时类型必须一致；两者都未提供返回 400。上游业务失败以 HTTP 200 返回 ok=false 与固定脱敏 error_code/message，并持久化 last_test_status=failed 与 ≤500 字符的 last_test_error；成功持久化 last_test_status=ok 并清空错误；接口与日志不回显密钥、上游响应体或请求头。
       parameters:
         - $ref: '#/components/parameters/ResourceId'
       requestBody:

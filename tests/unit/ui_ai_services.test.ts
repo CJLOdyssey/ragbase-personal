@@ -10,7 +10,9 @@ import {
   getProviderTone,
   getServiceVerificationLabel,
   maskApiKeyTail,
+  normalizeKeyLabelInput,
   pickServiceTestTarget,
+  validateApiKeyInput,
   validateModelForm,
   validateServiceForm,
   type ModelDto,
@@ -334,6 +336,25 @@ describe('cherry model service ui helpers', () => {
       JSON.stringify({ 'X-Trace': 'ragbase' }, null, 2),
     );
     expect(formatCustomHeadersInput({})).toBe('');
+  });
+});
+
+describe('key drawer field validation', () => {
+  it('normalizes optional labels and validates API key drafts', () => {
+    expect(normalizeKeyLabelInput('  主账号  ')).toEqual({ ok: true, label: '主账号' });
+    expect(normalizeKeyLabelInput('   ')).toEqual({ ok: true, label: null });
+    expect(normalizeKeyLabelInput('')).toEqual({ ok: true, label: null });
+    expect(normalizeKeyLabelInput('x'.repeat(64))).toEqual({ ok: true, label: 'x'.repeat(64) });
+    expect(normalizeKeyLabelInput('x'.repeat(65))).toEqual({
+      ok: false,
+      message: '标签不能超过 64 个字符',
+    });
+    expect(validateApiKeyInput('')).toBe('请输入 API 密钥');
+    expect(validateApiKeyInput('   ')).toBe('请输入 API 密钥');
+    expect(validateApiKeyInput('short')).toBe('API 密钥至少 8 位且不能包含空白字符');
+    expect(validateApiKeyInput('has space 123456')).toBe('API 密钥至少 8 位且不能包含空白字符');
+    expect(validateApiKeyInput(`a${'x'.repeat(513)}`)).toBe('API 密钥至少 8 位且不能包含空白字符');
+    expect(validateApiKeyInput('  synthetic-key-123456  ')).toBeNull();
   });
 });
 

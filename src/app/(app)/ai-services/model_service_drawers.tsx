@@ -7,6 +7,7 @@ import { Icon } from '@/components/icons';
 import type { IconName } from '@/components/icons';
 import { ProviderBrandIcon } from '@/components/model/provider_brand_icon';
 import { HexYIcon } from '@/components/model/kb_model_badge';
+import { ConfirmDialog } from '@/components/ui/confirm_dialog';
 import { ApiError, apiRequest, getApiErrorMessage } from '@/lib/ui/api_client';
 
 function modelInUseOccupancyText(details: unknown): string {
@@ -61,13 +62,48 @@ import {
   legacyModelTypeFromKinds,
   nextProviderKeyForNewService,
   normalizeBaseUrlInput,
+  normalizeKeyLabelInput,
   parseCustomHeadersInput,
+  validateApiKeyInput,
   validateBaseUrlInput,
 } from '@/lib/ui/ai_services';
 import { resolveModelBrandKey as resolveKbModelBrandKey } from '@/lib/ui/kb_models';
-import type { ModelDto, ModelServiceDto } from '@/lib/ui/ai_services';
+import type {
+  ModelDto,
+  ModelServiceDto,
+  ModelServiceKeyCheckAllDto,
+  ModelServiceKeyCheckResultDto,
+  ModelServiceKeyDto,
+  ModelServiceKeyRevealDto,
+} from '@/lib/ui/ai_services';
 
 type ShowToast = (message: string, tone?: ToastTone) => void;
+
+async function copyTextToClipboard(text: string): Promise<boolean> {
+  try {
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // Fall back to a temporary textarea below.
+  }
+  try {
+    if (typeof document === 'undefined') return false;
+    const textarea = document.createElement('textarea');
+    textarea.value = text;
+    textarea.setAttribute('readonly', '');
+    textarea.style.position = 'fixed';
+    textarea.style.opacity = '0';
+    document.body.appendChild(textarea);
+    textarea.select();
+    const copied = document.execCommand('copy');
+    document.body.removeChild(textarea);
+    return copied;
+  } catch {
+    return false;
+  }
+}
 
 export interface ModelCapBadge {
   readonly label: string;
@@ -638,6 +674,25 @@ export function ProviderAddModal({
             onClick={() => setShowKey((prev) => !prev)}
           >
             <Icon name={showKey ? 'eye-off' : 'eye'} size={14} />
+          </button>
+          <button
+            type="button"
+            className="msc-ib msc-ib--h20"
+            aria-label="复制密钥"
+            title="复制密钥"
+            disabled={!apiKey.trim() || saving}
+            onClick={() => {
+              const value = apiKey.trim();
+              if (!value) return;
+              void copyTextToClipboard(value).then((copied) => {
+                showToast(
+                  copied ? '已复制密钥' : '复制失败，请手动复制',
+                  copied ? 'success' : 'error',
+                );
+              });
+            }}
+          >
+            <Icon name="copy" size={14} />
           </button>
         </div>
       </div>
@@ -1518,41 +1573,191 @@ export interface KeysDrawerProps {
   showToast: ShowToast;
 }
 
+type KeyCheckState =
+  | { status: 'checking' }
+  | { status: 'ok'; latency: number }
+  | { status: 'failed'; latency?: number; message: string; errorCode?: string | null };
+
+function keyCheckSummary(check: KeyCheckState): string {
+  if (check.status === 'checking') return '检查中…';
+  if (check.status === 'ok') return `通过 · ${check.latency}ms`;
+  const latency = typeof check.latency === 'number' ? ` · ${check.latency}ms` : '';
+  return `失败${latency} · ${check.message}`;
+}
+
 export function KeysDrawer({ service, onClose, refreshAll, showToast }: KeysDrawerProps) {
   const keys = service.keys ?? [];
   const enabledCount = keys.filter((item) => item.enabled).length;
   const [adding, setAdding] = useState(false);
+  const [newLabel, setNewLabel] = useState('');
   const [newKey, setNewKey] = useState('');
   const [showNew, setShowNew] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editLabel, setEditLabel] = useState('');
+  const [editKey, setEditKey] = useState('');
+  const [editInitialKey, setEditInitialKey] = useState('');
+  const [showEdit, setShowEdit] = useState(false);
+  const [pendingDelete, setPendingDelete] = useState<ModelServiceKeyDto | null>(null);
+  const [revealed, setRevealed] = useState<Record<string, string>>({});
+  const [revealingIds, setRevealingIds] = useState<Set<string>>(new Set());
+  const [checkResults, setCheckResults] = useState<Record<string, KeyCheckState>>({});
+  const [checkingAll, setCheckingAll] = useState(false);
   const busyRef = useRef(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const anyChecking = Object.values(checkResults).some((item) => item.status === 'checking');
+
+  function closeEdit() {
+    setEditingId(null);
+    setEditLabel('');
+    setEditKey('');
+    setEditInitialKey('');
+    setShowEdit(false);
+  }
+
+  async function revealKeyValue(keyId: string): Promise<string | null> {
+    const cached = revealed[keyId];
+    if (cached) return cached;
+    setRevealingIds((prev) => new Set(prev).add(keyId));
+    try {
+      const result = await apiRequest<ModelServiceKeyRevealDto>(
+        `/api/v1/model-services/${service.id}/keys/${keyId}/reveal`,
+        { method: 'POST' },
+      );
+      setRevealed((prev) => ({ ...prev, [keyId]: result.api_key }));
+      return result.api_key;
+    } catch (err) {
+      showToast(modelServiceErrorText(err, '读取密钥失败'), 'error');
+      return null;
+    } finally {
+      setRevealingIds((prev) => {
+        const next = new Set(prev);
+        next.delete(keyId);
+        return next;
+      });
+    }
+  }
+
+  async function toggleReveal(keyId: string) {
+    if (revealed[keyId]) {
+      setRevealed((prev) => {
+        const next = { ...prev };
+        delete next[keyId];
+        return next;
+      });
+      return;
+    }
+    await revealKeyValue(keyId);
+  }
+
+  async function copyKey(keyId: string) {
+    const plain = revealed[keyId] ?? (await revealKeyValue(keyId));
+    if (!plain) return;
+    const copied = await copyTextToClipboard(plain);
+    showToast(copied ? '已复制密钥' : '复制失败，请手动复制', copied ? 'success' : 'error');
+  }
 
   async function addKey() {
     if (busyRef.current) return;
     setError('');
+    const labelResult = normalizeKeyLabelInput(newLabel);
+    if (!labelResult.ok) {
+      setError(labelResult.message);
+      return;
+    }
+    const keyError = validateApiKeyInput(newKey);
+    if (keyError) {
+      setError(keyError);
+      return;
+    }
     const value = newKey.trim();
-    if (!value) {
-      setError('请输入 API 密钥');
-      return;
-    }
-    if (value.length < 8 || value.length > 512 || /\s/.test(value)) {
-      setError('API 密钥至少 8 位且不能包含空白字符');
-      return;
-    }
     busyRef.current = true;
     setBusy(true);
     try {
       await apiRequest<ModelServiceDto>(`/api/v1/model-services/${service.id}/keys`, {
         method: 'POST',
-        body: { api_key: value },
+        body: { api_key: value, label: labelResult.label },
       });
       setNewKey('');
+      setNewLabel('');
+      setShowNew(false);
       setAdding(false);
       showToast('已新增密钥', 'success');
       await refreshAll();
     } catch (err) {
-      setError(modelServiceErrorText(err, '新增密钥失败'));
+      const message = modelServiceErrorText(err, '新增密钥失败');
+      setError(message);
+      if (err instanceof ApiError && err.code === 'CONFLICT') {
+        showToast(message || '该密钥已存在', 'error');
+      }
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
+  }
+
+  async function startEdit(key: ModelServiceKeyDto) {
+    if (busyRef.current) return;
+    setError('');
+    const plain = await revealKeyValue(key.id);
+    if (plain === null) return;
+    setAdding(false);
+    setNewKey('');
+    setNewLabel('');
+    setEditingId(key.id);
+    setEditLabel(key.label ?? '');
+    setEditKey(plain);
+    setEditInitialKey(plain);
+    setShowEdit(false);
+  }
+
+  async function saveEdit(key: ModelServiceKeyDto) {
+    if (busyRef.current) return;
+    setError('');
+    const labelResult = normalizeKeyLabelInput(editLabel);
+    if (!labelResult.ok) {
+      setError(labelResult.message);
+      return;
+    }
+    const keyError = validateApiKeyInput(editKey);
+    if (keyError) {
+      setError(keyError);
+      return;
+    }
+    const value = editKey.trim();
+    const body: { label?: string | null; api_key?: string } = {};
+    if ((labelResult.label ?? null) !== (key.label ?? null)) body.label = labelResult.label;
+    if (value !== editInitialKey) body.api_key = value;
+    if (body.label === undefined && body.api_key === undefined) {
+      closeEdit();
+      return;
+    }
+    busyRef.current = true;
+    setBusy(true);
+    try {
+      await apiRequest<ModelServiceDto>(`/api/v1/model-services/${service.id}/keys/${key.id}`, {
+        method: 'PATCH',
+        body,
+      });
+      setRevealed((prev) => {
+        const next = { ...prev };
+        delete next[key.id];
+        return next;
+      });
+      setCheckResults((prev) => {
+        const next = { ...prev };
+        delete next[key.id];
+        return next;
+      });
+      closeEdit();
+      showToast('已保存密钥', 'success');
+      await refreshAll();
+    } catch (err) {
+      const message = modelServiceErrorText(err, '保存密钥失败');
+      setError(message);
+      if (err instanceof ApiError && err.code === 'CONFLICT') {
+        showToast(message || '该密钥已存在', 'error');
+      }
     } finally {
       busyRef.current = false;
       setBusy(false);
@@ -1578,23 +1783,171 @@ export function KeysDrawer({ service, onClose, refreshAll, showToast }: KeysDraw
     }
   }
 
-  async function deleteKey(keyId: string) {
-    if (busyRef.current) return;
+  async function confirmDelete() {
+    const key = pendingDelete;
+    if (!key || busyRef.current) return;
     setError('');
     busyRef.current = true;
     setBusy(true);
     try {
-      await apiRequest<ModelServiceDto>(`/api/v1/model-services/${service.id}/keys/${keyId}`, {
+      await apiRequest<ModelServiceDto>(`/api/v1/model-services/${service.id}/keys/${key.id}`, {
         method: 'DELETE',
       });
+      setPendingDelete(null);
+      setRevealed((prev) => {
+        const next = { ...prev };
+        delete next[key.id];
+        return next;
+      });
+      setCheckResults((prev) => {
+        const next = { ...prev };
+        delete next[key.id];
+        return next;
+      });
+      if (editingId === key.id) closeEdit();
       showToast('已删除密钥', 'success');
       await refreshAll();
     } catch (err) {
+      setPendingDelete(null);
       setError(modelServiceErrorText(err, '删除密钥失败'));
     } finally {
       busyRef.current = false;
       setBusy(false);
     }
+  }
+
+  async function checkKey(keyId: string) {
+    if (checkingAll || checkResults[keyId]?.status === 'checking') return;
+    setCheckResults((prev) => ({ ...prev, [keyId]: { status: 'checking' } }));
+    try {
+      const result = await apiRequest<ModelServiceKeyCheckResultDto>(
+        `/api/v1/model-services/${service.id}/keys/${keyId}/check`,
+        { method: 'POST' },
+      );
+      const latency = Math.round(result.latency_ms ?? 0);
+      setCheckResults((prev) => ({
+        ...prev,
+        [keyId]: result.ok
+          ? { status: 'ok', latency }
+          : {
+              status: 'failed',
+              latency,
+              message: result.message || '连接失败',
+              errorCode: result.error_code ?? null,
+            },
+      }));
+      if (result.ok) {
+        showToast(`密钥检查通过（${latency}ms）`, 'success');
+      } else {
+        showToast(`密钥检查失败：${result.message || '请检查密钥配置'}`, 'error');
+      }
+    } catch (err) {
+      const message = modelServiceErrorText(err, '密钥检查失败');
+      setCheckResults((prev) => ({
+        ...prev,
+        [keyId]: { status: 'failed', message },
+      }));
+      showToast(`密钥检查失败：${message}`, 'error');
+    }
+  }
+
+  async function checkAllKeys() {
+    if (checkingAll || keys.length === 0) return;
+    setCheckingAll(true);
+    setCheckResults((prev) => {
+      const next = { ...prev };
+      for (const key of keys) next[key.id] = { status: 'checking' };
+      return next;
+    });
+    try {
+      const result = await apiRequest<ModelServiceKeyCheckAllDto>(
+        `/api/v1/model-services/${service.id}/keys/check-all`,
+        { method: 'POST' },
+      );
+      const nextResults: Record<string, KeyCheckState> = {};
+      for (const key of keys) {
+        const item = result.results.find((entry) => entry.key_id === key.id);
+        if (!item) {
+          nextResults[key.id] = { status: 'failed', message: '未返回检查结果' };
+          continue;
+        }
+        const latency = Math.round(item.latency_ms ?? 0);
+        nextResults[key.id] = item.ok
+          ? { status: 'ok', latency }
+          : {
+              status: 'failed',
+              latency,
+              message: item.message || '连接失败',
+              errorCode: item.error_code ?? null,
+            };
+      }
+      setCheckResults((prev) => ({ ...prev, ...nextResults }));
+      const passed = result.results.filter((item) => item.ok).length;
+      const failed = result.results.length - passed;
+      showToast(
+        failed === 0
+          ? `全部密钥检查通过（${passed} 条）`
+          : `全部检查完成：${passed} 条通过，${failed} 条失败`,
+        failed === 0 ? 'success' : 'error',
+      );
+    } catch (err) {
+      const message = modelServiceErrorText(err, '全部检查失败');
+      setCheckResults((prev) => {
+        const next = { ...prev };
+        for (const key of keys) delete next[key.id];
+        return next;
+      });
+      setError(message);
+      showToast(`全部检查失败：${message}`, 'error');
+    } finally {
+      setCheckingAll(false);
+    }
+  }
+
+  function draftInputs(options: {
+    labelValue: string;
+    onLabelChange: (value: string) => void;
+    keyValue: string;
+    onKeyChange: (value: string) => void;
+    showKey: boolean;
+    onToggleShow: () => void;
+    labelAria: string;
+    keyAria: string;
+  }) {
+    return (
+      <div className="msc-keys-draft">
+        <input
+          className="msc-inp"
+          value={options.labelValue}
+          disabled={busy}
+          onChange={(event) => options.onLabelChange(event.target.value)}
+          placeholder="标签（可选）"
+          aria-label={options.labelAria}
+          autoComplete="off"
+        />
+        <div className="msc-group-input">
+          <input
+            type={options.showKey ? 'text' : 'password'}
+            value={options.keyValue}
+            disabled={busy}
+            onChange={(event) => options.onKeyChange(event.target.value)}
+            placeholder="API 密钥"
+            aria-label={options.keyAria}
+            autoComplete="off"
+          />
+          <button
+            type="button"
+            className="msc-ib msc-ib--h20"
+            aria-label="显示或隐藏"
+            title="显示或隐藏"
+            disabled={busy}
+            onClick={options.onToggleShow}
+          >
+            <Icon name={options.showKey ? 'eye-off' : 'eye'} size={14} />
+          </button>
+        </div>
+      </div>
+    );
   }
 
   const title = (
@@ -1607,126 +1960,279 @@ export function KeysDrawer({ service, onClose, refreshAll, showToast }: KeysDraw
   );
 
   return (
-    <DrawerShell
-      name="keys"
-      title={title}
-      titleText="API 密钥管理"
-      onClose={onClose}
-      foot={<span className="msc-help-inline">{`${enabledCount} / ${keys.length} 已启用`}</span>}
-    >
-      <div className="msc-keys-wrap">
-        <div className="msc-keys-box">
-          {keys.length === 0 && !adding ? (
-            <div className="msc-keys-empty">未配置 API 密钥</div>
-          ) : null}
-          {keys.map((key) => {
-            const isLastEnabled = key.enabled && enabledCount <= 1;
-            return (
-              <div key={key.id} className="msc-keyrow">
-                <div className="msc-key-row-main">
-                  <span className="msc-key-value">{`••••••••••••${key.api_key_last4}`}</span>
-                </div>
-                <div className="msc-key-acts">
-                  <button
-                    type="button"
-                    className="msc-ib is-danger"
-                    aria-label="删除密钥"
-                    title="删除"
-                    disabled={busy}
-                    onClick={() => void deleteKey(key.id)}
-                  >
-                    <Icon name="trash" size={12} />
-                  </button>
-                  <button
-                    type="button"
-                    className="msc-switch msc-switch--sm"
-                    role="switch"
-                    aria-checked={key.enabled}
-                    aria-label="启用或停用密钥"
-                    title={isLastEnabled ? '至少保留一把启用的密钥' : '启用或停用'}
-                    disabled={busy || isLastEnabled}
-                    onClick={() => void toggleKey(key.id, !key.enabled)}
-                  />
-                </div>
-              </div>
-            );
-          })}
-          {adding ? (
-            <div className="msc-keyrow">
-              <div className="msc-keys-draft-row">
-                <div className="msc-keys-draft msc-keys-draft--single">
-                  <div className="msc-group-input">
-                    <input
-                      type={showNew ? 'text' : 'password'}
-                      value={newKey}
-                      disabled={busy}
-                      onChange={(event) => {
-                        setNewKey(event.target.value);
-                        setError('');
-                      }}
-                      placeholder="API 密钥"
-                      aria-label="新的 API 密钥"
-                      autoComplete="off"
-                    />
+    <>
+      <DrawerShell
+        name="keys"
+        title={title}
+        titleText="API 密钥管理"
+        onClose={onClose}
+        tools={
+          <button
+            type="button"
+            className="msc-btn msc-btn--sm"
+            title={keys.length === 0 ? '暂无密钥可检查' : '检查全部密钥'}
+            disabled={
+              adding ||
+              editingId !== null ||
+              busy ||
+              checkingAll ||
+              anyChecking ||
+              keys.length === 0
+            }
+            onClick={() => void checkAllKeys()}
+          >
+            <Icon name="refresh-cw" size={12} />
+            {checkingAll ? '检查中…' : '全部检查'}
+          </button>
+        }
+        foot={<span className="msc-help-inline">{`${enabledCount} / ${keys.length} 已启用`}</span>}
+      >
+        <div className="msc-keys-wrap">
+          <div className="msc-keys-box">
+            {keys.length === 0 && !adding ? (
+              <div className="msc-keys-empty">未配置 API 密钥</div>
+            ) : null}
+            {keys.map((key) => {
+              const isLastEnabled = key.enabled && enabledCount <= 1;
+              const isRevealed = Object.prototype.hasOwnProperty.call(revealed, key.id);
+              const isRevealing = revealingIds.has(key.id);
+              const check = checkResults[key.id];
+              if (editingId === key.id) {
+                return (
+                  <div key={key.id} className="msc-keyrow">
+                    <div className="msc-keys-draft-row">
+                      {draftInputs({
+                        labelValue: editLabel,
+                        onLabelChange: (value) => {
+                          setEditLabel(value);
+                          setError('');
+                        },
+                        keyValue: editKey,
+                        onKeyChange: (value) => {
+                          setEditKey(value);
+                          setError('');
+                        },
+                        showKey: showEdit,
+                        onToggleShow: () => setShowEdit((prev) => !prev),
+                        labelAria: '编辑密钥标签',
+                        keyAria: '编辑 API 密钥',
+                      })}
+                      <div className="msc-keys-draft-acts">
+                        <button
+                          type="button"
+                          className="msc-key-icon-btn"
+                          aria-label="保存"
+                          title="保存"
+                          disabled={busy}
+                          onClick={() => void saveEdit(key)}
+                        >
+                          <Icon name="check" size={12} />
+                        </button>
+                        <button
+                          type="button"
+                          className="msc-key-icon-btn is-danger"
+                          aria-label="取消"
+                          title="取消"
+                          disabled={busy}
+                          onClick={() => {
+                            closeEdit();
+                            setError('');
+                          }}
+                        >
+                          <Icon name="x" size={12} />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              }
+              return (
+                <div key={key.id} className="msc-keyrow">
+                  <div className="msc-key-row-main">
+                    {key.label ? <span className="msc-key-label">{key.label}</span> : null}
+                    <button
+                      type="button"
+                      className="msc-key-value"
+                      title="点击复制密钥"
+                      disabled={busy || isRevealing}
+                      onClick={() => void copyKey(key.id)}
+                    >
+                      {isRevealed ? revealed[key.id] : `••••••••••••${key.api_key_last4}`}
+                    </button>
+                    {check ? (
+                      <span
+                        className={`msc-key-result${
+                          check.status === 'ok'
+                            ? ' is-ok'
+                            : check.status === 'failed'
+                              ? ' is-failed'
+                              : ''
+                        }`}
+                        title={keyCheckSummary(check)}
+                      >
+                        {keyCheckSummary(check)}
+                      </span>
+                    ) : null}
+                  </div>
+                  <div className="msc-key-acts">
                     <button
                       type="button"
                       className="msc-ib msc-ib--h20"
-                      aria-label="显示或隐藏"
-                      onClick={() => setShowNew((prev) => !prev)}
+                      aria-label="检查密钥"
+                      title="检查"
+                      disabled={busy || checkingAll || check?.status === 'checking'}
+                      onClick={() => void checkKey(key.id)}
                     >
-                      <Icon name={showNew ? 'eye-off' : 'eye'} size={14} />
+                      <Icon name="play" size={12} />
+                    </button>
+                    <button
+                      type="button"
+                      className="msc-ib msc-ib--h20"
+                      aria-label="复制密钥"
+                      title="复制"
+                      disabled={busy || isRevealing}
+                      onClick={() => void copyKey(key.id)}
+                    >
+                      <Icon name="copy" size={12} />
+                    </button>
+                    <button
+                      type="button"
+                      className="msc-ib msc-ib--h20"
+                      aria-label={isRevealed ? '隐藏密钥' : '显示密钥'}
+                      title={isRevealed ? '隐藏' : '显示'}
+                      disabled={busy || isRevealing}
+                      onClick={() => void toggleReveal(key.id)}
+                    >
+                      <Icon name={isRevealed ? 'eye-off' : 'eye'} size={12} />
+                    </button>
+                    <button
+                      type="button"
+                      className="msc-ib msc-ib--h20"
+                      aria-label="编辑密钥"
+                      title="编辑"
+                      disabled={busy || isRevealing}
+                      onClick={() => void startEdit(key)}
+                    >
+                      <Icon name="pencil" size={12} />
+                    </button>
+                    <button
+                      type="button"
+                      className="msc-ib is-danger msc-ib--h20"
+                      aria-label="删除密钥"
+                      title="删除"
+                      disabled={busy}
+                      onClick={() => setPendingDelete(key)}
+                    >
+                      <Icon name="trash" size={12} />
+                    </button>
+                    <button
+                      type="button"
+                      className="msc-switch msc-switch--sm"
+                      role="switch"
+                      aria-checked={key.enabled}
+                      aria-label="启用或停用密钥"
+                      title={isLastEnabled ? '至少保留一把启用的密钥' : '启用或停用'}
+                      disabled={busy || isLastEnabled}
+                      onClick={() => void toggleKey(key.id, !key.enabled)}
+                    />
+                  </div>
+                </div>
+              );
+            })}
+            {adding ? (
+              <div className="msc-keyrow">
+                <div className="msc-keys-draft-row">
+                  {draftInputs({
+                    labelValue: newLabel,
+                    onLabelChange: (value) => {
+                      setNewLabel(value);
+                      setError('');
+                    },
+                    keyValue: newKey,
+                    onKeyChange: (value) => {
+                      setNewKey(value);
+                      setError('');
+                    },
+                    showKey: showNew,
+                    onToggleShow: () => setShowNew((prev) => !prev),
+                    labelAria: '密钥标签（可选）',
+                    keyAria: '新的 API 密钥',
+                  })}
+                  <div className="msc-keys-draft-acts">
+                    <button
+                      type="button"
+                      className="msc-key-icon-btn"
+                      aria-label="保存"
+                      title="保存"
+                      disabled={busy}
+                      onClick={() => void addKey()}
+                    >
+                      <Icon name="check" size={12} />
+                    </button>
+                    <button
+                      type="button"
+                      className="msc-key-icon-btn is-danger"
+                      aria-label="取消"
+                      title="取消"
+                      disabled={busy}
+                      onClick={() => {
+                        setAdding(false);
+                        setNewKey('');
+                        setNewLabel('');
+                        setShowNew(false);
+                        setError('');
+                      }}
+                    >
+                      <Icon name="x" size={12} />
                     </button>
                   </div>
                 </div>
-                <div className="msc-keys-draft-acts">
-                  <button
-                    type="button"
-                    className="msc-key-icon-btn"
-                    aria-label="保存"
-                    title="保存"
-                    disabled={busy}
-                    onClick={() => void addKey()}
-                  >
-                    <Icon name="check" size={12} />
-                  </button>
-                  <button
-                    type="button"
-                    className="msc-key-icon-btn is-danger"
-                    aria-label="取消"
-                    title="取消"
-                    disabled={busy}
-                    onClick={() => {
-                      setAdding(false);
-                      setNewKey('');
-                      setError('');
-                    }}
-                  >
-                    <Icon name="x" size={12} />
-                  </button>
-                </div>
               </div>
-            </div>
+            ) : null}
+          </div>
+          {error ? (
+            <p className="msc-form-error" role="alert">
+              {error}
+            </p>
           ) : null}
+          <button
+            type="button"
+            className="msc-full-add"
+            disabled={adding || editingId !== null || busy || checkingAll}
+            onClick={() => {
+              setEditingId(null);
+              closeEdit();
+              setAdding(true);
+              setError('');
+            }}
+          >
+            <Icon name="plus" size={14} />
+            添加 API 密钥
+          </button>
         </div>
-        {error ? (
-          <p className="msc-form-error" role="alert">
-            {error}
-          </p>
-        ) : null}
-        <button
-          type="button"
-          className="msc-full-add"
-          disabled={adding || busy}
-          onClick={() => {
-            setAdding(true);
-            setError('');
-          }}
-        >
-          <Icon name="plus" size={14} />
-          添加 API 密钥
-        </button>
-      </div>
-    </DrawerShell>
+      </DrawerShell>
+      <ConfirmDialog
+        open={pendingDelete !== null}
+        title="删除 API 密钥"
+        description={
+          pendingDelete
+            ? `确定删除${
+                pendingDelete.label
+                  ? `「${pendingDelete.label}」`
+                  : `尾号 ${pendingDelete.api_key_last4} 的 API 密钥`
+              }吗？删除后无法恢复。`
+            : ''
+        }
+        confirmLabel="删除"
+        cancelLabel="取消"
+        danger
+        busy={busy}
+        onConfirm={() => void confirmDelete()}
+        onCancel={() => {
+          if (!busy) setPendingDelete(null);
+        }}
+      />
+    </>
   );
 }
 

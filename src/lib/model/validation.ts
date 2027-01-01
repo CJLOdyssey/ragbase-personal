@@ -61,6 +61,7 @@ export function toWireReasoningEffort(value: ReasoningEffort): WireReasoningEffo
 export interface ModelServiceKeyDto {
   id: string;
   api_key_last4: string;
+  label: string | null;
   enabled: boolean;
   created_at: string;
   updated_at: string;
@@ -120,6 +121,20 @@ export interface ConnectionTestResultDto {
   message: string;
 }
 
+export interface ModelServiceKeyRevealDto {
+  api_key: string;
+}
+
+export type ModelServiceKeyCheckResultDto = ConnectionTestResultDto;
+
+export interface ModelServiceKeyCheckAllItemDto extends ConnectionTestResultDto {
+  key_id: string;
+}
+
+export interface ModelServiceKeyCheckAllDto {
+  results: ModelServiceKeyCheckAllItemDto[];
+}
+
 export interface CreateModelServiceInput {
   provider_key: string;
   display_name: string;
@@ -177,10 +192,13 @@ export interface UpdateModelPatch {
 
 export interface CreateModelServiceKeyInput {
   api_key: string;
+  label?: string | null;
 }
 
 export interface UpdateModelServiceKeyPatch {
-  enabled: boolean;
+  enabled?: boolean;
+  label?: string | null;
+  api_key?: string;
 }
 
 export interface TestConnectionInput {
@@ -196,6 +214,7 @@ export const MAX_DISPLAY_NAME_LENGTH = 80;
 export const MAX_MODEL_NAME_LENGTH = 160;
 export const MIN_API_KEY_LENGTH = 8;
 export const MAX_API_KEY_LENGTH = 512;
+export const MAX_KEY_LABEL_LENGTH = 64;
 export const MAX_CAPABILITIES_BYTES = 4096;
 export const MAX_MODEL_GROUP_LENGTH = 60;
 export const MAX_MODEL_CONTEXT_TOKENS = 100_000_000;
@@ -286,6 +305,12 @@ const apiKeySchema = z
   .min(MIN_API_KEY_LENGTH, `API Key 至少需要 ${MIN_API_KEY_LENGTH} 个字符`)
   .max(MAX_API_KEY_LENGTH, `API Key 不能超过 ${MAX_API_KEY_LENGTH} 个字符`)
   .refine((value) => !API_KEY_FORBIDDEN_PATTERN.test(value), 'API Key 不能包含空白或控制字符');
+const keyLabelSchema = z
+  .string()
+  .trim()
+  .max(MAX_KEY_LABEL_LENGTH, `密钥标签不能超过 ${MAX_KEY_LABEL_LENGTH} 个字符`)
+  .transform((value) => (value.length === 0 ? null : value))
+  .nullable();
 const modelNameSchema = z
   .string()
   .trim()
@@ -337,8 +362,24 @@ const updateModelServiceSchema = z
   })
   .strict();
 
-const createModelServiceKeySchema = z.object({ api_key: apiKeySchema }).strict();
-const updateModelServiceKeySchema = z.object({ enabled: z.boolean() }).strict();
+const createModelServiceKeySchema = z
+  .object({
+    api_key: apiKeySchema,
+    label: keyLabelSchema.optional(),
+  })
+  .strict();
+const updateModelServiceKeySchema = z
+  .object({
+    enabled: z.boolean().optional(),
+    label: keyLabelSchema.optional(),
+    api_key: apiKeySchema.optional(),
+  })
+  .strict()
+  .refine(
+    (value) =>
+      value.enabled !== undefined || value.label !== undefined || value.api_key !== undefined,
+    { message: '至少需要修改一个字段' },
+  );
 
 const unitPriceSchema = z
   .number()
@@ -759,13 +800,19 @@ export function parseUpdateModelPatch(raw: unknown): UpdateModelPatch {
 /** Validates a new API key for the service key list. */
 export function parseCreateModelServiceKey(raw: unknown): CreateModelServiceKeyInput {
   const parsed = parseWithSchema(raw, createModelServiceKeySchema, { configCode: true });
-  return { api_key: parsed.api_key };
+  return parsed.label !== undefined
+    ? { api_key: parsed.api_key, label: parsed.label }
+    : { api_key: parsed.api_key };
 }
 
-/** Validates a key enable/disable toggle. */
+/** Validates an API key edit (enable/disable, label, and/or in-place value change). */
 export function parseUpdateModelServiceKeyPatch(raw: unknown): UpdateModelServiceKeyPatch {
   const parsed = parseWithSchema(raw, updateModelServiceKeySchema);
-  return { enabled: parsed.enabled };
+  const patch: UpdateModelServiceKeyPatch = {};
+  if (parsed.enabled !== undefined) patch.enabled = parsed.enabled;
+  if (parsed.label !== undefined) patch.label = parsed.label;
+  if (parsed.api_key !== undefined) patch.api_key = parsed.api_key;
+  return patch;
 }
 
 /** Validates a manual connection-test body; at least one selector is required. */

@@ -218,6 +218,13 @@
       "when": 1799020800000,
       "tag": "0030_model_service_endpoints",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1799107200000,
+      "tag": "0031_model_service_key_label",
+      "breakpoints": true
     }
   ]
 }
