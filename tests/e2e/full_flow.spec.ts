@@ -532,8 +532,11 @@ test('runs the full product flow through the real UI and backing services', asyn
 
   await runStage('model_config', page, async () => {
     await page.goto(`${ORIGIN}/ai-services`, { waitUntil: 'networkidle' });
-    // 锁定原型基础页：添加服务商走「添加自定义服务商」弹窗
+    // 添加服务商：先进入预设选择弹窗，再切换到「添加自定义服务商」表单
     await page.getByRole('button', { name: '添加服务商' }).first().click();
+    const presetDialog = page.getByRole('dialog', { name: '添加服务商' });
+    await presetDialog.waitFor({ state: 'visible', timeout: 8_000 });
+    await presetDialog.getByRole('button', { name: '自定义服务商' }).click();
     const providerDialog = page.getByRole('dialog', { name: '添加自定义服务商' });
     await providerDialog.waitFor({ state: 'visible', timeout: 8_000 });
     await providerDialog.getByLabel('服务商名称').fill('DeepSeek');
