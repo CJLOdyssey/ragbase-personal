@@ -24,7 +24,13 @@ import {
   selectEndpointForModelType,
   type ModelEndpointType,
 } from './endpoints';
-import { listProviderModels, testProviderConnection } from './provider_client';
+import { isKeyRotationStatus } from './key_rotation';
+import {
+  listProviderModels,
+  testProviderConnection,
+  type ProviderConnectionOutcome,
+  type ProviderModelsOutcome,
+} from './provider_client';
 import type {
   ConnectionTestResultDto,
   CreateModelInput,
@@ -226,6 +232,25 @@ async function loadServiceEndpoints(
     .from(modelServiceEndpoints)
     .where(eq(modelServiceEndpoints.serviceId, serviceId))
     .orderBy(asc(modelServiceEndpoints.createdAt), asc(modelServiceEndpoints.id));
+}
+
+/**
+ * Loads the encrypted keys runtime calls may use, in enabled-key order
+ * (creation order, primary first). Falls back to the legacy cached ciphertext
+ * on model_services only when no key rows exist (rows seeded by old tooling).
+ */
+async function loadEnabledKeyCiphertexts(
+  db: Pick<Database, 'select'>,
+  service: { id: string; apiKeyCiphertext: string },
+): Promise<string[]> {
+  const rows = await db
+    .select({ ciphertext: modelServiceKeys.apiKeyCiphertext })
+    .from(modelServiceKeys)
+    .where(and(eq(modelServiceKeys.serviceId, service.id), eq(modelServiceKeys.enabled, true)))
+    .orderBy(asc(modelServiceKeys.createdAt), asc(modelServiceKeys.id));
+  const ciphertexts = rows.map((row) => row.ciphertext).filter(Boolean);
+  if (ciphertexts.length > 0) return ciphertexts;
+  return service.apiKeyCiphertext ? [service.apiKeyCiphertext] : [];
 }
 
 function normalizeCustomHeaders(value: unknown): Record<string, string> {
@@ -686,9 +711,13 @@ export async function updateModelService(
           changedFields.push('custom_headers');
         }
       }
+      let keyRotationCiphertext: string | null = null;
+      let keyRotationLast4: string | null = null;
       if (patch.api_key !== undefined) {
-        updates.apiKeyCiphertext = encryptApiKey(patch.api_key);
-        updates.apiKeyLast4 = getApiKeyLast4(patch.api_key);
+        keyRotationCiphertext = encryptApiKey(patch.api_key);
+        keyRotationLast4 = getApiKeyLast4(patch.api_key);
+        updates.apiKeyCiphertext = keyRotationCiphertext;
+        updates.apiKeyLast4 = keyRotationLast4;
         changedFields.push('api_key');
         keyRotated = true;
         updates.lastTestStatus = 'untested';
@@ -707,6 +736,26 @@ export async function updateModelService(
           .orderBy(asc(modelServiceKeys.createdAt), asc(modelServiceKeys.id));
         return toModelServiceDto(existing, existingKeys, endpointRowsAfter);
       }
+      if (keyRotated && keyRotationCiphertext !== null && keyRotationLast4 !== null) {
+        // 兼容旧客户端：编辑服务商时提交的 api_key 只更新主密钥（第一把启用密钥）；
+        // 服务商还没有启用密钥时新增一把；其它密钥原样保留，不再清空全部密钥。
+        const existingKeys = await loadServiceKeys(tx, serviceId);
+        const primaryEnabled = existingKeys.find((key) => key.enabled);
+        if (primaryEnabled) {
+          await tx
+            .update(modelServiceKeys)
+            .set({ apiKeyCiphertext: keyRotationCiphertext, apiKeyLast4: keyRotationLast4 })
+            .where(eq(modelServiceKeys.id, primaryEnabled.id));
+        } else {
+          await tx.insert(modelServiceKeys).values({
+            userId,
+            serviceId,
+            apiKeyCiphertext: keyRotationCiphertext,
+            apiKeyLast4: keyRotationLast4,
+            enabled: true,
+          });
+        }
+      }
       const [updated] = await tx
         .update(modelServices)
         .set(updates)
@@ -722,14 +771,6 @@ export async function updateModelService(
         throw modelServiceNotFound();
       }
       if (keyRotated) {
-        await tx.delete(modelServiceKeys).where(eq(modelServiceKeys.serviceId, serviceId));
-        await tx.insert(modelServiceKeys).values({
-          userId,
-          serviceId,
-          apiKeyCiphertext: updated.apiKeyCiphertext,
-          apiKeyLast4: updated.apiKeyLast4,
-          enabled: true,
-        });
         await tx.insert(auditLogs).values({
           actorUserId: userId,
           targetUserId: userId,
@@ -1049,9 +1090,10 @@ async function lockOwnedService(
 }
 
 /**
- * Re-syncs the active primary key cached on model_services with the first enabled
- * row in model_service_keys. Runtime callers (gateway / connection test) keep reading
- * the cached ciphertext, so adding/removing/toggling keys takes effect immediately.
+ * Re-syncs the primary key cached on model_services with the first enabled row
+ * in model_service_keys. Runtime callers read all enabled key rows and try them
+ * in enabled order (401/429 rotation); the cached primary stays the display /
+ * legacy single-key mirror and follows the first enabled key immediately.
  */
 async function syncPrimaryKey(tx: ModelTx, serviceId: string): Promise<ModelServiceRow> {
   const keys = await loadServiceKeys(tx, serviceId);
@@ -1065,7 +1107,7 @@ async function syncPrimaryKey(tx: ModelTx, serviceId: string): Promise<ModelServ
     throw modelServiceNotFound();
   }
   if (!active) {
-    throw modelConfigInvalid('至少保留一个启用的 API 密钥');
+    throw modelConfigInvalid('至少保留一把启用的密钥');
   }
   if (
     current.apiKeyCiphertext === active.apiKeyCiphertext &&
@@ -1185,7 +1227,7 @@ export async function updateModelServiceKey(
       if (!patch.enabled) {
         const enabledKeys = await loadServiceKeys(tx, serviceId);
         if (enabledKeys.filter((item) => item.enabled).length <= 1) {
-          throw modelConfigInvalid('至少保留一个启用的 API 密钥');
+          throw modelConfigInvalid('至少保留一把启用的密钥');
         }
       }
       await tx
@@ -1235,7 +1277,7 @@ export async function deleteModelServiceKey(
     if (key.enabled) {
       const keys = await loadServiceKeys(tx, serviceId);
       if (keys.filter((item) => item.enabled).length <= 1) {
-        throw modelConfigInvalid('至少保留一个启用的 API 密钥，可先新增再删除');
+        throw modelConfigInvalid('至少保留一把启用的密钥，可先新增再删除');
       }
     }
     await tx.delete(modelServiceKeys).where(eq(modelServiceKeys.id, keyId));
@@ -1265,6 +1307,25 @@ export interface FetchProviderModelsOutcome {
 }
 
 /**
+ * Tries the enabled keys in order for a provider-list call; only upstream
+ * 401/429 rotate, any other failure stops immediately, and exhausting every
+ * key returns the original (first key) outcome.
+ */
+async function listProviderModelsWithRotation(
+  apiKeys: readonly string[],
+  target: Omit<Parameters<typeof listProviderModels>[0], 'apiKey'>,
+): Promise<ProviderModelsOutcome> {
+  let originalOutcome: ProviderModelsOutcome | null = null;
+  for (const apiKey of apiKeys) {
+    const outcome = await listProviderModels({ ...target, apiKey });
+    if (outcome.ok) return outcome;
+    originalOutcome ??= outcome;
+    if (!isKeyRotationStatus(outcome.http_status)) return outcome;
+  }
+  return originalOutcome as ProviderModelsOutcome;
+}
+
+/**
  * Pulls the upstream model list from an OpenAI-compatible provider and imports
  * models that are not yet registered under the service (as text/chat, grouped by
  * id prefix). Upstream errors bubble up as AppError; nothing is fabricated.
@@ -1288,7 +1349,8 @@ export async function fetchProviderModels(
   if (!service) {
     throw modelServiceNotFound();
   }
-  if (!service.apiKeyCiphertext) {
+  const keyCiphertexts = await loadEnabledKeyCiphertexts(db, service);
+  if (keyCiphertexts.length === 0) {
     throw modelConfigInvalid('该服务商尚未配置 API 密钥，请先新增密钥再拉取模型');
   }
   const endpointRows = await loadServiceEndpoints(db, serviceId);
@@ -1300,9 +1362,9 @@ export async function fetchProviderModels(
   if (!isEndpointProtocolReady(target.type)) {
     throw modelConfigInvalid(endpointProtocolNotAdaptedMessage(target.type));
   }
-  const outcome = await listProviderModels({
+  const apiKeys = resolveServiceKeys(keyCiphertexts, target.type);
+  const outcome = await listProviderModelsWithRotation(apiKeys, {
     baseUrl: target.base_url,
-    apiKey: resolveServiceKey(service.apiKeyCiphertext, target.type),
     providerKey: service.providerKey,
     endpointType: target.type,
     timeoutMs:
@@ -1491,7 +1553,10 @@ export interface ResolvedModelConfig {
   endpoint_id: string | null;
   endpoint_type: ModelEndpointType;
   base_url: string;
+  /** 主密钥（第一把启用密钥），保留供单 Key 调用方兼容使用。 */
   api_key: string;
+  /** 按启用顺序排列的全部可用密钥；运行时在 401/429 时依次切换。 */
+  api_keys: string[];
   request_timeout_seconds: number | null;
   stream_enabled: boolean;
   custom_headers: Record<string, string>;
@@ -1553,6 +1618,11 @@ export async function resolveModelById(
   if (!target) {
     throw modelConfigInvalid(endpointSelectionErrorMessage(expectedType));
   }
+  const keyCiphertexts = await loadEnabledKeyCiphertexts(getDb(), {
+    id: row.serviceId,
+    apiKeyCiphertext: row.apiKeyCiphertext,
+  });
+  const apiKeys = resolveServiceKeys(keyCiphertexts, target.type);
   return {
     model_id: row.modelId,
     model_name: row.modelName,
@@ -1566,7 +1636,8 @@ export async function resolveModelById(
     endpoint_id: target.id,
     endpoint_type: target.type,
     base_url: target.base_url,
-    api_key: resolveServiceKey(row.apiKeyCiphertext, target.type),
+    api_key: apiKeys[0] as string,
+    api_keys: apiKeys,
     request_timeout_seconds: row.requestTimeoutSeconds ?? null,
     stream_enabled: row.streamEnabled ?? true,
     custom_headers: normalizeCustomHeaders(row.customHeaders),
@@ -1584,18 +1655,37 @@ export interface ModelConnectionTestOutcome {
 }
 
 /**
- * Decrypts the active service key and enforces the endpoint protocol boundary:
- * empty key or a not-yet-adapted endpoint protocol raise a clear config error
- * instead of silently calling the wrong wire format.
+ * Decrypts every enabled service key in order and enforces the endpoint protocol
+ * boundary: empty key list or a not-yet-adapted endpoint protocol raise a clear
+ * config error instead of silently calling the wrong wire format.
  */
-function resolveServiceKey(ciphertext: string, endpointType: ModelEndpointType): string {
+function resolveServiceKeys(ciphertexts: string[], endpointType: ModelEndpointType): string[] {
   if (!isEndpointProtocolReady(endpointType)) {
     throw modelConfigInvalid(endpointProtocolNotAdaptedMessage(endpointType));
   }
-  if (!ciphertext) {
+  if (ciphertexts.length === 0) {
     throw modelConfigInvalid('该服务商尚未配置 API 密钥，请先在密钥列表新增密钥');
   }
-  return decryptApiKey(ciphertext);
+  return ciphertexts.map((ciphertext) => decryptApiKey(ciphertext));
+}
+
+/**
+ * Tries enabled keys in order for a connection probe; only upstream 401/429
+ * rotate, other failures stop immediately, and exhausting every key returns the
+ * original (first key) outcome.
+ */
+async function testProviderConnectionWithRotation(
+  apiKeys: readonly string[],
+  target: Omit<Parameters<typeof testProviderConnection>[0], 'apiKey'>,
+): Promise<ProviderConnectionOutcome> {
+  let originalOutcome: ProviderConnectionOutcome | null = null;
+  for (const apiKey of apiKeys) {
+    const outcome = await testProviderConnection({ ...target, apiKey });
+    if (outcome.ok) return outcome;
+    originalOutcome ??= outcome;
+    if (!isKeyRotationStatus(outcome.http_status)) return outcome;
+  }
+  return originalOutcome as ProviderConnectionOutcome;
 }
 
 /**
@@ -1698,10 +1788,10 @@ export async function testModelConnection(
     if (!target) {
       throw modelConfigInvalid(endpointSelectionErrorMessage(model.modelType));
     }
-    const apiKey = resolveServiceKey(service.apiKeyCiphertext, target.type);
-    const outcome = await testProviderConnection({
+    const keyCiphertexts = await loadEnabledKeyCiphertexts(db, service);
+    const apiKeys = resolveServiceKeys(keyCiphertexts, target.type);
+    const outcome = await testProviderConnectionWithRotation(apiKeys, {
       baseUrl: target.base_url,
-      apiKey,
       modelName: model.name,
       modelType: model.modelType as ModelType,
       providerKey: service.providerKey,
@@ -1712,7 +1802,12 @@ export async function testModelConnection(
       extraHeaders: normalizeCustomHeaders(service.customHeaders),
       signal: options.signal,
     });
-    result = outcome;
+    result = {
+      ok: outcome.ok,
+      latency_ms: outcome.latency_ms,
+      error_code: outcome.error_code,
+      message: outcome.message,
+    };
     if (
       outcome.ok &&
       typeof outcome.embedding_dimension === 'number' &&

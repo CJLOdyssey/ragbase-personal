@@ -104,6 +104,7 @@ function statusError(status: number): AppError {
       'MODEL_CONFIG_INVALID',
       `服务地址返回重定向（HTTP ${status}），请直接填写最终 Base URL`,
       false,
+      { upstream_status: status },
     );
   }
   if (status === 400 || status === 401 || status === 403 || status === 404 || status === 422) {
@@ -111,15 +112,22 @@ function statusError(status: number): AppError {
       'MODEL_CONFIG_INVALID',
       `服务商拒绝请求（HTTP ${status}），请检查 API Key、模型名称和 Base URL`,
       false,
+      { upstream_status: status },
     );
   }
   if (status === 429) {
-    return embeddingError('MODEL_UNAVAILABLE', '服务商限流（HTTP 429），请稍后重试', true);
+    return embeddingError('MODEL_UNAVAILABLE', '服务商限流（HTTP 429），请稍后重试', true, {
+      upstream_status: status,
+    });
   }
   if (status >= 500) {
-    return embeddingError('MODEL_UNAVAILABLE', `模型服务暂时不可用（HTTP ${status}）`, true);
+    return embeddingError('MODEL_UNAVAILABLE', `模型服务暂时不可用（HTTP ${status}）`, true, {
+      upstream_status: status,
+    });
   }
-  return embeddingError('MODEL_UNAVAILABLE', `模型服务返回异常状态（HTTP ${status}）`, true);
+  return embeddingError('MODEL_UNAVAILABLE', `模型服务返回异常状态（HTTP ${status}）`, true, {
+    upstream_status: status,
+  });
 }
 
 function parseUsage(payload: unknown): EmbeddingUsage | null {

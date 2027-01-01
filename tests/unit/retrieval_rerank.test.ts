@@ -35,6 +35,7 @@ const RERANK_MODEL: ResolvedModelConfig = {
   display_name: 'Jina Rerank',
   base_url: 'https://rerank.example.test/v1',
   api_key: 'synthetic-rerank-key',
+  api_keys: ['synthetic-rerank-key'],
   endpoint_id: 'endpoint-rerank-1',
   endpoint_type: 'openai-chat',
   request_timeout_seconds: null,

@@ -8,6 +8,7 @@ import { AppError } from '@/lib/errors/app_error';
 import { streamChatCompletion, type ChatMessage, type ChatStreamEvent } from './chat_client';
 import { EmbeddingRequestTooLargeError, requestEmbeddingBatch } from './embedding_client';
 import { resolveEmbeddingRequestConfig } from './embedding_dimension';
+import { isKeyRotationError, streamWithKeyRotation, withKeyRotation } from './key_rotation';
 import { resolveModelById, type ResolvedModelConfig } from './service';
 import { resolveAutoSelectedModel } from './auto_select';
 import { recordUsageEvent } from '@/lib/usage/record';
@@ -51,7 +52,7 @@ async function persistEmbeddingModelMeta(
 async function requestBatchWithSplit(input: {
   userId: string;
   baseUrl: string;
-  apiKey: string;
+  apiKeys: string[];
   modelName: string;
   providerKey: string;
   dimensions: number | null;
@@ -73,35 +74,39 @@ async function requestBatchWithSplit(input: {
   }
   const startedAt = Date.now();
   try {
-    const target = {
-      baseUrl: input.baseUrl,
-      apiKey: input.apiKey,
-      modelName: input.modelName,
-      providerKey: input.providerKey,
-      dimensions: input.dimensions,
-      dimensionsSupported: input.dimensionsSupported,
-      ...(input.timeoutMs !== undefined ? { timeoutMs: input.timeoutMs } : {}),
-      ...(input.extraHeaders ? { extraHeaders: input.extraHeaders } : {}),
-      ...(input.signal ? { signal: input.signal } : {}),
-    };
-    let vectors: number[][];
-    let dimensionsRejected = false;
-    try {
-      const result = await requestEmbeddingBatch(target, input.batch);
-      vectors = result.vectors;
-    } catch (error) {
-      const sentDimensions = input.dimensions !== null && input.dimensionsSupported;
-      if (sentDimensions && error instanceof AppError && error.code === 'MODEL_CONFIG_INVALID') {
-        const retry = await requestEmbeddingBatch(
-          { ...target, dimensions: null, dimensionsSupported: false },
-          input.batch,
-        );
-        vectors = retry.vectors;
-        dimensionsRejected = true;
-      } else {
+    const attemptWithKey = async (apiKey: string): Promise<BatchEmbeddingOutcome> => {
+      const target = {
+        baseUrl: input.baseUrl,
+        apiKey,
+        modelName: input.modelName,
+        providerKey: input.providerKey,
+        dimensions: input.dimensions,
+        dimensionsSupported: input.dimensionsSupported,
+        ...(input.timeoutMs !== undefined ? { timeoutMs: input.timeoutMs } : {}),
+        ...(input.extraHeaders ? { extraHeaders: input.extraHeaders } : {}),
+        ...(input.signal ? { signal: input.signal } : {}),
+      };
+      try {
+        const result = await requestEmbeddingBatch(target, input.batch);
+        return { vectors: result.vectors, dimensionsRejected: false };
+      } catch (error) {
+        const sentDimensions = input.dimensions !== null && input.dimensionsSupported;
+        if (
+          sentDimensions &&
+          error instanceof AppError &&
+          error.code === 'MODEL_CONFIG_INVALID' &&
+          !isKeyRotationError(error)
+        ) {
+          const retry = await requestEmbeddingBatch(
+            { ...target, dimensions: null, dimensionsSupported: false },
+            input.batch,
+          );
+          return { vectors: retry.vectors, dimensionsRejected: true };
+        }
         throw error;
       }
-    }
+    };
+    const { vectors, dimensionsRejected } = await withKeyRotation(input.apiKeys, attemptWithKey);
     if (
       input.expectedDimension !== null &&
       (!dimensionsRejected || input.strictExpectedDimension) &&
@@ -205,7 +210,7 @@ export async function embedTextsWithModel(
     const outcome = await requestBatchWithSplit({
       userId,
       baseUrl: model.base_url,
-      apiKey: model.api_key,
+      apiKeys: model.api_keys,
       modelName: model.model_name,
       providerKey: model.provider_key,
       dimensions: requestConfig.requestDimensions,
@@ -288,24 +293,26 @@ export async function completeTextWithModel(
   let promptTokens = 0;
   let completionTokens = 0;
   try {
-    for await (const event of streamChatCompletion(
-      {
-        baseUrl: model.base_url,
-        apiKey: model.api_key,
-        modelName: model.model_name,
-        providerKey: model.provider_key,
-        endpointType: model.endpoint_type,
-        extraHeaders: model.custom_headers,
-        streamEnabled: model.stream_enabled,
-        ...(options.signal ? { signal: options.signal } : {}),
-        ...(options.maxTokens !== undefined ? { maxTokens: options.maxTokens } : {}),
-        ...(options.firstChunkTimeoutMs !== undefined
-          ? { firstChunkTimeoutMs: options.firstChunkTimeoutMs }
-          : model.request_timeout_seconds
-            ? { firstChunkTimeoutMs: model.request_timeout_seconds * 1000 }
-            : {}),
-      },
-      messages,
+    for await (const event of streamWithKeyRotation(model.api_keys, (apiKey) =>
+      streamChatCompletion(
+        {
+          baseUrl: model.base_url,
+          apiKey,
+          modelName: model.model_name,
+          providerKey: model.provider_key,
+          endpointType: model.endpoint_type,
+          extraHeaders: model.custom_headers,
+          streamEnabled: model.stream_enabled,
+          ...(options.signal ? { signal: options.signal } : {}),
+          ...(options.maxTokens !== undefined ? { maxTokens: options.maxTokens } : {}),
+          ...(options.firstChunkTimeoutMs !== undefined
+            ? { firstChunkTimeoutMs: options.firstChunkTimeoutMs }
+            : model.request_timeout_seconds
+              ? { firstChunkTimeoutMs: model.request_timeout_seconds * 1000 }
+              : {}),
+        },
+        messages,
+      ),
     )) {
       if (event.type === 'content') {
         text += event.delta;
@@ -383,25 +390,27 @@ export async function* streamChat(
       details: { model_type: 'chat', guide_path: '/ai-services' },
     });
   }
-  yield* streamChatCompletion(
-    {
-      baseUrl: model.base_url,
-      apiKey: model.api_key,
-      modelName: model.model_name,
-      providerKey: model.provider_key,
-      endpointType: model.endpoint_type,
-      extraHeaders: model.custom_headers,
-      streamEnabled: model.stream_enabled,
-      ...(options.signal ? { signal: options.signal } : {}),
-      ...(options.maxTokens !== undefined ? { maxTokens: options.maxTokens } : {}),
-      ...(options.firstChunkTimeoutMs !== undefined
-        ? { firstChunkTimeoutMs: options.firstChunkTimeoutMs }
-        : model.request_timeout_seconds
-          ? { firstChunkTimeoutMs: model.request_timeout_seconds * 1000 }
-          : {}),
-      ...(options.reasoningEffort ? { reasoningEffort: options.reasoningEffort } : {}),
-    },
-    messages,
+  yield* streamWithKeyRotation(model.api_keys, (apiKey) =>
+    streamChatCompletion(
+      {
+        baseUrl: model.base_url,
+        apiKey,
+        modelName: model.model_name,
+        providerKey: model.provider_key,
+        endpointType: model.endpoint_type,
+        extraHeaders: model.custom_headers,
+        streamEnabled: model.stream_enabled,
+        ...(options.signal ? { signal: options.signal } : {}),
+        ...(options.maxTokens !== undefined ? { maxTokens: options.maxTokens } : {}),
+        ...(options.firstChunkTimeoutMs !== undefined
+          ? { firstChunkTimeoutMs: options.firstChunkTimeoutMs }
+          : model.request_timeout_seconds
+            ? { firstChunkTimeoutMs: model.request_timeout_seconds * 1000 }
+            : {}),
+        ...(options.reasoningEffort ? { reasoningEffort: options.reasoningEffort } : {}),
+      },
+      messages,
+    ),
   );
 }
 
@@ -422,41 +431,59 @@ export async function describeImageWithModel(
     ? AbortSignal.any([options.signal, AbortSignal.timeout(60_000)])
     : AbortSignal.timeout(60_000);
   try {
-    const response = await fetch(`${model.base_url.replace(/\/+$/u, '')}/chat/completions`, {
-      method: 'POST',
-      headers: {
-        ...(model.custom_headers ?? {}),
-        authorization: `Bearer ${model.api_key}`,
-        'content-type': 'application/json',
-      },
-      body: JSON.stringify({
-        model: model.model_name,
-        stream: false,
-        max_tokens: 1024,
-        messages: [
-          {
-            role: 'user',
-            content: [
-              { type: 'text', text: options.prompt },
-              {
-                type: 'image_url',
-                image_url: { url: `data:${options.mimeType};base64,${options.base64}` },
-              },
-            ],
-          },
-        ],
-      }),
-      signal,
+    const endpointUrl = `${model.base_url.replace(/\/+$/u, '')}/chat/completions`;
+    const requestBody = JSON.stringify({
+      model: model.model_name,
+      stream: false,
+      max_tokens: 1024,
+      messages: [
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: options.prompt },
+            {
+              type: 'image_url',
+              image_url: { url: `data:${options.mimeType};base64,${options.base64}` },
+            },
+          ],
+        },
+      ],
     });
-    const text = await response.text();
-    if (!response.ok) {
-      throw new AppError({
-        code: 'MODEL_UNAVAILABLE',
-        message: `图片理解模型调用失败（HTTP ${response.status}）`,
-        status: 503,
-        details: { status: response.status, retryable: response.status >= 500 },
+    let response: Response | null = null;
+    let originalError: unknown = null;
+    for (const apiKey of model.api_keys) {
+      const attempt = await fetch(endpointUrl, {
+        method: 'POST',
+        headers: {
+          ...(model.custom_headers ?? {}),
+          authorization: `Bearer ${apiKey}`,
+          'content-type': 'application/json',
+        },
+        body: requestBody,
+        signal,
       });
+      if (attempt.ok) {
+        response = attempt;
+        break;
+      }
+      const error = new AppError({
+        code: 'MODEL_UNAVAILABLE',
+        message: `图片理解模型调用失败（HTTP ${attempt.status}）`,
+        status: 503,
+        details: {
+          status: attempt.status,
+          upstream_status: attempt.status,
+          retryable: attempt.status >= 500,
+        },
+      });
+      if (originalError === null) originalError = error;
+      if (!isKeyRotationError(error)) throw error;
+      await attempt.body?.cancel().catch(() => {});
     }
+    if (!response) {
+      throw originalError;
+    }
+    const text = await response.text();
     const payload = JSON.parse(text) as {
       choices?: Array<{ message?: { content?: string | Array<{ text?: string }> } }>;
       usage?: { prompt_tokens?: number; completion_tokens?: number };

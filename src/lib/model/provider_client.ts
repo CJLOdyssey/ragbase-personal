@@ -48,6 +48,8 @@ export interface ProviderModelsOutcome {
   model_ids: string[];
   error_code: ErrorCode | null;
   message: string;
+  /** Upstream HTTP status when the provider answered with a non-2xx response. */
+  http_status?: number | null;
 }
 
 export interface ProviderConnectionOutcome {
@@ -55,6 +57,8 @@ export interface ProviderConnectionOutcome {
   latency_ms: number;
   error_code: ErrorCode | null;
   message: string;
+  /** Upstream HTTP status when the provider answered with a non-2xx response. */
+  http_status?: number | null;
   /** Dimension observed in a successful embedding response, when applicable. */
   embedding_dimension?: number | null;
 }
@@ -75,12 +79,14 @@ function failure(
   startedAt: number,
   errorCode: ErrorCode,
   message: string,
+  httpStatus?: number,
 ): ProviderConnectionOutcome {
   return {
     ok: false,
     latency_ms: latencySince(startedAt),
     error_code: errorCode,
     message,
+    ...(httpStatus !== undefined ? { http_status: httpStatus } : {}),
   };
 }
 
@@ -278,7 +284,7 @@ export async function testProviderConnection(
 
     if (!response.ok) {
       const mapped = statusFailure(response.status);
-      return failure(startedAt, mapped.code, mapped.message);
+      return failure(startedAt, mapped.code, mapped.message, response.status);
     }
 
     const read = await readTextWithLimit(response, MAX_RESPONSE_BYTES);
@@ -401,7 +407,13 @@ export async function listProviderModels(target: {
       });
       if (!response.ok) {
         const mapped = statusFailure(response.status);
-        return { ok: false, model_ids: [], error_code: mapped.code, message: mapped.message };
+        return {
+          ok: false,
+          model_ids: [],
+          error_code: mapped.code,
+          message: mapped.message,
+          http_status: response.status,
+        };
       }
       const read = await readTextWithLimit(response, MAX_RESPONSE_BYTES * 4);
       if ('tooLarge' in read) {

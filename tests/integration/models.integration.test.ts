@@ -607,6 +607,84 @@ async function startProvider(): Promise<LocalProvider> {
   return handle;
 }
 
+/**
+ * Minimal OpenAI-compatible provider that only accepts the given keys (401 for
+ * any other key) and records every request so multi-key rotation order can be
+ * asserted end to end.
+ */
+async function startMultiKeyProvider(validKeys: string[]): Promise<LocalProvider> {
+  let hitCount = 0;
+  const requests: ProviderRequestRecord[] = [];
+  const server = createServer(async (req: IncomingMessage, res: ServerResponse) => {
+    hitCount += 1;
+    const url = req.url ?? '';
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) {
+      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    }
+    let body: Record<string, unknown> = {};
+    try {
+      const raw = Buffer.concat(chunks).toString('utf8');
+      body = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+    } catch {
+      body = {};
+    }
+    requests.push({ method: req.method, url, headers: req.headers, body });
+    const rawAuth = req.headers.authorization ?? '';
+    const bearer = rawAuth.startsWith('Bearer ') ? rawAuth.slice('Bearer '.length) : '';
+    if (!validKeys.includes(bearer)) {
+      res.statusCode = 401;
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify({ error: { message: 'invalid api key' } }));
+      return;
+    }
+    if (req.method === 'GET' && url === '/v1/models') {
+      res.statusCode = 200;
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify({ data: [{ id: 'multi-key-chat' }] }));
+      return;
+    }
+    if (req.method === 'POST' && url === '/v1/chat/completions') {
+      if (body.stream === true) {
+        res.statusCode = 200;
+        res.setHeader('content-type', 'text/event-stream');
+        res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: 'OK' } }] })}\n\n`);
+        res.write(
+          `data: ${JSON.stringify({
+            choices: [],
+            usage: { prompt_tokens: 2, completion_tokens: 1, reasoning_tokens: 0 },
+          })}\n\n`,
+        );
+        res.write('data: [DONE]\n\n');
+        res.end();
+        return;
+      }
+      res.statusCode = 200;
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: 'OK' } }] }));
+      return;
+    }
+    res.statusCode = 404;
+    res.end('{}');
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address() as AddressInfo;
+  const handle: LocalProvider = {
+    origin: `http://127.0.0.1:${address.port}`,
+    baseUrl: `http://127.0.0.1:${address.port}/v1`,
+    hits: () => hitCount,
+    requests: () => requests,
+    close: async () => {
+      server.closeAllConnections();
+      await new Promise<void>((resolve, reject) => {
+        server.close((error) => (error ? reject(error) : resolve()));
+      });
+    },
+  };
+  providerServers.push(handle);
+  return handle;
+}
+
 const PROVIDER_API_KEY = 'synthetic-provider-live-key-123456';
 
 beforeAll(async () => {
@@ -803,6 +881,20 @@ describe('model services, models and reference protection APIs', () => {
       expect(patched.api_key_last4).toBe('4321');
       expect(patched.last_test_status).toBe('untested');
       expect(JSON.stringify(patched)).not.toContain(rotatedSecret);
+      // 编辑服务商填 Key 只更新主密钥本身，不清空重建密钥列表（id 保持不变）。
+      expect(patched.keys).toHaveLength(1);
+      expect(patched.keys?.[0]?.id).toBe(created.keys?.[0]?.id);
+      const rotatedKeyRow = await pool.query<{
+        api_key_ciphertext: string;
+        api_key_last4: string;
+      }>('SELECT api_key_ciphertext, api_key_last4 FROM model_service_keys WHERE service_id = $1', [
+        created.id,
+      ]);
+      expect(rotatedKeyRow.rows).toHaveLength(1);
+      expect(rotatedKeyRow.rows[0]?.api_key_last4).toBe('4321');
+      expect(decryptApiKey(rotatedKeyRow.rows[0]?.api_key_ciphertext as string)).toBe(
+        rotatedSecret,
+      );
 
       const rotatedRow = await pool.query<{ api_key_ciphertext: string }>(
         'SELECT api_key_ciphertext FROM model_services WHERE id = $1',
@@ -1379,6 +1471,11 @@ describe('model services, models and reference protection APIs', () => {
         wrongKeyService.id,
         'v1.invalid.invalid.invalid',
       ]);
+      // 运行时按启用密钥行解密，损坏的密文需要同时覆盖缓存列与密钥行。
+      await pool.query(
+        'UPDATE model_service_keys SET api_key_ciphertext = $2 WHERE service_id = $1',
+        [wrongKeyService.id, 'v1.invalid.invalid.invalid'],
+      );
       const corruptResponse = await testService(user.cookie, wrongKeyService.id, {
         model_type: 'chat',
       });
@@ -1955,17 +2052,19 @@ describe('model services, models and reference protection APIs', () => {
     expect(disabledFirst.status).toBe(200);
     const afterDisable = (await disabledFirst.json()) as ServiceBody;
     expect(afterDisable.api_key_last4).toBe('9999');
-    // 最后一个启用密钥不允许停用/删除
-    await expectError(
+    // 最后一个启用密钥不允许停用/删除，提示语与前端禁用开关 title / 原型 toast 保持一致
+    const lastKeyDisableError = await expectError(
       await patchServiceKey(user.cookie, created.id, secondKeyId, { enabled: false }),
       400,
       'MODEL_CONFIG_INVALID',
     );
-    await expectError(
+    expect(lastKeyDisableError.message).toContain('至少保留一把启用的密钥');
+    const lastKeyDeleteError = await expectError(
       await deleteServiceKey(user.cookie, created.id, secondKeyId),
       400,
       'MODEL_CONFIG_INVALID',
     );
+    expect(lastKeyDeleteError.message).toContain('至少保留一把启用的密钥');
     // 重新启用第一把，删除第二把后主密钥回到第一把
     expect(
       (await patchServiceKey(user.cookie, created.id, firstKeyId, { enabled: true })).status,
@@ -2032,5 +2131,132 @@ describe('model services, models and reference protection APIs', () => {
       max_output_tokens: 4096,
       capabilities: { caps: ['tools'] },
     });
+  });
+
+  it('rotates runtime calls across enabled keys on 401 in enabled order and keeps other keys on edit', async () => {
+    const goodOne = 'synthetic-good-key-3333';
+    const goodTwo = 'synthetic-good-key-4444';
+    const provider = await startMultiKeyProvider([goodOne, goodTwo]);
+    const user = await login('model-multi-key-rotation@example.test', { firstLogin: true });
+    const keyByLast4: Record<string, string> = {
+      '1111': 'synthetic-bad-key-1111',
+      '2222': 'synthetic-bad-key-2222',
+      '3333': goodOne,
+      '4444': goodTwo,
+      '5555': 'synthetic-bad-key-5555',
+      '6666': 'synthetic-bad-key-6666',
+    };
+    const created = await createServiceOk(user.cookie, {
+      provider_key: 'multi',
+      display_name: 'Multi Key Provider',
+      endpoints: [{ type: 'openai-chat', base_url: provider.baseUrl, is_default_chat: true }],
+      api_key: keyByLast4['1111'],
+    });
+    expect(created.keys).toHaveLength(1);
+    for (const key of [keyByLast4['2222'], goodOne]) {
+      const added = await createServiceKey(user.cookie, created.id, { api_key: key });
+      expect(added.status).toBe(201);
+    }
+    const orderedKeys = (await (await listServiceKeys(user.cookie, created.id)).json()) as Array<{
+      id: string;
+      api_key_last4: string;
+      enabled: boolean;
+    }>;
+    expect(orderedKeys).toHaveLength(3);
+    const orderedSecrets = orderedKeys.map((key) => keyByLast4[key.api_key_last4] as string);
+    const expectedAttempts = orderedSecrets.slice(0, orderedSecrets.indexOf(goodOne) + 1);
+    expect(expectedAttempts.length).toBeGreaterThan(1);
+
+    // 拉取模型：按启用顺序切换，直到遇到有效密钥。
+    const fetchResponse = await fetchServiceModels(user.cookie, created.id);
+    expect(fetchResponse.status).toBe(200);
+    expect(provider.requests().map((item) => item.headers.authorization)).toEqual(
+      expectedAttempts.map((secret) => `Bearer ${secret}`),
+    );
+
+    const chatModel = await createModelOk(user.cookie, {
+      service_id: created.id,
+      name: 'rotation-chat',
+      model_type: 'chat',
+    });
+
+    // 连接测试同样按顺序轮换。
+    const beforeTest = provider.requests().length;
+    const testResponse = await testService(user.cookie, created.id, { model_id: chatModel.id });
+    expect(testResponse.status).toBe(200);
+    expect(await testResponse.json()).toMatchObject({ ok: true, error_code: null });
+    expect(
+      provider
+        .requests()
+        .slice(beforeTest)
+        .map((item) => item.headers.authorization),
+    ).toEqual(expectedAttempts.map((secret) => `Bearer ${secret}`));
+
+    // 运行时解析出全部启用密钥，chat 调用在 401 后切到下一把。
+    const resolved = await resolveModelById(user.user.id, chatModel.id, 'chat');
+    expect(resolved.api_key).toBe(orderedSecrets[0]);
+    expect(resolved.api_keys).toEqual(orderedSecrets);
+    const beforeChat = provider.requests().length;
+    const answer = await completeTextWithModel(user.user.id, resolved, [
+      { role: 'user', content: 'ping' },
+    ]);
+    expect(answer).toBe('OK');
+    expect(
+      provider
+        .requests()
+        .slice(beforeChat)
+        .map((item) => item.headers.authorization),
+    ).toEqual(expectedAttempts.map((secret) => `Bearer ${secret}`));
+
+    // 编辑服务商提交 api_key：只更新主密钥，不清空其它密钥。
+    const editedResponse = await patchService(user.cookie, created.id, { api_key: goodTwo });
+    expect(editedResponse.status).toBe(200);
+    const edited = (await editedResponse.json()) as ServiceBody;
+    expect(edited.keys).toHaveLength(3);
+    expect(edited.keys?.map((key) => key.id).sort()).toEqual(
+      orderedKeys.map((key) => key.id).sort(),
+    );
+    expect(edited.api_key_last4).toBe('4444');
+    const beforeRefetch = provider.requests().length;
+    expect((await fetchServiceModels(user.cookie, created.id)).status).toBe(200);
+    expect(
+      provider
+        .requests()
+        .slice(beforeRefetch)
+        .map((item) => item.headers.authorization),
+    ).toEqual([`Bearer ${goodTwo}`]);
+
+    // 全部密钥都 401：返回原错误，不再继续重试。
+    const failing = await createServiceOk(user.cookie, {
+      provider_key: 'multi-fail',
+      display_name: 'Multi Key Failing',
+      endpoints: [{ type: 'openai-chat', base_url: provider.baseUrl, is_default_chat: true }],
+      api_key: keyByLast4['5555'],
+    });
+    expect(
+      (await createServiceKey(user.cookie, failing.id, { api_key: keyByLast4['6666'] })).status,
+    ).toBe(201);
+    const failingKeys = (await (await listServiceKeys(user.cookie, failing.id)).json()) as Array<{
+      api_key_last4: string;
+    }>;
+    const failingModel = await createModelOk(user.cookie, {
+      service_id: failing.id,
+      name: 'multi-key-fail-chat',
+      model_type: 'chat',
+    });
+    const beforeFail = provider.requests().length;
+    const failedResponse = await testService(user.cookie, failing.id, {
+      model_id: failingModel.id,
+    });
+    expect(failedResponse.status).toBe(200);
+    const failedBody = (await failedResponse.json()) as ConnectionResultBody;
+    expect(failedBody).toMatchObject({ ok: false, error_code: 'MODEL_CONFIG_INVALID' });
+    expect(failedBody.message).toContain('HTTP 401');
+    expect(
+      provider
+        .requests()
+        .slice(beforeFail)
+        .map((item) => item.headers.authorization),
+    ).toEqual(failingKeys.map((key) => `Bearer ${keyByLast4[key.api_key_last4] as string}`));
   });
 });

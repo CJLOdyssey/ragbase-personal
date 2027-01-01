@@ -82,6 +82,7 @@ function providerError(input: {
   message: string;
   retryable: boolean;
   cancelled?: boolean;
+  upstreamStatus?: number;
 }): AppError {
   return new AppError({
     code: input.code,
@@ -90,6 +91,7 @@ function providerError(input: {
     details: {
       retryable: input.retryable,
       ...(input.cancelled ? { cancelled: true } : {}),
+      ...(input.upstreamStatus !== undefined ? { upstream_status: input.upstreamStatus } : {}),
     },
   });
 }
@@ -120,6 +122,7 @@ function statusFailure(status: number): AppError {
       code: 'MODEL_CONFIG_INVALID',
       message: `服务地址返回重定向（HTTP ${status}），请直接填写最终 Base URL`,
       retryable: false,
+      upstreamStatus: status,
     });
   }
   if (status === 400 || status === 401 || status === 403 || status === 404 || status === 422) {
@@ -127,6 +130,7 @@ function statusFailure(status: number): AppError {
       code: 'MODEL_CONFIG_INVALID',
       message: `服务商拒绝请求（HTTP ${status}），请检查 API Key、模型名称和 Base URL`,
       retryable: false,
+      upstreamStatus: status,
     });
   }
   if (status === 429) {
@@ -134,12 +138,14 @@ function statusFailure(status: number): AppError {
       code: 'MODEL_UNAVAILABLE',
       message: '服务商限流（HTTP 429），请稍后重试',
       retryable: true,
+      upstreamStatus: status,
     });
   }
   return providerError({
     code: 'MODEL_UNAVAILABLE',
     message: `模型服务暂时不可用（HTTP ${status}）`,
     retryable: true,
+    upstreamStatus: status,
   });
 }
 
