@@ -1329,6 +1329,7 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
     );
   }
 
+  const kbAvatar = avatarFromSettings(kb.settings);
   const renderMoveTree = (excludeId?: string) => {
     const tree = excludeId ? buildFolderTree(collections, excludeId) : folderTree;
     return (
@@ -2157,8 +2158,13 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
 
       <aside className="fg-kb-right" aria-label="知识库信息">
         <div className="fg-kb-info-head">
-          <span className="fg-kb-avatar">
-            <Icon name="book-open" size={13} />
+          <span className={`fg-kb-avatar${kbAvatar ? ' has-img' : ''}`}>
+            {kbAvatar ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={kbAvatar} alt="" />
+            ) : (
+              <Icon name="book-open" size={13} />
+            )}
           </span>
           <span className="fg-kb-info-name" title={kb.name}>
             {kb.name}

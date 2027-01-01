@@ -17,6 +17,7 @@ export type DuplicatePolicy = 'reject' | 'skip' | 'overwrite' | 'keep';
 export const IMPORT_STEP_LABELS = ['选择文件', '参数设置', '数据预览', '确认上传'] as const;
 export const IMPORT_MAX_FILES = 5;
 export const IMPORT_MAX_FILE_BYTES = 20 * 1024 * 1024;
+export const IMPORT_MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 export const IMPORT_MAX_URLS = 10;
 /** 导入向导允许的分块大小范围（P02）；必须与后端 `MIN/MAX_CHUNK_SIZE` 一致，由守卫测试钉死。 */
 export const IMPORT_MIN_CHUNK_SIZE = 200;
@@ -65,6 +66,18 @@ export const IMPORT_FORMATS = [
   '.gif',
 ] as const;
 
+const importFormatLabels = (formats: readonly string[]): string =>
+  formats.map((ext) => ext.slice(1).toUpperCase()).join(' / ');
+const importImageFormats = IMPORT_FORMATS.filter((ext) => isImageImportName(`file${ext}`));
+const importDocumentFormats = IMPORT_FORMATS.filter((ext) => !isImageImportName(`file${ext}`));
+/**
+ * 拖拽区支持格式文案直接由 IMPORT_FORMATS 推导，与后端文件注册表保持一致，
+ * 覆盖 .gif 及全部纯文本别名（markdown/htm/tsv 等），避免文案漏列真实支持类型。
+ */
+export const IMPORT_FORMATS_HINT = `支持文档 ${importFormatLabels(importDocumentFormats)}，图片 ${importFormatLabels(importImageFormats)}`;
+/** 拖拽区数量与大小上限文案：与后端配额默认值（5 个 / 文档 20 MB / 图片 10 MB）对齐。 */
+export const IMPORT_LIMITS_HINT = `单次最多 ${IMPORT_MAX_FILES} 个文件，文档 ≤ ${IMPORT_MAX_FILE_BYTES / (1024 * 1024)} MB，图片 ≤ ${IMPORT_MAX_IMAGE_BYTES / (1024 * 1024)} MB`;
+
 export interface ImportPreviewChunk {
   q: string;
   a: string;
@@ -100,6 +113,10 @@ export function importFileFormat(name: string): string {
 
 export function validateImportFile(file: { name: string; size: number }): string | null {
   if (!isSupportedImportName(file.name)) return '不支持的文件类型';
+  if (isImageImportName(file.name)) {
+    if (file.size > IMPORT_MAX_IMAGE_BYTES) return '图片大小超过 10 MB';
+    return null;
+  }
   if (file.size > IMPORT_MAX_FILE_BYTES) return '文件大小超过 20 MB';
   return null;
 }

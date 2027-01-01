@@ -75,7 +75,28 @@ export function countMainChunks<
   return partitionChunkRows(rows).data.length;
 }
 
-/** 导出只包含已启用的主数据分块，补充索引不参与导出。 */
+/**
+ * 问答对分块判定：问答对提取产出的分块 metadata.qa=true，文本按首行问题、
+ * 其余行答案存储（`Q: 问题\nA: 答案`）；未带 metadata 但符合该文本格式的分块
+ * 同样按问答对识别，便于历史数据与手工导入内容按 q/a 两列导出。
+ */
+export function isQaPairChunk(chunk: { text: string; metadata?: unknown }): boolean {
+  const record = asMetadataRecord(chunk.metadata);
+  if (record?.qa === true) return true;
+  return /^Q:[^\n]*\nA:/.test(chunk.text);
+}
+
+/**
+ * 问答对分块导出拆列：首行作为 q 列，其余行合并为 a 列（保留原始换行，
+ * 便于无损还原分块文本）。非问答对分块不调用本函数，仍保持 q 列留空、a 列写正文。
+ */
+export function splitQaPairChunkText(text: string): [string, string] {
+  const lines = text.replace(/\r\n?/g, '\n').split('\n');
+  const [firstLine = '', ...rest] = lines;
+  return [firstLine, rest.join('\n')];
+}
+
+/** 导出只包含已启用的主数据分块，补充索引不参与导出；问答对分块按 q/a 两列输出。 */
 export function buildChunkExportRows(
   chunks: Array<{ text: string; enabled: boolean; metadata?: unknown }>,
   limit = Number.POSITIVE_INFINITY,
@@ -85,6 +106,10 @@ export function buildChunkExportRows(
     if (rows.length >= limit) break;
     if (!chunk.enabled) continue;
     if (isSupplementalIndexMetadata(chunk.metadata)) continue;
+    if (isQaPairChunk(chunk)) {
+      rows.push(splitQaPairChunkText(chunk.text));
+      continue;
+    }
     rows.push(['', chunk.text]);
   }
   return rows;

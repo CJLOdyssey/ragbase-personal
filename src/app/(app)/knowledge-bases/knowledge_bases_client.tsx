@@ -798,6 +798,7 @@ export function KnowledgeBasesClient() {
           <div className="fg-kb-grid">
             {sortedItems.map((kb) => {
               const checked = selectedIds.includes(kb.id);
+              const avatar = avatarFromSettings(kb.settings);
               const style = {
                 '--kb-delay': `${Math.min(sortedItems.indexOf(kb), 6) * 25}ms`,
               } as CSSProperties;
@@ -814,8 +815,13 @@ export function KnowledgeBasesClient() {
                   onKeyDown={(event) => handleCardKeyDown(event, kb)}
                 >
                   <div className="fg-kb-card-head">
-                    <span className="fg-kb-avatar">
-                      <Icon name="book-open" size={16} />
+                    <span className={`fg-kb-avatar${avatar ? ' has-img' : ''}`}>
+                      {avatar ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img src={avatar} alt="" />
+                      ) : (
+                        <Icon name="book-open" size={16} />
+                      )}
                     </span>
                     <span className="fg-kb-name" title={kb.name}>
                       {kb.name}

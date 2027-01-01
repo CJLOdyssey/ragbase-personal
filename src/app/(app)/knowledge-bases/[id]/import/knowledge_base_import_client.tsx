@@ -1,6 +1,6 @@
 'use client';
 
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Icon } from '@/components/icons';
@@ -16,6 +16,8 @@ import {
   IMAGE_INDEX_HINT,
   IMPORT_DEFAULT_CHUNK_SIZE,
   type ImportUiParams,
+  IMPORT_FORMATS_HINT,
+  IMPORT_LIMITS_HINT,
   IMPORT_MAX_CHUNK_SIZE,
   IMPORT_MIN_CHUNK_SIZE,
   importFileFormat,
@@ -179,6 +181,20 @@ function errInfo(error: unknown): { message: string; code: string } {
 }
 function errorRow(entry: SourceItem, message: string): SourceItem {
   return { ...entry, status: 'error', error: message };
+}
+/** 预览分块正文：保留换行；问答对分块分别渲染 q 与 a 两段，普通分块只渲染 q。 */
+function previewChunkParagraph(text: string): ReactNode {
+  if (!text) return null;
+  return (
+    <p>
+      {text.split('\n').map((line, lineIndex) => (
+        <span key={lineIndex}>
+          {lineIndex > 0 ? <br /> : null}
+          {line}
+        </span>
+      ))}
+    </p>
+  );
 }
 
 export function KnowledgeBaseImportClient({
@@ -933,12 +949,9 @@ export function KnowledgeBaseImportClient({
                 ) : (
                   <>
                     <span className="fgi-dz-title">点击或拖动文件到此处上传</span>
+                    <span className="fgi-dz-sub">{IMPORT_FORMATS_HINT}</span>
                     <span className="fgi-dz-sub">
-                      支持 PDF / DOCX / PPTX / XLSX / TXT / MD / CSV / JSON / HTML，图片支持 JPG /
-                      PNG / WebP
-                    </span>
-                    <span className="fgi-dz-sub">
-                      单次最多 5 个文件，文档 ≤ 20 MB，图片 ≤ 10 MB（{IMAGE_INDEX_HINT}）
+                      {IMPORT_LIMITS_HINT}（{IMAGE_INDEX_HINT}）
                     </span>
                   </>
                 )}
@@ -1621,14 +1634,8 @@ export function KnowledgeBaseImportClient({
                     ) : previewData.chunks.length ? (
                       previewData.chunks.map((chunk, index) => (
                         <div className="fgi-chunk" key={`${chunk.q.slice(0, 16)}-${index}`}>
-                          <p>
-                            {chunk.q.split('\n').map((line, lineIndex) => (
-                              <span key={lineIndex}>
-                                {lineIndex > 0 ? <br /> : null}
-                                {line}
-                              </span>
-                            ))}
-                          </p>
+                          {previewChunkParagraph(chunk.q)}
+                          {previewChunkParagraph(chunk.a)}
                         </div>
                       ))
                     ) : previewSource.text ? (
