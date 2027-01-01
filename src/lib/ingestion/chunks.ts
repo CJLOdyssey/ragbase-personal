@@ -8,8 +8,9 @@ import { getServerConfig } from '@/lib/config/server';
 import { isValidEmbeddingVector, toStoredEmbedding } from '@/lib/model/embedding_dimension';
 import { ModelGateway } from '@/lib/model/gateway';
 import { assertKbEmbeddingConfigured, resolveKbEmbeddingModel } from '@/lib/model/kb_models';
+import { buildLikeContainsPattern } from '@/lib/knowledge/validation';
 import type { PaginationDto } from '@/lib/knowledge/validation';
-import { MAX_CHUNK_INDEXES_PER_CHUNK } from '@/lib/shared/chunk_limits';
+import { MAX_CHUNK_INDEXES_PER_CHUNK, MAX_CHUNK_LIST_SIZE } from '@/lib/shared/chunk_limits';
 import { normalizeImportParams } from '@/lib/shared/import_params';
 import { hashChunkText } from './chunking';
 import { isSupplementalIndexMetadata, supplementalIndexSourceChunk } from './chunk_layers';
@@ -38,6 +39,10 @@ export interface ChunkListResult {
   indexes: ChunkDto[];
   /** 本资料全部补充索引行数（不含主数据），用于「数据 N 组 / 索引 M 组」计数。 */
   index_total: number;
+  /** 当前筛选条件下主数据分块的真实总数（无搜索时等于资料主数据分块数，超限时仍返回真实总数）。 */
+  total: number;
+  /** true 表示 total 超过 MAX_CHUNK_LIST_SIZE，仅前 MAX_CHUNK_LIST_SIZE 条可翻页访问，需搜索缩小范围。 */
+  truncated: boolean;
   pagination: PaginationDto;
 }
 
@@ -118,7 +123,9 @@ export async function listDocumentChunks(
   userId: string,
   documentId: string,
   query: ChunkListQuery,
+  options: { maxChunks?: number } = {},
 ): Promise<ChunkListResult> {
+  const maxChunks = Math.max(1, Math.floor(options.maxChunks ?? MAX_CHUNK_LIST_SIZE));
   const db = getDb();
   await assertOwnedActiveDocument(db, userId, documentId);
   const where = and(
@@ -126,19 +133,56 @@ export async function listDocumentChunks(
     eq(chunks.documentId, documentId),
     isNull(chunks.deletedAt),
   );
-  const mainWhere = and(where, sql`NOT ${autoIndexAliasCondition}`);
+  const searchPattern = query.q ? buildLikeContainsPattern(query.q) : null;
+  const searchFilter = searchPattern
+    ? sql`(${chunks.text} ILIKE ${searchPattern} ESCAPE '!' OR CAST(${chunks.id} AS text) ILIKE ${searchPattern} ESCAPE '!')`
+    : undefined;
+  const mainWhere = and(where, sql`NOT ${autoIndexAliasCondition}`, searchFilter);
   const [totalRow] = await db
     .select({ total: sql<number>`count(*)::int` })
     .from(chunks)
     .where(mainWhere);
   const total = Number(totalRow?.total ?? 0);
-  const rows = await db
-    .select()
-    .from(chunks)
-    .where(mainWhere)
-    .orderBy(asc(chunks.chunkIndex), asc(chunks.id))
-    .limit(query.page_size)
-    .offset((query.page - 1) * query.page_size);
+  const truncated = total > maxChunks;
+
+  // `focus_chunk_id` 让深链（搜索结果定位分块）在服务端分页下仍能回到目标分块所在页；
+  // 未命中当前筛选结果或超出可翻页窗口（默认前 MAX_CHUNK_LIST_SIZE 条）时退回请求页码（缺省 1）。
+  let effectivePage = query.page;
+  if (query.focus_chunk_id) {
+    const [focusRow] = await db
+      .select({ id: chunks.id, chunkIndex: chunks.chunkIndex })
+      .from(chunks)
+      .where(and(mainWhere, eq(chunks.id, query.focus_chunk_id)))
+      .limit(1);
+    if (focusRow) {
+      const [rankRow] = await db
+        .select({ rank: sql<number>`count(*)::int` })
+        .from(chunks)
+        .where(
+          and(
+            mainWhere,
+            sql`(${chunks.chunkIndex} < ${focusRow.chunkIndex} OR (${chunks.chunkIndex} = ${focusRow.chunkIndex} AND ${chunks.id} < ${focusRow.id}))`,
+          ),
+        );
+      const rank = Number(rankRow?.rank ?? 0);
+      if (rank < maxChunks) {
+        effectivePage = Math.floor(rank / query.page_size) + 1;
+      }
+    }
+  }
+
+  const offset = (effectivePage - 1) * query.page_size;
+  let rows: ChunkRow[] = [];
+  if (offset < maxChunks) {
+    const limit = Math.min(query.page_size, maxChunks - offset);
+    rows = await db
+      .select()
+      .from(chunks)
+      .where(mainWhere)
+      .orderBy(asc(chunks.chunkIndex), asc(chunks.id))
+      .limit(limit)
+      .offset(offset);
+  }
   const [aliasTotalRow] = await db
     .select({ total: sql<number>`count(*)::int` })
     .from(chunks)
@@ -162,15 +206,18 @@ export async function listDocumentChunks(
       )
       .orderBy(asc(chunks.chunkIndex), asc(chunks.id));
   }
+  const visibleTotal = Math.min(total, maxChunks);
   return {
     items: rows.map(toChunkDto),
     indexes: indexRows.map(toChunkDto),
     index_total: indexTotal,
+    total,
+    truncated,
     pagination: {
-      page: query.page,
+      page: effectivePage,
       page_size: query.page_size,
       total,
-      has_more: query.page * query.page_size < total,
+      has_more: offset + rows.length < visibleTotal,
     },
   };
 }

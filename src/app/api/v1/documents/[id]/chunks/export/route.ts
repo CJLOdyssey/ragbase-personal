@@ -39,10 +39,12 @@ export async function GET(
       let page = 1;
       let exported = 0;
       for (;;) {
-        const result = await listDocumentChunks(session.user.id, documentId, {
-          page,
-          page_size: 500,
-        });
+        const result = await listDocumentChunks(
+          session.user.id,
+          documentId,
+          { page, page_size: 500, q: null, focus_chunk_id: null },
+          { maxChunks: EXPORT_LIMIT },
+        );
         if (result.items.length === 0) break;
         for (const row of buildChunkExportRows(result.items, EXPORT_LIMIT - exported)) {
           rows.push(row);

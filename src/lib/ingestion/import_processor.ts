@@ -27,7 +27,6 @@ import {
   reindexChunks,
   type ExtraIndexSpec,
 } from './enrichment';
-import { captureIndexVersion } from './index_versions';
 import {
   normalizeImportParams,
   resolveEffectiveChunkParams,
@@ -544,18 +543,6 @@ async function commitSuccess(input: {
       await tx.insert(chunksTable).values(rows);
     }
     const now = new Date();
-    const parseConfig =
-      doc.parseConfigJson &&
-      typeof doc.parseConfigJson === 'object' &&
-      !Array.isArray(doc.parseConfigJson)
-        ? (doc.parseConfigJson as Record<string, unknown>)
-        : {};
-    await captureIndexVersion(tx, {
-      userId: input.userId,
-      documentId: input.documentId,
-      kbId: job.kbId,
-      parseConfigJson: parseConfig,
-    });
     await tx
       .update(documentsTable)
       .set({
@@ -656,27 +643,6 @@ async function commitChunkRebuildSuccess(input: {
         indexStatus: 'indexed',
       })
       .where(and(eq(chunksTable.id, input.chunkId), eq(chunksTable.userId, input.userId)));
-    const [docForVersion] = await tx
-      .select({
-        kbId: documentsTable.kbId,
-        parseConfigJson: documentsTable.parseConfigJson,
-      })
-      .from(documentsTable)
-      .where(and(eq(documentsTable.id, chunk.documentId), eq(documentsTable.userId, input.userId)))
-      .limit(1);
-    if (docForVersion) {
-      await captureIndexVersion(tx, {
-        userId: input.userId,
-        documentId: chunk.documentId,
-        kbId: docForVersion.kbId,
-        parseConfigJson:
-          docForVersion.parseConfigJson &&
-          typeof docForVersion.parseConfigJson === 'object' &&
-          !Array.isArray(docForVersion.parseConfigJson)
-            ? (docForVersion.parseConfigJson as Record<string, unknown>)
-            : {},
-      });
-    }
     await tx
       .update(importJobsTable)
       .set({

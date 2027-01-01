@@ -615,7 +615,7 @@ API 语义：`GET/PATCH /api/v1/settings/retrieval` 仅读写当前用户行；�
 | `chunks` | `chunks_auto_index_source_idx`（partial）、`chunks_document_chunk_unique`（partial）、`chunks_kb_enabled_idx`、`chunks_user_kb_idx`、`chunks_embedding_hnsw_idx`（HNSW `halfvec_cosine_ops`）、`chunks_text_fts_idx`（GIN `to_tsvector('simple', text)`） |
 | `cleanup_jobs` | `cleanup_jobs_user_status_idx`、`cleanup_jobs_status_updated_idx`、`cleanup_jobs_active_resource_unique`（partial: `(resource_type, resource_id) WHERE status IN ('queued','running','failed')`） |
 | `import_jobs` | `import_jobs_user_kb_created_idx`、`import_jobs_user_status_idx` |
-| `index_versions` | `index_versions_document_version_unique`、`index_versions_user_document_idx` |
+| `index_versions`（表结构暂留；应用接口与读写引用已移除，B24D/T82） | `index_versions_document_version_unique`、`index_versions_user_document_idx` |
 | `model_services` | `model_services_user_created_idx`、`model_services_user_provider_url_unique`（partial） |
 | `model_service_endpoints` | `model_service_endpoints_service_type_unique`、`model_service_endpoints_default_chat_unique`（partial: `WHERE is_default_chat = true`）、`model_service_endpoints_service_created_idx` |
 | `models` | `models_service_name_type_unique`（partial）、`models_user_service_idx` |

@@ -88,6 +88,8 @@ export interface ChunkDto {
 export interface ChunkListQuery {
   page: number;
   page_size: number;
+  q: string | null;
+  focus_chunk_id: string | null;
 }
 
 export interface UpdateChunkPatch {
@@ -680,7 +682,20 @@ export function parseChunkListQuery(url: URL): ChunkListQuery {
   if (!pageSize.success) {
     throw validationError(mapZodIssues(pageSize.error));
   }
-  return { page: page.data, page_size: pageSize.data };
+  const qRaw = params.get('q');
+  if (qRaw !== null && Array.from(qRaw.trim()).length > MAX_QUERY_LENGTH) {
+    throw validationError([
+      { field: 'q', message: `搜索关键词不能超过 ${MAX_QUERY_LENGTH} 个字符` },
+    ]);
+  }
+  const q = qRaw?.trim() ?? '';
+  const focusChunkId = parseOptionalUuidQuery(params, 'focus_chunk_id') ?? null;
+  return {
+    page: page.data,
+    page_size: pageSize.data,
+    q: q === '' ? null : q,
+    focus_chunk_id: focusChunkId,
+  };
 }
 
 const updateChunkSchema = z

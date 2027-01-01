@@ -176,7 +176,7 @@
 
 ```
 S1 入库：解析 ──[6.2.1 d 语义标注 / 6.4 知识增强（宜级 6.4.1b/c、6.4.2c、6.4.3b-e、6.4.4b/c）]──▶ 切分 ──[6.3.1 d 自定义规则]──▶ 索引 ──[6.5.1 e/f 框架接入/多模态]──▶ 可检索
-S2 维护：编辑/重建 ──[6.5.4 b 索引版本回溯]──▶ 可回滚的索引版本
+S2 维护：编辑/重建 ──[6.5.4 b 索引版本回溯（已移除）]──▶ 当前可检索索引
 S3 问答：问题 ──[7.1.1 c 上下文改写 / 7.1.2 b 意图分类]──▶ 检索 ──[7.2.2 d 去重质量 / 7.2.2 e 图谱]──▶ 融合 ──[7.3.2 c 级联排序]──▶ 生成 ──[7.4.2 b 置信度]──▶ 输出
 S4 评测：补充 nDCG/faithfulness/citation P/R，让 6.2 与 7.x 的改动可对比
 ```
@@ -213,7 +213,7 @@ S4 评测：补充 nDCG/faithfulness/citation P/R，让 6.2 与 7.x 的改动可
 | 6.4.4 c | 合并冲突属性并补缺失，形成统一实体表达 | 入：多源实体属性｜出：统一实体 | 缺失 | 无 |
 | 6.5.1 e | 向量检索工具或框架接入 | 入：向量库/检索框架｜出：统一检索调用 | 部分 | 直接用 pgvector SQL（`src/lib/retrieval/service.ts`），未抽象检索框架层 |
 | 6.5.1 f | 多模态向量索引构建 | 入：多模态向量｜出：多模态索引 | 缺失 | 无 |
-| 6.5.4 b | 索引版本控制（版本回溯） | 入：旧版本号｜出：可回滚的索引版本 | 达标 | 迁移 0023 新增 `index_versions`（文档内递增版本号、chunks 全字段含向量、`parse_config_json`、`restored_from_version`）；入库/重建成功同事务追加版本；`GET /documents/{id}/index-versions` 与 `POST /documents/{id}/index-versions/{version}/restore` 回滚并追加新版本，导入/重建进行中返回 409；`src/lib/ingestion/index_versions.ts`、`tests/unit/batch10_index_enhancement.test.ts` |
+| 6.5.4 b | 索引版本控制（版本回溯） | 入：旧版本号｜出：可回滚的索引版本 | 不达标（已移除） | 2026-12-29 曾以迁移 0023 `index_versions` 与列表/回滚接口实现；2027-01-01 B24D/T82 因前端无入口且 FastGPT 无对应接口，清理路由/服务/契约/导入写入死代码，`index_versions` 表结构暂留但应用读写引用清零，不再宣称达标 |
 
 ### 5. 检索生成侧「宜」级条款（第 7 章）
 
@@ -261,7 +261,7 @@ S4 评测：补充 nDCG/faithfulness/citation P/R，让 6.2 与 7.x 的改动可
 | 2 | 生成结果置信度（已补齐，2026-12-29） | 7.4.2 b | 入：回答 + 引用｜出：置信度标（或"无依据"） | 低置信度有可见提示，不静默当正常答案——证据见 `output/eval_v2_batch10_rerank.json` 的 `answer_confidence` 与 `tests/unit/batch10_index_enhancement.test.ts` |
 | 3 | 上下文改写（指代消解）（已补齐，2026-12-29） | 7.1.1 c | 入：问题 + 近轮对话｜出：独立可检索问题 | 多轮追问的 Recall@5 提升；改写失败回落原句——证据见 `output/eval_v2_multiturn.json` 与 `tests/unit/query_rewrite.test.ts` |
 | 4 | 意图分类与拒识 | 7.1.2 b | 入：问题｜出：意图标签 → 路由 | 超范围问题被识别并给引导，不硬答 |
-| 5 | 索引版本回溯（已补齐，2026-12-29） | 6.5.4 b | 入：版本号｜出：可回滚索引 | 回滚后检索结果可复现——证据见 `src/lib/ingestion/index_versions.ts` 与 `tests/unit/batch10_index_enhancement.test.ts` |
+| 5 | 索引版本回溯（已移除，2026-12-29 曾补齐→2027-01-01 移除） | 6.5.4 b | 入：版本号｜出：可回滚索引（已移除） | 已移除：前端无入口且 FastGPT 无对应 `documents/[id]/index-versions` 系列路由；路由/服务/契约/导入写入与死代码清零，`index_versions` 表结构暂留（B24D/T82，ADR-0075） |
 | 6 | 切分规则扩展（分隔符/语义边界）（已补齐，2026-12-29） | 6.3.1 d | 入：规则配置｜出：对应分块 | 规则生效且引用元数据不丢——证据见 `chunk_pipeline.ts` 与 `tests/unit/batch10_index_enhancement.test.ts` |
 
 ### 8. 与既有文档的关系
@@ -281,3 +281,4 @@ S4 评测：补充 nDCG/faithfulness/citation P/R，让 6.2 与 7.x 的改动可
 | 2026-12-29 | 7.1.1 c 上下文改写 → 达标（与应级 7.1.1 b/§7 上下文改写补齐同步） | `src/lib/retrieval/query_rewrite.ts`、§1 §7 上下文改写条 |
 | 2026-12-29 | 6.2.1 c / 6.2.2 a / 6.3.2 a、7.1.2 a、7.1.3 → 达标；6.3.2 b → 部分；7.1.2 b 补超范围判定；§6 补齐条目 2/3/6 标记已补齐并附证据；前沿表「Agentic 检索」改部分 | `src/lib/ingestion/{document_parser,markdown_extraction,html_extraction,chunking}.ts`、`src/lib/retrieval/{query_plan,service}.ts`、`tests/fixtures/ai_eval_v2_query_plan.json`、`output/{eval_v2_batch9,eval_v2_decompose_off,eval_v2_decompose_on,table_layout_before,table_layout_after}.json` |
 | 2026-12-29 | 6.3.1 a / 6.3.1 d / 6.4.1 a / 6.5.4 b / 7.2.2 d / 7.4.2 b → 达标；6.4.2 a/b → 部分；§6 知识增强条目 4 与 §7 宜级条目 1/2/5/6 标记已补齐（附评测与单测证据） | `src/lib/{ingestion/{import_processor,chunk_pipeline,index_versions},retrieval/{scoring,service},chat/confidence}.ts`、迁移 0023、`output/eval_v2_batch10*.json`、`tests/unit/batch10_index_enhancement.test.ts` |
+| 2027-01-01 | 6.5.4 b 索引版本回溯标记已移除（前端无入口且 FastGPT 无对应；路由/服务/契约/导入写入清理，`index_versions` 表结构暂留） | B24D/T82、ADR-0075 |

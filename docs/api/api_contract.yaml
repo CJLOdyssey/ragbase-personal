@@ -757,50 +757,6 @@ components:
                 nullable: true
             required: [document_id, name, size_bytes]
 
-    IndexVersion:
-      type: object
-      description: 文档级索引版本快照（仅元数据，不含分块正文快照）
-      properties:
-        id:
-          type: string
-          format: uuid
-        document_id:
-          type: string
-          format: uuid
-        kb_id:
-          type: string
-          format: uuid
-        version_no:
-          type: integer
-          minimum: 1
-          description: 文档内从 1 递增的版本号
-        restored_from_version:
-          type: integer
-          nullable: true
-          description: 该版本由回滚产生时记录被回滚到的版本号；正常导入/重建为 null
-        chunk_count:
-          type: integer
-        parse_config_json:
-          type: object
-          additionalProperties: true
-        created_at:
-          type: string
-          format: date-time
-    IndexVersionList:
-      type: object
-      properties:
-        items:
-          type: array
-          items:
-            $ref: '#/components/schemas/IndexVersion'
-    IndexVersionRestoreResult:
-      type: object
-      properties:
-        restored_from_version:
-          type: integer
-          minimum: 1
-        version:
-          $ref: '#/components/schemas/IndexVersion'
     ChatMemoryRef:
       type: object
       required: [id, content]
@@ -3530,98 +3486,29 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-  /documents/{id}/index-versions:
-    get:
-      tags: [document]
-      summary: 列出资料的索引版本快照（按版本号倒序，仅元数据）
-      description: 需登录。每次导入/重建/分块重建成功提交或回滚成功后追加一个版本；返回该资料全部版本（最多 100 条），最新在前。资料不存在、已删除或属于他人返回 404 DOCUMENT_NOT_FOUND。
-      parameters:
-        - $ref: '#/components/parameters/ResourceId'
-      responses:
-        '200':
-          description: 索引版本列表
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/IndexVersionList'
-        '401':
-          description: 未登录（UNAUTHENTICATED）
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '404':
-          description: 资料不存在、已删除或属于他人（DOCUMENT_NOT_FOUND）
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-  /documents/{id}/index-versions/{version}/restore:
-    post:
-      tags: [document]
-      summary: 回滚资料索引到指定版本号（原子替换分块并追加回滚记录）
-      description: 需登录并携带同源 Origin 或 Sec-Fetch-Site。锁定资料行后校验无 queued/running 进行中导入或重建任务（否则 409 CONFLICT）；用目标版本快照原子替换当前 chunks（含向量）、恢复解析配置并把资料置 indexed，同时追加一条 restored_from_version=目标版本 的新版本记录，历史版本不删除。回滚后同一检索请求得到与目标版本一致的候选分块与排序结果。版本号非正整数返回 400 VALIDATION_FAILED，资料或版本不存在返回 404（DOCUMENT_NOT_FOUND / RESOURCE_NOT_FOUND）。
-      parameters:
-        - $ref: '#/components/parameters/ResourceId'
-        - name: version
-          in: path
-          required: true
-          schema:
-            type: integer
-            minimum: 1
-          description: 目标索引版本号
-      responses:
-        '200':
-          description: 回滚成功，返回新版本记录
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/IndexVersionRestoreResult'
-        '400':
-          description: 资料 ID 或版本号非法（VALIDATION_FAILED）
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '401':
-          description: 未登录（UNAUTHENTICATED）
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '403':
-          description: 写请求来源校验失败（FORBIDDEN）
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '404':
-          description: 资料不存在（DOCUMENT_NOT_FOUND）或索引版本不存在（RESOURCE_NOT_FOUND）
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '409':
-          description: 资料有进行中的导入或重建任务（CONFLICT）
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '503':
-          description: 服务暂不可用（SERVICE_UNAVAILABLE）
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
   /documents/{id}/chunks:
     get:
       tags: [document]
-      summary: 资料分块列表
-      description: 登录后仅可查看本人 active 知识库内未删除资料的分块；仅返回主数据分块（不含 metadata.auto_index_kind 为 question/summary/custom 的补充索引行），按 chunk_index 升序稳定分页；pagination.total 为主数据分块数且与资料 chunk_count 一致。补充索引通过 indexes 返回当前页主数据对应的只读行，index_total 为资料全部补充索引行数；因此资料详情「数据 N 组 / 索引 M 组」= pagination.total + index_total。跨用户/不存在统一 404 DOCUMENT_NOT_FOUND，不返回已软删除分块。重建期间旧分块仍可列出但 index_status=stale。
+      summary: 资料分块列表（服务端分页与关键词搜索，超限明示截断）
+      description: 登录后仅可查看本人 active 知识库内未删除资料的分块；仅返回主数据分块（不含 metadata.auto_index_kind 为 question/summary/custom 的补充索引行），按 chunk_index 升序、id 升序稳定分页。可选 q 对分块正文或分块 ID 做不区分大小写的包含搜索（trim 后最多 80 字符，LIKE 通配符按字面匹配）；可选 focus_chunk_id 定位目标分块所在页（命中当前筛选结果且位于可翻页窗口内时覆盖 page，未命中或超出窗口时按 page 处理）。total 为当前筛选条件下主数据分块的真实总数（无 q 时与资料 chunk_count 一致，并等于 pagination.total）；truncated=true 表示 total 超过 2000，仅前 2000 条分块可通过分页访问（page_size 仍为 1–100、默认 20，has_more 以可翻页窗口为界），页面需明确提示已截断并引导搜索缩小范围。补充索引通过 indexes 返回当前页主数据对应的只读行，index_total 为资料全部补充索引行数（不随 q 变化）；因此资料详情「数据 N 组 / 索引 M 组」= 无搜索时的 total + index_total。跨用户/不存在统一 404 DOCUMENT_NOT_FOUND，不返回已软删除分块。重建期间旧分块仍可列出但 index_status=stale。
       parameters:
         - $ref: '#/components/parameters/ResourceId'
         - $ref: '#/components/parameters/Page'
         - $ref: '#/components/parameters/PageSize'
+        - name: q
+          in: query
+          required: false
+          schema:
+            type: string
+            maxLength: 80
+          description: 可选关键词（trim 后最多 80 字符），按分块 text 或 id 做不区分大小写的包含匹配；空白视为未提供，超长返回 400 VALIDATION_FAILED
+        - name: focus_chunk_id
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+          description: 可选目标分块 ID（UUID）；命中当前筛选结果且位于前 2000 条窗口内时返回其所在页，否则按 page 处理；非法 UUID 返回 400 VALIDATION_FAILED
       responses:
         '200':
           description: 分块列表
@@ -3642,11 +3529,17 @@ paths:
                       $ref: '#/components/schemas/Chunk'
                   index_total:
                     type: integer
-                    description: 资料全部补充索引行数（不含主数据分块）
+                    description: 资料全部补充索引行数（不含主数据分块，不随 q 变化）
+                  total:
+                    type: integer
+                    description: 当前筛选条件下主数据分块真实总数（无 q 时与资料 chunk_count 一致，等于 pagination.total；超过 2000 时仍为真实值）
+                  truncated:
+                    type: boolean
+                    description: total 是否超过 2000；true 表示仅前 2000 条分块可翻页访问，页面需提示已截断并用搜索缩小范围
                   pagination:
                     $ref: '#/components/schemas/Pagination'
         '400':
-          description: ID 或分页参数非法（VALIDATION_FAILED）
+          description: ID、分页参数、搜索关键词或定位分块参数非法（VALIDATION_FAILED）
           content:
             application/json:
               schema:

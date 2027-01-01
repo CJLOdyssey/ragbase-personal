@@ -301,6 +301,8 @@
 
 `DocumentDto` 新增 `parse_config`（对象，资料当前解析/分块参数）与 `raw_text_length`（整数）；`GET /api/v1/documents/{id}` 的详情响应额外包含 `raw_text`（字符串或 null，自定义文本资料保留的原始文本，其他来源无安全原文时为 null；仍不返回私有 `oss_key`）。其他列表/写接口响应不返回 `raw_text`。分块编辑、重建参数校验与幂等语义沿用既有接口，不新增路由/错误码/迁移。
 
+`GET /api/v1/documents/{id}/chunks` 支持服务端分页与关键词搜索：查询参数 `q`（trim 后最多 80 字符，按分块正文或 ID 不区分大小写包含匹配）与 `focus_chunk_id`（UUID，深链定位目标分块所在页）；响应顶层返回 `total`（当前筛选下真实总数，等于 `pagination.total`）与 `truncated`（`total > 2000` 时仅前 2000 条分块可翻页访问，页面需明确提示已截断并引导搜索缩小范围），`index_total` 仍为资料全量补充索引数。
+
 #### 8.8 资料标签筛选与批量标签下线
 
 `GET /api/v1/knowledge-bases/{kbId}/documents` 与 `GET /api/v1/documents` 的 `tag` 查询参数已删除，传入按未知参数忽略；`POST /api/v1/documents/batch` 仅支持 `delete`/`move`，`add_tags`/`remove_tags` 动作与 `tags` 字段按严格 schema 返回 400 `VALIDATION_FAILED`。单条 `PATCH /api/v1/documents/{id}` 的 `tags` 编辑保留。
@@ -335,6 +337,6 @@
 - 索引增强（T44）：`RAG_INDEX_ENRICHMENT_ENABLED`（默认 `true`）且导入参数 `auto_indexes=true`（默认改为 `true`）时，入库为每个分块生成 1 条摘要与最多 3 条潜在问题并向量化写入独立索引行（`chunk_index>=100000`，`metadata` 含 `auto_index_kind=summary|question`、`auto_index_source_chunk=源分块序号`）。单分块生成或向量化失败仅降级跳过并记 `import.index_enrichment_failed` 告警，不阻断主入库；全部完成后记 `import.index_enrichment` 统计。检索命中索引行时仅在源分块自身通过阈值的前提下折算为源分块的排序增强分（索引行不参与阈值准入），再参与排序与引用（不把模型生成的问题/摘要当引用正文），源分块已删除/禁用则丢弃该命中。
 - 检索去重与质量分（T46 7.2.2 d）：融合排序与重排候选池按正文归一化重复度去重（整串相等、长文本相互包含或字符 3-gram 包含度 ≥ 0.90 视为重复，保留排序靠前者），重复分块不再占 TopK；`retrieval.search` 日志新增 `deduped_count`、`auto_index_hit_count`。引用与检索日志 `sources` 新增 `quality_score`（0–1：`0.80×相关度分 + 0.12×来源结构完整度 + 0.08×关键词/向量双路一致性`）与 `matched_via`（`chunk`/`auto_index_question`/`auto_index_summary`）；历史日志缺字段时分别回退 `similarity` 与 `chunk`。
 - 回答置信度（T46 7.4.2 b）：`chat_runs.confidence_json` 持久化，`ChatRun.confidence` 与 SSE `done` 事件 `confidence` 返回 `{level, score, reason, notice}`；`score = 前 3 条引用的 (0.75×similarity + 0.25×quality_score) 均值 × 引用接地系数（正文含有效 [n] 记 1，否则 0.85）`，`>=0.80 high`、`>=0.60 medium`、其余 `low`；直答/无命中/无引用为 `none`。`low` 时在回答正文末尾追加固定用户可见提示并随 `delta` 帧下发，不静默当正常答案。
-- 索引版本回溯（T46 6.5.4 b）：新增 `GET /api/v1/documents/{id}/index-versions`（按版本号倒序，最多 100 条，仅元数据）与 `POST /api/v1/documents/{id}/index-versions/{version}/restore`（锁定资料行；有 queued/running 任务返回 `409 CONFLICT`；按快照原子替换 chunks 与向量、恢复解析配置并置 `indexed`，追加一条 `restored_from_version` 新版本，历史版本保留）。版本在导入/重建/分块重建成功提交的同一事务中追加（`version_no` 文档内从 1 递增）。非正整数版本号返回 `400 VALIDATION_FAILED`；资料/版本不存在返回 `404 DOCUMENT_NOT_FOUND`/`RESOURCE_NOT_FOUND`。
+- ~~索引版本回溯（T46 6.5.4 b）：新增 `GET /api/v1/documents/{id}/index-versions` 与 `POST /api/v1/documents/{id}/index-versions/{version}/restore`~~（已移除：2027-01-01 B24D/T82 清理前端无入口且 FastGPT 无对应的未引用路由与服务；`index_versions` 表结构暂留，应用读写引用清零）
 - 切分规则扩展（T46 6.3.1 d）：`chunk_split_mode` 新增 `sentence`（按中英文句末标点/换行优先切分再由 chunk_size 兜底）与 `heading`（按 Markdown 标题分节，标题写入 `metadata.heading`，其余来源元数据不丢），需 `chunk_setting_mode=custom` 且触发方式为 `forceChunk` 或正文超过 `chunk_trigger_min_size` 时才分多块（与既有 FastGPT 对齐行为一致）。
-- 迁移 `0023_index_enrichment_versions_confidence.sql`；契约新增 `AnswerConfidence`、`IndexVersion`、`IndexVersionList`、`IndexVersionRestoreResult`，`Citation` 与 `ChatSseDoneData` 字段扩展。不新增错误码。
+- 迁移 `0023_index_enrichment_versions_confidence.sql`；契约新增 `AnswerConfidence`（`IndexVersion`/`IndexVersionList`/`IndexVersionRestoreResult` 已由 2027-01-01 B24D/T82 移除），`Citation` 与 `ChatSseDoneData` 字段扩展。不新增错误码。

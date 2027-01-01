@@ -95,6 +95,7 @@
 | ADR-0072 | 索引增强别名与源分块分池取候选（批次 13 T47） |
 | ADR-0073 | 冻结 v1 评测集不改，新建 v1.1 修正评测注记并重跑（批次 20） |
 | ADR-0074 | 知识库搜索测试参数化与不落库，历史仅取独立测试日志（B22C/T68，取代 ADR-0068） |
+| ADR-0075 | 资料分块服务端分页/搜索/截断提示、导入向导取消接入与移除索引版本回溯死代码（B24D/T80、T82，废止 ADR-0069 第 4 项） |
 
 已接受条目不可改写；被取代的条目在其「复审条件」中注明后仍保留。
 
@@ -1198,7 +1199,7 @@ AMD `DeepSeek-V4.1-Flash` 真实流式成功（首事件/首内容 9884ms、总 
   - 消融：enrichment off `output/eval_v2_batch10_enrichment_off.json` 与 on `output/eval_v2_batch10.json` 检索指标相同（no_hit=0.3333、R@1=0.8816、R@5=1.0、MRR=0.9605），引用准确率 0.9211 vs 0.8421（单轮回答随机波动）。拆解对照 `decompose_off/on` cross_doc Recall@5 0.75→1.0。
   - 多轮 `output/eval_v2_batch10_multiturn.json` 本轮改写 6/12 生效（6 题上游返回空），Recall@5 0.5833→0.75，低于批次 8 的 12/12，属上游模型波动/限制并已记录。
   - 单测 `tests/unit/batch10_index_enhancement.test.ts` 10 例、定向 6 文件 57 例通过；`npx tsc --noEmit`、改动 TS ESLint `--max-warnings=0`、Prettier、`api_contract.yaml` 66 paths/42 schemas、`api_contract_guard`/`docs_structure_guard` 通过。
-- 复审条件：更换主对话/重排/嵌入模型需重跑全套评测并复核置信度阈值与 quality_score 权重；若生产默认关闭索引增强，需把 `auto_indexes` 默认值与 UI 勾选同步改回；索引版本快照体积随分块数线性增长，若单文档分块数上千或版本数上百需改为对象存储归档。
+- 复审条件：更换主对话/重排/嵌入模型需重跑全套评测并复核置信度阈值与 quality_score 权重；若生产默认关闭索引增强，需把 `auto_indexes` 默认值与 UI 勾选同步改回；索引版本快照体积随分块数线性增长，若单文档分块数上千或版本数上百需改为对象存储归档。（ADR-0075 已废止本条索引版本回溯决定：前端无入口且 FastGPT 无对应，路由/服务/契约/写入清理，`index_versions` 表结构暂留。）
 
 ## ADR-0070：T36 新索引真实评测复跑口径与非重排候选池挤占发现（批次 12 收尾）
 
@@ -1265,3 +1266,16 @@ AMD `DeepSeek-V4.1-Flash` 真实流式成功（首事件/首内容 9884ms、总 
 - 影响：`src/lib/retrieval/{validation,service,logs}.ts`、`src/lib/chat/prompts.ts`（导出 `truncateToTokenBudget`）、`src/app/api/v1/knowledge-bases/[id]/search/route.ts`、`src/lib/ui/kb_detail.ts`、`src/app/(app)/knowledge-bases/[id]/knowledge_base_detail_client.tsx`、删除 `src/lib/retrieval/kb_search_config.ts`、`tests/unit/{ui_kb_detail,retrieval_scoring,query_optimize}.test.ts`、`tests/integration/retrieval.integration.test.ts`、`docs/api/{api_contract.yaml,api.md}`、`docs/{platform/architecture.md,engineering/decisions.md,status/development_task_queue.md}`。
 - 证据：定向单测 `ui_kb_detail`/`retrieval_scoring`/`query_optimize` 3 文件 63 例通过；`tests/integration/retrieval.integration.test.ts` 10 例通过（含 11 字段请求覆盖不落库、缺省回落应用级配置、带 `session_id` 问答日志不出现在测试历史）；`npx tsc --noEmit`、改动文件 ESLint/Prettier、`api_contract_guard`/`docs_structure_guard`/`prototype_preview_param` 守卫通过；锁定原型 sha256 复核为 `43e392188eaa2ea9a89baba06b0605f52113d934df077e01f319adde64d9ad4a`。三视口（1440×900、1000×760、390×844）改前/改后对比板见 `output/b22c_t68/boards/`（默认值/搜索过滤/本次结果/刷新不落库 4 组），已于 2027-01-01 用户回复「通过」拍板，回写台账并提交推送。本地 4GiB 主机 `next build` 被 OOM Kill，截图改用同工作区 next dev 服务拍摄，生产构建交由 CI。
 - 复审条件：若后续要求把搜索测试参数按知识库或个人持久化，须另立批次并新增显式配置接口/页面（锁定原型设置中心只有 account/preferences/data 三页，不得偷加 `/settings/retrieval` 页面或路由）；若新增/调整检索表单字段须同步更新请求校验、契约双向守卫与原型外缺口登记。
+
+## ADR-0075：资料分块服务端分页/搜索/截断提示、导入向导取消接入与移除索引版本回溯死代码（B24D/T80、T82）
+
+- 背景：资料详情分块列表原串行拉取最多 20 页 × 100 条（2000 条）后在本地过滤，长资料既拉不全也无超限提示；导入向导删除排队/处理中项只从前端列表移除，后台导入任务继续执行；索引版本回溯接口（`documents/[id]/index-versions` 系列）前端无入口，对照 FastGPT（commit be549b4dfd551d43238c8c524ccfe04a6a69520b）也无对应接口与页面，已成未引用死代码。
+- 决定：
+  1. `GET /api/v1/documents/{id}/chunks` 改为服务端分页 + 关键词搜索：查询参数 `q`（trim 后 ≤80 字符，按分块正文或 ID 不区分大小写包含匹配，LIKE 通配符按字面转义）与 `focus_chunk_id`（UUID，深链定位目标分块所在页）；响应新增顶层 `total`（当前筛选下真实总数）与 `truncated`（`total > 2000`），`pagination.total` 与 `total` 一致、`has_more` 以可翻页窗口为界；仅前 2000 条主数据分块可通过分页访问，`index_total` 仍为资料全量补充索引数；导出接口保留独立 50000 条上限窗口。
+  2. 资料详情页改为每页 20 条、搜索输入 280ms 防抖调服务端 `q`、底部复用原型 `.fg-coll-pagination` 分页；`truncated=true` 时在列表上方按 FastGPT `DataCard` 口径提示「已截断」并引导用搜索缩小范围；增删改后按服务端结果刷新当前页或跳到最后页，深链 `?chunk=&edit=1` 通过 `focus_chunk_id` 定位。
+  3. 导入向导删除 `processing` 且已有 `jobId` 的来源项前调用 `POST /api/v1/import-jobs/{id}/cancel`，成功或任务已终态（409）才从列表移除，其它错误保留该行并提示重试；取消后任务终止、未索引资料软删且不产生分块。
+  4. 移除前端无入口且 FastGPT 无对应的索引版本回溯路由（`GET /documents/{id}/index-versions`、`POST /documents/{id}/index-versions/{version}/restore`）、`src/lib/ingestion/index_versions.ts`、导入/分块重建提交中的版本快照写入、契约与文档对应条目；`index_versions` 表结构与迁移 0023 暂留（本轮无迁移授权，应用读写引用清零）。本条废止 ADR-0069 第 4 项。
+- 备选方案：①前端继续拉全量分块再本地分页——无法解决长资料拉取与超限提示，拒绝；②把分块页大小上限改为 FastGPT 的 30——后端既有默认 20/上限 100 已够用且非本任务要求，拒绝；③删除 `index_versions` 表迁移——本轮无迁移授权，表结构暂留，拒绝；④保留索引版本接口仅标 deprecated——前端无入口且 FastGPT 无对应，按零残留清理，拒绝。
+- 影响：`src/lib/ingestion/{chunks,validation,import_processor}.ts`、`src/lib/ui/{chunk_paging,kb_import}.ts`、`src/app/(app)/knowledge-bases/[id]/items/[itemId]/item_detail_client.*`、`src/app/(app)/knowledge-bases/[id]/import/knowledge_base_import_client.tsx`、`src/app/api/v1/documents/[id]/index-versions/**`（删除）、`docs/api/api_contract.yaml`、`docs/api/api.md`、`docs/product/{product,functional_system}.md`、`docs/data/data.md`、`docs/reference/gb_z_rag_capabilities_2026.md`。
+- 证据：新增 `tests/unit/ui_kb_chunk_paging.test.ts`、`tests/integration/kb_chunk_paging.integration.test.ts`（25 条分页/搜索/转义/focus 与 2005 条截断/超窗搜索）与 `tests/unit/ui_kb_import.test.ts` 取消判定用例；复用 `tests/integration/import_worker.integration.test.ts` 取消运行中/排队任务用例；三视口截图看板见 `output/b24d/`（本地产物，gitignored）。
+- 复审条件：若后续需要恢复索引版本回溯，需先确认前端入口与 FastGPT 对照依据并另立迁移/接口批次；若资料分块普遍超过 2000，需评估按资料调整窗口或游标分页。

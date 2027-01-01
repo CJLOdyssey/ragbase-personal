@@ -434,10 +434,32 @@ describe('chunk edit and reindex input validation', () => {
     expect(parseChunkListQuery(new URL('http://localhost/chunks'))).toEqual({
       page: 1,
       page_size: 20,
+      q: null,
+      focus_chunk_id: null,
     });
     expect(parseChunkListQuery(new URL('http://localhost/chunks?page=2&page_size=100'))).toEqual({
       page: 2,
       page_size: 100,
+      q: null,
+      focus_chunk_id: null,
+    });
+    expect(
+      parseChunkListQuery(
+        new URL(
+          'http://localhost/chunks?q=%20%E5%88%86%E5%9D%97%E6%90%9C%E7%B4%A2%20&focus_chunk_id=AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA',
+        ),
+      ),
+    ).toEqual({
+      page: 1,
+      page_size: 20,
+      q: '分块搜索',
+      focus_chunk_id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+    });
+    expect(parseChunkListQuery(new URL('http://localhost/chunks?q=%20%20'))).toEqual({
+      page: 1,
+      page_size: 20,
+      q: null,
+      focus_chunk_id: null,
     });
     expectAppError(
       () => parseChunkListQuery(new URL('http://localhost/chunks?page=0')),
@@ -446,6 +468,16 @@ describe('chunk edit and reindex input validation', () => {
     );
     expectAppError(
       () => parseChunkListQuery(new URL('http://localhost/chunks?page_size=101')),
+      'VALIDATION_FAILED',
+      400,
+    );
+    expectAppError(
+      () => parseChunkListQuery(new URL(`http://localhost/chunks?q=${'关'.repeat(81)}`)),
+      'VALIDATION_FAILED',
+      400,
+    );
+    expectAppError(
+      () => parseChunkListQuery(new URL('http://localhost/chunks?focus_chunk_id=not-a-uuid')),
       'VALIDATION_FAILED',
       400,
     );

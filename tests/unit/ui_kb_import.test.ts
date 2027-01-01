@@ -5,6 +5,7 @@ import {
   formatImportSize,
   groupServerDuplicates,
   IMPORT_FORMATS,
+  importSourceCancelJobId,
   importSourceFromQuery,
   isImageImportName,
   isSupportedImportName,
@@ -18,6 +19,15 @@ import { ACCEPTED_UPLOAD_EXTENSIONS } from '@/lib/ingestion/file_validation';
 import { parseCustomTextInput } from '@/lib/ingestion/validation';
 
 describe('kb import pure helpers', () => {
+  it('only cancels queued or running import jobs when removing a wizard source', () => {
+    expect(importSourceCancelJobId({ status: 'processing', jobId: 'job-1' })).toBe('job-1');
+    expect(importSourceCancelJobId({ status: 'waiting', jobId: 'job-1' })).toBeNull();
+    expect(importSourceCancelJobId({ status: 'creating', jobId: 'job-1' })).toBeNull();
+    expect(importSourceCancelJobId({ status: 'finish', jobId: 'job-1' })).toBeNull();
+    expect(importSourceCancelJobId({ status: 'error', jobId: 'job-1' })).toBeNull();
+    expect(importSourceCancelJobId({ status: 'processing', jobId: null })).toBeNull();
+  });
+
   it('maps source query and keeps a local fallback', () => {
     expect(importSourceFromQuery('local')).toBe('local');
     expect(importSourceFromQuery('url')).toBe('url');

@@ -22,6 +22,7 @@ import {
   IMPORT_MIN_CHUNK_SIZE,
   importFileFormat,
   importIdempotencyKey,
+  importSourceCancelJobId,
   importStageLabel,
   importSubmitMode,
   isImageImportName,
@@ -232,6 +233,8 @@ export function KnowledgeBaseImportClient({
   const [choices, setChoices] = useState<DuplicateAction[]>([]);
   const [uploading, setUploading] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const deletingSourceIdsRef = useRef<Set<string>>(new Set());
+  const [deletingSourceIds, setDeletingSourceIds] = useState<Set<string>>(() => new Set());
 
   useEffect(() => {
     let active = true;
@@ -718,6 +721,41 @@ export function KnowledgeBaseImportClient({
     await processSources(sources);
   };
 
+  /**
+   * 删除向导来源项：排队/处理中（processing 且已有 jobId）任务必须先调用取消接口终止，
+   * 成功或任务已终态（409）才从列表移除；取消失败（网络/服务异常）保留该行并提示重试。
+   */
+  const removeSourceItem = async (item: SourceItem) => {
+    if (deletingSourceIdsRef.current.has(item.id)) return;
+    const cancelJobId = importSourceCancelJobId(item);
+    if (!cancelJobId) {
+      setOverflowIgnored(0);
+      setSources((cur) => cur.filter((entry) => entry.id !== item.id));
+      return;
+    }
+    deletingSourceIdsRef.current.add(item.id);
+    setDeletingSourceIds(new Set(deletingSourceIdsRef.current));
+    try {
+      await apiRequest<unknown>(`/api/v1/import-jobs/${encodeURIComponent(cancelJobId)}/cancel`, {
+        method: 'POST',
+      });
+      setOverflowIgnored(0);
+      setSources((cur) => cur.filter((entry) => entry.id !== item.id));
+      showToast('已取消导入任务');
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 409) {
+        setOverflowIgnored(0);
+        setSources((cur) => cur.filter((entry) => entry.id !== item.id));
+        showToast('导入任务已结束，已从列表移除', 'warning');
+      } else {
+        showToast(getApiErrorMessage(error, '取消导入任务失败，请稍后重试'), 'error');
+      }
+    } finally {
+      deletingSourceIdsRef.current.delete(item.id);
+      setDeletingSourceIds(new Set(deletingSourceIdsRef.current));
+    }
+  };
+
   const allFinished = sources.length > 0 && sources.every((item) => item.status === 'finish');
   const allFailed = sources.length > 0 && sources.every((item) => Boolean(item.error));
 
@@ -1019,11 +1057,15 @@ export function KnowledgeBaseImportClient({
                           <button
                             className="fgi-iconbtn"
                             type="button"
-                            title={item.uploading ? '取消' : '删除'}
-                            onClick={() => {
-                              setOverflowIgnored(0);
-                              setSources((cur) => cur.filter((entry) => entry.id !== item.id));
-                            }}
+                            title={
+                              deletingSourceIds.has(item.id)
+                                ? '取消中…'
+                                : item.uploading
+                                  ? '取消'
+                                  : '删除'
+                            }
+                            disabled={deletingSourceIds.has(item.id)}
+                            onClick={() => void removeSourceItem(item)}
                           >
                             <Icon name={item.uploading ? 'x' : 'trash'} size={14} />
                           </button>
@@ -1717,11 +1759,9 @@ export function KnowledgeBaseImportClient({
                           <button
                             className="fgi-iconbtn danger"
                             type="button"
-                            title="删除"
-                            onClick={() => {
-                              setOverflowIgnored(0);
-                              setSources((cur) => cur.filter((entry) => entry.id !== item.id));
-                            }}
+                            title={deletingSourceIds.has(item.id) ? '取消中…' : '删除'}
+                            disabled={deletingSourceIds.has(item.id)}
+                            onClick={() => void removeSourceItem(item)}
                           >
                             <Icon name="trash" size={14} />
                           </button>

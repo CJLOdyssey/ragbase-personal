@@ -118,6 +118,7 @@
 - 移动端原生 App、全自动 Agent 长期任务调度。
 - 长期记忆、长期记忆开关/注入/设置页；默认模型页/默认模型绑定/备用模型；全局资料独立页 `/knowledge-items`；站点公告配置与公告条。
 - 原型未包含 UI 的本地模型页 `/settings/local-models`、独立检索配置页 `/settings/retrieval`。
+- 索引版本回溯已移出（前端无入口且 FastGPT 无对应；路由/服务/契约/导入写入清理，`index_versions` 表结构暂留，B24D/T82）。
 
 ### 4. 页面地图
 
@@ -529,7 +530,7 @@ P0：PDF、DOCX、TXT、MD、CSV、JSON、HTML、XLSX、PPTX、网页 URL、自�
 - 索引增强（知识增强）默认开启（`RAG_INDEX_ENRICHMENT_ENABLED` 默认 `true`，导入参数 `auto_indexes` 默认 `true`）：入库为每个分块生成 1 条摘要 + 最多 3 条潜在问题并向量化写入独立索引行（`chunk_index>=100000`，metadata 记 `auto_index_kind`/`auto_index_source_chunk`）；单分块生成/向量化失败只降级跳过并记 `import.index_enrichment_failed` 告警，不阻断主入库。检索命中索引行只在源分块自身通过阈值时折算为源分块排序增强分（索引行不参与阈值准入，防止低相关分块被生成内容拉进命中集），按源分块去重后再参与排序/重排/引用，不把模型生成文本当引用正文。
 - 检索结果去重与质量分（`src/lib/retrieval/scoring.ts`）：融合排序与重排候选池按正文归一化重复度折叠重复分块（整串相等、≥20 字相互包含或字符 3-gram 包含度 ≥0.90），重复块不再占 TopK；每条引用输出 `quality_score`（0.80×相关度 + 0.12×来源结构完整度 + 0.08×双路一致性）与 `matched_via`（chunk/auto_index_question/auto_index_summary），检索日志新增 `deduped_count`、`auto_index_hit_count`。
 - 回答置信度（`src/lib/chat/confidence.ts`）：按前 3 条引用的相似度与质量分均值乘引用接地系数给出 0–1 置信度与 high/medium/low/none 分级，随 `ChatRun.confidence` 与 SSE `done.confidence` 返回并持久化；low 时在正文末尾追加固定可见提示。
-- 索引版本回溯：每次导入/重建/分块重建提交追加文档级版本快照（`index_versions`，`version_no` 文档内递增），新增 `GET /documents/{id}/index-versions` 与 `POST /documents/{id}/index-versions/{version}/restore`，回滚原子替换分块与向量并追加 `restored_from_version` 记录，历史版本保留。
+- ~~索引版本回溯：每次导入/重建/分块重建提交追加文档级版本快照（`index_versions`），新增版本列表与回滚两个接口~~（已移除：2027-01-01 B24D/T82 前端无入口且 FastGPT 无对应，路由/服务/契约/导入写入清零；`index_versions` 表结构暂留）。
 - 切分规则扩展：`chunk_split_mode` 新增 `sentence`（按中英文句末标点/换行优先切分）与 `heading`（按 Markdown 标题分节并写入 `metadata.heading`，其余来源元数据不丢），需自定义模式且 `forceChunk`/超出触发长度才分多块。
 
 T13 已落地的检索语义见本文件卷四「检索与回答策略（v2.1，现行）」；本节不再重复描述，两者冲突以卷四为准。
@@ -721,7 +722,7 @@ query（多轮先改写 → 分类拆解：单跳 1 路；复合题原句 + 最�
 | 索引增强（摘要 + 潜在问题） | `RAG_INDEX_ENRICHMENT_ENABLED` 默认 `true`；导入参数 `auto_indexes` 默认 `true` | 入库时逐分块生成摘要+潜在问题并写独立索引行，检索命中在源分块已通过阈值时折算排序增强分并去重（索引行不参与阈值准入）；单分块失败降级跳过不影响入库；迁移 `0023` 增部分索引 `chunks_auto_index_source_idx`；评测 `output/eval_v2_batch10*.json` |
 | 检索去重与质量分 | 默认开启（无独立开关） | 重复分块不占 topK；引用/日志新增 `quality_score`、`matched_via`，检索日志记 `deduped_count`/`auto_index_hit_count`；兼容旧日志回退 similarity/chunk |
 | 回答置信度 | 默认开启（无独立开关） | `ChatRun.confidence` 与 SSE `done.confidence` 返回 `{level,score,reason,notice}` 并持久化 `chat_runs.confidence_json`；low 时正文末尾追加固定提示，不静默 |
-| 索引版本回溯 | 默认开启（无独立开关） | `index_versions` 快照表 + 列表/回滚两个接口；回滚原子替换 chunks 与向量、恢复解析配置并追加 `restored_from_version` 记录，历史版本不删 |
+| 索引版本回溯（已移除） | — | 已移除：前端无入口且 FastGPT 无对应，路由/服务/契约/导入写入清零；`index_versions` 表结构暂留（B24D/T82） |
 | 切分规则扩展 | `chunk_split_mode=sentence\|heading`（需 `chunk_setting_mode=custom`） | 句界/Markdown 标题边界优先切分，标题写入 `metadata.heading`，分块保留来源元数据；超出 `chunk_size` 仍按窗口兜底 |
 
 仍未实现（配置层不提供开关，界面显示为禁用占位）：

@@ -521,6 +521,19 @@ export function importSubmitMode(item: { status: string; jobId: string | null })
   return 'submit';
 }
 
+/**
+ * 删除向导来源项时是否要调用导入任务取消接口：
+ * 仅「已创建并处于排队/处理中」的任务（向导 processing 且已有 jobId）需要终止；
+ * 未提交（waiting）、创建中（creating）或已终态（finish/error）项无需取消。
+ */
+export function importSourceCancelJobId(item: {
+  status: string;
+  jobId: string | null;
+}): string | null {
+  if (item.status !== 'processing' || !item.jobId) return null;
+  return item.jobId;
+}
+
 /** 首次提交保持原键格式；无 jobId 重提时递增 attempt 生成新键，避免旧幂等响应回放。 */
 export function importIdempotencyKey(
   kind: 'upload' | 'custom',

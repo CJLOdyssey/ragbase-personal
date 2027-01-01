@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Icon } from '@/components/icons';
 import { Modal } from '@/components/ui/modal';
+import { NoticeStrip } from '@/components/ui/notice_strip';
 import { useToast } from '@/components/ui/toast';
 import { apiRequest, buildQuery, getApiErrorMessage } from '@/lib/ui/api_client';
 import {
@@ -20,9 +21,7 @@ import {
   formatDetailDate,
   groupSupplementalIndexes,
   isSupplementalIndexMetadata,
-  parseChunkPage,
   supplementalIndexKindLabel,
-  supplementalIndexSourceChunk,
   validateChunkIndexDrafts,
 } from '@/lib/ui/kb_detail';
 import type {
@@ -38,7 +37,12 @@ import {
   validateRetrainParams,
 } from '@/lib/ui/kb_import';
 import type { ImportUiParams } from '@/lib/ui/kb_import';
-import { MAX_CHUNK_IMAGE_FILES, MAX_CHUNK_INDEXES_PER_CHUNK } from '@/lib/shared/chunk_limits';
+import {
+  MAX_CHUNK_IMAGE_FILES,
+  MAX_CHUNK_INDEXES_PER_CHUNK,
+  MAX_CHUNK_LIST_SIZE,
+} from '@/lib/shared/chunk_limits';
+import { chunkListMaxPage, parseChunkListPage } from '@/lib/ui/chunk_paging';
 import { RetrainParamsForm } from './retrain_params_form';
 import styles from './item_detail_client.module.css';
 
@@ -87,8 +91,8 @@ const INDEX_TYPE_LABELS: Record<string, string> = {
   question: '推测问题索引',
 };
 
-const PAGE_SIZE = 100;
-const MAX_PAGES = 20;
+const CHUNK_PAGE_SIZE = 20;
+const SEARCH_DEBOUNCE_MS = 280;
 
 function sourceLabel(source: DocumentItem['source']): string {
   if (source === 'url') return '网址导入';
@@ -136,9 +140,16 @@ export function ItemDetailClient({
   const [doc, setDoc] = useState<DocumentDetail | null>(null);
   const [chunks, setChunks] = useState<ChunkItem[]>([]);
   const [supplementalIndexes, setSupplementalIndexes] = useState<ChunkItem[]>([]);
-  const [dataTotal, setDataTotal] = useState<number | null>(null);
   const [supplementalTotal, setSupplementalTotal] = useState<number | null>(null);
+  const [listTotal, setListTotal] = useState(0);
+  const [truncated, setTruncated] = useState(false);
+  const [page, setPage] = useState(1);
+  const [loadedPage, setLoadedPage] = useState(1);
+  const [reloadKey, setReloadKey] = useState(0);
+  const [chunkLoading, setChunkLoading] = useState(false);
+  const [chunkError, setChunkError] = useState<string | null>(null);
   const [query, setQuery] = useState('');
+  const [searchTerm, setSearchTerm] = useState('');
   const [focusChunk] = useState<string | null>(initialChunk);
 
   // Data edit / create modal
@@ -179,6 +190,8 @@ export function ItemDetailClient({
   const focusDoneRef = useRef(false);
   const editDoneRef = useRef(false);
   const draftSeqRef = useRef(0);
+  const chunkSeqRef = useRef(0);
+  const pendingFocusRef = useRef<string | null>(initialChunk);
 
   const load = useCallback(async () => {
     setStatus('loading');
@@ -188,35 +201,8 @@ export function ItemDetailClient({
         apiRequest<KnowledgeBaseDetailItem>(`/api/v1/knowledge-bases/${encodeURIComponent(kbId)}`),
         apiRequest<DocumentDetail>(`/api/v1/documents/${encodeURIComponent(itemId)}`),
       ]);
-      const all: ChunkItem[] = [];
-      const indexes: ChunkItem[] = [];
-      const seenIndexIds = new Set<string>();
-      let mainTotal: number | null = null;
-      let indexTotal: number | null = null;
-      for (let page = 1; page <= MAX_PAGES; page += 1) {
-        const payload = await apiRequest<unknown>(
-          `/api/v1/documents/${encodeURIComponent(itemId)}/chunks${buildQuery({
-            page,
-            page_size: PAGE_SIZE,
-          })}`,
-        );
-        const parsed = parseChunkPage(payload);
-        all.push(...parsed.items);
-        for (const item of parsed.indexes) {
-          if (seenIndexIds.has(item.id)) continue;
-          seenIndexIds.add(item.id);
-          indexes.push(item);
-        }
-        if (page === 1) mainTotal = parsed.pagination.total;
-        if (parsed.indexTotal !== null) indexTotal = parsed.indexTotal;
-        if (!parsed.pagination.has_more) break;
-      }
       setKb(kbPayload);
       setDoc(docPayload);
-      setChunks(all);
-      setSupplementalIndexes(indexes);
-      setDataTotal(mainTotal ?? all.length);
-      setSupplementalTotal(indexTotal ?? indexes.length);
       setStatus('ready');
     } catch (error) {
       setErrorMessage(getApiErrorMessage(error, '资料详情加载失败，请稍后重试'));
@@ -239,21 +225,107 @@ export function ItemDetailClient({
     };
   }, []);
 
-  const filteredChunks = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return chunks;
-    return chunks.filter(
-      (chunk) => chunk.text.toLowerCase().includes(q) || chunk.id.toLowerCase().includes(q),
+  // 搜索输入防抖：服务端关键词搜索，关键词变化回到第 1 页。
+  useEffect(() => {
+    if (status !== 'ready') return;
+    const next = query.trim();
+    if (next === searchTerm) return;
+    const timer = window.setTimeout(
+      () => {
+        setSearchTerm(next);
+        setPage(1);
+      },
+      next.length > 0 ? SEARCH_DEBOUNCE_MS : 0,
     );
-  }, [chunks, query]);
+    return () => window.clearTimeout(timer);
+  }, [query, searchTerm, status]);
+
+  // 服务端分页 + 关键词搜索：仅拉取当前页，深链 focus_chunk_id 首请求定位目标所在页。
+  useEffect(() => {
+    if (status !== 'ready') return;
+    const seq = chunkSeqRef.current + 1;
+    chunkSeqRef.current = seq;
+    let cancelled = false;
+    const run = async () => {
+      setChunkLoading(true);
+      setChunkError(null);
+      const focus = pendingFocusRef.current;
+      pendingFocusRef.current = null;
+      let handoff = false;
+      try {
+        const payload = await apiRequest<unknown>(
+          `/api/v1/documents/${encodeURIComponent(itemId)}/chunks${buildQuery({
+            page,
+            page_size: CHUNK_PAGE_SIZE,
+            ...(searchTerm ? { q: searchTerm } : {}),
+            ...(focus ? { focus_chunk_id: focus } : {}),
+          })}`,
+        );
+        if (cancelled || seq !== chunkSeqRef.current) return;
+        const parsed = parseChunkListPage(payload);
+        const serverPage = parsed.pagination.page;
+        if (page > 1 && parsed.items.length === 0) {
+          const lastPage = chunkListMaxPage(parsed.total, CHUNK_PAGE_SIZE);
+          if (lastPage !== page) {
+            handoff = true;
+            setChunks([]);
+            setSupplementalIndexes([]);
+            setListTotal(parsed.total);
+            setTruncated(parsed.truncated);
+            setPage(lastPage);
+            return;
+          }
+        }
+        if (serverPage !== page) {
+          handoff = true;
+          setPage(serverPage);
+          return;
+        }
+        setChunks(parsed.items);
+        setSupplementalIndexes(parsed.indexes);
+        setListTotal(parsed.total);
+        setTruncated(parsed.truncated);
+        setLoadedPage(serverPage);
+        setSupplementalTotal(parsed.indexTotal ?? parsed.indexes.length);
+      } catch (error) {
+        if (cancelled || seq !== chunkSeqRef.current) return;
+        setChunkError(getApiErrorMessage(error, '分块列表加载失败，请稍后重试'));
+      } finally {
+        if (!cancelled && seq === chunkSeqRef.current && !handoff) setChunkLoading(false);
+      }
+    };
+    void run();
+    return () => {
+      cancelled = true;
+    };
+  }, [status, page, searchTerm, reloadKey, itemId]);
+
   const indexesByChunk = useMemo(
     () => groupSupplementalIndexes(chunks, supplementalIndexes),
     [chunks, supplementalIndexes],
   );
   const layerCounts = documentLayerCounts(
-    dataTotal ?? chunks.length,
+    doc ? documentChunkCount(doc) : 0,
     supplementalTotal ?? supplementalIndexes.length,
   );
+  const maxPage = chunkListMaxPage(listTotal, CHUNK_PAGE_SIZE);
+  const refreshChunks = () => setReloadKey((key) => key + 1);
+  const goToPage = (nextPage: number) => {
+    if (chunkLoading) return;
+    const clamped = Math.min(Math.max(1, nextPage), maxPage);
+    if (clamped !== page) setPage(clamped);
+  };
+  const afterChunkCountChange = (nextCount: number) => {
+    setDoc((prev) => (prev ? { ...prev, chunk_count: nextCount } : prev));
+    if (!searchTerm) {
+      const lastPage = chunkListMaxPage(nextCount, CHUNK_PAGE_SIZE);
+      if (lastPage !== page) {
+        setPage(lastPage);
+        return;
+      }
+    }
+    refreshChunks();
+  };
   const editChunk = editChunkId ? (chunks.find((chunk) => chunk.id === editChunkId) ?? null) : null;
   const editOriginalIndexes = editChunk ? (indexesByChunk[editChunk.id] ?? []) : [];
   const editIndexCount = editChunkId ? 1 + editDrafts.length : editDrafts.length;
@@ -418,77 +490,40 @@ export function ItemDetailClient({
             body: { text: nextText, indexes },
           },
         );
-        if (result.items.length > 0) {
-          setChunks((prev) => [...prev, ...result.items]);
-        }
-        if (result.indexes.length > 0) {
-          setSupplementalIndexes((prev) => [...prev, ...result.indexes]);
-        }
-        setDataTotal((prev) => (prev ?? chunks.length) + result.items.length);
-        setSupplementalTotal(
-          (prev) => (prev ?? supplementalIndexes.length) + result.indexes.length,
-        );
-        setDoc((prev) => (prev ? { ...prev, chunk_count: result.chunk_count } : prev));
         setEditOpen(false);
         showToast('新增成功', 'success');
+        afterChunkCountChange(result.chunk_count);
         return;
       }
 
       const diff = diffChunkIndexDrafts(editOriginalIndexes, editDrafts);
       if (editChunk && nextText !== editChunk.text) {
-        const updated = await apiRequest<ChunkItem>(
-          `/api/v1/chunks/${encodeURIComponent(editChunkId)}`,
-          { method: 'PATCH', body: { text: nextText } },
-        );
-        setChunks((prev) =>
-          prev.map((chunk) =>
-            chunk.id === editChunkId
-              ? { ...chunk, ...updated, text: updated.text ?? nextText }
-              : chunk,
-          ),
-        );
+        await apiRequest<ChunkItem>(`/api/v1/chunks/${encodeURIComponent(editChunkId)}`, {
+          method: 'PATCH',
+          body: { text: nextText },
+        });
       }
-      const deletedIds = new Set<string>();
       for (const indexId of diff.deletes) {
         await apiRequest<ChunkDeleteResult>(
           `/api/v1/chunks/${encodeURIComponent(editChunkId)}/indexes/${encodeURIComponent(indexId)}`,
           { method: 'DELETE' },
         );
-        deletedIds.add(indexId);
       }
-      const updatedIndexes = new Map<string, ChunkItem>();
       for (const item of diff.updates) {
-        const updated = await apiRequest<ChunkItem>(
+        await apiRequest<ChunkItem>(
           `/api/v1/chunks/${encodeURIComponent(editChunkId)}/indexes/${encodeURIComponent(item.id)}`,
           { method: 'PATCH', body: { text: item.text } },
         );
-        updatedIndexes.set(item.id, updated);
       }
-      const createdIndexes: ChunkItem[] = [];
       for (const item of diff.creates) {
-        const created = await apiRequest<ChunkItem>(
-          `/api/v1/chunks/${encodeURIComponent(editChunkId)}/indexes`,
-          { method: 'POST', body: { type: item.type, text: item.text } },
-        );
-        createdIndexes.push(created);
-      }
-      if (deletedIds.size > 0 || updatedIndexes.size > 0 || createdIndexes.length > 0) {
-        setSupplementalIndexes((prev) => {
-          const next: ChunkItem[] = [];
-          for (const index of prev) {
-            if (deletedIds.has(index.id)) continue;
-            next.push(updatedIndexes.get(index.id) ?? index);
-          }
-          next.push(...createdIndexes);
-          return next;
-        });
-        setSupplementalTotal((prev) => {
-          const base = prev ?? supplementalIndexes.length;
-          return Math.max(0, base - deletedIds.size + createdIndexes.length);
+        await apiRequest<ChunkItem>(`/api/v1/chunks/${encodeURIComponent(editChunkId)}/indexes`, {
+          method: 'POST',
+          body: { type: item.type, text: item.text },
         });
       }
       setEditOpen(false);
       showToast('更新成功', 'success');
+      refreshChunks();
     } catch (error) {
       setEditError(getApiErrorMessage(error, '保存失败，请稍后重试'));
     } finally {
@@ -504,21 +539,10 @@ export function ItemDetailClient({
         `/api/v1/chunks/${encodeURIComponent(chunk.id)}`,
         { method: 'DELETE' },
       );
-      const removedIndexes = supplementalIndexes.filter(
-        (item) => supplementalIndexSourceChunk(item.metadata) === chunk.chunk_index,
-      ).length;
-      setChunks((prev) => prev.filter((item) => item.id !== chunk.id));
-      setSupplementalIndexes((prev) =>
-        prev.filter((item) => supplementalIndexSourceChunk(item.metadata) !== chunk.chunk_index),
-      );
-      setDataTotal((prev) => Math.max(0, (prev ?? chunks.length) - 1));
-      setSupplementalTotal((prev) =>
-        Math.max(0, (prev ?? supplementalIndexes.length) - removedIndexes),
-      );
-      setDoc((prev) => (prev ? { ...prev, chunk_count: result.chunk_count } : prev));
       setDeleteConfirmId(null);
       if (editOpen && editChunkId === chunk.id) setEditOpen(false);
       showToast('删除成功', 'success');
+      afterChunkCountChange(result.chunk_count);
     } catch (error) {
       showToast(getApiErrorMessage(error, '删除失败，请稍后重试'), 'error');
     } finally {
@@ -574,15 +598,11 @@ export function ItemDetailClient({
         `/api/v1/documents/${encodeURIComponent(doc.id)}/chunks`,
         { method: 'POST', body: form },
       );
-      if (result.items.length > 0) {
-        setChunks((prev) => [...prev, ...result.items]);
-      }
-      setDataTotal((prev) => (prev ?? chunks.length) + result.items.length);
-      setDoc((prev) => (prev ? { ...prev, chunk_count: result.chunk_count } : prev));
       for (const item of imageItems) URL.revokeObjectURL(item.url);
       setImageItems([]);
       setImageOpen(false);
       showToast('图片已插入', 'success');
+      afterChunkCountChange(result.chunk_count);
     } catch (error) {
       setImageError(getApiErrorMessage(error, '新增图片失败，请稍后重试'));
     } finally {
@@ -738,101 +758,175 @@ export function ItemDetailClient({
           </div>
         </div>
 
-        <div className="fgd-list" id="fgDataList" ref={listRef}>
-          {filteredChunks.length === 0 && chunks.length === 0 ? (
+        {truncated ? (
+          <div className={styles.chunkNotice}>
+            <NoticeStrip tone="info" className={styles.chunkNoticeStrip}>
+              共 {listTotal} 组数据，已截断：当前仅展示前 {MAX_CHUNK_LIST_SIZE}{' '}
+              组，使用下方分页或搜索查看其余内容。
+            </NoticeStrip>
+          </div>
+        ) : null}
+
+        <div
+          className={`fgd-list${chunkLoading && chunks.length > 0 ? ` ${styles.chunkListBusy}` : ''}`}
+          id="fgDataList"
+          ref={listRef}
+          aria-busy={chunkLoading}
+        >
+          {chunkError ? (
+            <div className="fgd-empty" role="alert">
+              <Icon name="circle-alert" size={24} />
+              <span>{chunkError}</span>
+              <button type="button" className="fgd-btn" onClick={refreshChunks}>
+                重试
+              </button>
+            </div>
+          ) : chunkLoading && chunks.length === 0 ? (
             <div className="fgd-empty">
-              <Icon name="inbox" size={24} />
-              <span>这个集合还没有数据~</span>
+              <span className="spinner" aria-hidden="true" />
+              <span>正在加载数据…</span>
+            </div>
+          ) : chunks.length === 0 ? (
+            <div className="fgd-empty">
+              <Icon name={searchTerm ? 'search' : 'inbox'} size={24} />
+              <span>{searchTerm ? '没有找到相关数据' : '这个集合还没有数据~'}</span>
             </div>
           ) : null}
-          {filteredChunks.map((chunk, index) => {
-            const st = CHUNK_STATUS_META[chunk.index_status] ?? CHUNK_STATUS_META.indexed;
-            const focused = focusChunk === chunk.id;
-            const supplemental = indexesByChunk[chunk.id] ?? [];
-            return (
-              <div
-                key={chunk.id}
-                className={`fgd-card${focused ? ' fgd-card-focus' : ''}`}
-                data-chunk-id={chunk.id}
-              >
-                <button type="button" className={styles.cardButton} onClick={() => openEdit(chunk)}>
-                  <div className="fgd-card-top">
-                    <span className="fgd-card-meta">
-                      #{index + 1} &nbsp; ID:{chunk.id}
-                    </span>
-                    <span className={`fgd-status ${st.className}`}>{st.label}</span>
-                  </div>
-                  <div className="fgd-card-content">
-                    {chunk.text ? chunk.text : <span>（空内容）</span>}
-                  </div>
-                </button>
-                <div className="fgd-card-foot">
-                  <span className="fgd-card-token">
-                    <Icon name="file-text" size={12} /> {chunk.text.length}
-                  </span>
+          {!chunkError &&
+            chunks.map((chunk, index) => {
+              const st = CHUNK_STATUS_META[chunk.index_status] ?? CHUNK_STATUS_META.indexed;
+              const focused = focusChunk === chunk.id;
+              const supplemental = indexesByChunk[chunk.id] ?? [];
+              return (
+                <div
+                  key={chunk.id}
+                  className={`fgd-card${focused ? ' fgd-card-focus' : ''}`}
+                  data-chunk-id={chunk.id}
+                >
                   <button
                     type="button"
-                    className="fgd-card-del"
-                    title="删除"
-                    aria-label="删除"
-                    disabled={deletingId === chunk.id}
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      setDeleteConfirmId(chunk.id);
-                    }}
+                    className={styles.cardButton}
+                    onClick={() => openEdit(chunk)}
                   >
-                    <Icon name="trash" size={14} />
+                    <div className="fgd-card-top">
+                      <span className="fgd-card-meta">
+                        #{(loadedPage - 1) * CHUNK_PAGE_SIZE + index + 1} &nbsp; ID:{chunk.id}
+                      </span>
+                      <span className={`fgd-status ${st.className}`}>{st.label}</span>
+                    </div>
+                    <div className="fgd-card-content">
+                      {chunk.text ? chunk.text : <span>（空内容）</span>}
+                    </div>
                   </button>
-                </div>
-                {deleteConfirmId === chunk.id ? (
-                  <div className="fgd-delpop" onClick={(event) => event.stopPropagation()}>
-                    <span>确认删除该数据？</span>
+                  <div className="fgd-card-foot">
+                    <span className="fgd-card-token">
+                      <Icon name="file-text" size={12} /> {chunk.text.length}
+                    </span>
                     <button
                       type="button"
-                      className="danger"
+                      className="fgd-card-del"
+                      title="删除"
+                      aria-label="删除"
                       disabled={deletingId === chunk.id}
-                      onClick={() => void deleteChunk(chunk)}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        setDeleteConfirmId(chunk.id);
+                      }}
                     >
-                      确认
-                    </button>
-                    <button
-                      type="button"
-                      disabled={deletingId === chunk.id}
-                      onClick={() => setDeleteConfirmId(null)}
-                    >
-                      取消
+                      <Icon name="trash" size={14} />
                     </button>
                   </div>
-                ) : null}
-                {supplemental.length > 0 ? (
-                  <details className={`${styles.indexes} fgd-card-indexes`}>
-                    <summary className={`${styles.indexesSummary} fgd-card-indexes-summary`}>
-                      补充索引 {supplemental.length} 组
-                    </summary>
-                    <div className={styles.indexesBody}>
-                      {supplemental.map((item) => (
-                        <div className={styles.readonlyIndex} key={item.id}>
-                          <div className={styles.readonlyHead}>
-                            <span className="fgd-index-title">
-                              {supplementalIndexKindLabel(item.metadata) ?? '补充索引'}
-                            </span>
-                          </div>
-                          <p className={styles.readonlyText}>{item.text}</p>
-                        </div>
-                      ))}
+                  {deleteConfirmId === chunk.id ? (
+                    <div className="fgd-delpop" onClick={(event) => event.stopPropagation()}>
+                      <span>确认删除该数据？</span>
+                      <button
+                        type="button"
+                        className="danger"
+                        disabled={deletingId === chunk.id}
+                        onClick={() => void deleteChunk(chunk)}
+                      >
+                        确认
+                      </button>
+                      <button
+                        type="button"
+                        disabled={deletingId === chunk.id}
+                        onClick={() => setDeleteConfirmId(null)}
+                      >
+                        取消
+                      </button>
                     </div>
-                  </details>
-                ) : null}
-              </div>
-            );
-          })}
-          {chunks.length > 0 && filteredChunks.length === 0 ? (
-            <div className="fgd-empty">
-              <Icon name="search" size={24} />
-              <span>没有找到相关数据</span>
-            </div>
-          ) : null}
+                  ) : null}
+                  {supplemental.length > 0 ? (
+                    <details className={`${styles.indexes} fgd-card-indexes`}>
+                      <summary className={`${styles.indexesSummary} fgd-card-indexes-summary`}>
+                        补充索引 {supplemental.length} 组
+                      </summary>
+                      <div className={styles.indexesBody}>
+                        {supplemental.map((item) => (
+                          <div className={styles.readonlyIndex} key={item.id}>
+                            <div className={styles.readonlyHead}>
+                              <span className="fgd-index-title">
+                                {supplementalIndexKindLabel(item.metadata) ?? '补充索引'}
+                              </span>
+                            </div>
+                            <p className={styles.readonlyText}>{item.text}</p>
+                          </div>
+                        ))}
+                      </div>
+                    </details>
+                  ) : null}
+                </div>
+              );
+            })}
         </div>
+
+        {!chunkError && listTotal > CHUNK_PAGE_SIZE ? (
+          <div className={styles.chunkPaginationWrap}>
+            <div className="fg-coll-pagination">
+              <span className="fg-pager-total">总数: {listTotal}</span>
+              <div className="fg-pager">
+                <button
+                  type="button"
+                  aria-label="第一页"
+                  disabled={chunkLoading || page <= 1}
+                  onClick={() => goToPage(1)}
+                >
+                  «
+                </button>
+                <button
+                  type="button"
+                  aria-label="上一页"
+                  disabled={chunkLoading || page <= 1}
+                  onClick={() => goToPage(page - 1)}
+                >
+                  ‹
+                </button>
+                <span className="fg-pager-num">{page}</span>
+                <span className="fg-pager-sep">/</span>
+                <span className="fg-pager-max">{maxPage}</span>
+                <button
+                  type="button"
+                  aria-label="下一页"
+                  disabled={chunkLoading || page >= maxPage}
+                  onClick={() => goToPage(page + 1)}
+                >
+                  ›
+                </button>
+                <button
+                  type="button"
+                  aria-label="最后一页"
+                  disabled={chunkLoading || page >= maxPage}
+                  onClick={() => goToPage(maxPage)}
+                >
+                  »
+                </button>
+              </div>
+              <span className="fg-pager-size">
+                <b>{CHUNK_PAGE_SIZE}</b> / 页
+              </span>
+            </div>
+          </div>
+        ) : null}
       </div>
 
       <div className="fg-kb-right">

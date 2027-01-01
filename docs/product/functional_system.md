@@ -292,7 +292,7 @@
 | 认证 | `/auth/email-code`、`/auth/verify`、`/auth/register`、`/auth/login/password`、`/auth/password-reset/verify`、`/auth/password-reset`、`/auth/me`、`/auth/logout`、`/auth/logout-all`、`/account/delete` | 契约与 auth-v2 前端回流需同步；注销两步验证码流程按实现核对 |
 | 设置/偏好 | `/settings/general`、`/settings/retrieval`（仅后端 API） | account/preferences/data 三页真实读写已按原型回写；检索配置后端 API 落库但锁定原型设置中心无检索页入口，**原型外缺口待人类确认**，不新增 `/settings/retrieval` 页面/路由/导航/预览参数 |
 | 知识库 | `/knowledge-bases`、`/{id}`、`/{id}/restore`、`/{kbId}/documents`、`/collections`、`/documents/batch`、`/documents/{id}`、`/chunks`、`/import-jobs` | 检索配置走应用级 `/settings/retrieval` 后端 API（锁定原型无设置入口，挂原型外缺口待确认）；图片数据集/标签等字段按代码核对 |
-| 导入 | `/documents/upload`、`/import-url`、`/custom-text`、`/documents/{id}/reindex`、`/index-versions`、`/chunks/export` | 真实进度/取消/重试与原型对齐；重复策略参数核对 |
+| 导入 | `/documents/upload`、`/import-url`、`/custom-text`、`/documents/{id}/reindex`、`/chunks/export` | 真实进度/取消/重试与原型对齐；重复策略参数核对 |
 | 对话/RAG | `/chat/sessions`、`/{id}`、`/{id}/runs`、`/chat/runs/{id}/retry`、`/feedback`、`/feedbacks` | SSE 事件/思考/停止/引用快照与前端 T126 联调；会话搜索接口核对 |
 | 模型服务 | `/model-services`、`/{id}`、`/{id}/keys`、`/{id}/fetch-models`、`/{id}/test`、`/{id}/references`、`/models`、`/models/{id}`、`/models/{id}/references` | `/model-bindings`、`/memories`、`/memory-settings` 为待删除旧契约；多端点/定价/费用/密钥轮换/模型批量接口待补 |
 | 用量 | `/usage/summary`、`/usage/report`、`/retrieval-logs` | 导出/筛选/费用折算接口按 T125 核对；检索日志仅本人 |
@@ -344,6 +344,7 @@
 | 团队/成员/权限配置/协作者/定时任务/消息中心/我的工作/我的智能体/资源库 | 不实现 | 非个人版范围；原型与源码不得出现入口或假控件 |
 | 本地模型页 `/settings/local-models`、检索配置页 `/settings/retrieval` | 不新增页面 | 锁定原型无页面；后端能力/检索配置按人类确认与既有接口承载，不增原型外 UI |
 | 管理后台用户管理/监控/检索日志独立页 | 不实现 | 管理员停用/恢复只能受控脚本；检索日志仅在用量/对话真实数据中按原型展示 |
+| 索引版本回溯（`/documents/{id}/index-versions` 系列） | 已移除 | 前端无入口且 FastGPT 无对应；路由/服务/契约/导入写入清理，`index_versions` 表结构暂留（B24D/T82） |
 
 ## 10. 功能验收标准
 
