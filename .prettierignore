@@ -11,3 +11,5 @@ coverage/
 .tmp-tool-results/
 # 生成产物：由 scripts/generate_provider_catalog.mjs --check 校验格式与内容
 src/lib/model/provider_catalog.json
+# 上游快照：保持源文件字节/sha256 与 Cherry provider-registry 一致，不重排格式
+scripts/provider_catalog_source/*.json
