@@ -1,15 +1,15 @@
 {
   "schemaVersion": 2,
   "by": "用户",
-  "at": "2027-01-01T05:28:05.611Z",
-  "note": "用户 2027-01-01 回复通过：B24C T83/T78/T81/T79 三视口改前/改后看板及 T83 创建弹窗模型行提示布局修正看板拍板通过；本地重采 70/70 实现基线并签署",
-  "fingerprint": "24a947aded7a2429df6527a64541249e5516f070dec77655cda471bcd8ab172b",
+  "at": "2027-01-01T07:47:09.549Z",
+  "note": "用户 2027-01-01 回复通过：B24D T80/T82 三视口改前/改后看板拍板通过；本地重采 70/70 实现基线并签署",
+  "fingerprint": "a6d0491b24acba26fbbd3050acb912350a7a49992eaa0e4e1368c0708696465b",
   "screensSha256": "d26d9e7c38d1340f5a29264dff52509d2320808891aae2c04a4fdba25836b37b",
   "expectedShotCount": 70,
   "shotCount": 70,
-  "shotsDigest": "9bda4f827ed27067ebf43fbacb9535295164fc857b5ca9538e5f3ecf91a23bf0",
+  "shotsDigest": "c4f3be4598b9ba76c71ad13caf2415fb7f0183d0b45f97464bf47c47bc56d446",
   "implementation": {
-    "sourceHash": "046b9b57014352dabe1bf1ec7a4169bedcbdec6df17305cb3aef458896a5a288",
+    "sourceHash": "9a462de8bfe3bf8ba32e755e6e77808a1e0fa4d6b13b06b850b4671fb5abd73d",
     "lockfileHash": "0148546f547a7d3f3db4c42d952c1313da7f3aed1ef0f41835094bde433de6bd",
     "configHash": "f93c28bf3e3ce3e8d167aa8fe91790d61e82cbda44ee083fa831b0de4e206d11",
     "buildHash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
