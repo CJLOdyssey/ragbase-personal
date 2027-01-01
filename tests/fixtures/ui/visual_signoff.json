@@ -1,17 +1,17 @@
 {
   "schemaVersion": 2,
   "by": "用户",
-  "at": "2026-12-29T15:31:59.301Z",
-  "note": "批次14 T49 模型服务改版已过目；本地构建重采 74 张基线并重签",
-  "fingerprint": "d3f5b360ba0ffac49907adc34ba12a9ed3078514108e3386c9a54b399198bee8",
-  "screensSha256": "2b2871a0e484b5152ad896902bb51acba779f632065578d445a9ce54423e446c",
-  "expectedShotCount": 74,
-  "shotCount": 74,
-  "shotsDigest": "1cc3a756b3e3b580b00e846b47c674fcd0db4e80c6d11e636608b3e7b2c5ee0d",
+  "at": "2027-01-01T01:09:42.975Z",
+  "note": "B24A T72/T74/T73 三视口改前/改后看板用户拍板通过；本地重采 70/70 实现基线并签署",
+  "fingerprint": "d924e3d3727c876d473c8cbf806d1323a08960f5b054e0031fcc133a7e6de89b",
+  "screensSha256": "d26d9e7c38d1340f5a29264dff52509d2320808891aae2c04a4fdba25836b37b",
+  "expectedShotCount": 70,
+  "shotCount": 70,
+  "shotsDigest": "523217ca8e592e1d02b21879b6403f939fa62559096ff584ab94d91da9c733a2",
   "implementation": {
-    "sourceHash": "be3fc444b4b7cb440fcf306af0a22950d5ddc31a2f6bb9c44b723b9588ed2ce9",
-    "lockfileHash": "793f5b01de8f881b0f5ce91a7a2937c4d76ecc3caf080a34869674736722e8d2",
-    "configHash": "46696dba22430c465c4e519f261ca9fe235ab1c71c955f96958450b784740b81",
+    "sourceHash": "c5b170936328c29fc8227bf4a1654aae4a086e607fc11ee5339beb747b4e08ff",
+    "lockfileHash": "0148546f547a7d3f3db4c42d952c1313da7f3aed1ef0f41835094bde433de6bd",
+    "configHash": "f93c28bf3e3ce3e8d167aa8fe91790d61e82cbda44ee083fa831b0de4e206d11",
     "buildHash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
   }
 }

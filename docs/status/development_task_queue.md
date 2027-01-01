@@ -425,9 +425,9 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 
 | ID | 路径 | 任务/交付 | 验收标准 | 人类操作 | 依赖 | 状态 |
 |---|---|---|---|---|---|---|
-| T72 | 01 知识库 > 前后端 > 资料导入 > 失败重试不复用幂等键 | 前端「重试 / 全部重试」改为走 `POST /api/v1/import-jobs/{id}/retry` 生成新任务（无 jobId 时换新幂等键重提），修复上传成功但任务失败后重试被旧幂等响应回放导致一直失败 | 集成：上传→任务失败→重试生成新 job 并成功入库；定向单测覆盖不再回放旧失败任务；导入页三视口改前/改后截图拍板 | 是（截图拍板） | 无 | done（2027-01-01 B24A，截图待拍板） |
-| T73 | 01 知识库 > 前后端 > 资料详情 > 数据与索引分层（补充索引不计入数据） | 分块接口区分主数据与补充索引（`metadata.auto_index_kind` 行不进主数据列表）；资料详情显示「数据 N 组 / 索引 M 组」真实计数；数据量 `chunk_count` 只统计主数据分块；补充索引只读随主数据折叠展示，不参与编辑与导出 | 定向单测（过滤/计数/导出）；资料详情三视口截图拍板；数据量与列表一致 | 是（截图拍板） | T69 | done（2027-01-01 B24A，截图待拍板） |
-| T74 | 01 知识库 > 前端 > 导入向导与搜索测试 > 图片索引与检索文案对齐 | 删除「图片仅存储，不参与检索」等错误文案：导入页、预览区、搜索测试图片按钮 tooltip 统一改为「未开启图片自动索引仅存档；开启且配置图片理解模型后生成描述并参与检索」 | 文案守卫/单测绿；导入页与搜索测试三视口截图拍板 | 是（截图拍板） | 无 | done（2027-01-01 B24A，截图待拍板） |
+| T72 | 01 知识库 > 前后端 > 资料导入 > 失败重试不复用幂等键 | 前端「重试 / 全部重试」改为走 `POST /api/v1/import-jobs/{id}/retry` 生成新任务（无 jobId 时换新幂等键重提），修复上传成功但任务失败后重试被旧幂等响应回放导致一直失败 | 集成：上传→任务失败→重试生成新 job 并成功入库；定向单测覆盖不再回放旧失败任务；导入页三视口改前/改后截图拍板 | 是（截图拍板） | 无 | done（2027-01-01 B24A，截图拍板通过） |
+| T73 | 01 知识库 > 前后端 > 资料详情 > 数据与索引分层（补充索引不计入数据） | 分块接口区分主数据与补充索引（`metadata.auto_index_kind` 行不进主数据列表）；资料详情显示「数据 N 组 / 索引 M 组」真实计数；数据量 `chunk_count` 只统计主数据分块；补充索引只读随主数据折叠展示，不参与编辑与导出 | 定向单测（过滤/计数/导出）；资料详情三视口截图拍板；数据量与列表一致 | 是（截图拍板） | T69 | done（2027-01-01 B24A，截图拍板通过） |
+| T74 | 01 知识库 > 前端 > 导入向导与搜索测试 > 图片索引与检索文案对齐 | 删除「图片仅存储，不参与检索」等错误文案：导入页、预览区、搜索测试图片按钮 tooltip 统一改为「未开启图片自动索引仅存档；开启且配置图片理解模型后生成描述并参与检索」 | 文案守卫/单测绿；导入页与搜索测试三视口截图拍板 | 是（截图拍板） | 无 | done（2027-01-01 B24A，截图拍板通过） |
 | T75 | 01 知识库 > 前端 > 知识库列表与详情 > 头像显示 | 列表卡片与详情侧栏渲染 `settings.avatar`（无头像回落 book-open 图标，对齐 FastGPT `dataset.avatar`） | 上传头像后列表/详情可见；三视口截图拍板 | 是（截图拍板） | 无 | pending |
 | T76 | 01 知识库 > 前端 > 导入向导 > 问答对预览分栏显示问题与答案 | 预览区问答对模式分别渲染 q 与 a（不再只显示问题），保留「估算，以入库为准」提示 | 预览三视口截图拍板；定向单测（qa 预览含 a） | 是（截图拍板） | 无 | pending |
 | T77 | 01 知识库 > 后端 > 导出分块 > 按 q/a 两列导出 | 导出 XLSX 识别问答对分块（首行 q、余下 a 填 a 列；分块存储仍 q 空 a 正文，对齐 FastGPT q/a 数据模型） | 导出单测（QA 与普通分块各一）；无回归 | 否 | 无 | pending |
@@ -1194,6 +1194,6 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 - 验证：`npm run test:component` 10 文件 20 用例通过（去掉 `-u` 同机复跑稳定）；新增/改动 TS/TSX 经 ESLint、Prettier 与临时 tsconfig 全量类型检查通过（项目 `tsc --noEmit` 本批文件无错，仅并行窗 B24A 未提交单测有既有类型错）；`npm run license:check` 通过（668 依赖）；证据 `output/b15/evidence/` 与 `output/b15/screenshots/`（清单/校验见 `output/b15/README.md`）。
 - 关联阻塞（非本批改动）：新增 devDependencies 使 CI 影响面审计命中 `dependencies → security`；本地对 HEAD 基线运行 `tests/unit/security_regression_scan.test.ts` 失败于既有 `src/app/(app)/chat/[id]/chat_client.tsx`（`target="_blank"` 仅带 `rel="noreferrer"`，缺 `noopener noreferrer`），按本批只改配置/测试/文档的边界未触碰业务源码，转主窗口或对话模块独立批次修复；提交/CI 记录见 `output/b15/evidence/ci-summary.md`。
 - 下一步：T51（可选，需本地 LLM 端点）；既有 security 扫描基线缺陷修复后复跑 security。
-### 2027-01-01 B24A（T72→T74→T73 知识库复扫分片 1，截图待拍板）
-- 结果：T72/T74/T73 标 done（三视口改前/改后看板已出，待人类拍板）；T72 重试分流走 `POST /api/v1/import-jobs/{id}/retry`（无 jobId 换新幂等键重提）；T74 导入页/预览/搜索测试统一 `IMAGE_INDEX_HINT`；T73 分块接口分离主数据与补充索引（items 仅主数据、indexes/index_total、chunk_count 只计主数据）、补充索引只读折叠与 409 `CHUNK_READONLY`、导出过滤补充索引、编辑器只读展示补充索引。
-- 验证与证据：tsc/ESLint/Prettier 通过；定向单测 `tests/unit/b24a_kb_retry_layers_copy.test.ts` 10 例、集成 `tests/integration/b24a_kb_retry_layers.integration.test.ts` 2 例通过；三视口 after 24 张 0 pageerror/0 横向溢出；看板 `output/b24a/boards/`，改前/改后 `output/b24a/{before,after}/`，记录 `output/b24a/evidence/b24a_evidence.md`；锁定原型 sha256 `43e39218eaa2ea9a89baba06b0605f52113d934df077e01f319adde64d9ad4a` 未变；提交与 CI 结果见证据文件。
+### 2027-01-01 B24A（T72→T74→T73 知识库复扫分片 1，已验收）
+- 结果：T72/T74/T73 done（2027-01-01 用户查看三视口改前/改后看板后回复「通过」拍板）；T72 重试分流走 `POST /api/v1/import-jobs/{id}/retry`（无 jobId 换新幂等键重提）；T74 导入页/预览/搜索测试统一 `IMAGE_INDEX_HINT`；T73 分块接口分离主数据与补充索引（items 仅主数据、indexes/index_total、chunk_count 只计主数据）、补充索引只读折叠与 409 `CHUNK_READONLY`、导出过滤补充索引、编辑器只读展示补充索引。
+- 验证与证据：tsc/ESLint/Prettier 通过；定向单测 `tests/unit/b24a_kb_retry_layers_copy.test.ts` 10 例、集成 `tests/integration/b24a_kb_retry_layers.integration.test.ts` 2 例通过；三视口 after 24 张 0 pageerror/0 横向溢出；看板 `output/b24a/boards/`，改前/改后 `output/b24a/{before,after}/`，记录 `output/b24a/evidence/b24a_evidence.md`；锁定原型 sha256 `43e39218eaa2ea9a89baba06b0605f52113d934df077e01f319adde64d9ad4a` 未变；本地重采 70/70 实现基线并签署（`tests/fixtures/ui/visual_signoff.json`，指纹 `d924e3d3727c`）；提交与 CI 结果见证据文件。
