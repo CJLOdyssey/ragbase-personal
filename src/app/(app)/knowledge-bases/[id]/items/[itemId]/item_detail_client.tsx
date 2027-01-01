@@ -43,6 +43,11 @@ import {
   MAX_CHUNK_LIST_SIZE,
 } from '@/lib/shared/chunk_limits';
 import { chunkListMaxPage, parseChunkListPage } from '@/lib/ui/chunk_paging';
+import {
+  formatChunkCharCount,
+  formatChunkTokenCount,
+  type ChunkTokenCountCarrier,
+} from '@/lib/ui/chunk_card';
 import { RetrainParamsForm } from './retrain_params_form';
 import styles from './item_detail_client.module.css';
 
@@ -797,6 +802,9 @@ export function ItemDetailClient({
               const st = CHUNK_STATUS_META[chunk.index_status] ?? CHUNK_STATUS_META.indexed;
               const focused = focusChunk === chunk.id;
               const supplemental = indexesByChunk[chunk.id] ?? [];
+              const tokenLabel = formatChunkTokenCount(
+                (chunk as ChunkItem & ChunkTokenCountCarrier).token_count,
+              );
               return (
                 <div
                   key={chunk.id}
@@ -820,7 +828,8 @@ export function ItemDetailClient({
                   </button>
                   <div className="fgd-card-foot">
                     <span className="fgd-card-token">
-                      <Icon name="file-text" size={12} /> {chunk.text.length}
+                      {formatChunkCharCount(chunk.text)}
+                      {tokenLabel ? ` · ${tokenLabel}` : ''}
                     </span>
                     <button
                       type="button"

@@ -82,6 +82,7 @@ export function toChunkDto(row: ChunkRow): ChunkDto {
     document_id: row.documentId,
     chunk_index: row.chunkIndex,
     text: row.text,
+    token_count: row.tokenCount ?? null,
     enabled: row.enabled,
     tags: Array.isArray(row.tags) ? row.tags : [],
     metadata:

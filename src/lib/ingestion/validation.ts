@@ -79,6 +79,7 @@ export interface ChunkDto {
   document_id: string;
   chunk_index: number;
   text: string;
+  token_count: number | null;
   enabled: boolean;
   tags: string[];
   metadata: Record<string, unknown>;
@@ -454,6 +455,37 @@ export function parseBatchDocumentInput(raw: unknown): BatchDocumentInput {
     throw validationError([{ field: 'action', message: '删除操作不能提供 collection_id' }]);
   }
   return input;
+}
+
+export interface BatchDocumentDownloadInput {
+  ids: string[];
+}
+
+const batchDocumentDownloadSchema = z
+  .object({
+    ids: z
+      .array(uuidSchema.transform((value) => value.toLowerCase()))
+      .min(1, '至少选择一条资料')
+      .max(MAX_BATCH_IDS, `一次最多下载 ${MAX_BATCH_IDS} 条资料`)
+      .refine((ids) => new Set(ids).size === ids.length, '资料 ID 不能重复'),
+  })
+  .strict();
+
+/** Validates the original-file archive ticket request body. */
+export function parseBatchDocumentDownloadInput(raw: unknown): BatchDocumentDownloadInput {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw validationError([{ field: '', message: '请求体必须为对象' }]);
+  }
+  return parseWithSchema(batchDocumentDownloadSchema, raw);
+}
+
+/** Validates the one-time archive download ticket query parameter. */
+export function parseDocumentArchiveTicketQuery(url: URL): string {
+  const ticket = url.searchParams.get('ticket')?.trim() ?? '';
+  if (ticket.length < 16 || ticket.length > 256 || !/^[A-Za-z0-9_-]+$/.test(ticket)) {
+    throw validationError([{ field: 'ticket', message: '下载凭证无效' }]);
+  }
+  return ticket;
 }
 
 function parseSingleFormString(form: FormData, field: string): string | undefined {

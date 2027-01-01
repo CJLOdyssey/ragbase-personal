@@ -165,6 +165,11 @@
 | `DOCUMENT_NOT_READY` | 409 | 资料尚未成功索引或仍在解析/重建中，分块编辑等操作不可执行 |
 | `CHUNK_NOT_FOUND` | 404 | 分块不存在、已删除或不属于当前用户（跨用户与不存在统一返回） |
 | `CHUNK_READONLY` | 409 | 目标分块是 `metadata.auto_index_kind` 补充索引行（question/summary），只读不支持编辑 |
+| `RETRIEVAL_LOG_NOT_FOUND` | 404 | 搜索测试历史不存在、已删除、属于他人或为带 `session_id` 的会话检索日志（`DELETE /retrieval-logs/{id}` 仅删除 `session_id IS NULL` 的独立搜索测试记录） |
+| `ARCHIVE_INVALID_FILE` | 400 | 批量下载选中资料缺少私有对象存储中的原文文件（URL 导入/自定义文本等无原文文件资料） |
+| `ARCHIVE_LIMIT_EXCEEDED` | 413 | 批量下载选中数量超过 100 份或原文总大小超过 200 MiB 的归档限制 |
+| `ARCHIVE_INVALID_TICKET` | 410 | 批量下载凭证过期、已使用、不属于当前用户或凭证数据无效 |
+| `ARCHIVE_UNAVAILABLE` | 503 | 批量下载凭证存储（Redis）或原文对象存储暂不可用 |
 | `IMPORT_FAILED` | 422 | 上传、解析、分块参数或 Embedding 导入/重建任务失败。解析库失败时 `details` 含 `{format, reason}`，`reason` 为 `unsupported_format` / `invalid_encoding` / `empty_content` / `no_extractable_text` / `corrupt_file` / `encrypted_file` / `parse_failed` 之一；异步任务 `error_message` 仅保存固定安全摘要（含可重试/配置原因，不含底层异常消息、堆栈、原文、Key 或上游响应体） |
 | `IMPORT_NOT_RETRYABLE` | 409 | 当前导入任务状态不允许重试 |
 | `IMPORT_NOT_CANCELLABLE` | 409 | 当前导入任务状态不允许取消 |
@@ -306,6 +311,12 @@
 #### 8.8 资料标签筛选与批量标签下线
 
 `GET /api/v1/knowledge-bases/{kbId}/documents` 与 `GET /api/v1/documents` 的 `tag` 查询参数已删除，传入按未知参数忽略；`POST /api/v1/documents/batch` 仅支持 `delete`/`move`，`add_tags`/`remove_tags` 动作与 `tags` 字段按严格 schema 返回 400 `VALIDATION_FAILED`。单条 `PATCH /api/v1/documents/{id}` 的 `tags` 编辑保留。
+
+#### 8.9 知识库收尾：测试历史删除、批量下载原文与分块计数
+
+- 测试历史单条删除（对齐 FastGPT `TestHistories.tsx` hover 删除）：新增 `DELETE /api/v1/retrieval-logs/{id}`，要求登录并携带显式同源 Origin/Sec-Fetch-Site；仅允许删除当前用户且 `session_id IS NULL` 的独立搜索测试历史（物理删除），带会话的问答检索日志、不存在、已删除或属于他人的记录统一 `404 RETRIEVAL_LOG_NOT_FOUND`。前端历史条目新增 `.hdel` 删除按钮（`trash` 图标、`title="删除记录"`，阻止冒泡不触发行选中），删除当前选中条目时清空选中结果并回退到有效页；成功响应 `{id, deleted: true}`。
+- 批量下载原文（对齐 FastGPT `batch_download` 与归档下载口径）：`POST /api/v1/documents/batch-download` 以 `ids`（1–100 个不重复 UUID，须同一 active 知识库且均有原文文件）签发 60 秒一次性凭证 `{ticket, expires_at}`（Redis 存储、绑定当前用户、GET+DEL 原子消费）；`GET /api/v1/documents/batch-download?ticket=...` 返回 `application/zip`（Content-Disposition `<知识库名>_<yyyyMMdd_HHmm>.zip`），ZIP 按知识库名与文件夹层级建目录，同名文件按 `(1)` 递增去重；跨知识库 `400 VALIDATION_FAILED`，无原文文件 `400 ARCHIVE_INVALID_FILE`，超过 100 份/200 MiB `413 ARCHIVE_LIMIT_EXCEEDED`，凭证失效 `410 ARCHIVE_INVALID_TICKET`，Redis/对象存储不可用 `503 ARCHIVE_UNAVAILABLE`。锁定原型中的 XLSX 导出仅为无后端示意，实际实现以本接口原文归档 ZIP 为准。
+- 分块卡片计数（对齐锁定原型与 FastGPT `DataCard` 字数口径）：`Chunk` DTO 新增 `token_count`（整数或 null，读取 `chunks.token_count` 真实字段）；分块卡片左下移除 `file-text` 图标，改为字符数文案「N 字」（Unicode 码点统计，`Array.from(text).length`），仅当 `token_count` 为非负整数真实值时才追加「· M tokens」；缺失/非法值不显示 token。
 
 ### 9. 版本兼容与废弃
 

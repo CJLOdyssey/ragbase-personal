@@ -341,6 +341,7 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
   const [rowName, setRowName] = useState('');
   const [rowFieldError, setRowFieldError] = useState<string | null>(null);
   const [exportingId, setExportingId] = useState<string | null>(null);
+  const [batchDownloading, setBatchDownloading] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [togglingIds, setTogglingIds] = useState<string[]>([]);
   const [modal, setModal] = useState<DetailModal>({ type: 'none' });
@@ -389,6 +390,7 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
   });
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyError, setHistoryError] = useState<string | null>(null);
+  const [deletingHistoryId, setDeletingHistoryId] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   const requestSeqRef = useRef(0);
@@ -639,6 +641,31 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
     if (tab !== 'search' || bootState !== 'ready') return;
     void loadSearchHistory(historyPageRef.current);
   }, [tab, bootState, loadSearchHistory]);
+
+  const deleteSearchHistory = async (entryId: string) => {
+    if (deletingHistoryId) return;
+    setDeletingHistoryId(entryId);
+    try {
+      await apiRequest<unknown>(`/api/v1/retrieval-logs/${entryId}`, { method: 'DELETE' });
+      if (activeHistoryId === entryId) {
+        setActiveHistoryId(null);
+        setSearchResult(null);
+      }
+      const nextTotal = Math.max(0, historyPagination.total - 1);
+      const maxPage = Math.max(1, Math.ceil(nextTotal / HISTORY_PAGE_SIZE));
+      await loadSearchHistory(Math.min(historyPageRef.current, maxPage));
+      showToast('已删除测试历史', 'success');
+    } catch (error) {
+      if (error instanceof ApiError && error.code === 'RETRIEVAL_LOG_NOT_FOUND') {
+        const nextTotal = Math.max(0, historyPagination.total - 1);
+        const maxPage = Math.max(1, Math.ceil(nextTotal / HISTORY_PAGE_SIZE));
+        await loadSearchHistory(Math.min(historyPageRef.current, maxPage));
+      }
+      showToast(getApiErrorMessage(error, '删除测试历史失败，请稍后重试'), 'error');
+    } finally {
+      setDeletingHistoryId(null);
+    }
+  };
 
   // Keep real import job statuses fresh while documents are pending/processing.
   useEffect(() => {
@@ -1023,6 +1050,28 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
   const openBatchDelete = () => {
     setModalError(null);
     setModal({ type: 'batch_delete' });
+  };
+
+  const submitBatchDownload = async () => {
+    if (selectedIds.length === 0 || batchDownloading) return;
+    setBatchDownloading(true);
+    try {
+      const result = await apiRequest<{ ticket: string; expires_at: string }>(
+        '/api/v1/documents/batch-download',
+        { method: 'POST', body: { ids: selectedIds } },
+      );
+      const iframe = document.createElement('iframe');
+      iframe.style.display = 'none';
+      iframe.setAttribute('aria-hidden', 'true');
+      iframe.src = `/api/v1/documents/batch-download?ticket=${encodeURIComponent(result.ticket)}`;
+      document.body.appendChild(iframe);
+      window.setTimeout(() => iframe.remove(), 60_000);
+      showToast('已开始打包下载原文', 'success');
+    } catch (error) {
+      showToast(getApiErrorMessage(error, '批量下载失败，请稍后重试'), 'error');
+    } finally {
+      setBatchDownloading(false);
+    }
   };
 
   const submitBatchDelete = async () => {
@@ -1899,6 +1948,14 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
                   >
                     {allVisibleSelected ? '取消全选' : '全选'}
                   </button>
+                  <button
+                    type="button"
+                    className="link"
+                    disabled={batchDownloading}
+                    onClick={() => void submitBatchDownload()}
+                  >
+                    <Icon name="download" size={13} /> {batchDownloading ? '正在打包…' : '批量下载'}
+                  </button>
                   <button type="button" className="link" onClick={openBatchMove}>
                     批量移动
                   </button>
@@ -1994,11 +2051,20 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
                   <>
                     <div className="fg-test-history">
                       {searchHistory.map((entry) => (
-                        <button
+                        <div
                           key={entry.id}
-                          type="button"
+                          role="button"
+                          tabIndex={0}
                           className={`fg-history-item${entry.id === activeHistoryId ? ' active' : ''}`}
                           onClick={() => {
+                            setActiveHistoryId(entry.id);
+                            setSearchResult(null);
+                            setSearchQuery(entry.query);
+                            setSearchError(null);
+                          }}
+                          onKeyDown={(event) => {
+                            if (event.key !== 'Enter' && event.key !== ' ') return;
+                            event.preventDefault();
                             setActiveHistoryId(entry.id);
                             setSearchResult(null);
                             setSearchQuery(entry.query);
@@ -2007,7 +2073,20 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
                         >
                           <span className="hq">{entry.query}</span>
                           <span className="htime">{relativeHistoryTime(entry.at, nowMs)}</span>
-                        </button>
+                          <button
+                            type="button"
+                            className="hdel"
+                            title="删除记录"
+                            aria-label={`删除测试历史：${entry.query}`}
+                            disabled={deletingHistoryId === entry.id}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              void deleteSearchHistory(entry.id);
+                            }}
+                          >
+                            <Icon name="trash" size={13} />
+                          </button>
+                        </div>
                       ))}
                     </div>
                     {historyPagination.total > HISTORY_PAGE_SIZE ? (

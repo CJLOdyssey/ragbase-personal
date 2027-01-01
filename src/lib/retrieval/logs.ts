@@ -2,6 +2,7 @@ import 'server-only';
 import { and, desc, eq, isNull, sql } from 'drizzle-orm';
 import { getDb } from '@/lib/db/client';
 import { retrievalLogs } from '@/lib/db/schema';
+import { AppError } from '@/lib/errors/app_error';
 import type { PaginationDto } from '@/lib/knowledge/validation';
 import type { RetrievalSourceSummary } from './service';
 import type { RetrievalLogListQuery, SearchMode } from './validation';
@@ -115,4 +116,37 @@ export async function listRetrievalLogs(
       has_more: query.page * query.page_size < total,
     },
   };
+}
+
+export interface RetrievalLogDeleteResult {
+  id: string;
+  deleted: true;
+}
+
+/**
+ * Permanently deletes one standalone search-test history row owned by the user.
+ * Conversation retrieval logs (session_id IS NOT NULL) are never deletable here.
+ */
+export async function deleteRetrievalLog(
+  userId: string,
+  logId: string,
+): Promise<RetrievalLogDeleteResult> {
+  const [row] = await getDb()
+    .delete(retrievalLogs)
+    .where(
+      and(
+        eq(retrievalLogs.id, logId),
+        eq(retrievalLogs.userId, userId),
+        isNull(retrievalLogs.sessionId),
+      ),
+    )
+    .returning({ id: retrievalLogs.id });
+  if (!row) {
+    throw new AppError({
+      code: 'RETRIEVAL_LOG_NOT_FOUND',
+      message: '测试历史不存在或已被删除',
+      status: 404,
+    });
+  }
+  return { id: row.id, deleted: true };
 }

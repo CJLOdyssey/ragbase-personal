@@ -289,6 +289,10 @@ components:
           type: integer
         text:
           type: string
+        token_count:
+          type: integer
+          nullable: true
+          description: 分块表记录的真实 token 数；缺失（null）时前端不显示 token，仅显示字符数「N 字」
         enabled:
           type: boolean
         tags:
@@ -2727,6 +2731,136 @@ paths:
                 $ref: '#/components/schemas/Error'
         '404':
           description: 任一资料不存在/属于他人（DOCUMENT_NOT_FOUND）或目标文件夹无效（COLLECTION_NOT_FOUND）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /documents/batch-download:
+    post:
+      tags: [document]
+      summary: 批量下载原文（签发一次性归档下载凭证）
+      description: >-
+        需登录并携带同源 Origin 或 Sec-Fetch-Site，对齐 FastGPT batch_download 的「先签发凭证、再流式下载」口径。
+        ids 为 1–100 个不重复 UUID，且必须属于同一 active 知识库、未删除并具有私有对象存储中的原文文件；
+        任一资料不存在/不属于当前用户返回 404 DOCUMENT_NOT_FOUND；跨知识库返回 400 VALIDATION_FAILED；
+        任一资料无原文文件返回 400 ARCHIVE_INVALID_FILE；选中数量或原文总大小超过归档限制（100 份 / 200 MiB）返回 413 ARCHIVE_LIMIT_EXCEEDED。
+        凭证绑定当前用户、60 秒内有效且仅可消费一次；ZIP 内按知识库名与文件夹层级组织目录，同名文件按 `(1)` 递增去重。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [ids]
+              properties:
+                ids:
+                  type: array
+                  minItems: 1
+                  maxItems: 100
+                  uniqueItems: true
+                  items:
+                    type: string
+                    format: uuid
+      responses:
+        '200':
+          description: 一次性下载凭证
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ticket:
+                    type: string
+                    description: 一次性下载凭证，仅可用于 GET /documents/batch-download
+                  expires_at:
+                    type: string
+                    format: date-time
+        '400':
+          description: 参数非法、跨知识库或资料无法下载（VALIDATION_FAILED / ARCHIVE_INVALID_FILE）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: 未登录（UNAUTHENTICATED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 写请求来源校验失败（FORBIDDEN）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: 任一资料不存在、已删除或属于他人（DOCUMENT_NOT_FOUND）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '413':
+          description: 选中数量或原文总大小超过归档限制（ARCHIVE_LIMIT_EXCEEDED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: 凭证存储或对象存储暂不可用（ARCHIVE_UNAVAILABLE）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    get:
+      tags: [document]
+      summary: 消费一次性凭证并下载原文 ZIP
+      description: >-
+        需登录；ticket 必须为当前用户在 60 秒内签发且未消费的一次性凭证，缺失/格式非法返回 400 VALIDATION_FAILED，
+        过期、已使用、不属于当前用户或凭证数据无效统一返回 410 ARCHIVE_INVALID_TICKET。
+        凭证消费为原子操作（GET+DEL），响应 application/zip（Content-Disposition 附件名 `<知识库名>_<yyyyMMdd_HHmm>.zip`），
+        内容为勾选资料在私有对象存储中的原文文件及其文件夹目录结构；凭证存储或原文读取失败返回 503 ARCHIVE_UNAVAILABLE。
+      parameters:
+        - name: ticket
+          in: query
+          required: true
+          schema:
+            type: string
+            minLength: 16
+            maxLength: 256
+      responses:
+        '200':
+          description: 原文 ZIP 压缩包
+          headers:
+            Content-Disposition:
+              description: attachment; filename*=UTF-8''<知识库名>_<yyyyMMdd_HHmm>.zip
+              schema:
+                type: string
+          content:
+            application/zip:
+              schema:
+                type: string
+                format: binary
+        '400':
+          description: 凭证参数缺失或格式非法（VALIDATION_FAILED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: 未登录（UNAUTHENTICATED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '410':
+          description: 凭证过期、已使用、不属于当前用户或无效（ARCHIVE_INVALID_TICKET）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: 凭证存储或对象存储暂不可用（ARCHIVE_UNAVAILABLE）
           content:
             application/json:
               schema:
@@ -5862,6 +5996,54 @@ paths:
                 $ref: '#/components/schemas/Error'
         '401':
           description: 未登录（UNAUTHENTICATED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /retrieval-logs/{id}:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    delete:
+      tags: [usage]
+      summary: 删除单条搜索测试历史
+      description: >-
+        需登录并携带同源 Origin 或 Sec-Fetch-Site；仅允许删除当前用户且 session_id IS NULL 的独立搜索测试历史记录，
+        物理删除后该历史不再出现在 GET /retrieval-logs。带会话的问答检索日志（session_id 非空）、不存在、已删除或属于他人的记录
+        统一返回 404 RETRIEVAL_LOG_NOT_FOUND。
+      responses:
+        '200':
+          description: 已删除
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: string
+                    format: uuid
+                  deleted:
+                    type: boolean
+                    enum: [true]
+        '400':
+          description: ID 非法（VALIDATION_FAILED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: 未登录（UNAUTHENTICATED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 写请求来源校验失败（FORBIDDEN）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: 测试历史不存在、已删除、属于他人或为会话检索日志（RETRIEVAL_LOG_NOT_FOUND）
           content:
             application/json:
               schema:
