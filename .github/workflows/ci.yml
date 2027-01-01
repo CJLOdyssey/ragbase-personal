@@ -282,7 +282,7 @@ jobs:
             "SELECT indexdef FROM pg_indexes WHERE schemaname = 'public' AND indexname = 'chunks_embedding_hnsw_idx';")"
           echo "table_count=$table_count"
           echo "indexdef=$indexdef"
-          test "$table_count" = "28"
+          test "$table_count" = "30"
           case "$indexdef" in
             *"USING hnsw"*"halfvec_cosine_ops"*) ;;
             *) echo 'HNSW halfvec index validation failed'; exit 1 ;;
