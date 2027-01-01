@@ -88,7 +88,6 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 | M20 功能体系与文档同步（2026-12-31 立项；批次 B35 引用） | T135–T136 | 按 `docs/product/functional_system.md` 同步旧实现文档（API/数据/架构/交付）并逐模块核对权限/状态机/接口映射/已移除功能残留，缺口清零后进 T130/T55 |
 
 ## 4.1 未完成项（按模块索引）
-
 > 口径：只列当前**还不算完成**的项，`done` 不进此表。**路径**是任务身份正文（「模块 > 层 > 页面/能力 > 具体事」），**ID** 只作引用短码（一 ID 一路径、不复用）；任务正文只写一份在 §5。更新于 2027-01-01。
 
 | 路径 | ID | 状态 | 真实卡点 | 依赖 |
@@ -101,8 +100,8 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 | 01 知识库 > 前后端 > 搜索测试 > 请求参数化、删库级搜索配置、测试历史来源 | T68 | done（2027-01-01 B22C，截图拍板通过） | 基于 B19 v43 搜索配置弹窗删除 `kb.settings.search` 持久化读写与重复保存处理器（含原型），只回填本次测试表单并随 `/search` 请求带参；测试历史只取 `session_id IS NULL` | T65,T67 |
 | 05 模型服务 > 前后端 > 服务商协议 > 多端点数据模型与端点管理 | T88 | done（2027-01-01 B25A，截图拍板通过） | 后端只有单一 base_url 与「接口类型」三选一；前端 B19 v44 已有高级请求配置端点抽屉，本任务以多端点存储/迁移/API/契约/协议路由为主，原型补差异不重画 | 无 |
 | 05 模型服务 > 前后端 > 服务商目录 > 接入 Cherry 目录数据与预设选择 | T90 | done（2027-01-01 B25B，截图拍板通过） | `src` 只有 10 条硬编码预设；B19 v44 原型已有添加/编辑服务商抽屉与 12 条精选 PRESETS，本任务补全 71 服务商/1058 模型目录并落原型预设与 src，不重画抽屉结构 | 无 |
-| 05 模型服务 > 后端 > 协议适配 > Anthropic Messages / OpenAI Responses / Gemini 真实协议 | T89 | pending | 后端只有 OpenAI 兼容；Anthropic 在拉取/检测/调用直接抛「未接入协议适配」；`custom` 与 `openai` 无差别 | T88 |
-| 05 模型服务 > 前后端 > 服务商动作 > 复制服务商与同预设多实例 | T91 | pending | 「复制服务商」发相同 provider_key+base_url 必撞唯一索引 409；且同预设+同 URL 不允许第二实例（Cherry 支持添加实例） | T88 |
+| 05 模型服务 > 后端 > 协议适配 > Anthropic Messages / OpenAI Responses / Gemini 真实协议 | T89 | done（2027-01-01 B25C） | 后端只有 OpenAI 兼容；Anthropic 在拉取/检测/调用直接抛「未接入协议适配」；`custom` 与 `openai` 无差别 | T88 |
+| 05 模型服务 > 前后端 > 服务商动作 > 复制服务商与同预设多实例 | T91 | done（2027-01-01 B25C，三视口截图待拍板） | 「复制服务商」发相同 provider_key+base_url 必撞唯一索引 409；且同预设+同 URL 不允许第二实例（Cherry 支持添加实例） | T88 |
 | 05 模型服务 > 前后端 > 密钥 > 多密钥运行时轮换 | T92 | pending | 运行时只读 service.apiKeyCiphertext 第一条启用密钥；无 401/429 切换下一把 Key；编辑服务商填 Key 会删光全部密钥 | 无 |
 | 05 模型服务 > 前后端 > 密钥 > 密钥列表管理补全 | T93 | pending | 密钥仅掩码+启停+删除；缺标签、显隐/复制完整值、编辑、单条检查；停用最后一把才报错（前端开关未禁用） | T92 |
 | 05 模型服务 > 前后端 > 模型检测 > 检测弹窗与批量检测接口 | T94 | pending | 仅自动测 1 个模型；image 模型走 /embeddings 校验必失败；空密钥/协议错误归类 ENCRYPTION_FAILED；无逐模型逐 Key 结果 | T88,T93 |
@@ -1197,3 +1196,4 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 ### 2027-01-01 B25B（T90 接入 Cherry 服务商目录与预设选择，截图拍板通过）
 - 结果：T90 done（2027-01-01 用户查看三视口对照看板 `output/b25b/boards/` 后回复「拍板通过」，含两步预设入口、13 条预设与头像行缺口确认）；Cherry provider-registry 快照生成只读目录（71 服务商/1058 模型/2100 覆盖，`node scripts/generate_provider_catalog.mjs --check` 校验），`provider_presets.ts` 收敛锁定原型 13 条预设，已删除 10 条硬编码预设与品牌词正则推断，`provider_key` 由预设 ID 显式写入；添加服务商为「预设列表→预填表单」两步；差异（原型 13 条 vs 任务 12 条、目录映射、源快照异常、原型头像行缺口）、单测/契约守卫/三视口截图与 CI 记录见 `output/b25b/evidence/b25b_evidence.md`；锁定原型 sha256 `43e39218…` 未变；未改契约/迁移/知识库/原型/CSS。
 - **2027-01-01 B24C（T83→T78→T81→T79 知识库复扫分片 3，截图拍板通过）**：T83 名称/介绍共享常量 80/500，前端 maxLength 按锁定原型创建 30、编辑 100/200（差异待确认）；T78 重训弹窗按 parse_config 全量回填全部导入参数并可改，删除旧不支持文案；T81 补 `DELETE /chunks/{id}` 软删并重算 chunk_count/数据组数，卡片与编辑弹窗可删；T79 补新增数据/索引接口，插入/新增图片改常规/QA/图片弹窗，编辑支持多索引增删改；契约同步；定向单测/集成/tsc/ESLint/Prettier 通过；三视口 before/after 各 27 张 0 pageerror/0 横向溢出；看板 `output/b24c/boards/`，证据 `output/b24c/evidence/b24c_evidence.md`；原型 sha256 未变。**追加修正**：用户否决旧 T83 创建弹窗行内红字挤窄索引模型，已按 FastGPT 将提示移入选择器/按钮 tooltip 与空态菜单（无模型占位「未配置相关模型」），删行内 `kb-field-error`，三模型选择器等宽对齐并重拍三视口（`output/b24c/fix_v2/boards/t83_kb_create_modal_hint_layout_before_after.png`，已拍板）；用户 2027-01-01 回复「通过」，视觉基线重采 70/70 并签署（指纹 24a947aded7a）。
+- **2027-01-01 B25C（T89 Anthropic/Responses/Gemini 协议适配 → T91 复制服务商与同预设多实例，截图待拍板）**：T89 新增 `protocol_adapter.ts` 统一四类对话协议的 URL/鉴权头/请求体/流式与非流式解析/模型列表拉取过滤，Anthropic、OpenAI Responses、Gemini 检测/拉取/调用走真实协议，`custom` 与 `openai` 在 X-Api-Key 与模型过滤上区分，对话端点不再抛「未接入协议适配」；T91 复制服务商弹窗预填名称与端点、不复制密钥，`provider_key` 按预设实例唯一化（`deepseek`→`deepseek-2`→`deepseek-3`），同预设可再添加实例（`deepseek-4`）；定向单测 9 文件 106 例、tsc/ESLint/Prettier/目录校验/tokens/契约守卫通过，集成测试已扩多协议 mock 上游但本地无 Redis 未运行、交 CI；三视口改前/改后/原型 27 张与看板 3 张见 `output/b25c/`，差异/交接/验证见 `output/b25c/evidence/b25c_evidence.md`；锁定原型 sha256 未变；未改契约/迁移/知识库/原型/CSS。
