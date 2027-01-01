@@ -221,25 +221,11 @@
       "notes": "添加模型弹窗"
     },
     {
-      "id": "ai_services_default_models",
-      "kind": "state",
-      "route": "/ai-services",
-      "trigger": "ai_services_default_models",
-      "notes": "默认模型视图"
-    },
-    {
       "id": "settings_data_clear_trash_confirm",
       "kind": "state",
       "route": "/settings/data",
       "trigger": "settings_data_clear_trash_confirm",
       "notes": "清空回收站确认弹窗"
-    },
-    {
-      "id": "settings_data_export_modal",
-      "kind": "state",
-      "route": "/settings/data",
-      "trigger": "settings_data_export_modal",
-      "notes": "导出加密备份弹窗"
     },
     {
       "id": "shell_user_menu",

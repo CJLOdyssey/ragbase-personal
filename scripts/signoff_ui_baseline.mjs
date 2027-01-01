@@ -5,7 +5,7 @@
  * 口径（docs/engineering/visual_testing_strategy.md）：
  * 基线必须人工签署才能当 golden；自动 accept 只用于「同步到 HEAD」（visual:sync），
  * 不等于验收。用户看过基线截图并确认后，跑本脚本：
- *   1) 校验 manifest 齐全（74 张、无缺图、无采集错误、未过期）；
+ *   1) 校验 manifest 齐全（70 张、无缺图、无采集错误、未过期）；
  *   2) 把用户指定的代表截图写入 signoff.shots（至少两张，防口头签署）；
  *   3) 记录 signoff 绑定当前实现指纹，并把全部 shot.status 置为 signed。
  *
@@ -105,7 +105,7 @@ function main() {
   }
   writeFileSync(MANIFEST, `${JSON.stringify(manifest, null, 2)}\n`);
 
-  // 仓库侧签署摘要（不含 PNG，仅绑定指纹与 74 张图的哈希摘要）：
+  // 仓库侧签署摘要（不含 PNG，仅绑定指纹与 70 张图的哈希摘要）：
   // CI 的 visual job 据此在「HEAD 与已签署基线一致」时跳过耗时的同机差分。
   const shotsDigest = createHash('sha256')
     .update(

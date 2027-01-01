@@ -4,13 +4,13 @@
  * 口径见 docs/engineering/visual_testing_strategy.md：
  *  - 基线只收「当前实现」：脚本对本机实现站（默认 http://127.0.0.1:3121）采真实登录态截图；
  *  - 一态一条：状态清单在 tests/fixtures/ui/screens.json，交互触发在 scripts/visual_states.mjs；
- *  - 清单：10 屏 × 3 视口（默认态）+ 22 状态 × 2 视口（桌面 / 手机）= 74 张；
+ *  - 清单：10 屏 × 3 视口（默认态）+ 20 状态 × 2 视口（桌面 / 手机）= 70 张；
  *  - 指纹绑定实现（src 内容哈希 + package-lock + 构建产物 + 渲染相关配置）；
  *  - 每张图记录 status：变更后的图回落 pending，未变且此前 signed 的保留 signed；
  *  - 签署由 scripts/signoff_ui_baseline.mjs 在用户拍板后写入 signoff。
  *
  * 用法：
- *   npm run visual:sync                 # 采集全部 74 张并更新 manifest
+ *   npm run visual:sync                 # 采集全部 70 张并更新 manifest
  *   npm run visual:sync -- --only home  # 只重采某一条
  *   npm run visual:sync -- --out output/ui_acceptance/current
  */

@@ -14,10 +14,10 @@
 | 项 | 原文（源仓库） | 本项目 |
 | --- | --- | --- |
 | 坐标 | `apps/web` | 单 app：`src/app`（页面）+ `src/lib/ui`（视图模型）+ `src/app/globals.css`（令牌） |
-| 基线目录 | 未指定 | `output/ui_acceptance/baseline/`（原 234 张**原型**图已于 2026-12-28 整体出库；现由实现站采集 74 张实现基线：`<entry-id>/<viewport-id>.png` + `manifest.json` schemaVersion 2，均 gitignored） |
+| 基线目录 | 未指定 | `output/ui_acceptance/baseline/`（原 234 张**原型**图已于 2026-12-28 整体出库；现由实现站采集 70 张实现基线：`<entry-id>/<viewport-id>.png` + `manifest.json` schemaVersion 2，均 gitignored） |
 | 现有采集脚本 | `visual_pages_capture` | `scripts/capture_ui_baseline.ts`（已改为实现站点：读 `tests/fixtures/ui/screens.json` 一态一条 + `scripts/visual_states.mjs` 触发 + `scripts/seed_visual_baseline.ts` 固定种子账号 `visual.baseline@example.test`；默认打 `VISUAL_BASE_URL=http://127.0.0.1:3121`，登录态真实截图） |
-| 现有校验 | — | `scripts/verify_visual_baseline.ts`（schemaVersion 2：清单结构 + 74 张齐全 + PNG 尺寸/字节/哈希 + `signoff` 绑定实现指纹）+ `scripts/signoff_ui_baseline.mjs`（签署同时写仓库侧摘要 `tests/fixtures/ui/visual_signoff.json`）；实现指纹见 `scripts/visual_fingerprint.mjs`（src 内容哈希 + package-lock + 构建产物路由清单 + 渲染配置） |
-| 张数 | 516 → 约 84 | 本项目重算并已落地 L2：74 张 = 10 屏 × 3 视口（desktop_1440x900 / laptop_1280x800 / mobile_390x844）+ 22 状态 × 2 视口（desktop_1440x900 / mobile_390x844）；组件层约 10 张待 B 批次 |
+| 现有校验 | — | `scripts/verify_visual_baseline.ts`（schemaVersion 2：清单结构 + 70 张齐全 + PNG 尺寸/字节/哈希 + `signoff` 绑定实现指纹）+ `scripts/signoff_ui_baseline.mjs`（签署同时写仓库侧摘要 `tests/fixtures/ui/visual_signoff.json`）；实现指纹见 `scripts/visual_fingerprint.mjs`（src 内容哈希 + package-lock + 构建产物路由清单 + 渲染配置） |
+| 张数 | 516 → 约 84 | 本项目重算并已落地 L2：70 张 = 10 屏 × 3 视口（desktop_1440x900 / laptop_1280x800 / mobile_390x844）+ 20 状态 × 2 视口（desktop_1440x900 / mobile_390x844）；2027-01-01 移除已下线的「默认模型视图」「导出加密备份弹窗」两个过期状态（原 22 状态 74 张）；组件层约 10 张待 B 批次 |
 | 组件层前提 | 已具备 Vitest 浏览器模式 | **未具备**：现 `vitest` 为 node 环境，需新增 `@vitest/browser` + playwright provider（新增依赖，须用户同意后执行） |
 | 采集机 | 云主机 | 云主机（本机 `vm`），CI 不做跨环境直比 |
 | 工程事实 | — | 本机 PG 19 `127.0.0.1:55432`、Redis `6379` 已恢复；实现站 `next start -p 3121` 可截真实登录态 |
@@ -78,7 +78,7 @@
 | --- | --- | --- | --- | --- |
 | L0 语义守卫 | `vitest` 单元级规则（令牌、对比度、字号、图标配对、文案噪声、结构守卫） | 0 张图 | 用了错令牌、白底白图标、对比度不足、禁用文案出现 | 最低，已有 |
 | L1 组件层 | Vitest 浏览器模式 + `toMatchScreenshot`；每个组件一份 **Showcase**（一图排多态） | 10 张左右覆盖约 60 个组合态 | hover/focus/disabled/长内容/暗色残留/图标与描边 | 中 |
-| L2 页面锚层 | `visual_pages_capture`：10 屏 × 3 档默认态 + 22 个关键态 × 2 档 | 30 + 44 = 74 张 | 布局坍塌、断点溢出、弹窗错位、跨元素关系 | 中高（整轮约 5 分钟） |
+| L2 页面锚层 | `visual_pages_capture`：10 屏 × 3 档默认态 + 20 个关键态 × 2 档 | 30 + 40 = 70 张 | 布局坍塌、断点溢出、弹窗错位、跨元素关系 | 中高（整轮约 5 分钟） |
 | L3 流程层 | 变更驱动映射 + 人工签署清单 + 同源采集 + CI 同机差分 | 0 张图 | "改了没比"、"比了没人批"、"批的是别处采的图" | 低，已有 |
 | L4 AI 辅助（可选） | 差异描述与排序（本地 LLM / 或 Applitools `Regions Only` 式区域契约） | 0 张图 | 人工 triage 耗时、噪声差异淹没真差异 | 按需 |
 

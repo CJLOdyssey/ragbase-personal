@@ -138,7 +138,7 @@
 
 #### 4.3 基准采集（2026-12-22 已执行）
 
-0. **2026-12-28 口径变更（ADR-0064 / ADR-0065 同批）**：视觉回归基线只收**当前实现**；原本按原型采的 234 张已于 2026-12-28 整体出库，`output/ui_acceptance/baseline/` 已于 2026-12-28 用实现站点重采 **74 张**（10 屏×3 视口 + 22 状态×2 视口，确定性种子 `scripts/seed_visual_baseline.ts`），待用户拍板签署（`manifest.signoff` 非空后 `npm run test:visual` 才绿）。下文第 1–3 条保留为**原型采集期的历史口径**，不再代表现行基线。
+0. **2026-12-28 口径变更（ADR-0064 / ADR-0065 同批）**：视觉回归基线只收**当前实现**；原本按原型采的 234 张已于 2026-12-28 整体出库，`output/ui_acceptance/baseline/` 已于 2026-12-28 用实现站点重采 **74 张**（10 屏×3 视口 + 22 状态×2 视口，确定性种子 `scripts/seed_visual_baseline.ts`；2027-01-01 移除已下线的「默认模型视图」「导出加密备份弹窗」两个过期状态，现行清单 70 张 = 10 屏×3 + 20 状态×2），待用户拍板签署（`manifest.signoff` 非空后 `npm run test:visual` 才绿）。下文第 1–3 条保留为**原型采集期的历史口径**，不再代表现行基线。
 1. （历史口径）使用 Playwright 1.66.1 加载 `docs/prototype/ragbase_personal.html`，按页面清单采集基准截图，保存到 `output/ui_acceptance/baseline/<route>/<viewport>/<caseId>__<theme>__<viewport>.png`。脚本为 `scripts/capture_ui_baseline.ts`，命令 `npm run ui:baseline`（支持 `--force`、`--only <caseId|slug>`、`--out <dir>`；本地 `PLAYWRIGHT_BROWSERS_PATH` 缺失时自动回退 `~/.cache/ms-playwright`）。
 2. （历史口径）采集结果：共 **57 个用例、234 张原型基准图**、60 组最终渲染 computed style token，全部用例 0 console/page error、0 遗漏、PNG 尺寸与视口一致、文件 SHA-256 与 `manifest.json` 一致：
    - 12 个核心页（`/`、`/chat/{id}`、`/knowledge-bases`、`/knowledge-bases/{id}`、`/knowledge-bases/{id}/import`、`/ai-services`、`/usage`、`/settings/general`、`/settings/memory`、`/settings/data`、`/about`、未知路由 404）× 6 视口（1440×900、1280×800、980×900、760×900、390×844、360×800）× light+forced dark = 144 张；

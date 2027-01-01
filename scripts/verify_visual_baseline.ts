@@ -2,9 +2,9 @@
  * 视觉基线完整性 + 签署校验（实现基线 · schemaVersion 2）。
  *
  * 校验口径（docs/engineering/visual_testing_strategy.md）：
- *  - screens.json 结构合法、一态一条、视口与张数可推导（10×3 + 22×2 = 74）；
+ *  - screens.json 结构合法、一态一条、视口与张数可推导（10×3 + 20×2 = 70）；
  *  - manifest.screens.sha256 与当前 screens.json 一致；
- *  - 74 张图齐全、字节数 / SHA-256 / PNG 尺寸与 manifest 一致；
+ *  - 70 张图齐全、字节数 / SHA-256 / PNG 尺寸与 manifest 一致；
  *  - manifest.signoff 非空且绑定当前实现指纹，全部 shot.status === 'signed'；
  *  - 实现指纹与当前工作区不同只提示不失败（CI 同机差分负责比对变更）；
  *    但本地签署必须绑定采集时的指纹。

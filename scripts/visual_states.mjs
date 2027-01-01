@@ -76,12 +76,8 @@ export const triggers = {
     await clickModelPill(page);
   },
   chat_sources_modal: async ({ page }) => {
-    const token = page.locator('button[aria-label^="查看第 1 条参考资料"]').first();
-    if ((await token.count()) > 0) {
-      await token.click();
-    } else {
-      await page.locator('.source-item').first().click();
-    }
+    // T126 起正文引用编号按钮 aria-label 为「查看第 N 条引用」，点击后打开引用详情抽屉（role=dialog）。
+    await page.locator('button[aria-label^="查看第 "]').first().click();
     await page.getByRole('dialog').first().waitFor({ state: 'visible', timeout: 8000 });
     await settle(page);
   },
@@ -195,30 +191,11 @@ export const triggers = {
     await page.getByRole('dialog').first().waitFor({ state: 'visible', timeout: 8000 });
     await settle(page);
   },
-  ai_services_default_models: async ({ page }) => {
-    await page
-      .locator('#fgAiNavDefault, [data-nav="default"]')
-      .first()
-      .click()
-      .catch(async () => {
-        await page
-          .getByText(/默认模型/)
-          .first()
-          .click();
-      });
-    await settle(page, 400);
-  },
 
   // ── 设置 / 数据 ───────────────────────────────────────────────────────
   settings_data_clear_trash_confirm: async ({ page }) => {
     const clear = page.getByRole('button', { name: /清空/ }).first();
     await clear.click();
-    await page.getByRole('dialog').first().waitFor({ state: 'visible', timeout: 8000 });
-    await settle(page);
-  },
-  settings_data_export_modal: async ({ page }) => {
-    const exportBtn = page.getByRole('button', { name: /导出加密备份/ }).first();
-    await exportBtn.click();
     await page.getByRole('dialog').first().waitFor({ state: 'visible', timeout: 8000 });
     await settle(page);
   },

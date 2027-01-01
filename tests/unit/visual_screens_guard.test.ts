@@ -17,10 +17,10 @@ const config = JSON.parse(
 ) as ScreensConfig;
 
 describe('实现视觉基线页面锚层（L2）守卫', () => {
-  it('清单为 10 屏 × 3 视口 + 22 状态 × 2 视口 = 74 张', () => {
+  it('清单为 10 屏 × 3 视口 + 20 状态 × 2 视口 = 70 张', () => {
     expect(config.schemaVersion).toBe(2);
     expect(config.screens).toHaveLength(10);
-    expect(config.states).toHaveLength(22);
+    expect(config.states).toHaveLength(20);
     expect(config.screenViewports).toEqual([
       'desktop_1440x900',
       'laptop_1280x800',
@@ -30,7 +30,7 @@ describe('实现视觉基线页面锚层（L2）守卫', () => {
     const shots =
       config.screens.length * config.screenViewports.length +
       config.states.length * config.stateViewports.length;
-    expect(shots).toBe(74);
+    expect(shots).toBe(70);
   });
 
   it('一态一条：id 唯一、route 以 / 开头、所有视口已定义', () => {

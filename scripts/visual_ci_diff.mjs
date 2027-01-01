@@ -6,7 +6,7 @@
  *  1) 结构校验（screens.json / 触发注册表）；
  *  2) 取 base 提交（VISUAL_BASE_REF，缺省 HEAD~1），做「变更驱动」判定：
  *     改动未触达视觉相关路径（src 页面/组件/样式/标题令牌/锚层夹具/采集脚本）→ 跳过差分；
- *  3) 同机差分：base 提交用 git worktree 检出并在同一 runner 构建、起服务、灌种子、采 74 张；
+ *  3) 同机差分：base 提交用 git worktree 检出并在同一 runner 构建、起服务、灌种子、采 70 张；
  *     head 同样采一遍；两套图逐张比较（pixelmatch，threshold 0.2，页级差异像素比 ≤ 0.1% 为通过）；
  *  4) 任一张超阈值 → 失败，输出差异图与报告到 output/ui_acceptance/diff/。
  *
