@@ -43,6 +43,7 @@ import {
 import { buildKbModelOptions, kbModelOptionsByType } from '@/lib/ui/kb_models';
 import type { KbModelOption, ModelServiceLike } from '@/lib/ui/kb_models';
 import { avatarFromSettings, fileToAvatarDataUrl } from '@/lib/ui/kb_avatar';
+import { IMAGE_INDEX_HINT } from '@/lib/ui/kb_import';
 import type {
   CollectionItem,
   DocumentItem,
@@ -1940,8 +1941,8 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
                     type="button"
                     className="fg-test-imgbtn"
                     disabled
-                    title="图片资料仅存档，不参与检索"
-                    aria-label="图片资料仅存档，不参与检索"
+                    title={IMAGE_INDEX_HINT}
+                    aria-label={IMAGE_INDEX_HINT}
                   >
                     <Icon name="image" size={16} />
                   </button>

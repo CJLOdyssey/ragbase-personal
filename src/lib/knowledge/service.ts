@@ -71,6 +71,10 @@ const kbSelection = {
       AND c.user_id = knowledge_bases.user_id
       AND c.deleted_at IS NULL
       AND c.enabled = true
+      AND NOT (
+        COALESCE(c.metadata_json->>'auto_index_kind', '') IN ('question', 'summary')
+        AND COALESCE(c.metadata_json->>'auto_index_source_chunk', '') ~ '^[0-9]+$'
+      )
   )`,
   trainingDocumentCount: sql<number>`(
     SELECT count(*)::int FROM documents d

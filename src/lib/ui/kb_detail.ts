@@ -4,6 +4,14 @@
  * request validation live here so they can be unit tested directly.
  */
 
+import {
+  isSupplementalIndexMetadata,
+  supplementalIndexKindLabel,
+  supplementalIndexSourceChunk,
+} from '@/lib/ingestion/chunk_layers';
+
+export { isSupplementalIndexMetadata, supplementalIndexKindLabel, supplementalIndexSourceChunk };
+
 export type DocumentUiStatus = 'pending' | 'processing' | 'indexed' | 'failed';
 /** 搜索配置里的搜索方式（对齐原型 v43：语义检索 / 全文检索 / 混合检索）。 */
 export type SearchModeKey = 'local' | 'embedding' | 'mixed';
@@ -720,7 +728,12 @@ export interface ChunkItem {
 }
 
 export interface ChunkPage {
+  /** 主数据分块（补充索引行已被分离到 indexes）。 */
   items: ChunkItem[];
+  /** 本页主数据对应的补充索引行（只读）。 */
+  indexes: ChunkItem[];
+  /** 全部补充索引行数；服务端未返回时为 null。 */
+  indexTotal: number | null;
   pagination: { page: number; page_size: number; total: number; has_more: boolean };
 }
 
@@ -728,23 +741,79 @@ export function parseChunkPage(payload: unknown): ChunkPage {
   if (!payload || typeof payload !== 'object') {
     throw new Error('分块列表响应格式不正确');
   }
-  const record = payload as { items?: unknown; pagination?: unknown };
+  const record = payload as {
+    items?: unknown;
+    indexes?: unknown;
+    index_total?: unknown;
+    pagination?: unknown;
+  };
   if (!Array.isArray(record.items)) {
     throw new Error('分块列表响应格式不正确');
+  }
+  const rawItems = record.items as ChunkItem[];
+  const rawIndexes = Array.isArray(record.indexes) ? (record.indexes as ChunkItem[]) : [];
+  const mainItems: ChunkItem[] = [];
+  const indexById = new Map<string, ChunkItem>();
+  for (const chunk of rawItems) {
+    if (isSupplementalIndexMetadata(chunk.metadata)) indexById.set(chunk.id, chunk);
+    else mainItems.push(chunk);
+  }
+  for (const chunk of rawIndexes) {
+    if (chunk && typeof chunk.id === 'string') indexById.set(chunk.id, chunk);
   }
   const pagination =
     record.pagination && typeof record.pagination === 'object'
       ? (record.pagination as Record<string, unknown>)
       : {};
   return {
-    items: record.items as ChunkItem[],
+    items: mainItems,
+    indexes: Array.from(indexById.values()),
+    indexTotal:
+      typeof record.index_total === 'number' && Number.isFinite(record.index_total)
+        ? Math.max(0, Math.floor(record.index_total))
+        : null,
     pagination: {
       page: typeof pagination.page === 'number' ? pagination.page : 1,
       page_size: typeof pagination.page_size === 'number' ? pagination.page_size : 100,
-      total: typeof pagination.total === 'number' ? pagination.total : record.items.length,
+      total: typeof pagination.total === 'number' ? pagination.total : mainItems.length,
       has_more: pagination.has_more === true,
     },
   };
+}
+
+/** 「数据 N 组 / 索引 M 组」真实计数：索引数 = 主数据默认索引 + 补充索引行。 */
+export function documentLayerCounts(
+  mainCount: number,
+  supplementalIndexCount: number,
+): { data: number; indexes: number } {
+  const data = Number.isFinite(mainCount) ? Math.max(0, Math.floor(mainCount)) : 0;
+  const supplemental = Number.isFinite(supplementalIndexCount)
+    ? Math.max(0, Math.floor(supplementalIndexCount))
+    : 0;
+  return { data, indexes: data + supplemental };
+}
+
+/** 按来源分块序号把补充索引归到对应主数据卡片（key 为主数据分块 id）。 */
+export function groupSupplementalIndexes(
+  data: ChunkItem[],
+  indexes: ChunkItem[],
+): Record<string, ChunkItem[]> {
+  const grouped: Record<string, ChunkItem[]> = {};
+  const byChunkIndex = new Map<number, string>();
+  for (const item of data) {
+    if (isSupplementalIndexMetadata(item.metadata)) continue;
+    byChunkIndex.set(item.chunk_index, item.id);
+    grouped[item.id] = [];
+  }
+  for (const index of indexes) {
+    if (!isSupplementalIndexMetadata(index.metadata)) continue;
+    const sourceChunkIndex = supplementalIndexSourceChunk(index.metadata);
+    if (sourceChunkIndex === null) continue;
+    const ownerId = byChunkIndex.get(sourceChunkIndex);
+    if (!ownerId) continue;
+    (grouped[ownerId] ??= []).push(index);
+  }
+  return grouped;
 }
 
 export function chunkStatusMeta(status: ChunkItem['index_status']): {

@@ -7,6 +7,7 @@ import { getLogger } from '@/lib/logger';
 import { assertKbEmbeddingConfigured } from '@/lib/model/kb_models';
 import type { PaginationDto } from '@/lib/knowledge/validation';
 import { hashChunkText } from './chunking';
+import { isSupplementalIndexMetadata } from './chunk_layers';
 import { enqueueQueuedImportJobs } from './queue';
 import type { ChunkRebuildSnapshot } from './reindex';
 import type { ChunkDto, ChunkIndexStatus, ChunkListQuery, UpdateChunkPatch } from './validation';
@@ -15,9 +16,20 @@ type ChunkRow = typeof chunks.$inferSelect;
 type ChunkTx = Parameters<Parameters<Database['transaction']>[0]>[0];
 
 export interface ChunkListResult {
+  /** 主数据分块（不含 metadata.auto_index_kind 补充索引行）。 */
   items: ChunkDto[];
+  /** 当前页主数据对应的补充索引行（只读，按来源分块聚合展示）。 */
+  indexes: ChunkDto[];
+  /** 本资料全部补充索引行数（不含主数据），用于「数据 N 组 / 索引 M 组」计数。 */
+  index_total: number;
   pagination: PaginationDto;
 }
+
+/** 与检索侧补充索引过滤保持一致：kind ∈ {question,summary} 且来源分块序号为纯数字。 */
+const autoIndexAliasCondition = sql`(
+  COALESCE(${chunks.metadataJson}->>'auto_index_kind', '') IN ('question', 'summary')
+  AND COALESCE(${chunks.metadataJson}->>'auto_index_source_chunk', '') ~ '^[0-9]+$'
+)`;
 
 function chunkNotFound(): AppError {
   return new AppError({
@@ -98,20 +110,46 @@ export async function listDocumentChunks(
     eq(chunks.documentId, documentId),
     isNull(chunks.deletedAt),
   );
+  const mainWhere = and(where, sql`NOT ${autoIndexAliasCondition}`);
   const [totalRow] = await db
     .select({ total: sql<number>`count(*)::int` })
     .from(chunks)
-    .where(where);
+    .where(mainWhere);
   const total = Number(totalRow?.total ?? 0);
   const rows = await db
     .select()
     .from(chunks)
-    .where(where)
+    .where(mainWhere)
     .orderBy(asc(chunks.chunkIndex), asc(chunks.id))
     .limit(query.page_size)
     .offset((query.page - 1) * query.page_size);
+  const [aliasTotalRow] = await db
+    .select({ total: sql<number>`count(*)::int` })
+    .from(chunks)
+    .where(and(where, autoIndexAliasCondition));
+  const indexTotal = Number(aliasTotalRow?.total ?? 0);
+  let indexRows: ChunkRow[] = [];
+  if (rows.length > 0) {
+    const sourceIndexes = rows.map((row) => row.chunkIndex);
+    indexRows = await db
+      .select()
+      .from(chunks)
+      .where(
+        and(
+          where,
+          autoIndexAliasCondition,
+          sql`(${chunks.metadataJson}->>'auto_index_source_chunk')::int IN (${sql.join(
+            sourceIndexes.map((value) => sql`${value}`),
+            sql`, `,
+          )})`,
+        ),
+      )
+      .orderBy(asc(chunks.chunkIndex), asc(chunks.id));
+  }
   return {
     items: rows.map(toChunkDto),
+    indexes: indexRows.map(toChunkDto),
+    index_total: indexTotal,
     pagination: {
       page: query.page,
       page_size: query.page_size,
@@ -202,6 +240,13 @@ export async function updateChunk(
       .for('update');
     if (!existing) {
       throw chunkNotFound();
+    }
+    if (isSupplementalIndexMetadata(existing.metadataJson)) {
+      throw new AppError({
+        code: 'CHUNK_READONLY',
+        message: '补充索引为只读内容，不支持编辑',
+        status: 409,
+      });
     }
 
     const textChanged = patch.text !== undefined && patch.text !== existing.text;

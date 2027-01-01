@@ -164,6 +164,7 @@
 | `DOCUMENT_QUOTA_EXCEEDED` | 409 | 单次文件数、未删除资料数或存储字节合计超配额；`details` 为 `{resource:'files_per_import'\|'documents'\|'storage_bytes', limit, used, requested?}`，整批事务回滚 |
 | `DOCUMENT_NOT_READY` | 409 | 资料尚未成功索引或仍在解析/重建中，分块编辑等操作不可执行 |
 | `CHUNK_NOT_FOUND` | 404 | 分块不存在、已删除或不属于当前用户（跨用户与不存在统一返回） |
+| `CHUNK_READONLY` | 409 | 目标分块是 `metadata.auto_index_kind` 补充索引行（question/summary），只读不支持编辑 |
 | `IMPORT_FAILED` | 422 | 上传、解析、分块参数或 Embedding 导入/重建任务失败。解析库失败时 `details` 含 `{format, reason}`，`reason` 为 `unsupported_format` / `invalid_encoding` / `empty_content` / `no_extractable_text` / `corrupt_file` / `encrypted_file` / `parse_failed` 之一；异步任务 `error_message` 仅保存固定安全摘要（含可重试/配置原因，不含底层异常消息、堆栈、原文、Key 或上游响应体） |
 | `IMPORT_NOT_RETRYABLE` | 409 | 当前导入任务状态不允许重试 |
 | `IMPORT_NOT_CANCELLABLE` | 409 | 当前导入任务状态不允许取消 |

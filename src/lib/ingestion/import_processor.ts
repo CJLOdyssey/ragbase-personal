@@ -562,7 +562,7 @@ async function commitSuccess(input: {
         status: 'indexed',
         errorCode: null,
         errorMessage: null,
-        chunkCount: rows.length,
+        chunkCount: input.chunks.length,
         rawText: input.cleanedText,
         ...(input.sourceMetadata
           ? {

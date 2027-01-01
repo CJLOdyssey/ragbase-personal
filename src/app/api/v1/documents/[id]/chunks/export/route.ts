@@ -3,6 +3,7 @@ import { buildXlsx } from '@/lib/export/xlsx';
 import { getLogger } from '@/lib/logger';
 import { runApiRoute } from '@/lib/http/api_route';
 import { listDocumentChunks } from '@/lib/ingestion/chunks';
+import { buildChunkExportRows } from '@/lib/ingestion/chunk_layers';
 import { getDocument } from '@/lib/ingestion/documents';
 import { parseResourceId } from '@/lib/ingestion/validation';
 
@@ -16,8 +17,9 @@ interface DocumentChunkExportContext {
 const EXPORT_LIMIT = 50000;
 
 /**
- * 导出一份资料的已启用分块为 XLSX（表头 q/a，单表 Data）。
- * 本项目分块是纯文本，没有问答对，因此 q 列留空、a 列写分块正文。
+ * 导出一份资料的已启用主数据分块为 XLSX（表头 q/a，单表 Data）。
+ * 本项目分块是纯文本，没有问答对，因此 q 列留空、a 列写分块正文；
+ * metadata.auto_index_kind 补充索引只读展示，不参与导出。
  */
 export async function GET(
   request: Request,
@@ -41,10 +43,8 @@ export async function GET(
           page_size: 500,
         });
         if (result.items.length === 0) break;
-        for (const chunk of result.items) {
-          if (exported >= EXPORT_LIMIT) break;
-          if (!chunk.enabled) continue;
-          rows.push(['', chunk.text]);
+        for (const row of buildChunkExportRows(result.items, EXPORT_LIMIT - exported)) {
+          rows.push(row);
           exported += 1;
         }
         if (exported >= EXPORT_LIMIT || !result.pagination.has_more) break;

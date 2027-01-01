@@ -27,6 +27,9 @@ export const IMPORT_DEFAULT_CHUNK_SIZE = 1000;
  * 由 `tests/unit/kb_import_chunk_guard.test.ts` 守住。
  */
 export const IMPORT_DEFAULT_CHUNK_OVERLAP = 200;
+/** 图片索引与检索的统一口径文案；导入页、预览区与搜索测试图片按钮共用。 */
+export const IMAGE_INDEX_HINT =
+  '未开启图片自动索引仅存档；开启且配置图片理解模型后生成描述并参与检索';
 /**
  * 与后端 SUPPORTED_DOCUMENT_FORMATS + EXTENSION_ALIASES 必须一一对应：
  * backend/src/lib/ingestion/file_validation.ts。tests/unit 有一条守卫用例
@@ -424,4 +427,30 @@ export function buildPreviewForImportParams(text: string, ui: ImportUiParams): P
     return { total: 1, chunks: [{ q: cleaned, a: '' }] };
   }
   return buildPreviewChunks(cleaned, effective.chunkSize, effective.chunkOverlap);
+}
+
+export type ImportSubmitMode = 'skip' | 'submit' | 'retry-job' | 'resubmit';
+
+/**
+ * 失败重试分流：已有 jobId 的失败项走任务重试接口（重新入队，不重放旧幂等响应）；
+ * 没有 jobId 的失败项换新幂等键重新提交；进行中的项保持等待。
+ */
+export function importSubmitMode(item: { status: string; jobId: string | null }): ImportSubmitMode {
+  if (item.status === 'finish' || item.status === 'processing' || item.status === 'creating') {
+    return 'skip';
+  }
+  if (item.status === 'error') return item.jobId ? 'retry-job' : 'resubmit';
+  return 'submit';
+}
+
+/** 首次提交保持原键格式；无 jobId 重提时递增 attempt 生成新键，避免旧幂等响应回放。 */
+export function importIdempotencyKey(
+  kind: 'upload' | 'custom',
+  itemId: string,
+  policy: DuplicatePolicy,
+  attempt = 0,
+): string {
+  const prefix = kind === 'upload' ? 'import' : 'import-custom';
+  const base = `${prefix}-${itemId}-${policy}`;
+  return attempt > 0 ? `${base}-retry-${attempt}` : base;
 }

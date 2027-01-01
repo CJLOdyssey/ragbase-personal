@@ -8,15 +8,20 @@ import { useToast } from '@/components/ui/toast';
 import { apiRequest, buildQuery, getApiErrorMessage } from '@/lib/ui/api_client';
 import {
   documentChunkCount,
+  documentLayerCounts,
   documentProcessingModeLabel,
   documentRawTextLength,
   documentStatusMeta,
   fileIconKind,
   formatByteSize,
   formatDetailDate,
+  groupSupplementalIndexes,
+  isSupplementalIndexMetadata,
   parseChunkPage,
+  supplementalIndexKindLabel,
 } from '@/lib/ui/kb_detail';
 import type { ChunkItem, DocumentItem, KnowledgeBaseDetailItem } from '@/lib/ui/kb_detail';
+import styles from './item_detail_client.module.css';
 
 interface ItemDetailClientProps {
   kbId: string;
@@ -80,6 +85,9 @@ export function ItemDetailClient({
   const [kb, setKb] = useState<KnowledgeBaseDetailItem | null>(null);
   const [doc, setDoc] = useState<DocumentDetail | null>(null);
   const [chunks, setChunks] = useState<ChunkItem[]>([]);
+  const [supplementalIndexes, setSupplementalIndexes] = useState<ChunkItem[]>([]);
+  const [dataTotal, setDataTotal] = useState<number | null>(null);
+  const [supplementalTotal, setSupplementalTotal] = useState<number | null>(null);
   const [query, setQuery] = useState('');
   const [focusChunk] = useState<string | null>(initialChunk);
 
@@ -113,6 +121,10 @@ export function ItemDetailClient({
         apiRequest<DocumentDetail>(`/api/v1/documents/${encodeURIComponent(itemId)}`),
       ]);
       const all: ChunkItem[] = [];
+      const indexes: ChunkItem[] = [];
+      const seenIndexIds = new Set<string>();
+      let mainTotal: number | null = null;
+      let indexTotal: number | null = null;
       for (let page = 1; page <= MAX_PAGES; page += 1) {
         const payload = await apiRequest<unknown>(
           `/api/v1/documents/${encodeURIComponent(itemId)}/chunks${buildQuery({
@@ -122,11 +134,21 @@ export function ItemDetailClient({
         );
         const parsed = parseChunkPage(payload);
         all.push(...parsed.items);
+        for (const item of parsed.indexes) {
+          if (seenIndexIds.has(item.id)) continue;
+          seenIndexIds.add(item.id);
+          indexes.push(item);
+        }
+        if (page === 1) mainTotal = parsed.pagination.total;
+        if (parsed.indexTotal !== null) indexTotal = parsed.indexTotal;
         if (!parsed.pagination.has_more) break;
       }
       setKb(kbPayload);
       setDoc(docPayload);
       setChunks(all);
+      setSupplementalIndexes(indexes);
+      setDataTotal(mainTotal ?? all.length);
+      setSupplementalTotal(indexTotal ?? indexes.length);
       setStatus('ready');
     } catch (error) {
       setErrorMessage(getApiErrorMessage(error, '资料详情加载失败，请稍后重试'));
@@ -146,6 +168,16 @@ export function ItemDetailClient({
       (chunk) => chunk.text.toLowerCase().includes(q) || chunk.id.toLowerCase().includes(q),
     );
   }, [chunks, query]);
+  const indexesByChunk = useMemo(
+    () => groupSupplementalIndexes(chunks, supplementalIndexes),
+    [chunks, supplementalIndexes],
+  );
+  const layerCounts = documentLayerCounts(
+    dataTotal ?? chunks.length,
+    supplementalTotal ?? supplementalIndexes.length,
+  );
+  const editChunk = editChunkId ? (chunks.find((chunk) => chunk.id === editChunkId) ?? null) : null;
+  const editIndexes = editChunk ? (indexesByChunk[editChunk.id] ?? []) : [];
 
   // Scroll to and highlight the ?chunk=<id> target once chunks are rendered.
   useEffect(() => {
@@ -163,6 +195,7 @@ export function ItemDetailClient({
   const processingModeLabel = documentProcessingModeLabel(doc);
 
   const openEdit = (chunk: ChunkItem) => {
+    if (isSupplementalIndexMetadata(chunk.metadata)) return;
     if (chunk.index_status === 'pending') {
       showToast('数据索引中，暂不可更改', 'error');
       return;
@@ -366,7 +399,7 @@ export function ItemDetailClient({
             <div className="fgd-count">
               <Icon name="list" size={18} />
               <span>
-                {chunks.length} 组数据, {chunks.length} 组索引
+                数据 {layerCounts.data} 组 / 索引 {layerCounts.indexes} 组
               </span>
             </div>
             <span className={`fgd-status fgd-train-tag ${docStatusClass(doc.status)}`}>
@@ -398,35 +431,50 @@ export function ItemDetailClient({
           {filteredChunks.map((chunk, index) => {
             const st = CHUNK_STATUS_META[chunk.index_status] ?? CHUNK_STATUS_META.indexed;
             const focused = focusChunk === chunk.id;
+            const supplemental = indexesByChunk[chunk.id] ?? [];
             return (
               <div
                 key={chunk.id}
                 className={`fgd-card${focused ? ' fgd-card-focus' : ''}`}
                 data-chunk-id={chunk.id}
-                role="button"
-                tabIndex={0}
-                onClick={() => openEdit(chunk)}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter' || event.key === ' ') {
-                    event.preventDefault();
-                    openEdit(chunk);
-                  }
-                }}
               >
-                <div className="fgd-card-top">
-                  <span className="fgd-card-meta">
-                    #{index + 1} &nbsp; ID:{chunk.id}
-                  </span>
-                  <span className={`fgd-status ${st.className}`}>{st.label}</span>
-                </div>
-                <div className="fgd-card-content">
-                  {chunk.text ? chunk.text : <span>（空内容）</span>}
-                </div>
-                <div className="fgd-card-foot">
-                  <span className="fgd-card-token">
-                    <Icon name="file-text" size={12} /> {chunk.text.length}
-                  </span>
-                </div>
+                <button type="button" className={styles.cardButton} onClick={() => openEdit(chunk)}>
+                  <div className="fgd-card-top">
+                    <span className="fgd-card-meta">
+                      #{index + 1} &nbsp; ID:{chunk.id}
+                    </span>
+                    <span className={`fgd-status ${st.className}`}>{st.label}</span>
+                  </div>
+                  <div className="fgd-card-content">
+                    {chunk.text ? chunk.text : <span>（空内容）</span>}
+                  </div>
+                  <div className="fgd-card-foot">
+                    <span className="fgd-card-token">
+                      <Icon name="file-text" size={12} /> {chunk.text.length}
+                    </span>
+                  </div>
+                </button>
+                {supplemental.length > 0 ? (
+                  <details className={`${styles.indexes} fgd-card-indexes`}>
+                    <summary className={`${styles.indexesSummary} fgd-card-indexes-summary`}>
+                      补充索引 {supplemental.length} 组
+                      <span className={styles.readonlyTag}>只读</span>
+                    </summary>
+                    <div className={styles.indexesBody}>
+                      {supplemental.map((item) => (
+                        <div className={styles.readonlyIndex} key={item.id}>
+                          <div className={styles.readonlyHead}>
+                            <span className="fgd-index-title">
+                              {supplementalIndexKindLabel(item.metadata) ?? '补充索引'}
+                            </span>
+                            <span className={styles.readonlyTag}>只读</span>
+                          </div>
+                          <p className={styles.readonlyText}>{item.text}</p>
+                        </div>
+                      ))}
+                    </div>
+                  </details>
+                ) : null}
               </div>
             );
           })}
@@ -610,7 +658,7 @@ export function ItemDetailClient({
           </div>
           <div className="fgd-right">
             <div className="fgd-right-head">
-              <span>数据索引({editChunkId ? 1 : 0})</span>
+              <span>数据索引({editChunkId ? 1 + editIndexes.length : 0})</span>
               <button
                 type="button"
                 className="fgd-add"
@@ -643,6 +691,19 @@ export function ItemDetailClient({
                   暂无索引
                 </div>
               )}
+              {editChunkId
+                ? editIndexes.map((item) => (
+                    <div className={`fgd-index-card ${styles.readonlyIndex}`} key={item.id}>
+                      <div className="fgd-index-head">
+                        <span className="fgd-index-title">
+                          {supplementalIndexKindLabel(item.metadata) ?? '补充索引'}
+                        </span>
+                        <span className={styles.readonlyTag}>只读</span>
+                      </div>
+                      <p className={styles.readonlyText}>{item.text}</p>
+                    </div>
+                  ))
+                : null}
             </div>
           </div>
         </div>

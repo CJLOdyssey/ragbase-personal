@@ -13,12 +13,15 @@ import {
   duplicateReasonLabel,
   formatImportSize,
   groupServerDuplicates,
+  IMAGE_INDEX_HINT,
   IMPORT_DEFAULT_CHUNK_SIZE,
   type ImportUiParams,
   IMPORT_MAX_CHUNK_SIZE,
   IMPORT_MIN_CHUNK_SIZE,
   importFileFormat,
+  importIdempotencyKey,
   importStageLabel,
+  importSubmitMode,
   isImageImportName,
   parseImportUrls,
   parseServerDuplicateEntries,
@@ -56,6 +59,8 @@ interface SourceItem {
   documentId: string | null;
   /** 后端 import_jobs.stage 原值，展示时再翻译成中文。 */
   stage: string | null;
+  /** 无 jobId 重提时的幂等键代数；首次为 0，每次换新键递增。 */
+  submitAttempt: number;
 }
 type Params = ImportUiParams;
 
@@ -279,6 +284,7 @@ export function KnowledgeBaseImportClient({
         jobId: null,
         documentId: null,
         stage: null,
+        submitAttempt: 0,
       }));
       for (const item of additions) {
         const file = item.file;
@@ -371,6 +377,7 @@ export function KnowledgeBaseImportClient({
         jobId: null,
         documentId: null,
         stage: null,
+        submitAttempt: 0,
       }));
       setSources(next);
       setPreviewId(next[0]?.id ?? null);
@@ -398,6 +405,7 @@ export function KnowledgeBaseImportClient({
       jobId: null,
       documentId: null,
       stage: null,
+      submitAttempt: 0,
     };
     setSources([item]);
     setPreviewId(item.id);
@@ -413,13 +421,45 @@ export function KnowledgeBaseImportClient({
     setChoices(rows.map(() => 'skip'));
   };
 
+  const retrySourceJob = async (item: SourceItem) => {
+    if (!item.jobId) return;
+    patchSource(item.id, { status: 'creating', error: null });
+    try {
+      const job = parseImportJob(
+        await apiRequest<unknown>(`/api/v1/import-jobs/${encodeURIComponent(item.jobId)}/retry`, {
+          method: 'POST',
+        }),
+      );
+      patchSource(item.id, {
+        status: 'processing',
+        jobId: job.id,
+        documentId: job.document_id ?? item.documentId,
+        stage: job.stage,
+        progress: job.progress,
+        error: null,
+      });
+    } catch (error) {
+      patchSource(item.id, { status: 'error', error: errInfo(error).message });
+    }
+  };
+
   const processSources = async (items: SourceItem[]) => {
     setUploading(true);
     try {
       if (source === 'local') {
         for (const item of items) {
-          if (item.status === 'finish' || item.status === 'processing') continue;
-          patchSource(item.id, { status: 'creating', error: null });
+          const mode = importSubmitMode(item);
+          if (mode === 'skip') continue;
+          if (mode === 'retry-job') {
+            await retrySourceJob(item);
+            continue;
+          }
+          const attempt = mode === 'resubmit' ? item.submitAttempt + 1 : item.submitAttempt;
+          patchSource(item.id, {
+            status: 'creating',
+            error: null,
+            ...(attempt !== item.submitAttempt ? { submitAttempt: attempt } : {}),
+          });
           try {
             if (!item.file) throw new Error('文件不存在');
             const form = new FormData();
@@ -436,7 +476,9 @@ export function KnowledgeBaseImportClient({
               {
                 method: 'POST',
                 body: form,
-                headers: { 'Idempotency-Key': `import-${item.id}-${policy}` },
+                headers: {
+                  'Idempotency-Key': importIdempotencyKey('upload', item.id, policy, attempt),
+                },
               },
             );
             const queued = readQueuedJobs(payload)[0];
@@ -467,13 +509,23 @@ export function KnowledgeBaseImportClient({
       }
 
       if (source === 'url') {
-        const active = items.filter(
-          (item) => item.status !== 'finish' && item.status !== 'processing',
-        );
+        const active = items.filter((item) => importSubmitMode(item) !== 'skip');
         if (!active.length) return;
+        for (const item of active) {
+          if (importSubmitMode(item) === 'retry-job') await retrySourceJob(item);
+        }
+        const freshItems = active
+          .filter((item) => importSubmitMode(item) !== 'retry-job')
+          .map((item) => {
+            if (importSubmitMode(item) !== 'resubmit') return item;
+            const nextAttempt = item.submitAttempt + 1;
+            patchSource(item.id, { submitAttempt: nextAttempt });
+            return { ...item, submitAttempt: nextAttempt };
+          });
+        if (!freshItems.length) return;
         const groups: Array<{ policy: DuplicatePolicy; group: SourceItem[] }> = [];
         for (const policy of ['reject', 'overwrite', 'keep'] as const) {
-          const group = active.filter((item) => (item.duplicateChoice ?? 'reject') === policy);
+          const group = freshItems.filter((item) => (item.duplicateChoice ?? 'reject') === policy);
           if (group.length > 0) groups.push({ policy, group });
         }
         for (const { policy, group } of groups) {
@@ -552,8 +604,19 @@ export function KnowledgeBaseImportClient({
       }
 
       const item = items[0];
-      if (!item || item.status === 'finish' || item.status === 'processing') return;
-      patchSource(item.id, { status: 'creating', error: null });
+      if (!item) return;
+      const mode = importSubmitMode(item);
+      if (mode === 'skip') return;
+      if (mode === 'retry-job') {
+        await retrySourceJob(item);
+        return;
+      }
+      const attempt = mode === 'resubmit' ? item.submitAttempt + 1 : item.submitAttempt;
+      patchSource(item.id, {
+        status: 'creating',
+        error: null,
+        ...(attempt !== item.submitAttempt ? { submitAttempt: attempt } : {}),
+      });
       try {
         const policy: DuplicatePolicy = item.duplicateChoice ?? 'reject';
         const payload = await apiRequest<unknown>(
@@ -566,7 +629,9 @@ export function KnowledgeBaseImportClient({
               ...buildImportPayload(params),
               duplicate_policy: policy,
             },
-            headers: { 'Idempotency-Key': `import-custom-${item.id}-${policy}` },
+            headers: {
+              'Idempotency-Key': importIdempotencyKey('custom', item.id, policy, attempt),
+            },
           },
         );
         const queued = readQueuedJobs(payload)[0];
@@ -873,7 +938,7 @@ export function KnowledgeBaseImportClient({
                       PNG / WebP
                     </span>
                     <span className="fgi-dz-sub">
-                      单次最多 5 个文件，文档 ≤ 20 MB，图片 ≤ 10 MB（图片仅存储，不参与检索）
+                      单次最多 5 个文件，文档 ≤ 20 MB，图片 ≤ 10 MB（{IMAGE_INDEX_HINT}）
                     </span>
                   </>
                 )}
@@ -1287,10 +1352,7 @@ export function KnowledgeBaseImportClient({
                                 />
                                 <span>
                                   图片自动索引
-                                  <span
-                                    className="fgi-tip"
-                                    title="图片资料使用知识库的图片理解模型生成描述并建立索引；未配置图片理解模型时请勿开启"
-                                  >
+                                  <span className="fgi-tip" title={IMAGE_INDEX_HINT}>
                                     <Icon name="info" size={13} />
                                   </span>
                                 </span>
@@ -1555,7 +1617,7 @@ export function KnowledgeBaseImportClient({
                         网页正文将在提交后由服务端队列抓取，完成后可在资料详情查看分块
                       </div>
                     ) : isImageImportName(previewSource.name) ? (
-                      <div className="fgi-prev-empty">图片仅存储，不参与检索</div>
+                      <div className="fgi-prev-empty">{IMAGE_INDEX_HINT}</div>
                     ) : previewData.chunks.length ? (
                       previewData.chunks.map((chunk, index) => (
                         <div className="fgi-chunk" key={`${chunk.q.slice(0, 16)}-${index}`}>

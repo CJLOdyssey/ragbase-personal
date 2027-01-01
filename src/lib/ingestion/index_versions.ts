@@ -4,6 +4,7 @@ import { getDb, type Database } from '@/lib/db/client';
 import { chunks, documents, importJobs, indexVersions } from '@/lib/db/schema';
 import { AppError } from '@/lib/errors/app_error';
 import { getLogger } from '@/lib/logger';
+import { countMainChunks } from './chunk_layers';
 
 /**
  * 文档级索引版本回溯（GB/Z 253—2026 6.5.4 b）。
@@ -352,7 +353,7 @@ export async function restoreDocumentIndexVersion(input: {
         status: 'indexed',
         errorCode: null,
         errorMessage: null,
-        chunkCount: snapshot.length,
+        chunkCount: countMainChunks(snapshot),
         parseConfigJson: parseConfig,
       })
       .where(and(eq(documents.id, input.documentId), eq(documents.userId, input.userId)));
