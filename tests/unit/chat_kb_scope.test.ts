@@ -50,26 +50,26 @@ describe('知识库范围显式化', () => {
   });
 });
 
-describe('回答头显示检索范围', () => {
-  it('按引用分块统计库数与分块数', () => {
+describe('检索范围统计与思考区展示', () => {
+  it('按引用统计知识库数与资料条数', () => {
     const citations = [{ kb_id: 'kb-a' }, { kb_id: 'kb-a' }, { kb_id: 'kb-b' }];
     expect(resolveRetrievalScope(citations)).toEqual({
       kbCount: 2,
       chunkCount: 3,
-      label: '2 个知识库 · 3 条分块',
+      label: '2 个知识库 · 3 条资料',
     });
   });
 
-  it('单库单块也给出可读范围，无引用时不渲染', () => {
-    expect(resolveRetrievalScope([{ kb_id: 'kb-a' }])?.label).toBe('1 个知识库 · 1 条分块');
+  it('单库单条也给出可读范围，无引用时返回 null', () => {
+    expect(resolveRetrievalScope([{ kb_id: 'kb-a' }])?.label).toBe('1 个知识库 · 1 条资料');
     expect(resolveRetrievalScope([])).toBeNull();
   });
 
-  it('会话页把范围徽标挂在回答依据标题行', async () => {
+  it('会话页思考头展示动态思考状态，不再固定挂检索范围徽标', async () => {
     const chat = await read('src/app/(app)/chat/[id]/chat_client.tsx');
-    const css = await read('src/app/globals.css');
-    expect(chat).toContain('resolveRetrievalScope');
-    expect(chat).toContain('className="thinking-scope"');
-    expect(css).toContain('.thinking-head .thinking-scope');
+    expect(chat).toContain('thinkingStateLabel');
+    expect(chat).toContain('data-think-state');
+    expect(chat).not.toContain('thinking-scope');
+    expect(chat).not.toContain('resolveRetrievalScope');
   });
 });

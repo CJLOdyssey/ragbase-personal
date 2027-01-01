@@ -19,7 +19,7 @@ const EXPORT_LIMIT = 50000;
 /**
  * 导出一份资料的已启用主数据分块为 XLSX（表头 q/a，单表 Data）。
  * 普通分块为纯文本：q 列留空、a 列写分块正文；问答对分块按首行进 q 列、
- * 其余行合并进 a 列输出，对齐 FastGPT q/a 数据模型。metadata.auto_index_kind
+ * 其余行合并进 a 列输出，对齐问答对 q/a 数据模型。metadata.auto_index_kind
  * 补充索引只读展示，不参与导出。
  */
 export async function GET(

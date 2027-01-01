@@ -33,7 +33,7 @@ export interface SearchRequestInput {
   extension_bg?: string;
 }
 
-/** Maps the FastGPT-aligned retrieval search mode onto the retrieval API mode. */
+/** Maps the retrieval search mode onto the retrieval API mode. */
 export function retrievalSearchModeToSearchMode(mode: 'local' | 'embedding' | 'mixed'): SearchMode {
   if (mode === 'local') return 'keyword';
   if (mode === 'embedding') return 'vector';

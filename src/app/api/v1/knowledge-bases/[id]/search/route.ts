@@ -21,7 +21,7 @@ interface KnowledgeBaseSearchRouteContext {
 /**
  * Runs non-streaming keyword/vector/hybrid retrieval against one owned active knowledge base.
  * Omitted top_k/threshold/search_mode default to the user's application-level retrieval
- * settings (which themselves fall back to server RAG config). The optional 11 FastGPT-aligned
+ * settings (which themselves fall back to server RAG config). The optional 11 retrieval
  * search-test form fields override those settings for this request only; nothing is persisted
  * on the knowledge base (`settings.search` is ignored).
  */

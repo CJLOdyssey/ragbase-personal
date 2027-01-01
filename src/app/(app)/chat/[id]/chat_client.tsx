@@ -1175,7 +1175,7 @@ export function ChatClient({
                                           className="chat-md-link"
                                           href={token.href}
                                           target="_blank"
-                                          rel="noreferrer"
+                                          rel="noopener noreferrer"
                                         >
                                           {token.value}
                                         </a>

@@ -7,7 +7,7 @@ import { modelServices, models, userRetrievalSettings } from '@/lib/db/schema';
 import { AppError } from '@/lib/errors/app_error';
 import { getLogger } from '@/lib/logger';
 
-/** The 11 application-level retrieval fields (FastGPT-aligned camelCase names). */
+/** The 11 application-level retrieval fields (camelCase names). */
 export const RETRIEVAL_SETTINGS_FIELDS = [
   'searchMode',
   'embeddingWeight',

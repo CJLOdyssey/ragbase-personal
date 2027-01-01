@@ -329,7 +329,7 @@ export function normalizeSearchQuery(raw: string): {
 
 /**
  * Request body for POST /knowledge-bases/{id}/search：提交本次搜索测试表单的
- * 11 项 FastGPT 对齐参数（仅影响本次请求，不写入知识库配置）。
+ * 11 项检索参数（仅影响本次请求，不写入知识库配置）。
  */
 export function buildSearchRequestBody(query: string, config: SearchConfig) {
   const normalized = normalizeSearchQuery(query);

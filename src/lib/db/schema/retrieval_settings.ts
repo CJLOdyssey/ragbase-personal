@@ -14,7 +14,7 @@ import { models } from './models';
 import { users } from './users';
 
 /**
- * Per-user application-level retrieval configuration (11 FastGPT-aligned fields).
+ * Per-user application-level retrieval configuration (11 retrieval fields).
  * Missing rows fall back to server `config.rag` defaults in the settings service.
  */
 export const userRetrievalSettings = pgTable(

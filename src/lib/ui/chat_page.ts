@@ -223,7 +223,7 @@ export interface RetrievalScope {
   kbCount: number;
   /** Number of cited chunks. */
   chunkCount: number;
-  /** Ready-to-render label, e.g. `2 个知识库 · 3 条分块`. */
+  /** Ready-to-render label, e.g. `2 个知识库 · 3 条资料`. */
   label: string;
 }
 
