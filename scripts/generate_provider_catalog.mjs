@@ -33,10 +33,6 @@ function sha256(buffer) {
   return createHash('sha256').update(buffer).digest('hex');
 }
 
-function readJson(path) {
-  return JSON.parse(readFileSync(path, 'utf8'));
-}
-
 function isFiniteNumber(value) {
   return typeof value === 'number' && Number.isFinite(value);
 }
