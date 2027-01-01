@@ -93,7 +93,7 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 
 | 路径 | ID | 状态 | 真实卡点 | 依赖 |
 |---|---|---|---|---|
-| 00 工程环境 > 前端 > 视觉基线 > 组件层 Showcase | T50 | pending | 需新增 `@vitest/browser` + playwright provider，属新依赖，须人类同意 | 批次 1 |
+| 00 工程环境 > 前端 > 视觉基线 > 组件层 Showcase | T50 | pending | 2027-01-01 用户已授权新增 `@vitest/browser` + playwright provider 依赖，可开工（B15） | 批次 1 |
 | 00 工程环境 > 前端 > 视觉 triage > L4 AI 差异描述与排序 | T51 | pending（可选） | 需本地 LLM 端点；只做描述与排序，不接回归判定 | T50 |
 | 00 工程环境 > 全项目 > 完工审计 > 全量门禁与范围外声明复核 | T55 | pending | 依赖功能批次 14–17、19、22–28 全部完成 | T49–T54,T56–T63,T65–T87,T119–T121 |
 | 05 模型服务 > 前后端 > 模型类型 > rerank 模型类型与检索选择 | T67 | done（2027-01-01 B22A） | 模型类型仅 chat/embedding/image；补 rerank 类型、模型服务 UI、引用保护；不设默认重排模型绑定点，重排模型由检索配置（T65）选择，未选时取首个启用 rerank 模型 | 无 |
@@ -158,7 +158,7 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 | 默认模型删除串行链 | 3 项 | B28A：T119 → B28B：T120→T121 | T119 先清前端/原型旧层；T120 删表迁移前备份并人类确认；T121 同步 KB 嵌入必选；B28B 完成后才解锁 B32C、B23、B22B |
 | 原型冻结只读 | 1 规则 | `docs/prototype/ragbase_personal.html`（sha256 `43e392188eaa2ea9a89baba06b0605f52113d934df077e01f319adde64d9ad4a`） | 用户已锁定：任何批次/窗口禁止编辑、补写、重排、复制或修改切片/README 预览参数；所有视觉/交互/文案/状态/功能范围以锁定原型为唯一基准；不符只能改 `src/` 与真实接口；原型未包含页面/控件/功能登记为原型外缺口待人类确认 |
 | 上下文/测试/内存门禁 | 1 规则 | 所有批次 | 单窗目标 ≤60%；大型单任务用同批接力窗口不拆提交：B29（2 窗）、B30（3 窗）、B33（3 个只读并行分片 + 1 汇总窗）；其余批次按 §4.3.3 拆分。云主机内存有限：禁止全量 `test:unit` / `test:integration` / `test:e2e` / 重型 `build`（交 CI）；只跑改动相关的定向单测（`npx vitest run tests/unit/<目标>.test.ts --maxWorkers=1`）；集成测试按文件/业务域分片串行，单次 1 片（默认 1 个文件、最多 2 个小文件，命令 `node --env-file-if-exists=config/.env.local node_modules/vitest/vitest.mjs run --config vitest.config.ts tests/integration/<目标>.integration.test.ts --maxWorkers=1`），不得整套/多窗同时跑；测试证据写明分片文件与命令，遇 OOM/卡死/超时立即停并拆更小片，禁止重试全量 |
-| 待授权/可选 | 2 项 | B15：T50、B16：T51 | B15 需授权 `@vitest/browser`；B16 需本地模型端点；均放 B33 后、B18 前，不阻塞主线 |
+| 待授权/可选 | 2 项 | B15：T50、B16：T51 | B15 已于 2027-01-01 获授权新增 `@vitest/browser` + playwright provider，可作 B24A 并行窗；B16 仍需本地模型端点；不阻塞主线 |
 | 共享文件写冲突 | 1 规则 | `docs/status/development_task_queue.md`、`docs/api/api_contract.yaml`、`layout.tsx`、全局样式/令牌、原型 sha256 校验 | 并行窗口写前先看 `git status --short`；只暂存本批实际文件，禁止 `git add -A`；不覆盖他人未提交改动，冲突即报告；提交前 rebase/核对差异 |
 | 人类截图拍板 | 1 规则 | 所有界面批次 | 三视口（1440×900 / 1000×760 / 390×844，必要时深色）改前/改后截图，用户拍板后才验收；未拍板不算完成 |
 | 最终关闸 | 1 项 | B33（T130）→ B18（T55） | B30/B31A-B/B32A-C 全部完成且 T130 验收表签署后才可开 B18 |
