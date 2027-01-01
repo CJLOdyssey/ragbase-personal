@@ -44,17 +44,22 @@ import {
 import {
   filterProviderPresets,
   getProviderPreset,
+  isCustomProviderKey,
   providerKeyForPresetId,
   type ProviderPreset,
 } from '@/lib/model/provider_presets';
 import {
+  buildDuplicateProviderName,
+  buildDuplicateServicePayload,
   formatCustomHeadersInput,
   getBrandKeyForService,
+  getDuplicateProviderEndpointPrefill,
   getModelCaps,
   getModelKinds,
   getServiceBaseUrl,
   guessModelGroupFromName,
   legacyModelTypeFromKinds,
+  nextProviderKeyForNewService,
   normalizeBaseUrlInput,
   parseCustomHeadersInput,
   validateBaseUrlInput,
@@ -252,8 +257,7 @@ function initialOf(name: string): string {
 }
 
 function isCustomProvider(service: Pick<ModelServiceDto, 'provider_key' | 'display_name'>) {
-  const key = (service.provider_key || '').toLowerCase();
-  return key === 'custom' || /自建|自定义/.test(service.display_name);
+  return isCustomProviderKey(service.provider_key) || /自建|自定义/.test(service.display_name);
 }
 
 export function resolveModelBrandKey(model: ModelDto, service: ModelServiceDto): string {
@@ -328,18 +332,34 @@ export interface ProviderAddModalProps {
   onClose: () => void;
   onDone: (serviceId: string) => Promise<void> | void;
   showToast: ShowToast;
+  /** 传入源服务时进入「复制服务商」模式：跳过预设列表，预填源配置（不复制密钥与模型）。 */
+  duplicateSource?: ModelServiceDto | null;
+  /** 当前全部服务商（用于生成同预设多实例的唯一 provider_key）。 */
+  existingServices?: readonly ModelServiceDto[];
 }
 
-/** 预设选择 → 预填表单（锁定原型「添加自定义服务商」抽屉字段不变），provider_key 显式取预设 ID。 */
-export function ProviderAddModal({ onClose, onDone, showToast }: ProviderAddModalProps) {
-  const [step, setStep] = useState<'presets' | 'form'>('presets');
+/** 预设选择 → 预填表单（锁定原型「添加自定义服务商」/「复制服务商」抽屉字段不变）。 */
+export function ProviderAddModal({
+  onClose,
+  onDone,
+  showToast,
+  duplicateSource = null,
+  existingServices = [],
+}: ProviderAddModalProps) {
+  const duplicating = Boolean(duplicateSource);
+  const duplicatePrefill = duplicateSource
+    ? getDuplicateProviderEndpointPrefill(duplicateSource)
+    : { host: '', hostAnthropic: '' };
+  const [step, setStep] = useState<'presets' | 'form'>(duplicating ? 'form' : 'presets');
   const [query, setQuery] = useState('');
   const [presetId, setPresetId] = useState('');
-  const [name, setName] = useState('');
+  const [name, setName] = useState(() =>
+    duplicateSource ? buildDuplicateProviderName(duplicateSource.display_name) : '',
+  );
   const [apiKey, setApiKey] = useState('');
   const [showKey, setShowKey] = useState(false);
-  const [host, setHost] = useState('');
-  const [hostAnthropic, setHostAnthropic] = useState('');
+  const [host, setHost] = useState(duplicatePrefill.host);
+  const [hostAnthropic, setHostAnthropic] = useState(duplicatePrefill.hostAnthropic);
   const [moreOpen, setMoreOpen] = useState(false);
   const [headers, setHeaders] = useState('');
   const [saving, setSaving] = useState(false);
@@ -413,28 +433,49 @@ export function ProviderAddModal({ onClose, onDone, showToast }: ProviderAddModa
       setError(parsedHeaders.message);
       return;
     }
-    // provider_key 显式取所选预设 ID；自定义服务商固定 'custom'（不再按品牌词/URL 正则推断）。
-    const providerKey = providerKeyForPresetId(presetId);
-    const endpoints: ModelServiceEndpointInput[] = [];
-    if (openaiHost) {
-      const openaiType = selectedPreset?.endpointType === 'gemini' ? 'gemini' : 'openai-chat';
-      endpoints.push({ type: openaiType, base_url: openaiHost, is_default_chat: true });
-    }
-    if (anthropicHost) {
-      endpoints.push({
-        type: 'anthropic',
-        base_url: anthropicHost,
-        is_default_chat: !openaiHost,
+    let payload: Record<string, unknown>;
+    if (duplicateSource) {
+      const built = buildDuplicateServicePayload({
+        source: duplicateSource,
+        existingServices,
+        displayName: trimmedName,
+        host,
+        hostAnthropic,
+        headersInput: headers,
+        apiKey: trimmedKey,
       });
-    }
-    const payload: Record<string, unknown> = {
-      provider_key: providerKey,
-      display_name: trimmedName,
-      endpoints,
-    };
-    if (trimmedKey) payload.api_key = trimmedKey;
-    if (Object.keys(parsedHeaders.headers).length > 0) {
-      payload.custom_headers = parsedHeaders.headers;
+      if (!built.ok) {
+        setError(built.message);
+        return;
+      }
+      payload = built.payload;
+    } else {
+      // provider_key 显式取所选预设 ID；同预设第二实例自动顺延 `-2` 起（不与已有 key 冲突）。
+      const providerKey = nextProviderKeyForNewService(
+        existingServices,
+        providerKeyForPresetId(presetId),
+      );
+      const endpoints: ModelServiceEndpointInput[] = [];
+      if (openaiHost) {
+        const openaiType = selectedPreset?.endpointType === 'gemini' ? 'gemini' : 'openai-chat';
+        endpoints.push({ type: openaiType, base_url: openaiHost, is_default_chat: true });
+      }
+      if (anthropicHost) {
+        endpoints.push({
+          type: 'anthropic',
+          base_url: anthropicHost,
+          is_default_chat: !openaiHost,
+        });
+      }
+      payload = {
+        provider_key: providerKey,
+        display_name: trimmedName,
+        endpoints,
+      };
+      if (trimmedKey) payload.api_key = trimmedKey;
+      if (Object.keys(parsedHeaders.headers).length > 0) {
+        payload.custom_headers = parsedHeaders.headers;
+      }
     }
     setSaving(true);
     try {
@@ -442,15 +483,15 @@ export function ProviderAddModal({ onClose, onDone, showToast }: ProviderAddModa
         method: 'POST',
         body: payload,
       });
-      showToast('已添加服务商', 'success');
+      showToast(duplicating ? '已复制服务商' : '已添加服务商', 'success');
       await onDone(created.id);
     } catch (err) {
-      setError(modelServiceErrorText(err, '添加服务商失败'));
+      setError(modelServiceErrorText(err, duplicating ? '复制服务商失败' : '添加服务商失败'));
       setSaving(false);
     }
   }
 
-  if (step === 'presets') {
+  if (step === 'presets' && !duplicating) {
     const presets = filterProviderPresets(query);
     return (
       <ModalShell
@@ -516,7 +557,11 @@ export function ProviderAddModal({ onClose, onDone, showToast }: ProviderAddModa
     );
   }
 
-  const title = selectedPreset ? `添加 ${selectedPreset.name}` : '添加自定义服务商';
+  const title = duplicating
+    ? '复制服务商'
+    : selectedPreset
+      ? `添加 ${selectedPreset.name}`
+      : '添加自定义服务商';
 
   return (
     <ModalShell
@@ -527,7 +572,7 @@ export function ProviderAddModal({ onClose, onDone, showToast }: ProviderAddModa
       }}
       foot={
         <>
-          {selectedPreset ? (
+          {selectedPreset && !duplicating ? (
             <button
               type="button"
               className="msc-btn msc-btn--ghost"
@@ -547,7 +592,7 @@ export function ProviderAddModal({ onClose, onDone, showToast }: ProviderAddModa
               disabled={saving}
               onClick={() => void save()}
             >
-              {saving ? '保存中…' : '添加'}
+              {saving ? (duplicating ? '复制中…' : '保存中…') : duplicating ? '复制' : '添加'}
             </button>
           </div>
         </>

@@ -415,4 +415,288 @@ describe('model provider connection probe', () => {
     expect(outcome.error_code).toBe('MODEL_UNAVAILABLE');
     expect(outcome.message).toContain('模型列表');
   });
+  it('probes Anthropic Messages with x-api-key, anthropic-version and /v1/messages', async () => {
+    let observed: {
+      path?: string;
+      method?: string;
+      headers?: Record<string, string | string[] | undefined>;
+      body?: Record<string, unknown>;
+    } = {};
+    const server = await startServer(async (req, res, body) => {
+      observed = {
+        path: req.url,
+        method: req.method,
+        headers: req.headers,
+        body: JSON.parse(body) as Record<string, unknown>,
+      };
+      sendJson(res, 200, { content: [{ type: 'text', text: 'OK' }] });
+    });
+    const origin = server.baseUrl.replace(/\/v1$/, '');
+    const result = await testProviderConnection({
+      baseUrl: origin,
+      apiKey: API_KEY,
+      modelName: 'claude-sonnet-4-5',
+      modelType: 'chat',
+      providerKey: 'anthropic',
+      endpointType: 'anthropic',
+      extraHeaders: { 'x-api-key': 'should-not-override' },
+    });
+    expect(result.ok).toBe(true);
+    expect(observed.method).toBe('POST');
+    expect(observed.path).toBe('/v1/messages');
+    expect(observed.headers?.['x-api-key']).toBe(API_KEY);
+    expect(observed.headers?.['anthropic-version']).toBe('2023-06-01');
+    expect(observed.headers?.authorization).toBeUndefined();
+    expect(observed.body).toEqual({
+      model: 'claude-sonnet-4-5',
+      max_tokens: 16,
+      messages: [{ role: 'user', content: 'ping' }],
+      stream: false,
+    });
+    expect(JSON.stringify(result)).not.toContain(API_KEY);
+  });
+
+  it('probes OpenAI Responses with /v1/responses and X-Api-Key', async () => {
+    let observed: {
+      path?: string;
+      headers?: Record<string, string | string[] | undefined>;
+      body?: Record<string, unknown>;
+    } = {};
+    const server = await startServer(async (req, res, body) => {
+      observed = {
+        path: req.url,
+        headers: req.headers,
+        body: JSON.parse(body) as Record<string, unknown>,
+      };
+      sendJson(res, 200, { status: 'completed', output: [] });
+    });
+    const result = await testProviderConnection({
+      baseUrl: server.baseUrl,
+      apiKey: API_KEY,
+      modelName: 'gpt-5',
+      modelType: 'chat',
+      providerKey: 'openai',
+      endpointType: 'openai-responses',
+    });
+    expect(result.ok).toBe(true);
+    expect(observed.path).toBe('/v1/responses');
+    expect(observed.headers?.authorization).toBe(`Bearer ${API_KEY}`);
+    expect(observed.headers?.['x-api-key']).toBe(API_KEY);
+    expect(observed.body).toMatchObject({
+      model: 'gpt-5',
+      max_output_tokens: 16,
+      stream: false,
+      input: [{ role: 'user', content: 'ping' }],
+    });
+    expect(observed.body).not.toHaveProperty('messages');
+    expect(observed.body).not.toHaveProperty('stream_options');
+  });
+
+  it('probes Gemini with x-goog-api-key and v1beta generateContent path', async () => {
+    let observed: {
+      path?: string;
+      headers?: Record<string, string | string[] | undefined>;
+      body?: Record<string, unknown>;
+    } = {};
+    const server = await startServer(async (req, res, body) => {
+      observed = {
+        path: req.url,
+        headers: req.headers,
+        body: JSON.parse(body) as Record<string, unknown>,
+      };
+      sendJson(res, 200, { candidates: [{ content: { parts: [{ text: 'OK' }] } }] });
+    });
+    const origin = server.baseUrl.replace(/\/v1$/, '');
+    const result = await testProviderConnection({
+      baseUrl: origin,
+      apiKey: API_KEY,
+      modelName: 'gemini-2.5-pro',
+      modelType: 'chat',
+      providerKey: 'google',
+      endpointType: 'gemini',
+    });
+    expect(result.ok).toBe(true);
+    expect(observed.path).toBe('/v1beta/models/gemini-2.5-pro:generateContent');
+    expect(observed.headers?.['x-goog-api-key']).toBe(API_KEY);
+    expect(observed.headers?.authorization).toBeUndefined();
+    expect(observed.body).toMatchObject({
+      contents: [{ role: 'user', parts: [{ text: 'ping' }] }],
+      generationConfig: { maxOutputTokens: 16 },
+    });
+  });
+
+  it('rejects an unsupported endpoint type without sending any request', async () => {
+    let hits = 0;
+    const server = await startServer((_req, res) => {
+      hits += 1;
+      sendJson(res, 200, {});
+    });
+    const result = await testProviderConnection({
+      baseUrl: server.baseUrl,
+      apiKey: API_KEY,
+      modelName: 'img-model',
+      modelType: 'chat',
+      endpointType: 'image-gen',
+    });
+    expect(result.ok).toBe(false);
+    expect(result.error_code).toBe('MODEL_CONFIG_INVALID');
+    expect(result.message).toContain('图像生成 端点暂未接入协议适配');
+    expect(hits).toBe(0);
+  });
+
+  it('lists models with Anthropic GET /v1/models?limit=1000 and native auth headers', async () => {
+    let observed: { path?: string; headers?: Record<string, string | string[] | undefined> } = {};
+    const server = await startServer(async (req, res) => {
+      observed = { path: req.url, headers: req.headers };
+      sendJson(res, 200, { data: [{ id: 'claude-sonnet-4-5' }, { id: 'claude-haiku-4-5' }] });
+    });
+    const origin = server.baseUrl.replace(/\/v1$/, '');
+    const outcome = await listProviderModels({
+      baseUrl: origin,
+      apiKey: API_KEY,
+      providerKey: 'anthropic',
+      endpointType: 'anthropic',
+    });
+    expect(outcome.ok).toBe(true);
+    expect(outcome.model_ids).toEqual(['claude-sonnet-4-5', 'claude-haiku-4-5']);
+    expect(observed.path).toBe('/v1/models?limit=1000');
+    expect(observed.headers?.['x-api-key']).toBe(API_KEY);
+    expect(observed.headers?.['anthropic-version']).toBe('2023-06-01');
+    expect(observed.headers?.authorization).toBeUndefined();
+  });
+
+  it('lists Gemini models across pages, strips models/ prefix and filters tts', async () => {
+    const requests: Array<{ url?: string; key?: string | string[]; auth?: string | string[] }> = [];
+    const server = await startServer(async (req, res) => {
+      requests.push({
+        url: req.url,
+        key: req.headers['x-goog-api-key'],
+        auth: req.headers.authorization,
+      });
+      if (req.url === '/v1beta/models') {
+        sendJson(res, 200, {
+          models: [{ name: 'models/gemini-2.5-pro' }, { name: 'models/gemini-2.5-flash-tts' }],
+          nextPageToken: 'page-2',
+        });
+        return;
+      }
+      sendJson(res, 200, { models: [{ name: 'models/gemini-2.5-flash' }] });
+    });
+    const outcome = await listProviderModels({
+      baseUrl: server.baseUrl,
+      apiKey: API_KEY,
+      providerKey: 'google',
+      endpointType: 'gemini',
+    });
+    expect(outcome.ok).toBe(true);
+    expect(outcome.model_ids).toEqual(['gemini-2.5-pro', 'gemini-2.5-flash']);
+    expect(requests.map((item) => item.url)).toEqual([
+      '/v1beta/models',
+      '/v1beta/models?pageToken=page-2',
+    ]);
+    expect(requests.every((item) => item.key === API_KEY && item.auth === undefined)).toBe(true);
+  });
+
+  it('mirrors OpenAI preset list filtering and X-Api-Key while custom providers stay unfiltered', async () => {
+    const observedHeaders: Array<Record<string, string | string[] | undefined>> = [];
+    const server = await startServer(async (req, res) => {
+      observedHeaders.push(req.headers);
+      if (req.url !== '/v1/models') {
+        res.statusCode = 404;
+        res.end('{}');
+        return;
+      }
+      sendJson(res, 200, {
+        data: [
+          { id: 'gpt-4o' },
+          { id: 'gpt-4o-mini-tts' },
+          { id: 'whisper-1' },
+          { id: 'text-embedding-3-small' },
+        ],
+      });
+    });
+    const openai = await listProviderModels({
+      baseUrl: server.baseUrl,
+      apiKey: API_KEY,
+      providerKey: 'openai',
+      endpointType: 'openai-chat',
+    });
+    expect(openai.ok).toBe(true);
+    expect(openai.model_ids).toEqual(['gpt-4o', 'text-embedding-3-small']);
+    expect(observedHeaders[0]?.authorization).toBe(`Bearer ${API_KEY}`);
+    expect(observedHeaders[0]?.['x-api-key']).toBe(API_KEY);
+
+    const custom = await listProviderModels({
+      baseUrl: server.baseUrl,
+      apiKey: API_KEY,
+      providerKey: 'custom',
+      endpointType: 'openai-chat',
+    });
+    expect(custom.ok).toBe(true);
+    expect(custom.model_ids).toEqual([
+      'gpt-4o',
+      'gpt-4o-mini-tts',
+      'whisper-1',
+      'text-embedding-3-small',
+    ]);
+    expect(observedHeaders[1]?.authorization).toBe(`Bearer ${API_KEY}`);
+    expect(observedHeaders[1]?.['x-api-key']).toBeUndefined();
+
+    // 同预设第二实例（openai-2）保持预设鉴权与过滤口径
+    const second = await listProviderModels({
+      baseUrl: server.baseUrl,
+      apiKey: API_KEY,
+      providerKey: 'openai-2',
+      endpointType: 'openai-chat',
+    });
+    expect(second.model_ids).toEqual(['gpt-4o', 'text-embedding-3-small']);
+    expect(observedHeaders[2]?.['x-api-key']).toBe(API_KEY);
+  });
+
+  it('normalizes unversioned custom provider roots to v1 for chat and list paths', async () => {
+    const paths: Array<string | undefined> = [];
+    const server = await startServer(async (req, res, body) => {
+      paths.push(req.url);
+      if (req.url === '/v1/models') {
+        sendJson(res, 200, { data: [{ id: 'relay-model' }] });
+        return;
+      }
+      expect(JSON.parse(body)).toMatchObject({ model: 'relay-model', stream: false });
+      sendJson(res, 200, { choices: [{ message: { content: 'OK' } }] });
+    });
+    const origin = server.baseUrl.replace(/\/v1$/, '');
+    const probe = await testProviderConnection({
+      baseUrl: origin,
+      apiKey: API_KEY,
+      modelName: 'relay-model',
+      modelType: 'chat',
+      providerKey: 'custom',
+    });
+    const list = await listProviderModels({
+      baseUrl: origin,
+      apiKey: API_KEY,
+      providerKey: 'custom',
+    });
+    expect(probe.ok).toBe(true);
+    expect(list.ok).toBe(true);
+    expect(list.model_ids).toEqual(['relay-model']);
+    expect(paths).toEqual(['/v1/chat/completions', '/v1/models']);
+  });
+
+  it('rejects model list fetch for an unadapted endpoint type', async () => {
+    let hits = 0;
+    const server = await startServer((_req, res) => {
+      hits += 1;
+      sendJson(res, 200, { data: [] });
+    });
+    const outcome = await listProviderModels({
+      baseUrl: server.baseUrl,
+      apiKey: API_KEY,
+      providerKey: 'custom',
+      endpointType: 'image-edit',
+    });
+    expect(outcome.ok).toBe(false);
+    expect(outcome.error_code).toBe('MODEL_CONFIG_INVALID');
+    expect(hits).toBe(0);
+  });
 });

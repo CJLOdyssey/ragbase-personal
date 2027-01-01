@@ -1,7 +1,15 @@
-import { primaryEndpointBaseUrl, type ModelEndpointType } from '@/lib/model/endpoints';
+import {
+  isChatEndpointType,
+  primaryEndpointBaseUrl,
+  selectDefaultChatEndpoint,
+  type ModelEndpointType,
+  type ModelServiceEndpointInput,
+} from '@/lib/model/endpoints';
 import {
   getProviderPreset,
   matchProviderPresetByBaseUrl,
+  nextInstanceProviderKey,
+  providerKeyBase,
   providerKeyForPresetId,
 } from '@/lib/model/provider_presets';
 
@@ -165,7 +173,11 @@ export function getBrandKeyForService(
   if (!key) return '';
   const preset = getProviderPreset(key);
   if (preset) return preset.brandKey;
-  return LEGACY_BRAND_KEY_BY_PROVIDER_KEY[key] ?? '';
+  return (
+    LEGACY_BRAND_KEY_BY_PROVIDER_KEY[key] ??
+    LEGACY_BRAND_KEY_BY_PROVIDER_KEY[providerKeyBase(key)] ??
+    ''
+  );
 }
 
 export function getProviderInitial(name: string): string {
@@ -317,6 +329,216 @@ export function buildCreateServicePayload(values: ServiceFormValues) {
     ],
     api_key: draft.apiKey,
   };
+}
+
+export const SERVICE_NAME_INPUT_MAX_LENGTH = 32;
+const DUPLICATE_NAME_SUFFIX = ' 副本';
+
+/**
+ * 新建/复制服务商时的实例标识：基础 key 未被占用时保持原值（目录预设与历史数据兼容），
+ * 已被占用时顺延 `<base>-2`、`<base>-3`……避免相同 provider_key + base_url 撞唯一索引。
+ */
+export function nextProviderKeyForNewService(
+  existingServices: readonly Pick<ModelServiceDto, 'provider_key'>[],
+  baseProviderKey: string,
+): string {
+  return nextInstanceProviderKey(
+    existingServices.map((service) => service.provider_key),
+    baseProviderKey,
+  );
+}
+
+/** 复制服务商默认名称：「源名称 副本」，按表单 32 字符上限截断（对齐锁定原型）。 */
+export function buildDuplicateProviderName(sourceName: string): string {
+  const base = (sourceName ?? '').trim() || '服务商';
+  return `${base}${DUPLICATE_NAME_SUFFIX}`.slice(0, SERVICE_NAME_INPUT_MAX_LENGTH);
+}
+
+export interface DuplicateEndpointPrefill {
+  host: string;
+  hostAnthropic: string;
+}
+
+/**
+ * 复制服务商表单预填端点：默认对话端点（非 Anthropic）填入 OpenAI 字段，
+ * Anthropic 端点填入 Anthropic 字段；仅 Anthropic 端点时只预填 Anthropic 字段，避免重复建端点。
+ */
+export function getDuplicateProviderEndpointPrefill(source: {
+  endpoints?: readonly ModelServiceEndpointDto[];
+}): DuplicateEndpointPrefill {
+  const endpoints = source.endpoints ?? [];
+  const defaultChat = selectDefaultChatEndpoint(endpoints);
+  const anthropicEndpoint = endpoints.find((endpoint) => endpoint.type === 'anthropic');
+  let host = '';
+  let hostAnthropic = anthropicEndpoint?.base_url ?? '';
+  if (defaultChat) {
+    if (defaultChat.type === 'anthropic') {
+      if (!hostAnthropic) hostAnthropic = defaultChat.base_url;
+    } else {
+      host = defaultChat.base_url;
+    }
+  }
+  return { host, hostAnthropic };
+}
+
+/**
+ * 复制服务商端点构造：以源端点为基础（保留 Responses 等其它端点）：
+ * - host 写入默认非 Anthropic 对话端点（没有则新建 openai-chat 端点）；
+ * - hostAnthropic 写入 Anthropic 端点（没有则新增）；
+ * - 最终保证有且仅有一个默认对话端点。
+ */
+export function buildDuplicatedServiceEndpoints(
+  sourceEndpoints: readonly ModelServiceEndpointDto[] | undefined,
+  hosts: { host: string; hostAnthropic: string },
+): ModelServiceEndpointInput[] {
+  const endpoints: ModelServiceEndpointInput[] = (sourceEndpoints ?? []).map((endpoint) => ({
+    type: endpoint.type,
+    base_url: endpoint.base_url,
+    is_default_chat: false,
+  }));
+  const host = normalizeBaseUrlInput(hosts.host);
+  const hostAnthropic = normalizeBaseUrlInput(hosts.hostAnthropic);
+
+  if (endpoints.length === 0) {
+    if (host) {
+      endpoints.push({ type: 'openai-chat', base_url: host, is_default_chat: false });
+    }
+    if (hostAnthropic) {
+      endpoints.push({ type: 'anthropic', base_url: hostAnthropic, is_default_chat: false });
+    }
+  } else {
+    if (host) {
+      const existingNonAnthropic = endpoints.find(
+        (endpoint) => isChatEndpointType(endpoint.type) && endpoint.type !== 'anthropic',
+      );
+      if (existingNonAnthropic) {
+        existingNonAnthropic.base_url = host;
+      } else {
+        endpoints.push({ type: 'openai-chat', base_url: host, is_default_chat: false });
+      }
+    }
+    if (hostAnthropic) {
+      const existingAnthropic = endpoints.find((endpoint) => endpoint.type === 'anthropic');
+      if (existingAnthropic) {
+        existingAnthropic.base_url = hostAnthropic;
+      } else {
+        endpoints.push({ type: 'anthropic', base_url: hostAnthropic, is_default_chat: false });
+      }
+    }
+  }
+
+  // 统一重置默认标记：本次表单填了 host 时默认指向非 Anthropic 对话端点（与原型 buildEndpoints 一致），
+  // 否则保持源默认端点，再退回第一条对话端点；非对话端点永远不作为默认。
+  let defaultIndex = -1;
+  if (host) {
+    defaultIndex = endpoints.findIndex(
+      (endpoint) => isChatEndpointType(endpoint.type) && endpoint.type !== 'anthropic',
+    );
+  }
+  if (defaultIndex === -1) {
+    const sourceDefault = (sourceEndpoints ?? []).find(
+      (endpoint) => endpoint.is_default_chat === true,
+    );
+    if (sourceDefault) {
+      defaultIndex = endpoints.findIndex(
+        (endpoint) => endpoint.type === sourceDefault.type && isChatEndpointType(endpoint.type),
+      );
+    }
+  }
+  if (defaultIndex === -1) {
+    defaultIndex = endpoints.findIndex((endpoint) => isChatEndpointType(endpoint.type));
+  }
+  return endpoints.map((endpoint, index) => ({
+    ...endpoint,
+    is_default_chat: index === defaultIndex,
+  }));
+}
+
+export interface DuplicateServicePayloadInput {
+  source: Pick<
+    ModelServiceDto,
+    'provider_key' | 'endpoints' | 'request_timeout_seconds' | 'stream_enabled' | 'custom_headers'
+  >;
+  existingServices: readonly Pick<ModelServiceDto, 'provider_key'>[];
+  displayName: string;
+  host: string;
+  hostAnthropic: string;
+  headersInput: string;
+  apiKey: string;
+}
+
+export type DuplicateServicePayloadResult =
+  | { ok: true; payload: Record<string, unknown>; providerKey: string }
+  | { ok: false; message: string };
+
+/**
+ * 复制服务商创建载荷（对齐 Cherry duplicate 口径与锁定原型）：
+ * - 新实例 provider_key 自动唯一化（同预设第二实例 `-2` 起）；
+ * - 保留预设关联与其余配置（超时、流式、自定义请求头）；
+ * - 不复制源 API 密钥与模型，仅当本次输入了新密钥才携带 api_key；
+ * - 自定义请求头仅在本次输入非空时覆盖，否则沿用源配置。
+ */
+export function buildDuplicateServicePayload(
+  input: DuplicateServicePayloadInput,
+): DuplicateServicePayloadResult {
+  const displayName = input.displayName.trim();
+  if (!displayName) return { ok: false, message: '请填写服务商名称' };
+  if (displayName.length > SERVICE_NAME_INPUT_MAX_LENGTH) {
+    return { ok: false, message: `服务商名称不能超过 ${SERVICE_NAME_INPUT_MAX_LENGTH} 个字符` };
+  }
+  const host = normalizeBaseUrlInput(input.host);
+  const hostAnthropic = normalizeBaseUrlInput(input.hostAnthropic);
+  if (!host && !hostAnthropic) {
+    return { ok: false, message: '请输入 API 地址' };
+  }
+  for (const candidate of [host, hostAnthropic]) {
+    if (!candidate) continue;
+    const hostError = validateBaseUrlInput(candidate);
+    if (hostError) return { ok: false, message: hostError };
+  }
+  const apiKey = input.apiKey.trim();
+  if (
+    apiKey &&
+    (apiKey.length < API_KEY_MIN_LENGTH || apiKey.length > API_KEY_MAX_LENGTH || /\s/.test(apiKey))
+  ) {
+    return { ok: false, message: 'API 密钥至少 8 位且不能包含空白字符' };
+  }
+  const parsedHeaders = parseCustomHeadersInput(input.headersInput);
+  if (!parsedHeaders.ok) return { ok: false, message: parsedHeaders.message };
+  const headersOverride = input.headersInput.trim().length > 0;
+  const customHeaders = headersOverride
+    ? parsedHeaders.headers
+    : { ...(input.source.custom_headers ?? {}) };
+
+  const endpoints = buildDuplicatedServiceEndpoints(input.source.endpoints, {
+    host,
+    hostAnthropic,
+  });
+  if (endpoints.length === 0) {
+    return { ok: false, message: '请输入 API 地址' };
+  }
+  const providerKey = nextProviderKeyForNewService(
+    input.existingServices,
+    providerKeyBase(input.source.provider_key) || 'custom',
+  );
+  const payload: Record<string, unknown> = {
+    provider_key: providerKey,
+    display_name: displayName,
+    endpoints,
+  };
+  if (typeof input.source.request_timeout_seconds === 'number') {
+    payload.request_timeout_seconds = input.source.request_timeout_seconds;
+  }
+  if (typeof input.source.stream_enabled === 'boolean') {
+    payload.stream_enabled = input.source.stream_enabled;
+  }
+  if (Object.keys(customHeaders).length > 0) {
+    payload.custom_headers = customHeaders;
+  }
+  if (apiKey) {
+    payload.api_key = apiKey;
+  }
+  return { ok: true, payload, providerKey };
 }
 
 export function buildUpdateServicePayload(

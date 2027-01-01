@@ -22,7 +22,6 @@ import {
   primaryEndpointBaseUrl,
   selectDefaultChatEndpoint,
   selectEndpointForModelType,
-  selectOpenAiChatEndpoint,
   type ModelEndpointType,
 } from './endpoints';
 import { listProviderModels, testProviderConnection } from './provider_client';
@@ -1294,9 +1293,9 @@ export async function fetchProviderModels(
   }
   const endpointRows = await loadServiceEndpoints(db, serviceId);
   const endpoints = resolveServiceEndpointViews(service.baseUrl, endpointRows);
-  const target = selectOpenAiChatEndpoint(endpoints);
+  const target = selectDefaultChatEndpoint(endpoints);
   if (!target) {
-    throw modelConfigInvalid('该服务商尚未配置 OpenAI Chat 端点，无法拉取模型');
+    throw modelConfigInvalid('该服务商尚未配置对话端点，无法拉取模型');
   }
   if (!isEndpointProtocolReady(target.type)) {
     throw modelConfigInvalid(endpointProtocolNotAdaptedMessage(target.type));
@@ -1305,6 +1304,7 @@ export async function fetchProviderModels(
     baseUrl: target.base_url,
     apiKey: resolveServiceKey(service.apiKeyCiphertext, target.type),
     providerKey: service.providerKey,
+    endpointType: target.type,
     timeoutMs:
       (service.requestTimeoutSeconds ?? undefined)
         ? service.requestTimeoutSeconds! * 1000
@@ -1705,6 +1705,7 @@ export async function testModelConnection(
       modelName: model.name,
       modelType: model.modelType as ModelType,
       providerKey: service.providerKey,
+      endpointType: target.type,
       embeddingDimension: model.embeddingDimension ?? null,
       embeddingDimensionsSupported: model.embeddingDimensionsSupported ?? null,
       timeoutMs: service.requestTimeoutSeconds ? service.requestTimeoutSeconds * 1000 : undefined,

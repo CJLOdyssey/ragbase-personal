@@ -131,15 +131,21 @@ export function selectEndpointForModelType<T extends RoutableEndpointLike>(
 }
 
 /**
- * 协议适配门禁：当前里程碑仅 OpenAI Chat 线协议已接入；其余端点类型在
- * 拉取/检测/调用时显式拒绝（协议适配由后续任务补齐），绝不回落到其它端点。
+ * 协议适配门禁：四类对话端点（OpenAI Chat / OpenAI Responses / Anthropic Messages /
+ * Gemini）均已接入真实协议；仅图像生成/图像编辑端点仍未接入对话/检测线协议，
+ * 命中时显式拒绝且不回落到其它端点。
  */
 export function isEndpointProtocolReady(type: ModelEndpointType): boolean {
-  return type === 'openai-chat';
+  return (
+    type === 'openai-chat' ||
+    type === 'openai-responses' ||
+    type === 'anthropic' ||
+    type === 'gemini'
+  );
 }
 
 export function endpointProtocolNotAdaptedMessage(type: ModelEndpointType): string {
-  return `${MODEL_ENDPOINT_TYPE_LABELS[type]} 端点暂未接入协议适配，请改用 OpenAI Chat 端点`;
+  return `${MODEL_ENDPOINT_TYPE_LABELS[type]} 端点暂未接入协议适配，请改用对话类端点`;
 }
 
 /** 请求体中的端点输入（`id` 仅更新时携带：命中现有端点原地更新，缺省表示新增）。 */

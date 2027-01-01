@@ -197,12 +197,14 @@ describe('model service endpoint domain helpers', () => {
     expect(primaryEndpointBaseUrl([])).toBe('');
   });
 
-  it('gates protocol readiness to OpenAI Chat only and never falls back', () => {
-    expect(isEndpointProtocolReady('openai-chat')).toBe(true);
-    for (const type of MODEL_ENDPOINT_TYPES.filter((item) => item !== 'openai-chat')) {
+  it('adapts all four chat protocols and still rejects image-only endpoints', () => {
+    for (const type of ['openai-chat', 'openai-responses', 'anthropic', 'gemini'] as const) {
+      expect(isEndpointProtocolReady(type)).toBe(true);
+    }
+    for (const type of ['image-gen', 'image-edit'] as const) {
       expect(isEndpointProtocolReady(type)).toBe(false);
       expect(endpointProtocolNotAdaptedMessage(type)).toBe(
-        `${MODEL_ENDPOINT_TYPE_LABELS[type]} 端点暂未接入协议适配，请改用 OpenAI Chat 端点`,
+        `${MODEL_ENDPOINT_TYPE_LABELS[type]} 端点暂未接入协议适配，请改用对话类端点`,
       );
     }
   });

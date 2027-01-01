@@ -15,6 +15,8 @@ import { closeDb } from '@/lib/db/client';
 import { runMigrations } from '@/lib/db/migrate';
 import { decryptApiKey } from '@/lib/model/encryption';
 import { resolveAutoSelectedModel, resolveRerankModel } from '@/lib/model/auto_select';
+import { completeTextWithModel } from '@/lib/model/gateway';
+import { resolveModelById } from '@/lib/model/service';
 import { createLogger, resetLoggerForTests, setLoggerForTests } from '@/lib/logger';
 import { closeRedis, getRedis } from '@/lib/redis/client';
 import {
@@ -402,9 +404,18 @@ function captureLogs(): { text: () => string; restore: () => void } {
   };
 }
 
+interface ProviderRequestRecord {
+  method?: string;
+  url?: string;
+  headers: Record<string, string | string[] | undefined>;
+  body: Record<string, unknown>;
+}
+
 interface LocalProvider {
+  origin: string;
   baseUrl: string;
   hits: () => number;
+  requests: () => ProviderRequestRecord[];
   close: () => Promise<void>;
 }
 
@@ -413,45 +424,166 @@ const providerServers: LocalProvider[] = [];
 async function startProvider(): Promise<LocalProvider> {
   let hitCount = 0;
   const expectedKey = 'synthetic-provider-live-key-123456';
+  const requests: ProviderRequestRecord[] = [];
+  const sendJson = (res: ServerResponse, status: number, payload: unknown) => {
+    res.statusCode = status;
+    res.setHeader('content-type', 'application/json');
+    res.end(JSON.stringify(payload));
+  };
+  const writeSse = (
+    res: ServerResponse,
+    events: Array<string | { event?: string; data: unknown }>,
+  ) => {
+    res.statusCode = 200;
+    res.setHeader('content-type', 'text/event-stream');
+    for (const item of events) {
+      if (typeof item === 'string') {
+        res.write(`data: ${item}\n\n`);
+      } else {
+        if (item.event) res.write(`event: ${item.event}\n`);
+        res.write(`data: ${JSON.stringify(item.data)}\n\n`);
+      }
+    }
+    res.end();
+  };
   const server = createServer(async (req: IncomingMessage, res: ServerResponse) => {
     hitCount += 1;
-    if (req.headers.authorization !== `Bearer ${expectedKey}`) {
-      res.statusCode = 401;
-      res.setHeader('content-type', 'application/json');
-      res.end(JSON.stringify({ error: `unauthorized ${req.headers.authorization ?? ''}` }));
-      return;
-    }
-    if (req.method === 'GET' && req.url === '/v1/models') {
-      res.statusCode = 200;
-      res.setHeader('content-type', 'application/json');
-      res.end(
-        JSON.stringify({
-          data: [{ id: 'provider-live-chat' }, { id: 'provider-live-embed' }],
-        }),
-      );
-      return;
-    }
+    const url = req.url ?? '';
     const chunks: Buffer[] = [];
     for await (const chunk of req) {
       chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
     }
-    const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as {
-      dimensions?: number;
+    let body: Record<string, unknown> = {};
+    try {
+      const raw = Buffer.concat(chunks).toString('utf8');
+      body = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+    } catch {
+      body = {};
+    }
+    requests.push({ method: req.method, url, headers: req.headers, body });
+    const bearerOk = req.headers.authorization === `Bearer ${expectedKey}`;
+    const optionalApiKeyOk =
+      req.headers['x-api-key'] === undefined || req.headers['x-api-key'] === expectedKey;
+    const responsesAuthOk = bearerOk && req.headers['x-api-key'] === expectedKey;
+    const anthropicAuthOk =
+      req.headers['x-api-key'] === expectedKey &&
+      req.headers['anthropic-version'] === '2023-06-01' &&
+      req.headers.authorization === undefined;
+    const geminiAuthOk =
+      req.headers['x-goog-api-key'] === expectedKey && req.headers.authorization === undefined;
+    const require = (ok: boolean): boolean => {
+      if (ok) return true;
+      sendJson(res, 401, { error: { message: 'unauthorized' } });
+      return false;
     };
-    if (req.url === '/v1/chat/completions') {
-      res.statusCode = 200;
-      res.setHeader('content-type', 'application/json');
-      res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: 'OK' } }] }));
+
+    if (req.method === 'GET' && url === '/v1/models') {
+      if (!require(bearerOk && optionalApiKeyOk)) return;
+      sendJson(res, 200, { data: [{ id: 'provider-live-chat' }, { id: 'provider-live-embed' }] });
       return;
     }
-    if (req.url === '/v1/embeddings' && body.dimensions === 2048) {
-      res.statusCode = 200;
-      res.setHeader('content-type', 'application/json');
-      res.end(
-        JSON.stringify({
-          data: [{ embedding: Array.from({ length: 2048 }, (_, index) => index / 2048) }],
-        }),
-      );
+    if (req.method === 'GET' && url === '/v1/models?limit=1000') {
+      if (!require(anthropicAuthOk)) return;
+      sendJson(res, 200, { data: [{ id: 'claude-live-chat' }] });
+      return;
+    }
+    if (req.method === 'GET' && url === '/v1beta/models') {
+      if (!require(geminiAuthOk)) return;
+      sendJson(res, 200, { models: [{ name: 'models/gemini-live-chat' }] });
+      return;
+    }
+    if (req.method === 'POST' && url === '/v1/chat/completions') {
+      if (!require(bearerOk && optionalApiKeyOk)) return;
+      if (body.stream === true) {
+        writeSse(res, [
+          { data: { choices: [{ delta: { content: 'OK' } }] } },
+          {
+            data: {
+              choices: [],
+              usage: { prompt_tokens: 2, completion_tokens: 1, reasoning_tokens: 0 },
+            },
+          },
+          '[DONE]',
+        ]);
+        return;
+      }
+      sendJson(res, 200, { choices: [{ message: { role: 'assistant', content: 'OK' } }] });
+      return;
+    }
+    if (req.method === 'POST' && url === '/v1/responses') {
+      if (!require(responsesAuthOk)) return;
+      if (body.stream === true) {
+        writeSse(res, [
+          { data: { type: 'response.output_text.delta', delta: 'OK' } },
+          {
+            data: {
+              type: 'response.completed',
+              response: { status: 'completed', usage: { input_tokens: 2, output_tokens: 1 } },
+            },
+          },
+        ]);
+        return;
+      }
+      sendJson(res, 200, {
+        status: 'completed',
+        output: [{ type: 'message', content: [{ type: 'output_text', text: 'OK' }] }],
+        usage: { input_tokens: 2, output_tokens: 1 },
+      });
+      return;
+    }
+    if (req.method === 'POST' && url === '/v1/messages') {
+      if (!require(anthropicAuthOk)) return;
+      if (body.stream === true) {
+        writeSse(res, [
+          {
+            event: 'message_start',
+            data: { type: 'message_start', message: { usage: { input_tokens: 2 } } },
+          },
+          {
+            event: 'content_block_delta',
+            data: { type: 'content_block_delta', delta: { type: 'text_delta', text: 'OK' } },
+          },
+          {
+            event: 'message_delta',
+            data: { type: 'message_delta', usage: { output_tokens: 1 } },
+          },
+          { event: 'message_stop', data: { type: 'message_stop' } },
+        ]);
+        return;
+      }
+      sendJson(res, 200, { content: [{ type: 'text', text: 'OK' }] });
+      return;
+    }
+    if (
+      req.method === 'POST' &&
+      url.startsWith('/v1beta/models/') &&
+      url.includes(':generateContent')
+    ) {
+      if (!require(geminiAuthOk)) return;
+      sendJson(res, 200, { candidates: [{ content: { parts: [{ text: 'OK' }] } }] });
+      return;
+    }
+    if (
+      req.method === 'POST' &&
+      url.startsWith('/v1beta/models/') &&
+      url.includes(':streamGenerateContent')
+    ) {
+      if (!require(geminiAuthOk)) return;
+      writeSse(res, [
+        {
+          data: {
+            candidates: [{ content: { parts: [{ text: 'OK' }] } }],
+            usageMetadata: { promptTokenCount: 2, candidatesTokenCount: 1 },
+          },
+        },
+      ]);
+      return;
+    }
+    if (req.method === 'POST' && url === '/v1/embeddings' && body.dimensions === 2048) {
+      if (!require(bearerOk && optionalApiKeyOk)) return;
+      sendJson(res, 200, {
+        data: [{ embedding: Array.from({ length: 2048 }, (_, index) => index / 2048) }],
+      });
       return;
     }
     res.statusCode = 404;
@@ -460,8 +592,10 @@ async function startProvider(): Promise<LocalProvider> {
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const address = server.address() as AddressInfo;
   const handle: LocalProvider = {
+    origin: `http://127.0.0.1:${address.port}`,
     baseUrl: `http://127.0.0.1:${address.port}/v1`,
     hits: () => hitCount,
+    requests: () => requests,
     close: async () => {
       server.closeAllConnections();
       await new Promise<void>((resolve, reject) => {
@@ -1382,7 +1516,7 @@ describe('model services, models and reference protection APIs', () => {
       api_key: PROVIDER_API_KEY,
       endpoints: [
         { type: 'openai-chat', base_url: `${provider.baseUrl}/`, is_default_chat: true },
-        { type: 'anthropic', base_url: 'https://anthropic.example.test' },
+        { type: 'anthropic', base_url: provider.origin },
       ],
     });
     expect(created.endpoints).toHaveLength(2);
@@ -1393,7 +1527,7 @@ describe('model services, models and reference protection APIs', () => {
     });
     expect(created.endpoints[1]).toMatchObject({
       type: 'anthropic',
-      base_url: 'https://anthropic.example.test',
+      base_url: provider.origin,
       is_default_chat: false,
     });
     const [openaiEndpoint, anthropicEndpoint] = created.endpoints;
@@ -1434,7 +1568,7 @@ describe('model services, models and reference protection APIs', () => {
         {
           id: anthropicEndpoint?.id,
           type: 'anthropic',
-          base_url: 'https://anthropic.example.test/v1',
+          base_url: `${provider.origin}/v1`,
           is_default_chat: true,
         },
       ],
@@ -1444,7 +1578,7 @@ describe('model services, models and reference protection APIs', () => {
     expect(switched.endpoints).toHaveLength(2);
     expect(switched.endpoints.find((item) => item.type === 'anthropic')).toMatchObject({
       id: anthropicEndpoint?.id,
-      base_url: 'https://anthropic.example.test/v1',
+      base_url: `${provider.origin}/v1`,
       is_default_chat: true,
     });
     expect(switched.endpoints.find((item) => item.type === 'openai-chat')).toMatchObject({
@@ -1461,16 +1595,36 @@ describe('model services, models and reference protection APIs', () => {
     );
     expect(rowsAfterSwitch.rows).toHaveLength(2);
 
-    // 对话测试按默认对话端点路由到 anthropic：协议未适配直接拒绝且不回落到 openai-chat。
+    // 对话测试按默认对话端点路由到 Anthropic Messages：真实 POST /v1/messages（x-api-key 鉴权）。
     const hitsBeforeAnthropic = provider.hits();
     const anthropicTestResponse = await testService(user.cookie, created.id, {
       model_id: chat.id,
     });
     expect(anthropicTestResponse.status).toBe(200);
     const anthropicTest = (await anthropicTestResponse.json()) as ConnectionResultBody;
-    expect(anthropicTest).toMatchObject({ ok: false, error_code: 'MODEL_CONFIG_INVALID' });
-    expect(anthropicTest.message).toContain('Anthropic 端点暂未接入协议适配');
-    expect(provider.hits()).toBe(hitsBeforeAnthropic);
+    expect(anthropicTest).toMatchObject({ ok: true, error_code: null });
+    expect(provider.hits()).toBeGreaterThan(hitsBeforeAnthropic);
+    const anthropicProbeRequest = provider.requests().at(-1);
+    expect(anthropicProbeRequest?.url).toBe('/v1/messages');
+    expect(anthropicProbeRequest?.headers['x-api-key']).toBe(PROVIDER_API_KEY);
+    expect(anthropicProbeRequest?.headers['anthropic-version']).toBe('2023-06-01');
+    expect(anthropicProbeRequest?.headers.authorization).toBeUndefined();
+    expect(anthropicProbeRequest?.body).toMatchObject({
+      model: 'multi-chat',
+      max_tokens: 16,
+      stream: false,
+    });
+
+    // 对话调用（网关流式路径）同样走 Anthropic 端点并解析 SSE。
+    const resolvedAnthropic = await resolveModelById(user.user.id, chat.id, 'chat');
+    expect(resolvedAnthropic.endpoint_type).toBe('anthropic');
+    expect(
+      await completeTextWithModel(user.user.id, resolvedAnthropic, [
+        { role: 'user', content: 'hi' },
+      ]),
+    ).toBe('OK');
+    expect(provider.requests().at(-1)?.url).toBe('/v1/messages');
+    expect(provider.requests().at(-1)?.body.stream).toBe(true);
 
     // 嵌入模型仍走 OpenAI Chat 端点（不受默认对话端点切换影响）。
     const embeddingTestResponse = await testService(user.cookie, created.id, {
@@ -1481,9 +1635,12 @@ describe('model services, models and reference protection APIs', () => {
       ok: true,
       error_code: null,
     });
-    expect(provider.hits()).toBeGreaterThan(hitsBeforeAnthropic);
-    // 拉取模型同样固定走 openai-chat 端点。
-    expect((await fetchServiceModels(user.cookie, created.id)).status).toBe(200);
+    expect(provider.requests().at(-1)?.url).toBe('/v1/embeddings');
+    // 拉取模型按默认对话端点（Anthropic）走 GET /v1/models?limit=1000。
+    const fetchAnthropic = await fetchServiceModels(user.cookie, created.id);
+    expect(fetchAnthropic.status).toBe(200);
+    expect(((await fetchAnthropic.json()) as { fetched_count: number }).fetched_count).toBe(1);
+    expect(provider.requests().at(-1)?.url).toBe('/v1/models?limit=1000');
 
     // 非法输入：未知端点 id、重复类型、多默认、空列表与 base_url+endpoints 同时出现都拒绝。
     await expectError(
@@ -1527,13 +1684,13 @@ describe('model services, models and reference protection APIs', () => {
       'MODEL_CONFIG_INVALID',
     );
 
-    // 删除端点：仅保留 anthropic 时，嵌入测试与拉取模型返回缺少 OpenAI Chat 端点错误。
+    // 删除端点：仅保留 anthropic 时，嵌入测试缺少 OpenAI Chat 端点；拉取模型仍可走 Anthropic 协议。
     const deleteEndpointResponse = await patchService(user.cookie, created.id, {
       endpoints: [
         {
           id: anthropicEndpoint?.id,
           type: 'anthropic',
-          base_url: 'https://anthropic.example.test/v1',
+          base_url: `${provider.origin}/v1`,
           is_default_chat: true,
         },
       ],
@@ -1556,8 +1713,9 @@ describe('model services, models and reference protection APIs', () => {
     expect(embedMissing).toMatchObject({ ok: false, error_code: 'MODEL_CONFIG_INVALID' });
     expect(embedMissing.message).toContain('尚未配置 OpenAI Chat 端点');
     expect(provider.hits()).toBe(hitsBeforeMissingOpenAi);
-    const fetchMissing = await fetchServiceModels(user.cookie, created.id);
-    await expectError(fetchMissing, 400, 'MODEL_CONFIG_INVALID');
+    const fetchAnthropicOnly = await fetchServiceModels(user.cookie, created.id);
+    expect(fetchAnthropicOnly.status).toBe(200);
+    expect(provider.requests().at(-1)?.url).toBe('/v1/models?limit=1000');
 
     // 旧客户端 PATCH base_url：等价于更新当前默认对话端点地址。
     const legacyPatch = await patchService(user.cookie, created.id, {
@@ -1607,6 +1765,121 @@ describe('model services, models and reference protection APIs', () => {
       [created.id],
     );
     expect(mirror.rows[0]?.base_url).toBe(provider.baseUrl);
+  });
+
+  it('routes OpenAI Responses and Gemini endpoints through real probe, list and gateway calls', async () => {
+    const provider = await startProvider();
+    const user = await login('model-protocols@example.test', { firstLogin: true });
+    const created = await createServiceOk(user.cookie, {
+      provider_key: 'multi-protocol',
+      display_name: 'Multi Protocol Provider',
+      api_key: PROVIDER_API_KEY,
+      endpoints: [
+        {
+          type: 'openai-responses',
+          base_url: `${provider.origin}/v1`,
+          is_default_chat: true,
+        },
+        { type: 'gemini', base_url: `${provider.origin}/v1beta` },
+      ],
+    });
+    const responsesEndpoint = created.endpoints.find((item) => item.type === 'openai-responses');
+    const geminiEndpoint = created.endpoints.find((item) => item.type === 'gemini');
+    expect(responsesEndpoint).toMatchObject({
+      base_url: `${provider.origin}/v1`,
+      is_default_chat: true,
+    });
+    expect(geminiEndpoint).toMatchObject({
+      base_url: `${provider.origin}/v1beta`,
+      is_default_chat: false,
+    });
+    const chat = await createModelOk(user.cookie, {
+      service_id: created.id,
+      name: 'proto-chat',
+      model_type: 'chat',
+    });
+
+    // 默认对话端点 = openai-responses：检测 POST /v1/responses，拉取 GET /v1/models。
+    const responsesTestResponse = await testService(user.cookie, created.id, {
+      model_id: chat.id,
+    });
+    expect(responsesTestResponse.status).toBe(200);
+    expect((await responsesTestResponse.json()) as ConnectionResultBody).toMatchObject({
+      ok: true,
+      error_code: null,
+    });
+    const responsesProbe = provider.requests().at(-1);
+    expect(responsesProbe?.url).toBe('/v1/responses');
+    expect(responsesProbe?.headers.authorization).toBe(`Bearer ${PROVIDER_API_KEY}`);
+    expect(responsesProbe?.headers['x-api-key']).toBe(PROVIDER_API_KEY);
+    expect(responsesProbe?.body).toMatchObject({ model: 'proto-chat', max_output_tokens: 16 });
+    expect(responsesProbe?.body).not.toHaveProperty('messages');
+
+    const responsesFetch = await fetchServiceModels(user.cookie, created.id);
+    expect(responsesFetch.status).toBe(200);
+    expect(((await responsesFetch.json()) as { fetched_count: number }).fetched_count).toBe(2);
+    expect(provider.requests().at(-1)?.url).toBe('/v1/models');
+
+    const resolvedResponses = await resolveModelById(user.user.id, chat.id, 'chat');
+    expect(resolvedResponses.endpoint_type).toBe('openai-responses');
+    expect(
+      await completeTextWithModel(user.user.id, resolvedResponses, [
+        { role: 'user', content: 'hi' },
+      ]),
+    ).toBe('OK');
+    expect(provider.requests().at(-1)?.url).toBe('/v1/responses');
+    expect(provider.requests().at(-1)?.body.stream).toBe(true);
+
+    // 切换默认对话端点为 gemini：检测与拉取均走 Gemini 原生协议。
+    const switchedResponse = await patchService(user.cookie, created.id, {
+      endpoints: [
+        {
+          id: responsesEndpoint?.id,
+          type: 'openai-responses',
+          base_url: `${provider.origin}/v1`,
+          is_default_chat: false,
+        },
+        {
+          id: geminiEndpoint?.id,
+          type: 'gemini',
+          base_url: `${provider.origin}/v1beta`,
+          is_default_chat: true,
+        },
+      ],
+    });
+    expect(switchedResponse.status).toBe(200);
+
+    const geminiTestResponse = await testService(user.cookie, created.id, {
+      model_id: chat.id,
+    });
+    expect(geminiTestResponse.status).toBe(200);
+    expect((await geminiTestResponse.json()) as ConnectionResultBody).toMatchObject({
+      ok: true,
+      error_code: null,
+    });
+    const geminiProbe = provider.requests().at(-1);
+    expect(geminiProbe?.url).toBe('/v1beta/models/proto-chat:generateContent');
+    expect(geminiProbe?.headers['x-goog-api-key']).toBe(PROVIDER_API_KEY);
+    expect(geminiProbe?.headers.authorization).toBeUndefined();
+    expect(geminiProbe?.body).toMatchObject({
+      contents: [{ role: 'user', parts: [{ text: 'ping' }] }],
+      generationConfig: { maxOutputTokens: 16 },
+    });
+
+    const geminiFetch = await fetchServiceModels(user.cookie, created.id);
+    expect(geminiFetch.status).toBe(200);
+    expect(((await geminiFetch.json()) as { fetched_count: number }).fetched_count).toBe(1);
+    expect(provider.requests().at(-1)?.url).toBe('/v1beta/models');
+
+    const resolvedGemini = await resolveModelById(user.user.id, chat.id, 'chat');
+    expect(resolvedGemini.endpoint_type).toBe('gemini');
+    expect(
+      await completeTextWithModel(user.user.id, resolvedGemini, [{ role: 'user', content: 'hi' }]),
+    ).toBe('OK');
+    expect(provider.requests().at(-1)?.url).toBe(
+      '/v1beta/models/proto-chat:streamGenerateContent?alt=sse',
+    );
+    expect(provider.requests().at(-1)?.headers['x-goog-api-key']).toBe(PROVIDER_API_KEY);
   });
 
   it('manages service keys, api options and fetched model lists through real endpoints', async () => {

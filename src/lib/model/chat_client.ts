@@ -1,6 +1,18 @@
 import 'server-only';
-import { toWireReasoningEffort, type ReasoningEffort } from '@/lib/model/validation';
+import type { ReasoningEffort } from '@/lib/model/validation';
 import { AppError } from '@/lib/errors/app_error';
+import {
+  endpointProtocolNotAdaptedMessage,
+  isEndpointProtocolReady,
+  type ModelEndpointType,
+} from './endpoints';
+import {
+  buildChatProtocolRequest,
+  isAdaptedChatProtocol,
+  parseChatResponse,
+  parseStreamEventPayload,
+  type AdaptedChatProtocol,
+} from './protocol_adapter';
 
 export const CHAT_FIRST_CHUNK_TIMEOUT_MS = 15_000;
 /**
@@ -35,6 +47,8 @@ export interface ChatStreamTarget {
   apiKey: string;
   modelName: string;
   providerKey: string;
+  /** 端点协议；缺省按 OpenAI Chat 兼容协议（历史行为）。 */
+  endpointType?: ModelEndpointType;
   signal?: AbortSignal;
   maxTokens?: number;
   firstChunkTimeoutMs?: number;
@@ -50,40 +64,16 @@ export type ChatStreamEvent =
   | { type: 'reasoning'; delta: string }
   | { type: 'usage'; usage: ChatUsage };
 
-interface JsonRecord {
-  [key: string]: unknown;
-}
-
-function isRecord(value: unknown): value is JsonRecord {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
-}
-
-function nonNegativeInteger(value: unknown): number {
-  return typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : 0;
-}
-
-function normalizeUsage(raw: unknown): ChatUsage | null {
-  if (!isRecord(raw)) {
-    return null;
-  }
-  const completionDetails = isRecord(raw.completion_tokens_details)
-    ? raw.completion_tokens_details
-    : {};
-  const promptDetails = isRecord(raw.prompt_tokens_details) ? raw.prompt_tokens_details : {};
-  // OpenAI 兼容字段是 prompt_tokens_details.cached_tokens；DeepSeek 原生还提供
-  // prompt_cache_hit_tokens。两者都没有时返回 null，表示“没采集到”，不是“0 命中”。
-  const cachedRaw = promptDetails.cached_tokens ?? raw.prompt_cache_hit_tokens;
-  const cachedTokens =
-    typeof cachedRaw === 'number' && Number.isInteger(cachedRaw) && cachedRaw >= 0
-      ? cachedRaw
-      : null;
+/** 同一轮回答会分段上报 usage（如 Anthropic message_start/message_delta），逐字段取最大值合并。 */
+function mergeChatUsage(previous: ChatUsage | null, next: ChatUsage): ChatUsage {
+  if (!previous) return next;
+  const previousCached = previous.cached_tokens ?? null;
+  const nextCached = next.cached_tokens ?? null;
   return {
-    prompt_tokens: nonNegativeInteger(raw.prompt_tokens),
-    completion_tokens: nonNegativeInteger(raw.completion_tokens),
-    reasoning_tokens: nonNegativeInteger(
-      raw.reasoning_tokens ?? completionDetails.reasoning_tokens,
-    ),
-    cached_tokens: cachedTokens,
+    prompt_tokens: Math.max(previous.prompt_tokens, next.prompt_tokens),
+    completion_tokens: Math.max(previous.completion_tokens, next.completion_tokens),
+    reasoning_tokens: Math.max(previous.reasoning_tokens, next.reasoning_tokens),
+    cached_tokens: nextCached === null ? previousCached : Math.max(previousCached ?? 0, nextCached),
   };
 }
 
@@ -153,53 +143,43 @@ function statusFailure(status: number): AppError {
   });
 }
 
-function buildStreamingRequestBody(input: {
-  modelName: string;
-  providerKey: string;
-  messages: ChatMessage[];
-  maxTokens: number;
-  reasoningEffort?: ReasoningEffort;
-}): Record<string, unknown> {
-  const tokenLimitField = input.providerKey === 'teleai' ? 'max_completion_tokens' : 'max_tokens';
-  return {
-    model: input.modelName,
-    messages: input.messages,
-    stream: true,
-    stream_options: { include_usage: true },
-    [tokenLimitField]: input.maxTokens,
-    ...(input.reasoningEffort
-      ? { reasoning_effort: toWireReasoningEffort(input.reasoningEffort) }
-      : {}),
-  };
+/** 解析目标端点协议；未适配（图像端点等）时抛出统一配置错误，不静默回退。 */
+function resolveChatProtocol(target: ChatStreamTarget): AdaptedChatProtocol {
+  const requested = target.endpointType ?? 'openai-chat';
+  if (!isEndpointProtocolReady(requested) || !isAdaptedChatProtocol(requested)) {
+    throw new AppError({
+      code: 'MODEL_CONFIG_INVALID',
+      message: endpointProtocolNotAdaptedMessage(requested),
+      status: 503,
+      details: { retryable: false },
+    });
+  }
+  return requested;
 }
 
-/**
- * Streams one OpenAI-compatible chat completion over real HTTP/SSE.
- *
- * The first chunk carries a bounded connection/first-token timeout; the caller
- * owns the overall phase budget and cancellation signal. Credentials and raw
- * provider bodies never enter thrown errors.
- */
-const RESERVED_CHAT_HEADERS = new Set([
-  'authorization',
-  'content-type',
-  'accept',
-  'host',
-  'content-length',
-]);
-
-function sanitizeExtraHeaders(extra: Record<string, string> | undefined): Record<string, string> {
-  const out: Record<string, string> = {};
-  if (!extra) return out;
-  for (const [name, value] of Object.entries(extra)) {
-    if (!name || RESERVED_CHAT_HEADERS.has(name.toLowerCase())) continue;
-    if (/[\r\n\u0000]/.test(value)) continue;
-    out[name] = value;
-  }
-  return out;
+function buildProtocolRequest(input: {
+  endpointType: AdaptedChatProtocol;
+  target: ChatStreamTarget;
+  messages: ChatMessage[];
+  stream: boolean;
+  reasoningEffort?: ReasoningEffort;
+}) {
+  return buildChatProtocolRequest({
+    endpointType: input.endpointType,
+    baseUrl: input.target.baseUrl,
+    apiKey: input.target.apiKey,
+    providerKey: input.target.providerKey,
+    modelName: input.target.modelName,
+    messages: input.messages,
+    maxTokens: input.target.maxTokens ?? CHAT_MAX_OUTPUT_TOKENS,
+    stream: input.stream,
+    ...(input.reasoningEffort !== undefined ? { reasoningEffort: input.reasoningEffort } : {}),
+    ...(input.target.extraHeaders ? { extraHeaders: input.target.extraHeaders } : {}),
+  });
 }
 
 async function* streamChatCompletionNonStreaming(
+  endpointType: AdaptedChatProtocol,
   target: ChatStreamTarget,
   messages: ChatMessage[],
 ): AsyncGenerator<ChatStreamEvent, void, void> {
@@ -215,24 +195,17 @@ async function* streamChatCompletionNonStreaming(
     target.signal.addEventListener('abort', onAbort, { once: true });
   }
   try {
-    const body = buildStreamingRequestBody({
-      modelName: target.modelName,
-      providerKey: target.providerKey,
+    const built = buildProtocolRequest({
+      endpointType,
+      target,
       messages,
-      maxTokens: target.maxTokens ?? CHAT_MAX_OUTPUT_TOKENS,
-      ...(target.reasoningEffort ? { reasoningEffort: target.reasoningEffort } : {}),
+      stream: false,
+      ...(target.reasoningEffort !== undefined ? { reasoningEffort: target.reasoningEffort } : {}),
     });
-    delete body.stream_options;
-    body.stream = false;
-    const response = await fetch(`${target.baseUrl}/chat/completions`, {
+    const response = await fetch(built.url, {
       method: 'POST',
-      headers: {
-        ...sanitizeExtraHeaders(target.extraHeaders),
-        Authorization: `Bearer ${target.apiKey}`,
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-      },
-      body: JSON.stringify(body),
+      headers: built.headers,
+      body: JSON.stringify(built.body),
       redirect: 'manual',
       signal: controller.signal,
     });
@@ -250,24 +223,22 @@ async function* streamChatCompletionNonStreaming(
         status: 502,
       });
     }
-    const choice =
-      isRecord(payload) && Array.isArray(payload.choices) && isRecord(payload.choices[0])
-        ? payload.choices[0]
-        : null;
-    const message = choice && isRecord(choice.message) ? choice.message : null;
-    if (!message || typeof message.content !== 'string') {
+    const parsed = parseChatResponse(endpointType, payload);
+    if (!parsed) {
       throw new AppError({
         code: 'MODEL_UNAVAILABLE',
         message: '模型服务返回了无效的对话响应',
         status: 502,
       });
     }
-    if (message.content) {
-      yield { type: 'content', delta: message.content };
+    if (parsed.content) {
+      yield { type: 'content', delta: parsed.content };
     }
-    const usage = isRecord(payload) ? normalizeUsage(payload.usage) : null;
-    if (usage) {
-      yield { type: 'usage', usage };
+    if (parsed.reasoning) {
+      yield { type: 'reasoning', delta: parsed.reasoning };
+    }
+    if (parsed.usage) {
+      yield { type: 'usage', usage: parsed.usage };
     }
   } catch (error) {
     if (target.signal?.aborted) throw cancelledError();
@@ -283,6 +254,15 @@ async function* streamChatCompletionNonStreaming(
   }
 }
 
+/**
+ * Streams one chat completion over real HTTP/SSE using the protocol adapter
+ * for the resolved endpoint protocol (OpenAI Chat, OpenAI Responses, Anthropic
+ * Messages, Gemini).
+ *
+ * The first chunk carries a bounded connection/first-token timeout; the caller
+ * owns the overall phase budget and cancellation signal. Credentials and raw
+ * provider bodies never enter thrown errors.
+ */
 export async function* streamChatCompletion(
   target: ChatStreamTarget,
   messages: ChatMessage[],
@@ -290,8 +270,9 @@ export async function* streamChatCompletion(
   if (target.signal?.aborted) {
     throw cancelledError();
   }
+  const endpointType = resolveChatProtocol(target);
   if (target.streamEnabled === false) {
-    yield* streamChatCompletionNonStreaming(target, messages);
+    yield* streamChatCompletionNonStreaming(endpointType, target, messages);
     return;
   }
   const controller = new AbortController();
@@ -312,23 +293,17 @@ export async function* streamChatCompletion(
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
   try {
     const sendStreamRequest = async (effort: ReasoningEffort | undefined): Promise<Response> => {
-      return fetch(`${target.baseUrl}/chat/completions`, {
+      const built = buildProtocolRequest({
+        endpointType,
+        target,
+        messages,
+        stream: true,
+        ...(effort !== undefined ? { reasoningEffort: effort } : {}),
+      });
+      return fetch(built.url, {
         method: 'POST',
-        headers: {
-          ...sanitizeExtraHeaders(target.extraHeaders),
-          Authorization: `Bearer ${target.apiKey}`,
-          'Content-Type': 'application/json',
-          Accept: 'text/event-stream',
-        },
-        body: JSON.stringify(
-          buildStreamingRequestBody({
-            modelName: target.modelName,
-            providerKey: target.providerKey,
-            messages,
-            maxTokens: target.maxTokens ?? CHAT_MAX_OUTPUT_TOKENS,
-            ...(effort ? { reasoningEffort: effort } : {}),
-          }),
-        ),
+        headers: built.headers,
+        body: JSON.stringify(built.body),
         redirect: 'manual',
         signal: controller.signal,
       });
@@ -402,6 +377,7 @@ export async function* streamChatCompletion(
     let totalBytes = 0;
     let sawPayload = false;
     let sawDone = false;
+    let lastUsage: ChatUsage | null = null;
 
     while (!sawDone) {
       let readResult: ReadableStreamReadResult<Uint8Array>;
@@ -471,26 +447,30 @@ export async function* streamChatCompletion(
           clearTimeout(firstChunkTimer);
         }
         sawPayload = true;
-        if (isRecord(payload)) {
-          const usage = normalizeUsage(payload.usage);
-          if (usage) {
-            yield { type: 'usage', usage };
-          }
-          const choices = Array.isArray(payload.choices) ? payload.choices : [];
-          for (const choice of choices) {
-            if (!isRecord(choice) || !isRecord(choice.delta)) {
-              continue;
-            }
-            const delta = choice.delta;
-            const reasoning = delta.reasoning_content;
-            if (typeof reasoning === 'string' && reasoning.length > 0) {
-              yield { type: 'reasoning', delta: reasoning };
-            }
-            const content = delta.content;
-            if (typeof content === 'string' && content.length > 0) {
-              yield { type: 'content', delta: content };
-            }
-          }
+        const event = parseStreamEventPayload(endpointType, payload);
+        if (!event) {
+          continue;
+        }
+        if (event.error) {
+          throw providerError({
+            code: 'MODEL_UNAVAILABLE',
+            message: `模型服务在流式响应中返回错误：${event.error}`,
+            retryable: false,
+          });
+        }
+        if (event.reasoning) {
+          yield { type: 'reasoning', delta: event.reasoning };
+        }
+        if (event.content) {
+          yield { type: 'content', delta: event.content };
+        }
+        if (event.usage) {
+          lastUsage = mergeChatUsage(lastUsage, event.usage);
+          yield { type: 'usage', usage: lastUsage };
+        }
+        if (event.done) {
+          sawDone = true;
+          break;
         }
       }
     }

@@ -210,14 +210,67 @@ const LEGACY_PROVIDER_KEY_ALIASES: Readonly<Record<string, string>> = {
 const presetById = new Map<string, ProviderPreset>();
 for (const preset of PROVIDER_PRESETS) presetById.set(preset.id, preset);
 
-/** 按预设 ID（或旧别名）取精选预设；不按品牌词/名称推断。 */
+/** 同预设多实例的 key 后缀：`<preset>-2`、`<preset>-3`……（T91 实例标识唯一化）。 */
+const INSTANCE_PROVIDER_KEY_SUFFIX = /^(.*)-(\d+)$/;
+
+/**
+ * 去掉实例序号后缀，得到预设/自定义基础 key（如 `deepseek-2` → `deepseek`、`custom-3` → `custom`）。
+ * 不带实例后缀的既有 key 原样返回，保证历史数据与目录预设兼容。
+ */
+export function providerKeyBase(providerKey: string | null | undefined): string {
+  const key = (providerKey ?? '').trim().toLowerCase();
+  if (!key) return '';
+  const match = INSTANCE_PROVIDER_KEY_SUFFIX.exec(key);
+  return match?.[1] ? match[1] : key;
+}
+
+/** 是否自定义服务商（含实例 `custom-2`）。 */
+export function isCustomProviderKey(providerKey: string | null | undefined): boolean {
+  return providerKeyBase(providerKey) === 'custom';
+}
+
+/** 与服务端 `MAX_PROVIDER_KEY_LENGTH` 对齐（避免把 zod 校验模块带进客户端包）。 */
+export const PROVIDER_KEY_MAX_LENGTH = 40;
+
+/**
+ * 分配同预设/同自定义的第二个实例 key：`<base>` 未被占用时原样返回，
+ * 否则顺延 `<base>-2`、`<base>-3`……同时保证长度不超过 40 字符。
+ */
+export function nextInstanceProviderKey(
+  existingKeys: Iterable<string | null | undefined>,
+  baseKey: string,
+): string {
+  const base = providerKeyBase(baseKey) || 'custom';
+  const used = new Set<string>();
+  for (const key of existingKeys) {
+    const normalized = (key ?? '').trim().toLowerCase();
+    if (normalized) used.add(normalized);
+  }
+  if (!used.has(base)) return base;
+  for (let index = 2; index < 1000; index += 1) {
+    const suffix = `-${index}`;
+    const candidate = `${base.slice(0, PROVIDER_KEY_MAX_LENGTH - suffix.length)}${suffix}`;
+    if (!used.has(candidate)) return candidate;
+  }
+  return `${base.slice(0, 28)}-${Date.now().toString(36)}`;
+}
+
+/** 按预设 ID（含同预设实例 `deepseek-2` 或旧别名）取精选预设；不按品牌词/名称推断。 */
 export function getProviderPreset(idOrAlias: string | null | undefined): ProviderPreset | null {
   const key = (idOrAlias ?? '').trim().toLowerCase();
   if (!key) return null;
   const direct = presetById.get(key);
   if (direct) return direct;
   const alias = LEGACY_PROVIDER_KEY_ALIASES[key];
-  return alias ? (presetById.get(alias) ?? null) : null;
+  if (alias) return presetById.get(alias) ?? null;
+  const base = providerKeyBase(key);
+  if (base !== key) {
+    const baseDirect = presetById.get(base);
+    if (baseDirect) return baseDirect;
+    const baseAlias = LEGACY_PROVIDER_KEY_ALIASES[base];
+    if (baseAlias) return presetById.get(baseAlias) ?? null;
+  }
+  return null;
 }
 
 /** 预设搜索过滤：匹配名称、id、简介、地址与搜索词。 */

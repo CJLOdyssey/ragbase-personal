@@ -6,6 +6,7 @@ import { createPortal } from 'react-dom';
 import { Icon } from '@/components/icons';
 import { ProviderBrandIcon } from '@/components/model/provider_brand_icon';
 import { HexYIcon } from '@/components/model/kb_model_badge';
+import { isCustomProviderKey } from '@/lib/model/provider_presets';
 import { apiRequest } from '@/lib/ui/api_client';
 import type { ToastTone } from '@/lib/ui/toast_policy';
 import {
@@ -41,7 +42,7 @@ import './model_service.css';
 type ShowToast = (message: string, tone?: ToastTone) => void;
 
 type OverlayState =
-  | { kind: 'provider-add' }
+  | { kind: 'provider-add'; duplicateSourceId?: string }
   | { kind: 'provider-edit'; serviceId: string }
   | { kind: 'model-add'; serviceId: string }
   | { kind: 'model-edit'; serviceId: string; modelId: string }
@@ -605,7 +606,7 @@ export function ModelServiceWorkspace({
                     const active = isServiceActive(service);
                     const brandKey = getBrandKeyForService(service);
                     const custom =
-                      (service.provider_key || '').toLowerCase() === 'custom' ||
+                      isCustomProviderKey(service.provider_key) ||
                       /自建|自定义/.test(service.display_name);
                     return (
                       <div
@@ -1107,6 +1108,20 @@ export function ModelServiceWorkspace({
               </button>
               <button
                 type="button"
+                className="msc-menu-item"
+                role="menuitem"
+                data-msc-menu-act="dup"
+                onClick={() => {
+                  const id = menu.serviceId;
+                  setMenu(null);
+                  setOverlay({ kind: 'provider-add', duplicateSourceId: id });
+                }}
+              >
+                <Icon name="copy" size={14} />
+                复制服务商
+              </button>
+              <button
+                type="button"
                 className="msc-menu-item is-danger"
                 role="menuitem"
                 onClick={() => {
@@ -1125,6 +1140,12 @@ export function ModelServiceWorkspace({
 
       {overlay?.kind === 'provider-add' ? (
         <ProviderAddModal
+          duplicateSource={
+            overlay.duplicateSourceId
+              ? (services.find((item) => item.id === overlay.duplicateSourceId) ?? null)
+              : null
+          }
+          existingServices={services}
           onClose={() => setOverlay(null)}
           onDone={async (serviceId) => {
             await refreshAll();
