@@ -1,15 +1,15 @@
 {
   "schemaVersion": 2,
   "by": "用户",
-  "at": "2027-01-01T01:09:42.975Z",
-  "note": "B24A T72/T74/T73 三视口改前/改后看板用户拍板通过；本地重采 70/70 实现基线并签署",
-  "fingerprint": "d924e3d3727c876d473c8cbf806d1323a08960f5b054e0031fcc133a7e6de89b",
+  "at": "2027-01-01T02:46:25.092Z",
+  "note": "B24B T75/T84/T76 三视口改前/改后看板用户拍板通过；本地重采 70/70 实现基线并签署",
+  "fingerprint": "cdc4ba591913cbde63a0cc286dec93dc0109eb158dd6049d97b9f6668feca262",
   "screensSha256": "d26d9e7c38d1340f5a29264dff52509d2320808891aae2c04a4fdba25836b37b",
   "expectedShotCount": 70,
   "shotCount": 70,
-  "shotsDigest": "523217ca8e592e1d02b21879b6403f939fa62559096ff584ab94d91da9c733a2",
+  "shotsDigest": "5b33a346e2b27d12d9e10b29c901333f8a0337b2dbfe3d28014d1c913ea25174",
   "implementation": {
-    "sourceHash": "c5b170936328c29fc8227bf4a1654aae4a086e607fc11ee5339beb747b4e08ff",
+    "sourceHash": "f6c9db3609c6fb2b38345c928767a5ea482709181abe832adf641f28bfa09aad",
     "lockfileHash": "0148546f547a7d3f3db4c42d952c1313da7f3aed1ef0f41835094bde433de6bd",
     "configHash": "f93c28bf3e3ce3e8d167aa8fe91790d61e82cbda44ee083fa831b0de4e206d11",
     "buildHash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
