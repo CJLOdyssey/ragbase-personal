@@ -458,6 +458,7 @@ PR 标题使用与提交相同的 `<type>(<scope>): <subject>` 格式，正文�
 | 单元测试 | `tests/unit/*.test.ts` | Node，无外部网络 | 纯逻辑、状态转换、校验、加密、分块、检索融合、SSRF IP 判定、配额 | 改动相关本地；CI 全量 |
 | 集成/接口测试 | `tests/integration/*.integration.test.ts` | 真实 PostgreSQL 19.0+pgvector 1.0.0、Redis 8.12.2、测试存储 | 路由、权限、事务、迁移、队列、SSE、文件导入 | 改动相关本地（若环境可用）；CI 全量 |
 | E2E | `tests/e2e/*.spec.ts` | 构建后的应用 + 测试库/Redis + 测试存储/邮件 sink | 登录、建库、导入、问答、模型配置、回收站、备份、注销、Logo | UI/流程改动定向；发布前全量 |
+| 组件 Showcase（L1） | `tests/component/*_showcase.test.tsx` | Vitest 5 浏览器模式 + Playwright Chromium（1200×900，仅云主机同机） | 组件多状态亮/暗像素锚点（按钮/图标按钮/输入框/列表项/卡片/弹窗外壳/表格行/提示条/页签/下拉菜单） | 组件/样式改动定向 `npm run test:component`；CI 不跨环境直比快照 |
 | 视觉回归 | T17 基准脚本与 UI 验收脚本 | Playwright，固定视口与数据集 | 像素 diff、关键尺寸/位置、状态截图 | UI 改动定向；发布前全量 |
 | 安全测试 | 自动化用例 + 手工检查 | 测试环境 | 越权、CSRF、XSS、SSRF、上传、限流、密钥泄漏 | 安全相关改动；上线前必须 |
 | AI 评测 | 评测脚本 + 人工抽检 | 受控评测数据集/真实模型 | 引用准确、无命中拒答、命中率、有用性、延迟与成本 | 模型/检索/提示词改动及发布前 |
@@ -471,7 +472,7 @@ PR 标题使用与提交相同的 `<type>(<scope>): <subject>` 格式，正文�
 - 单元测试优先测试导出的纯函数或服务方法；避免测试实现细节和私有变量。
 - 集成测试文件负责启动/迁移/清理自己的测试数据，不依赖其他测试文件执行顺序。
 - 不把密钥、真实邮箱、真实手机号或生产数据放入 fixture；使用合成邮箱/内容并清理。
-- 测试目录：`tests/unit`、`tests/integration`、`tests/e2e`、`tests/fixtures`；已有目录直接使用，不新建平行目录。
+- 测试目录：`tests/unit`、`tests/integration`、`tests/e2e`、`tests/component`、`tests/fixtures`；已有目录直接使用，不新建平行目录。`tests/component` 承载 L1 组件 Showcase（`vitest.browser.config.ts` 独立配置，快照在 `tests/component/__screenshots__/`，口径见 `docs/engineering/visual_testing_strategy.md` §6/§9）。
 
 ### 4. 单元测试规范
 
@@ -527,8 +528,12 @@ PR 标题使用与提交相同的 `<type>(<scope>): <subject>` 格式，正文�
 npx vitest run tests/unit/<file>.test.ts
 npx vitest run tests/integration/<area>.integration.test.ts
 npx playwright test tests/e2e/<spec>.spec.ts
+npm run test:component
+npm run test:component -- tests/component/<name>_showcase.test.tsx
 npm run typecheck && npm run lint
 ```
+
+- 组件 Showcase 仅在云主机同机运行与人工看图；人工确认视觉变化后才允许 `npm run test:component -- -u` 更新同机快照，禁止无条件盲更新；CI 既有 job 不跨环境直比这些快照（CI runner 无 CJK 字体）。
 
 - 集成测试必须用独立测试库：`TEST_DATABASE_URL` 指向库名含 `test` 的 PostgreSQL 19 + pgvector 1.0.0；未设置必须显式失败，不得跳过计为通过；测试会清库，禁止指向开发/生产库。真实 Redis（独立 DB）、真实 SMTP sink 与本地 HTTP 上游服务（Embedding/Provider）是集成测试的既定边界，不用 mock 成功替代真实发送链路。
 - 测试资产与覆盖（详细用例数、日志路径与任务编号见 `docs/status/development_task_queue.md`，不在此重复）：

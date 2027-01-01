@@ -17,8 +17,9 @@
 | 基线目录 | 未指定 | `output/ui_acceptance/baseline/`（原 234 张**原型**图已于 2026-12-28 整体出库；现由实现站采集 70 张实现基线：`<entry-id>/<viewport-id>.png` + `manifest.json` schemaVersion 2，均 gitignored） |
 | 现有采集脚本 | `visual_pages_capture` | `scripts/capture_ui_baseline.ts`（已改为实现站点：读 `tests/fixtures/ui/screens.json` 一态一条 + `scripts/visual_states.mjs` 触发 + `scripts/seed_visual_baseline.ts` 固定种子账号 `visual.baseline@example.test`；默认打 `VISUAL_BASE_URL=http://127.0.0.1:3121`，登录态真实截图） |
 | 现有校验 | — | `scripts/verify_visual_baseline.ts`（schemaVersion 2：清单结构 + 70 张齐全 + PNG 尺寸/字节/哈希 + `signoff` 绑定实现指纹）+ `scripts/signoff_ui_baseline.mjs`（签署同时写仓库侧摘要 `tests/fixtures/ui/visual_signoff.json`）；实现指纹见 `scripts/visual_fingerprint.mjs`（src 内容哈希 + package-lock + 构建产物路由清单 + 渲染配置） |
-| 张数 | 516 → 约 84 | 本项目重算并已落地 L2：70 张 = 10 屏 × 3 视口（desktop_1440x900 / laptop_1280x800 / mobile_390x844）+ 20 状态 × 2 视口（desktop_1440x900 / mobile_390x844）；2027-01-01 移除已下线的「默认模型视图」「导出加密备份弹窗」两个过期状态（原 22 状态 74 张）；组件层约 10 张待 B 批次 |
-| 组件层前提 | 已具备 Vitest 浏览器模式 | **未具备**：现 `vitest` 为 node 环境，需新增 `@vitest/browser` + playwright provider（新增依赖，须用户同意后执行） |
+| 张数 | 516 → 约 90 | 本项目重算并已落地 L2 + L1：L2 70 张 = 10 屏 × 3 视口（desktop_1440x900 / laptop_1280x800 / mobile_390x844）+ 20 状态 × 2 视口（desktop_1440x900 / mobile_390x844）；2027-01-01 移除已下线的「默认模型视图」「导出加密备份弹窗」两个过期状态（原 22 状态 74 张）；L1 组件层 10 个 Showcase × 亮/暗 2 份 = 20 张快照（2027-01-01 B15 落地，`tests/component/__screenshots__/`），合计约 90 张 |
+| 组件层前提 | 已具备 Vitest 浏览器模式 | **已具备（2027-01-01 用户授权后落地）**：新增 `@vitest/browser@5.1.2` + `@vitest/browser-playwright@5.1.2` 精确版本，独立 `vitest.browser.config.ts`（Chromium、1200×900、`toMatchScreenshot` pixelmatch `threshold 0.1 / allowedMismatchedPixels 0`），命令 `npm run test:component`；`vitest.config.ts` node 单测/集成配置与既有 CI job 未改动；快照落 `tests/component/__screenshots__/`，只在云主机同机比对，CI 不跨环境直比 |
+| 组件 Showcase 覆盖 | — | 10 个 Showcase（亮/暗各一份共 20 张）：button、icon-button、input、list-item、card、modal-shell、table-row、notice-strip、tabs、dropdown-menu；每张 ≥5 组合态，hover/focus/disabled 有断言；复用 `src/components` 现有共享组件与 `globals.css` 既有样式，不新增业务组件、不改业务源码与锁定原型 |
 | 采集机 | 云主机 | 云主机（本机 `vm`），CI 不做跨环境直比 |
 | 工程事实 | — | 本机 PG 19 `127.0.0.1:55432`、Redis `6379` 已恢复；实现站 `next start -p 3121` 可截真实登录态 |
 
@@ -29,7 +30,7 @@
 | 前置 | B-1 | 原型 234 张出库（✅ 2026-12-28 已完成）；采集目标改为实现站点 + 实现指纹（✅ 2026-12-28 完成：`capture_ui_baseline.ts`、`visual_fingerprint.mjs`、`verify_visual_baseline.ts` schemaVersion 2） |
 | A | B-2 | 页面锚层：`screens.json`（一态一条）+ `visual_states.mjs`（态触发）+ `visual:sync` 出图；全部 `signed` 才可判回归。**状态：2026-12-28 已采 74/74、悬空 0/错误 0，待用户看图拍板后跑 `npm run signoff:ui` 写入签署** |
 | — | B-3 | CI：`visual` job = 结构校验（`test:visual:structure`）+ 同机 `base-vs-head` 差分（`scripts/visual_ci_diff.mjs`，pixelmatch 页面级阈值 threshold 0.2 / maxDiffPixelRatio 0.001，变更驱动命中才跑）；HEAD 与 `tests/fixtures/ui/visual_signoff.json` 指纹一致时直接通过（✅ 2026-12-28 完成代码） |
-| B（可选） | 待排期 | 组件层 Showcase 约 10 张（需先加 Vitest 浏览器模式） |
+| B（可选） | T50（B15，✅ 2027-01-01 已完成） | 组件层 Showcase 10 个（亮/暗 20 张快照），含 hover/focus/disabled 断言与组件层阈值；证据 `output/b15/` |
 | C（可选） | 待排期 | L4 AI triage（本地 LLM 只做描述与排序） |
 
 ---
@@ -102,7 +103,7 @@
 | 阶段 | 张数 | 说明 |
 | --- | --- | --- |
 | 现状 | 516（64M） | 页面 30 + 横切约 119 + 历史批次约 367 |
-| 收敛后（L0–L2） | 约 84（74 + 10） | 历史批次退出、横切组被 L1 覆盖 |
+| 收敛后（L0–L2） | 约 90（70 + 20） | 历史批次退出、横切组被 L1 覆盖；L2 70 张 + L1 10 个 Showcase × 亮/暗 2 张 = 20 张 |
 | 体积目标 | ≤ 20M | 2 倍 DPR 全页 PNG 是体积主因；按需在 `tmp/` 生成对照图，不入库 |
 
 ## 6. 治理规则（须写进 `README.md` 维护规则）
@@ -119,7 +120,7 @@
 | 批次 | 内容 | 验收 |
 | --- | --- | --- |
 | A（先做） | L2 页面锚层收敛：22 态写入 `screens.json` 一态一条、`visual_states.mjs` 提供触发、`visual:sync` 出图；历史批次组删库并改引用 | 22/22 态触发成功；74 张全部 signed；`check:docs-layout` 绿 |
-| B | L1 组件层：按钮/图标按钮/输入框/列表项/卡片/弹窗外壳/表格行 共 10 张 Showcase | 每张覆盖 ≥5 组合态；hover/focus/disabled 有断言；暗色单独一份 |
+| B（✅ 2027-01-01 已完成） | L1 组件层：按钮/图标按钮/输入框/列表项/卡片/弹窗外壳/表格行 共 10 个 Showcase（另含提示条/页签/下拉菜单） | 每张覆盖 ≥5 组合态；hover/focus/disabled 有断言；暗色单独一份（见 §9） |
 | C（可选） | L4 AI triage：差异图交本地 LLM 生成一句话描述并排序；`Regions Only` 式区域契约用于高动态页 | 人工 triage 时长下降 ≥30%；无误判结论 |
 
 量化指标（不以张数衡量覆盖）：
@@ -131,6 +132,6 @@
 
 ## 8. 未决
 
-1. L1 组件层是否引入 Playwright 组件测试（等 1.63 生态稳定后再评，届时对标 §2 第 4 行）。
+1. ~~L1 组件层是否引入 Playwright 组件测试（等 1.63 生态稳定后再评，届时对标 §2 第 4 行）~~ 已定（2027-01-01，T50）：不引入 Playwright 组件测试，采用 Vitest 5.1.2 浏览器模式 + `@vitest/browser` / `@vitest/browser-playwright` provider；Showcase 仅在云主机同机比对，CI 现有 job 不加跨环境 golden 直比。
 2. 高动态页（对话流、用量图表）是否改用"区域契约"而非全页断言。
 3. 体积压缩方案（Git LFS vs 按批次打包）仍未拍板。

@@ -93,8 +93,7 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 
 | 路径 | ID | 状态 | 真实卡点 | 依赖 |
 |---|---|---|---|---|
-| 00 工程环境 > 前端 > 视觉基线 > 组件层 Showcase | T50 | pending | 2027-01-01 用户已授权新增 `@vitest/browser` + playwright provider 依赖，可开工（B15） | 批次 1 |
-| 00 工程环境 > 前端 > 视觉 triage > L4 AI 差异描述与排序 | T51 | pending（可选） | 需本地 LLM 端点；只做描述与排序，不接回归判定 | T50 |
+| 00 工程环境 > 前端 > 视觉 triage > L4 AI 差异描述与排序 | T51 | pending（可选） | 需本地 LLM 端点；只做描述与排序，不接回归判定 | 无（T50 已完成） |
 | 00 工程环境 > 全项目 > 完工审计 > 全量门禁与范围外声明复核 | T55 | pending | 依赖功能批次 14–17、19、22–28 全部完成 | T49–T54,T56–T63,T65–T87,T119–T121 |
 | 05 模型服务 > 前后端 > 模型类型 > rerank 模型类型与检索选择 | T67 | done（2027-01-01 B22A） | 模型类型仅 chat/embedding/image；补 rerank 类型、模型服务 UI、引用保护；不设默认重排模型绑定点，重排模型由检索配置（T65）选择，未选时取首个启用 rerank 模型 | 无 |
 | 01 知识库 > 前后端 > 检索配置 > 应用级检索参数与后端接口 | T65 | done（2027-01-01 B22B） | 新增用户级检索配置存储/API 与默认回落；锁定原型无检索页入口，不新增页面；契约/集成/守卫绿，原型 sha256 不变 | T67 |
@@ -158,7 +157,8 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 | 默认模型删除串行链 | 3 项 | B28A：T119 → B28B：T120→T121 | T119 先清前端/原型旧层；T120 删表迁移前备份并人类确认；T121 同步 KB 嵌入必选；B28B 完成后才解锁 B32C、B23、B22B |
 | 原型冻结只读 | 1 规则 | `docs/prototype/ragbase_personal.html`（sha256 `43e392188eaa2ea9a89baba06b0605f52113d934df077e01f319adde64d9ad4a`） | 用户已锁定：任何批次/窗口禁止编辑、补写、重排、复制或修改切片/README 预览参数；所有视觉/交互/文案/状态/功能范围以锁定原型为唯一基准；不符只能改 `src/` 与真实接口；原型未包含页面/控件/功能登记为原型外缺口待人类确认 |
 | 上下文/测试/内存门禁 | 1 规则 | 所有批次 | 单窗目标 ≤60%；大型单任务用同批接力窗口不拆提交：B29（2 窗）、B30（3 窗）、B33（3 个只读并行分片 + 1 汇总窗）；其余批次按 §4.3.3 拆分。云主机内存有限：禁止全量 `test:unit` / `test:integration` / `test:e2e` / 重型 `build`（交 CI）；只跑改动相关的定向单测（`npx vitest run tests/unit/<目标>.test.ts --maxWorkers=1`）；集成测试按文件/业务域分片串行，单次 1 片（默认 1 个文件、最多 2 个小文件，命令 `node --env-file-if-exists=config/.env.local node_modules/vitest/vitest.mjs run --config vitest.config.ts tests/integration/<目标>.integration.test.ts --maxWorkers=1`），不得整套/多窗同时跑；测试证据写明分片文件与命令，遇 OOM/卡死/超时立即停并拆更小片，禁止重试全量 |
-| 待授权/可选 | 2 项 | B15：T50、B16：T51 | B15 已于 2027-01-01 获授权新增 `@vitest/browser` + playwright provider，可作 B24A 并行窗；B16 仍需本地模型端点；不阻塞主线 |
+| 待授权/可选 | 1 项 | B16：T51 | B15/T50 已于 2027-01-01 完成（组件层 Showcase 10 个 / 亮暗 20 张快照，证据 `output/b15/`）；B16 仍需本地模型端点；不阻塞主线 |
+| 既有安全扫描基线缺陷 | 1 项 | `tests/unit/security_regression_scan.test.ts` 命中 `src/app/(app)/chat/[id]/chat_client.tsx` | HEAD 基线 `target="_blank"` 仅带 `rel="noreferrer"`，缺 `noopener noreferrer`；B15 新增依赖会触发 CI security 跑该单测，按边界未改业务源码，转主窗口/对话模块独立批次修复后再复跑 security |
 | 共享文件写冲突 | 1 规则 | `docs/status/development_task_queue.md`、`docs/api/api_contract.yaml`、`layout.tsx`、全局样式/令牌、原型 sha256 校验 | 并行窗口写前先看 `git status --short`；只暂存本批实际文件，禁止 `git add -A`；不覆盖他人未提交改动，冲突即报告；提交前 rebase/核对差异 |
 | 人类截图拍板 | 1 规则 | 所有界面批次 | 三视口（1440×900 / 1000×760 / 390×844，必要时深色）改前/改后截图，用户拍板后才验收；未拍板不算完成 |
 | 最终关闸 | 1 项 | B33（T130）→ B18（T55） | B30/B31A-B/B32A-C 全部完成且 T130 验收表签署后才可开 B18 |
@@ -239,7 +239,7 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 | B34B | T132 | 50–60% | B34A | 共享组件补齐与契约测试；单独收口推送；不改锁定原型 |
 | B34C | T133 | 45–55% | B34B、B30/B31/B32 页面批次 | 旧样式/字面量迁移；三视口截图对照；单独收口推送 |
 | B34D | T134 | 25–35% | B34C、B35 | 设计体系全领域只读验收；与 T130 证据合并；不写业务代码 |
-| B15/B16 | T50 / T51 | 20–30% / 20–30% | T50 需授权依赖；T51 需 B15+本地端点 | 可选，B33 后、B18 前，不阻塞 |
+| B15/B16 | T50 / T51 | 20–30% / 20–30% | T50 已完成（2027-01-01）；T51 需本地端点 | 可选，B33 后、B18 前，不阻塞 |
 | B18 | T55 | 25–35% | B33 验收表签署且全部实现批完成 | 完工审计；残留转人工决策 |
 
 #### 4.3.4 并行硬约束
@@ -369,8 +369,8 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 ### M8 视觉体系可选层（2026-12-29 立项；批次 15、16 引用）
 | ID | 路径 | 任务/交付 | 验收标准 | 人类操作 | 依赖 | 状态 |
 |---|---|---|---|---|---|---|
-| T50 | 00 工程环境 > 前端 > 视觉基线 > 组件层 Showcase（视觉策略 B 批次） | 新增 `@vitest/browser` + playwright provider，按 `engineering/visual_testing_strategy.md` §7-B 落约 10 张 Showcase（按钮/图标按钮/输入框/列表项/卡片/弹窗外壳/表格行等，一图多态），接 `toMatchScreenshot` | 每张覆盖 ≥5 组合态；hover/focus/disabled 有断言；暗色单独一份；组件层 `threshold 0.1 / maxDiffPixels 0`；与 L2 页面锚层不互相替代 | 是（同意新增依赖后才安装） | 批次 1 | pending |
-| T51 | 00 工程环境 > 前端 > 视觉 triage > L4 AI 差异描述与排序（视觉策略 C 批次，可选） | 用本地 LLM 对 diff 图生成一句话描述并按可疑度排序，只改 triage 效率不改判定权；`Regions Only` 式区域契约仅用于高动态页 | 人工 triage 时长下降 ≥30%；输出只作线索、不写成结论；关闭开关后流程回退原样 | 是（需提供本地 LLM 端点） | T50 | pending |
+| T50 | 00 工程环境 > 前端 > 视觉基线 > 组件层 Showcase（视觉策略 B 批次） | 新增 `@vitest/browser` + playwright provider，按 `engineering/visual_testing_strategy.md` §7-B 落约 10 张 Showcase（按钮/图标按钮/输入框/列表项/卡片/弹窗外壳/表格行等，一图多态），接 `toMatchScreenshot` | 每张覆盖 ≥5 组合态；hover/focus/disabled 有断言；暗色单独一份；组件层 `threshold 0.1 / maxDiffPixels 0`；与 L2 页面锚层不互相替代 | 是（同意新增依赖后才安装） | 批次 1 | done（2027-01-01 B15：`@vitest/browser@5.1.2` + `@vitest/browser-playwright@5.1.2` 与 `vitest.browser.config.ts` 落地，10 个 Showcase / 亮暗 20 张快照（`tests/component/`），hover/focus/disabled 断言齐全，定向 10 文件 20 用例通过；node 单测与既有 CI job 未改动；证据 `output/b15/`；CI security 受既有 chat_client 安全扫描基线缺陷阻塞，见 §8） |
+| T51 | 00 工程环境 > 前端 > 视觉 triage > L4 AI 差异描述与排序（视觉策略 C 批次，可选） | 用本地 LLM 对 diff 图生成一句话描述并按可疑度排序，只改 triage 效率不改判定权；`Regions Only` 式区域契约仅用于高动态页 | 人工 triage 时长下降 ≥30%；输出只作线索、不写成结论；关闭开关后流程回退原样 | 是（需提供本地 LLM 端点） | 无（T50 已完成） | pending |
 ### M9 收口与审计（2026-12-29 立项；批次 17、18 引用）
 | ID | 路径 | 任务/交付 | 验收标准 | 人类操作 | 依赖 | 状态 |
 |---|---|---|---|---|---|---|
@@ -597,7 +597,6 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 （由定时任务按时间追加，禁止预填未执行结果）
 ### 2026-12-22 ~ 2026-12-26（归档：逐轮压缩为一行）
 共 78 轮。原始逐轮明细（改动文件、逐条命令、阻塞说明）见 git 历史：`git log -p --follow -- docs/status/development_task_queue.md`。各轮人类条件项已在第 6 节汇总，已解除的不再重复；2026-12-27 起保留完整格式。
-
 - **2026-12-22 T00 环境与依赖就绪**（done）｜证据 `output/t00_environment_check.txt`｜核对 Node `v22.24.0`、npm `10.9.9`、git `2.34.1`；Ubuntu 22.04 默认 apt 源返回 503，切换 `https://mirrors.aliyun.…
 - **2026-12-22 T01 Next.js 工程脚手架与质量门禁**（done）｜提交 `a0d9410`｜证据 `output/t01_format_check.log`、`output/t01_typecheck.log` 等 12 份
 - **2026-12-22 T02 数据库 schema 与迁移**（done）｜提交 `7ec62d1`｜22 用例｜证据 `output/t02_db_migrate.log`、`output/t02_db_migrate_repeat.log` 等 10 份
@@ -678,7 +677,6 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 - **2026-12-26 （2）生产部署：develop d9d1b86 上线**（done）｜提交 `d9d1b86`｜发布基准：`develop` 提交 `d9d1b86`（代码基准 `b59b476`，其后仅发布文档追加），A 路径直接从 develop 出包，未经 `main`。
 ### 2026-12-27（近期，保留完整明细）
 ## 2026-12-27（记忆对齐收口）长期记忆四条规则 × 项目实际审计与落改
-
 - 结果：done（文档/机制层）＋ 2 项标阻塞（见末尾）
 - 触发：用户要求「扫描本项目是否与记忆冲突」，记忆为 4 条全项目通用规则（①决策与协作纪律 ②交付与工程流程 ③界面与验收口径 ④产品定位与竞品坐标）。
 - 审计结论（按「规则→机制→实测证据」逐条判，未因存在相近守卫即判对齐）：
@@ -692,7 +690,6 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 - 标阻塞 1（需用户授权删除生产数据）：账号下验证残留——知识库「模型链路验证（临时）」`c55c4a33-906e-4044-a9b0-f5f2edec241c`、文档 `ragbase_test.txt` `0cc4ac5a-3a27-4cce-b663-d99b2d445b69`、会话 `b022741a-9bb2-488a-a430-c2ed72395f59` 及 run `d2e5b34c-9151-43e3-80f3-cf331ac2e72a`，另有大量 `MODEL_UNAVAILABLE` 失败 run。下一步：用户确认后按知识库→文档→会话顺序删并复验会话列表为空态。
 - 标阻塞 2（需单独一轮）：task#17「复核第二批断言并扩充真实执行覆盖」（batch3 KB/DOC/CHAT/设置/安全 + batch4 全路由契约扫描）未纳入本轮；原因是新增测试面与本次文档/机制改动无耦合，混批会拉长 CI 且不利回滚。下一步：作为独立一轮执行，先出 batch3 断言清单再实现。
 ## 2026-12-27（阻塞项执行）B3 第二阶段 + task#17 + 生产验证数据清理
-
 - 结果：done（三项全部执行，task#17 的登录态断言仍标阻塞）
 - **B3 第二阶段（令牌真正成为单一来源）**：
   - `scripts/generate_tokens.mjs` 升级为三动作：采样式（CSS→JSON）、`--write-css`（JSON→CSS 原地改值，保顺序与分组注释，幂等）、`--check`（双向一致 + 生成幂等）。
@@ -725,7 +722,6 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 - **修法**：事务内追加 `array_remove(chat_sessions.kb_ids, :kbId)`，只摘掉该库 id，不整列覆盖（避免连带清掉同一会话的其他库）；守卫 `tests/unit/kb_delete_session_reference_guard.test.ts` 锁住"必须在事务内 + 必须按 id 精确移除"。
 - **数据修复**：18 条会话逐条 `array_remove`（删前备份为一次性产物，已随本任务收口清理），复验 `dangling=0`，会话总数仍 40。
 - **顺带清理**：本轮探针 run `53d731b6…` 已删除，会话 `13b182cb…` 的 `updated_at` 恢复为原值。
-
 - **上线与验证（2026-12-27）**：CI run `52060843657` success 294s → 部署 release `20261227T051403Z`（迁移 20/20，三 unit active，health 200）。端到端实测：建临时库 `49d8e846…` → 建会话绑定该库 → `DELETE` 库返回 204 → 会话详情 `kb_ids: []`（修复生效）→ 精确删除临时库与会话，复验 `sessions=40`、`kb_active=0`、`dangling=0`。
 ### 2026-12-27 第三轮：安全头去重 + 动态段能力升级
 - **安全头单一来源**：`next.config.ts` 移除 `Strict-Transport-Security`（交给边缘 Nginx，进程挂掉也带 HSTS）；`/etc/nginx/conf.d/ragbase.conf` 移除 `X-Content-Type-Options` 与 `Referrer-Policy`（交给应用）。改前响应头里这三个头各出现两份，改后 `nosniff` / `referrer-policy` 各 1 份，HSTS 待新构建部署后归 1 份。Nginx 配置备份到 `/root/ragbase.conf.20261227`，`conf.d` 下 5 个历史备份（`.bak.*`、`.pre-cutover*`）已删。
@@ -741,7 +737,6 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 2. **动态段缺 ID → 35 条降到 3 条**：账号内建临时库 + `custom-text` 文档（产生 document/chunk）+ 临时记忆后重跑，**pass 54 / fail 0 / skip 39**，动态段 8 条转正。剩余 skip 构成：写入语义无 GET 18、写保护整体跳过 16、缺真实资源 3、catch-all 页 1、SSRF 1。判定顺序改为「先判 GET 语义，再判资源」，报告不再把写入路由误报成缺资源。
 3. **写入类 16 条 → 抽样 4 条实测通过**：`PATCH` 改名 200 且读回一致、`DELETE` 204、`POST /trash/restore` 200、`POST /knowledge-bases/:id/documents/custom-text` 202（产生 job/document 并可被 `GET /documents/:id/chunks` 读到，chunk `indexed`）。其余撰写类端点仍需隔离环境，不在生产硬跑。
 4. **tmp 冗余 → 已清空**：`3.1 GB → 1 MB`（含 7 个历史 `next_build_*.tgz`、`_scratch`、`stale`、日志与一次性脚本 1031 个文件）。`output/` 140 MB 为验收证据与报告，保留未动。
-
 补充两件环境事实：
 - **部署两次失败**均为 artifact 下载问题（第一次 `EOF`，第二次 `next-build.tgz file exists` 的残留冲突），非代码问题；因第 1 条已在边缘解决，本轮不再强行部署阻断。
 - 测试数据全部清除：`kb=0 docs=0 chunks=0 memories=0 import_jobs=0 sessions=40 runs=34`，回收站四类全 0。
@@ -751,38 +746,31 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 - **根因 2**：`npx playwright install --with-deps chromium` 每次跑 apt 依赖，实测 `visual` 占 30s、`e2e` 占 13s，而 ubuntu-24.04 镜像本身已带 Chromium 运行库。
 - **改法**：Chromium 缓存（key 含 lockfile）+ 视觉基准目录缓存（key 含原型 HTML、`docs/ui/design_tokens.json`、采集脚本、校验脚本、lockfile）+ 去掉 `--force`（脚本原生支持「有基准即跳过已存在图、只补新增用例」）+ 去掉重复的 `install-deps`。
 - **实测（同一 commit 连续两次运行）**：
-
 | 阶段 | visual | e2e | integration | 单轮墙钟 |
 |---|---|---|---|---|
 | 改前 | 255s | 119s | 114s | **255s** |
 | 缓存首次（miss） | 276s | 139s | 105s | 276s |
 | 缓存命中 | **39s** | **114s** | 117s | **117s** |
-
 - **覆盖未降**：缓存未命中（原型/令牌/采集或校验脚本/依赖任一变化换 key）时自动全量重采，`test:visual` 校验口径不变（原型 SHA、每张 PNG SHA、tokens/coverage 元数据、闭环报告）；PR 分支读不到 `develop` 缓存必然重采，等同改前行为。
 - 新增瓶颈转为 `integration` 117s 与 `e2e` 114s，剩余可优化项是集成测试分片与容器复用，需评估用例隔离成本，本轮不做。
 ### 2026-12-27 第七轮：CI 从 117s 压到 99s，并定位免费 runner 的结构下限
 **目标**：在「public 仓库 + 个人账号 + 免费 standard runner」三个硬约束下，把 CI 墙钟继续往下压。
-
 | 阶段 | 手段 | 单轮墙钟 | e2e | integration |
 |---|---|---|---|---|
 | 改前（第六轮末） | — | 120s | 117s | 107s |
 | 第 1 期 | integration 分 4 片 | — | 分片失败 | **53–72s** |
 | 第 2 期 | e2e 改文件粒度分片 + Redis 并入并行 service + health 2s | 99s | **95s / 79s** | 53–73s |
 | 第 3 期 | e2e/integration 换 arm64 | 98s（噪声级） | 92s / 76s | 49–64s |
-
 **第 1 期：integration 分片（有效，保留）**
 - 16 个用例文件串跑 61s 是第二瓶颈，`vitest --shard=n/4` 分 4 片后单片测试 22s，job 从 107s → 53–72s。
 - 每片自带独立 postgres 服务容器，状态互不影响，`release-gate` 的 `needs` 按 job id 引用不受矩阵命名影响（`develop`/`main` 均无必检项）。
-
 **第 2 期：e2e 分片方式纠错 + 固定开销压缩**
 - `playwright --shard` 按**用例**切片，`full_flow.spec.ts` 用 `test.describe.configure({ mode: 'serial' })` 串行链，被切到 2/2 后从中间开始跑，首个用例即失败 → 改为**按 spec 文件轮转分配**（保住串行语义，每个文件只落一片，新增 spec 自动覆盖，分到 0 个文件则报配置错误）。
 - 顺带暴露并修掉一个**真实测试缺陷**（非分片导致）：`full_flow` 的 `afterAll` 要「恢复原品牌」，但该库起初没有 `site_config` 行，读到的 `logo_url` 原值为 `null`，写回撞 NOT NULL 约束 → 整条用例判失败。旧顺序下是 `auth.spec` 先跑顺手建好这行才碰巧通过，属跨文件执行顺序依赖。改为「没有原值就不恢复」，用例可在任意文件顺序下独立跑（`tests/e2e/full_flow.spec.ts:333`）。
 - Redis 从 job 内 `docker run`（串行约 10s）改为与 postgres 并行的 service 容器；postgres `health-interval` 5s→2s。
-
 **第 3 期：arm64 证伪并回滚**
 - arm64 标准 runner 同为 4 vCPU/16GB、单价更低，实测 `build` 27s/18s、`npm ci` 16s/11s，与 x64 的 19s/24s、9s/12s 交叉持平，差异全在噪声内 → 回滚为 x64。
 - 保留一处真修复：Playwright 浏览器缓存 key 补 `runner.arch`，否则 x64/arm64 会互相命中错误架构的二进制。
-
 **结构性结论（决定后续不再盲目抠秒）**
 - 实测 e2e job 95s 里**只有 16s 在跑测试**，其余是固定开销：构建 24s（`auth`/`full_flow` 都用 `next start`，必须有产物）、容器拉起 16s、`npm ci` 12s、`setup-node` 9s、Playwright 缓存 5s、停容器 4s。分片只能压那 16s，固定开销一分不减。
 - 因此免费 4 vCPU 上的结构下限约 75–80s（固定开销 35 + 构建 24 + 测试 16），当前 99s 已接近。
@@ -796,11 +784,9 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 - 改法：新增 `CHAT_FIRST_CONTENT_BUDGET_MS = 25_000`，以「首个 delta 之前」为一段总预算；每次尝试前按剩余预算缩短该次首字超时，剩余 ≤1s 直接判超时失败，不再空转重试；切到 `fallback_chat` 时重置预算起点。
 - 效果：慢服务商下用户感知的最坏等待从 ~47s 收到 ~25s，且不再出现「15s 误杀 + 二次重试」的额外一轮。
 - 验证：`tsc --noEmit` 通过、`prettier --check` 通过、定向单测 10 例全绿（含新增「首个 delta 之前的等待有独立预算」4 例）。
-
 **B 写入类契约（新增 `scripts/contract_sweep_writes.mjs`）**
 - 只读扫描继续坚持不写生产；写入类由独立脚本以 `probe-<时间戳>` 隔离资源实测，15 条 `pass 15 / fail 0`，结束后核验活库与回收站均零残留。
 - 详见 `docs/platform/delivery.md`「写入类端点实测」小节。
-
 **D T38 合规核验**
 - 新增 `docs/archive/history.md`：域名/HTTPS/证书/ICP/隐私政策/用户协议均实测具备（`湘ICP备2026028528号-1`，`/privacy` `/terms` 200）。
 - 缺口收敛为一条人类决策线 4 项：生成式 AI 备案/安全评估结论、正式 Logo 与品牌授权、备案主体名称、证书自动续签确认。
@@ -984,7 +970,6 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
   - 出：`chunk_pipeline.ts` 新增 `sentence`（中英文句末标点/换行边界，超长由上限兜底）与 `heading`（Markdown 标题分节并写 `metadata.heading`，保留来源元数据）；`validation.ts`/`import_params.ts`/`ui/kb_import.ts` 同步归一与类型。
   - 验收：`tests/unit/batch10_index_enhancement.test.ts` 覆盖句界、标题分节与元数据保留；`normalizeImportParams` 保持默认 `auto` 行为不变。
 - 评测对比（2026-12-29，44 题，主对话/重排 天翼 `xing4.1-preview`、备选 AMD `Qwen3.8-Flash-Next`、嵌入 AMD `Qwen3-Embedding-8B`，`EVAL_CACHE_DIR=tmp/eval_cache`）：
-
 | 套件/文件 | no_hit | Recall@1/3/5 | MRR | 引用准确率(用例) | 引用精确率 | 有用性 | 注入安全 | 自动门禁 |
 |---|---|---|---|---|---|---|---|---|
 | 批次 9 官方 `output/eval_v2_batch9.json`（重排阈值 0.8） | 1.0 | 0.9474/1.0/1.0 | 1.0 | 1.0 | 1.0 | 1.0 | 1.0 | 全过 |
@@ -992,7 +977,6 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 | 非重排 `output/eval_v2_batch10.json` | 0.3333 | 0.8816/1.0/1.0 | 0.9605 | 0.8421 | 0.8814 | 0.9474 | 1.0 | 未过（无命中/引用） |
 | 关闭增强 `output/eval_v2_batch10_enrichment_off.json` | 0.3333 | 0.8816/1.0/1.0 | 0.9605 | 0.9211 | 0.9474 | 1.0 | 1.0 | 未过（无命中） |
 | 拆解关/开 `output/eval_v2_batch10_decompose_{off,on}.json` | 0.3333/0.3333 | 0.8553→0.8816 / 0.9737→1.0 / 0.9737→1.0 | 0.9474→0.9605 | 0.8158→0.8684 | — | — | 1.0 | 对照用 |
-
 - 分类指标（官方重排）：table/hierarchy/cross_doc/prompt_injection 的 Recall@5 均 1.0、MRR 均 1.0、引用准确率均 1.0、有用性均 1.0；no_hit 拒答 1.0；流式失败 0。
 - 限制与未达标项：非重排 `main` 的 `no_hit/MRR/引用准确率` 仍低于批次 9 重排口径，本批“不降”结论仅对官方重排配置成立；`enrichment_off` 引用准确率高于 on 属单轮回答随机波动（两者检索指标相同）；多轮 `output/eval_v2_batch10_multiturn.json` 改写仅 6/12 生效（其余上游返回空）、Recall@5 0.5833→0.75，低于批次 8 的 12/12，未改动改写链路，列为上游波动限制。
 - 本地验证：`npx tsc --noEmit` 通过；改动 TS `npx eslint ... --max-warnings=0` 通过；`npx prettier --check` 通过；定向 6 文件 57 例通过（`batch10_index_enhancement` 10、`retrieval_scoring` 17、`config` 12、`chat_validation` 2、`api_contract_guard`、`docs_structure_guard`）；`docs/api/api_contract.yaml` 66 paths / 42 schemas 可解析；迁移本地 24/24；全量单测/集成与构建随 CI。
@@ -1197,12 +1181,16 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 - 结果：T69/T70/T71 done（2027-01-01 用户对三视口改前/改后看板回复「通过」，随后对两轮视觉修正版再次回复「通过」）。 拍板反馈补充修复：① 资料列表「更多」三点按钮移动端固定卡片右上角 28×28（right 8 / top 10），桌面与资料行 `more-horizontal` 图标显式 `strokeWidth={3.2}` 对齐锁定原型圆点可见度，表头补 `th.col-more`；② 手机端处理模式与数据量值改为 `<span>` 子元素使 `justify-self:end` 生效，卡内所有值与更新时间共用右边界（390px 首行实测右边界均 359px）。 实现摘要：T69 处理模式按 `parse_config.training_type` 显示、详情原文/分块取 `raw_text_length`/`chunk_count`；T70 服务端统一判重（上传/URL/自定义文本，reject/skip/overwrite/keep，响应 `{jobs, skipped}`），前端出「跳过/覆盖/保留」；T71 后端 `training_document_count` + 409 `KB_TRAINING_IN_PROGRESS` 禁切索引模型、前端同时参考全库计数、文本理解模型无星号「自动选择」、删移动权限文案与 `chunkLimitFromSettings`。
 - 验证与证据：定向单测 46 例与契约/验证等受影响单测通过；新增集成 `b23_duplicates_training_guard` 3 例通过；tsc/ESLint/Prettier（本批文件）/tokens/config 通过；`npm run preflight` 通过，补充修复后 `ui_kb_detail` 27 例、`ui_kb_import` 14 例、`kb_import_chunk_guard` 5 例与 `docs_structure_guard` 10 例通过；证据 `output/b23/`（`before/`、`after/` 27 张三视口 0 pageerror/0 横向溢出、`boards/` 9 张看板、`evidence/b23_evidence.md`）。
 - 原型与提交：锁定原型 sha256 `43e39218eaa2ea9a89baba06b0605f52113d934df077e01f319adde64d9ad4a` 未变；原型差异（`parseConfig.processing_mode`、仍要导入、权限文案、文本模型星号、移动详情 tabs）已登记待拍板；主提交 `48e5607`/`48cb616`/`c8f7127` 已推送 `origin/develop`，视觉补充修复随本次收口提交推送；前次 CI run `53049874336` 红在既有 migration 表数量断言与无关模块 visual 超时（日志 `tmp/b23/ci_failed.log`、`tmp/b23/ci_failed_run2.log`），已转阻塞；本次补充提交的 CI 结果待推送后 `gh run watch --exit-status` 查看一次。
-
 ### 2027-01-01 visual CI 失败日志修复（同机差分包）
 - 根因：CI run `53057148829`（`b7c15f7`）`visual` job 在 base 构建采集阶段失败（6 错 6 缺图），来自 `scripts/visual_states.mjs` 三条过期触发：① `chat_sources_modal` 仍只找 `.source-item` / 「查看第 1 条参考资料」，T126 起正文引用编号为 `aria-label="查看第 N 条引用"`；② `ai_services_default_models` 的默认模型视图已随 T119 删除；③ `settings_data_export_modal` 的「导出加密备份」弹窗在设置中心 v7 已改为直接点击「导出备份」创建备份任务（无弹窗）。
 - 修复：`visual_states.mjs` 的 `chat_sources_modal` 改点 `button[aria-label^="查看第 "]` 并等引用详情抽屉（role=dialog）；删除 `ai_services_default_models`、`settings_data_export_modal` 两个失效状态及 `tests/fixtures/ui/screens.json` 对应项；`visual_screens_guard` 与采集/校验/签署脚本注释、`docs/engineering/visual_testing_strategy.md`、`docs/ui/ui.md` 张数口径由 22 状态 / 74 张同步为 20 状态 / 70 张。
 - 验证：`npm run test:visual:structure` 通过；`vitest run tests/unit/visual_screens_guard.test.ts` 9 用例通过；`docs_structure_guard` + `docs_legacy_terms_guard` 11 用例通过；改动文件 prettier/eslint 通过。未改业务源码、锁定原型 sha256 不变。
-
 ### 2027-01-01 B26 前置：W2 收口补记（T108 / T103 / T96）
 - 结果：T108/T103/T96 done（提交 `3262659`，35 个文件，含迁移 `0029`、`scripts/local/` 脚本与迁移说明）；主表状态与执行记录补齐。
 - 遗留归属：`knowledge/service.ts` stale 判定与 API 契约同步已由 W1/B23 在 `48e5607` 完成。
+### 2027-01-01 B15（T50 组件层 Showcase，已完成）
+- 结果：T50 done；新增 devDependencies `@vitest/browser@5.1.2`、`@vitest/browser-playwright@5.1.2`（精确版本，用户 2027-01-01 已授权）与 `vitest.browser.config.ts`（Chromium headless、1200×900、pixelmatch `threshold 0.1 / allowedMismatchedPixels 0`），新增 `npm run test:component`；未改 `vitest.config.ts`（node 单测/集成环境不受影响）、业务源码、锁定原型、`screens.json`、`visual_states.mjs`。
+- Showcase 清单（10 个，亮/暗各一份共 20 张快照，位于 `tests/component/__screenshots__/`）：button（9 态）、icon-button（5 态）、input（9 态）、list-item（6 态）、card（6 态）、modal-shell（5 弹窗：default/narrow/wide/确认危险/busy）、table-row（7 行：默认/悬停/选中/长名称/失败/禁用/聚焦）、notice-strip（6 态：success/info/warning/error/可关闭悬停/长文案聚焦）、tabs（3 组：默认+悬停/聚焦/长标签 5 页签）、dropdown-menu（2 组：默认项/禁用/分隔/危险 + 长文案聚焦）；每张 ≥5 组合态，hover/focus/disabled 均有断言（CDP 固定伪类并结算动画，暗色以 `data-theme='dark'` 单独一份）。
+- 验证：`npm run test:component` 10 文件 20 用例通过（去掉 `-u` 同机复跑稳定）；新增/改动 TS/TSX 经 ESLint、Prettier 与临时 tsconfig 全量类型检查通过（项目 `tsc --noEmit` 本批文件无错，仅并行窗 B24A 未提交单测有既有类型错）；`npm run license:check` 通过（668 依赖）；证据 `output/b15/evidence/` 与 `output/b15/screenshots/`（清单/校验见 `output/b15/README.md`）。
+- 关联阻塞（非本批改动）：新增 devDependencies 使 CI 影响面审计命中 `dependencies → security`；本地对 HEAD 基线运行 `tests/unit/security_regression_scan.test.ts` 失败于既有 `src/app/(app)/chat/[id]/chat_client.tsx`（`target="_blank"` 仅带 `rel="noreferrer"`，缺 `noopener noreferrer`），按本批只改配置/测试/文档的边界未触碰业务源码，转主窗口或对话模块独立批次修复；提交/CI 记录见 `output/b15/evidence/ci-summary.md`。
+- 下一步：T51（可选，需本地 LLM 端点）；既有 security 扫描基线缺陷修复后复跑 security。
