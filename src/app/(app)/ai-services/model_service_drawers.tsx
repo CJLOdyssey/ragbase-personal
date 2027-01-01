@@ -31,12 +31,24 @@ function modelInUseOccupancyText(details: unknown): string {
 
 import type { ToastTone } from '@/lib/ui/toast_policy';
 import {
+  MODEL_ENDPOINT_TYPES,
+  MODEL_ENDPOINT_TYPE_LABELS,
+  endpointPath,
+  findEndpointInputIssues,
+  isChatEndpointType,
+  normalizeEndpointDefaults,
+  selectDefaultChatEndpoint,
+  type ModelEndpointType,
+  type ModelServiceEndpointInput,
+} from '@/lib/model/endpoints';
+import {
   formatCustomHeadersInput,
   getBrandKeyForProvider,
   getBrandKeyForService,
   getModelCaps,
   getModelKinds,
   getPresetKeyByBaseUrl,
+  getServiceBaseUrl,
   guessModelGroupFromName,
   legacyModelTypeFromKinds,
   normalizeBaseUrlInput,
@@ -333,16 +345,15 @@ export function ProviderAddModal({ onClose, onDone, showToast }: ProviderAddModa
       setError('请输入 API 地址');
       return;
     }
-    if (openaiHost && anthropicHost) {
-      setError('当前版本每个服务商仅支持一个端点地址');
-      return;
+    for (const candidate of [openaiHost, anthropicHost]) {
+      if (!candidate) continue;
+      const hostError = validateBaseUrlInput(candidate);
+      if (hostError) {
+        setError(hostError);
+        return;
+      }
     }
     const baseUrl = openaiHost || anthropicHost;
-    const hostError = validateBaseUrlInput(baseUrl);
-    if (hostError) {
-      setError(hostError);
-      return;
-    }
     const trimmedKey = apiKey.trim();
     if (trimmedKey && (trimmedKey.length < 8 || trimmedKey.length > 512 || /\s/.test(trimmedKey))) {
       setError('API 密钥至少 8 位且不能包含空白字符');
@@ -355,16 +366,21 @@ export function ProviderAddModal({ onClose, onDone, showToast }: ProviderAddModa
     }
     const providerKey =
       getPresetKeyByBaseUrl(baseUrl) || getBrandKeyForProvider(trimmedName, baseUrl) || 'custom';
-    const interfaceType = anthropicHost
-      ? 'anthropic'
-      : providerKey === 'custom'
-        ? 'custom'
-        : 'openai';
+    const endpoints: ModelServiceEndpointInput[] = [];
+    if (openaiHost) {
+      endpoints.push({ type: 'openai-chat', base_url: openaiHost, is_default_chat: true });
+    }
+    if (anthropicHost) {
+      endpoints.push({
+        type: 'anthropic',
+        base_url: anthropicHost,
+        is_default_chat: !openaiHost,
+      });
+    }
     const payload: Record<string, unknown> = {
       provider_key: providerKey,
       display_name: trimmedName,
-      base_url: baseUrl,
-      interface_type: interfaceType,
+      endpoints,
     };
     if (trimmedKey) payload.api_key = trimmedKey;
     if (Object.keys(parsedHeaders.headers).length > 0) {
@@ -1550,23 +1566,225 @@ export interface ApiSettingsDrawerProps {
   showToast: ShowToast;
 }
 
+interface EndpointDraft {
+  key: string;
+  id?: string;
+  type: ModelEndpointType;
+  base_url: string;
+  is_default_chat: boolean;
+}
+
+interface HeaderRowDraft {
+  key: string;
+  value: string;
+}
+
+function ensureDefaultChatDraft(list: EndpointDraft[]): EndpointDraft[] {
+  const hasChat = list.some((endpoint) => isChatEndpointType(endpoint.type));
+  if (!hasChat) {
+    return list.some((endpoint) => endpoint.is_default_chat)
+      ? list.map((endpoint) => ({ ...endpoint, is_default_chat: false }))
+      : list;
+  }
+  if (list.some((endpoint) => endpoint.is_default_chat && isChatEndpointType(endpoint.type))) {
+    return list;
+  }
+  const firstChatIndex = list.findIndex((endpoint) => isChatEndpointType(endpoint.type));
+  return list.map((endpoint, index) => ({
+    ...endpoint,
+    is_default_chat: index === firstChatIndex,
+  }));
+}
+
+function initialEndpointDrafts(service: ModelServiceDto): EndpointDraft[] {
+  const stored = Array.isArray(service.endpoints) ? service.endpoints : [];
+  if (stored.length > 0) {
+    return ensureDefaultChatDraft(
+      stored.map((endpoint) => ({
+        key: endpoint.id,
+        id: endpoint.id,
+        type: endpoint.type,
+        base_url: endpoint.base_url,
+        is_default_chat: endpoint.is_default_chat,
+      })),
+    );
+  }
+  return [
+    {
+      key: 'legacy-openai-chat',
+      type: 'openai-chat',
+      base_url: getServiceBaseUrl(service),
+      is_default_chat: true,
+    },
+  ];
+}
+
 export function ApiSettingsDrawer({
   service,
   onClose,
   onSaved,
   showToast,
 }: ApiSettingsDrawerProps) {
+  const defaultHost = getServiceBaseUrl(service);
+  const [endpoints, setEndpoints] = useState<EndpointDraft[]>(() => initialEndpointDrafts(service));
+  const [headerMode, setHeaderMode] = useState<'kv' | 'json'>('kv');
+  const [headerRows, setHeaderRows] = useState<HeaderRowDraft[]>(() =>
+    Object.entries(service.custom_headers ?? {}).map(([key, value]) => ({ key, value })),
+  );
+  const [headersText, setHeadersText] = useState(formatCustomHeadersInput(service.custom_headers));
   const [timeout, setTimeoutValue] = useState(
     service.request_timeout_seconds != null ? String(service.request_timeout_seconds) : '',
   );
   const [stream, setStream] = useState(service.stream_enabled !== false);
-  const [headersText, setHeadersText] = useState(formatCustomHeadersInput(service.custom_headers));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const newEndpointSeq = useRef(0);
+
+  function changeEndpointType(key: string, nextType: ModelEndpointType) {
+    setError('');
+    setEndpoints((prev) =>
+      ensureDefaultChatDraft(
+        prev.map((endpoint) =>
+          endpoint.key === key
+            ? {
+                ...endpoint,
+                type: nextType,
+                is_default_chat: isChatEndpointType(nextType) ? endpoint.is_default_chat : false,
+              }
+            : endpoint,
+        ),
+      ),
+    );
+  }
+
+  function changeEndpointUrl(key: string, value: string) {
+    setError('');
+    setEndpoints((prev) =>
+      prev.map((endpoint) => (endpoint.key === key ? { ...endpoint, base_url: value } : endpoint)),
+    );
+  }
+
+  function setDefaultChatEndpoint(key: string) {
+    setError('');
+    setEndpoints((prev) =>
+      prev.map((endpoint) => ({
+        ...endpoint,
+        is_default_chat: endpoint.key === key && isChatEndpointType(endpoint.type),
+      })),
+    );
+  }
+
+  function removeEndpoint(key: string) {
+    setError('');
+    setEndpoints((prev) => ensureDefaultChatDraft(prev.filter((endpoint) => endpoint.key !== key)));
+  }
+
+  function addEndpoint() {
+    setError('');
+    const used = new Set(endpoints.map((endpoint) => endpoint.type));
+    const nextType = MODEL_ENDPOINT_TYPES.find((type) => !used.has(type));
+    if (!nextType) {
+      setError('端点类型已全部配置');
+      return;
+    }
+    newEndpointSeq.current += 1;
+    setEndpoints((prev) =>
+      ensureDefaultChatDraft([
+        ...prev,
+        {
+          key: `new-${newEndpointSeq.current}`,
+          type: nextType,
+          base_url: defaultHost,
+          is_default_chat: false,
+        },
+      ]),
+    );
+  }
+
+  function switchHeaderMode(next: 'kv' | 'json') {
+    if (next === headerMode) return;
+    setError('');
+    if (next === 'json') {
+      const headers: Record<string, string> = {};
+      for (const row of headerRows) {
+        const key = row.key.trim();
+        if (key) headers[key] = row.value;
+      }
+      setHeadersText(Object.keys(headers).length > 0 ? JSON.stringify(headers, null, 2) : '');
+      setHeaderMode('json');
+      return;
+    }
+    const parsed = parseCustomHeadersInput(headersText);
+    if (!parsed.ok) {
+      setError(parsed.message);
+      return;
+    }
+    setHeaderRows(Object.entries(parsed.headers).map(([key, value]) => ({ key, value })));
+    setHeaderMode('kv');
+  }
 
   async function save() {
     if (saving) return;
     setError('');
+    if (endpoints.length === 0) {
+      setError('至少配置一个端点');
+      return;
+    }
+    const normalizedEndpoints: EndpointDraft[] = [];
+    for (const [index, endpoint] of endpoints.entries()) {
+      const rawUrl = endpoint.base_url.trim();
+      if (!rawUrl) {
+        setError(`请填写第 ${index + 1} 个端点的地址`);
+        return;
+      }
+      const urlError = validateBaseUrlInput(rawUrl);
+      if (urlError) {
+        setError(urlError);
+        return;
+      }
+      normalizedEndpoints.push({ ...endpoint, base_url: normalizeBaseUrlInput(rawUrl) });
+    }
+    const endpointIssues = findEndpointInputIssues(
+      normalizedEndpoints.map((endpoint) => ({
+        ...(endpoint.id ? { id: endpoint.id } : {}),
+        type: endpoint.type,
+        is_default_chat: endpoint.is_default_chat,
+      })),
+    );
+    if (endpointIssues.length > 0) {
+      setError(endpointIssues[0]?.message ?? '端点配置有误');
+      return;
+    }
+    const finalEndpoints = normalizeEndpointDefaults(
+      normalizedEndpoints.map((endpoint) => ({
+        ...(endpoint.id ? { id: endpoint.id } : {}),
+        type: endpoint.type,
+        base_url: endpoint.base_url,
+        is_default_chat: endpoint.is_default_chat,
+      })),
+      { keepIds: true },
+    );
+    let headers: Record<string, string>;
+    if (headerMode === 'json') {
+      const parsedHeaders = parseCustomHeadersInput(headersText);
+      if (!parsedHeaders.ok) {
+        setError(parsedHeaders.message);
+        return;
+      }
+      headers = parsedHeaders.headers;
+    } else {
+      const kvHeaders: Record<string, string> = {};
+      for (const row of headerRows) {
+        const key = row.key.trim();
+        if (key) kvHeaders[key] = row.value;
+      }
+      const parsedHeaders = parseCustomHeadersInput(JSON.stringify(kvHeaders));
+      if (!parsedHeaders.ok) {
+        setError(parsedHeaders.message);
+        return;
+      }
+      headers = parsedHeaders.headers;
+    }
     const rawTimeout = timeout.trim();
     let timeoutValue: number | null = null;
     if (rawTimeout) {
@@ -1581,19 +1799,21 @@ export function ApiSettingsDrawer({
       }
       timeoutValue = parsed;
     }
-    const parsedHeaders = parseCustomHeadersInput(headersText);
-    if (!parsedHeaders.ok) {
-      setError(parsedHeaders.message);
-      return;
-    }
+    const payloadEndpoints: ModelServiceEndpointInput[] = finalEndpoints.map((endpoint) => ({
+      ...(endpoint.id ? { id: endpoint.id } : {}),
+      type: endpoint.type,
+      base_url: endpoint.base_url,
+      is_default_chat: endpoint.is_default_chat,
+    }));
     setSaving(true);
     try {
       await apiRequest<ModelServiceDto>(`/api/v1/model-services/${service.id}`, {
         method: 'PATCH',
         body: {
+          endpoints: payloadEndpoints,
           request_timeout_seconds: timeoutValue,
           stream_enabled: stream,
-          custom_headers: parsedHeaders.headers,
+          custom_headers: headers,
         },
       });
       showToast('已保存请求配置', 'success');
@@ -1603,6 +1823,14 @@ export function ApiSettingsDrawer({
       setSaving(false);
     }
   }
+
+  const defaultChatEndpoint = selectDefaultChatEndpoint(
+    endpoints.map((endpoint) => ({
+      type: endpoint.type,
+      base_url: endpoint.base_url,
+      is_default_chat: endpoint.is_default_chat,
+    })),
+  );
 
   return (
     <DrawerShell
@@ -1628,6 +1856,195 @@ export function ApiSettingsDrawer({
         </>
       }
     >
+      <section className="msc-section">
+        <div className="msc-field-title is-strong">端点</div>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          {endpoints.map((endpoint) => {
+            const isDefaultChat = endpoint.is_default_chat && isChatEndpointType(endpoint.type);
+            const previewPath = endpointPath(endpoint.type, endpoint.base_url);
+            return (
+              <div
+                className={`msc-endpoint-card${isDefaultChat ? ' is-default' : ''}`}
+                key={endpoint.key}
+              >
+                <div className="msc-endpoint-head">
+                  <select
+                    className="msc-select"
+                    aria-label="端点类型"
+                    value={endpoint.type}
+                    disabled={saving}
+                    onChange={(event) =>
+                      changeEndpointType(endpoint.key, event.target.value as ModelEndpointType)
+                    }
+                  >
+                    {MODEL_ENDPOINT_TYPES.map((type) => (
+                      <option key={type} value={type}>
+                        {MODEL_ENDPOINT_TYPE_LABELS[type]}
+                      </option>
+                    ))}
+                  </select>
+                  {isDefaultChat ? (
+                    <span className="msc-badge msc-badge--local">默认对话</span>
+                  ) : isChatEndpointType(endpoint.type) ? (
+                    <button
+                      type="button"
+                      className="msc-btn msc-btn--sm"
+                      disabled={saving}
+                      onClick={() => setDefaultChatEndpoint(endpoint.key)}
+                    >
+                      设为默认对话
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    className="msc-ib msc-ib--h24"
+                    aria-label="删除端点"
+                    disabled={saving || endpoints.length <= 1}
+                    onClick={() => removeEndpoint(endpoint.key)}
+                  >
+                    <Icon name="trash" size={14} />
+                  </button>
+                </div>
+                <input
+                  className="msc-inp"
+                  value={endpoint.base_url}
+                  placeholder={defaultHost || 'https://api.example.com/v1'}
+                  aria-label="端点地址"
+                  disabled={saving}
+                  onChange={(event) => changeEndpointUrl(endpoint.key, event.target.value)}
+                />
+                <div className="msc-endpoint-path">请求预览：{previewPath || '先填写端点地址'}</div>
+              </div>
+            );
+          })}
+        </div>
+        <button
+          type="button"
+          className="msc-btn msc-btn--sm"
+          style={{ alignSelf: 'flex-start' }}
+          disabled={saving}
+          onClick={addEndpoint}
+        >
+          <Icon name="plus" size={12} />
+          添加端点
+        </button>
+        <div className="msc-help-inline">
+          默认对话端点：
+          {defaultChatEndpoint
+            ? `${MODEL_ENDPOINT_TYPE_LABELS[defaultChatEndpoint.type]} · ${defaultChatEndpoint.base_url || '未填写地址'}`
+            : '未设置（无对话类端点）'}
+        </div>
+      </section>
+      <section className="msc-section">
+        <div className="msc-field-row" style={{ justifyContent: 'space-between' }}>
+          <span className="msc-field-title is-strong" style={{ margin: 0 }}>
+            自定义请求头
+          </span>
+          <div className="msc-segment">
+            <button
+              type="button"
+              aria-pressed={headerMode === 'kv'}
+              disabled={saving}
+              onClick={() => switchHeaderMode('kv')}
+            >
+              键值对
+            </button>
+            <button
+              type="button"
+              aria-pressed={headerMode === 'json'}
+              disabled={saving}
+              onClick={() => switchHeaderMode('json')}
+            >
+              JSON
+            </button>
+          </div>
+        </div>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          {headerMode === 'json' ? (
+            <textarea
+              className="msc-textarea"
+              value={headersText}
+              disabled={saving}
+              onChange={(event) => {
+                setHeadersText(event.target.value);
+                setError('');
+              }}
+              placeholder={'{\n  "X-Trace-Id": "ragbase"\n}'}
+              aria-label="自定义请求头 JSON"
+            />
+          ) : (
+            <>
+              {headerRows.length > 0 ? (
+                headerRows.map((row, index) => (
+                  <div className="msc-param-row" key={index}>
+                    <input
+                      className="msc-inp"
+                      value={row.key}
+                      placeholder="请求头名称"
+                      aria-label="请求头名称"
+                      disabled={saving}
+                      onChange={(event) => {
+                        const next = event.target.value;
+                        setError('');
+                        setHeaderRows((prev) =>
+                          prev.map((item, itemIndex) =>
+                            itemIndex === index ? { ...item, key: next } : item,
+                          ),
+                        );
+                      }}
+                    />
+                    <span className="msc-help-inline">:</span>
+                    <input
+                      className="msc-inp"
+                      value={row.value}
+                      placeholder="值"
+                      aria-label="请求头值"
+                      disabled={saving}
+                      onChange={(event) => {
+                        const next = event.target.value;
+                        setError('');
+                        setHeaderRows((prev) =>
+                          prev.map((item, itemIndex) =>
+                            itemIndex === index ? { ...item, value: next } : item,
+                          ),
+                        );
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className="msc-ib msc-ib--h24"
+                      aria-label="删除请求头"
+                      disabled={saving}
+                      onClick={() => {
+                        setError('');
+                        setHeaderRows((prev) => prev.filter((_, itemIndex) => itemIndex !== index));
+                      }}
+                    >
+                      <Icon name="trash" size={14} />
+                    </button>
+                  </div>
+                ))
+              ) : (
+                <div className="msc-help-inline">未设置自定义请求头。</div>
+              )}
+              <button
+                type="button"
+                className="msc-btn msc-btn--sm"
+                style={{ alignSelf: 'flex-start' }}
+                disabled={saving}
+                onClick={() => setHeaderRows((prev) => [...prev, { key: '', value: '' }])}
+              >
+                <Icon name="plus" size={12} />
+                添加请求头
+              </button>
+            </>
+          )}
+        </div>
+        <div className="msc-help-inline">
+          受保护的请求头（如
+          Authorization、Content-Type）不可覆盖，非法请求头名称会在保存时阻止提交。
+        </div>
+      </section>
       <section className="msc-section">
         <div className="msc-field-title is-strong">连接与流式</div>
         <div className="msc-editor-row">
@@ -1664,24 +2081,6 @@ export function ApiSettingsDrawer({
             disabled={saving}
             onClick={() => setStream((prev) => !prev)}
           />
-        </div>
-      </section>
-      <section className="msc-section">
-        <div className="msc-field-title is-strong">自定义请求头</div>
-        <textarea
-          className="msc-textarea"
-          value={headersText}
-          disabled={saving}
-          onChange={(event) => {
-            setHeadersText(event.target.value);
-            setError('');
-          }}
-          placeholder={'{\n  "X-Custom-Header": "value"\n}'}
-          aria-label="自定义请求头 JSON"
-        />
-        <div className="msc-help-inline">
-          受保护的请求头（如
-          Authorization、Content-Type）不可覆盖，非法请求头名称会在保存时阻止提交。
         </div>
       </section>
       {error ? (

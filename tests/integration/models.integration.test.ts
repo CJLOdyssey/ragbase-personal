@@ -78,13 +78,21 @@ interface ErrorBody {
   error: { code: string; message: string; details?: Record<string, unknown> };
 }
 
+interface ServiceEndpointBody {
+  id: string;
+  type: string;
+  base_url: string;
+  is_default_chat: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
 interface ServiceBody {
   id: string;
   provider_key: string;
   display_name: string;
-  base_url: string;
+  endpoints: ServiceEndpointBody[];
   api_key_last4: string;
-  interface_type: string;
   request_timeout_seconds: number | null;
   stream_enabled: boolean;
   custom_headers: Record<string, string>;
@@ -589,7 +597,13 @@ describe('model services, models and reference protection APIs', () => {
       expect(created).toMatchObject({
         provider_key: 'amd',
         display_name: 'AMD 官方',
-        base_url: 'https://amd.example.test/v1',
+        endpoints: [
+          expect.objectContaining({
+            type: 'openai-chat',
+            base_url: 'https://amd.example.test/v1',
+            is_default_chat: true,
+          }),
+        ],
         api_key_last4: '9999',
         status: 'active',
         last_test_status: 'untested',
@@ -599,12 +613,11 @@ describe('model services, models and reference protection APIs', () => {
       expect(Object.keys(created).sort()).toEqual(
         [
           'api_key_last4',
-          'base_url',
           'created_at',
           'display_name',
           'id',
           'custom_headers',
-          'interface_type',
+          'endpoints',
           'keys',
           'last_test_at',
           'last_test_error',
@@ -1360,20 +1373,261 @@ describe('model services, models and reference protection APIs', () => {
     }
   });
 
+  it('manages multi-endpoint CRUD and routes fetch/test calls by selected endpoint', async () => {
+    const provider = await startProvider();
+    const user = await login('model-endpoints@example.test', { firstLogin: true });
+    const created = await createServiceOk(user.cookie, {
+      provider_key: 'multi',
+      display_name: 'Multi Endpoint Provider',
+      api_key: PROVIDER_API_KEY,
+      endpoints: [
+        { type: 'openai-chat', base_url: `${provider.baseUrl}/`, is_default_chat: true },
+        { type: 'anthropic', base_url: 'https://anthropic.example.test' },
+      ],
+    });
+    expect(created.endpoints).toHaveLength(2);
+    expect(created.endpoints[0]).toMatchObject({
+      type: 'openai-chat',
+      base_url: provider.baseUrl,
+      is_default_chat: true,
+    });
+    expect(created.endpoints[1]).toMatchObject({
+      type: 'anthropic',
+      base_url: 'https://anthropic.example.test',
+      is_default_chat: false,
+    });
+    const [openaiEndpoint, anthropicEndpoint] = created.endpoints;
+    expect(openaiEndpoint?.id).toBeTruthy();
+    expect(anthropicEndpoint?.id).toBeTruthy();
+
+    const chat = await createModelOk(user.cookie, {
+      service_id: created.id,
+      name: 'multi-chat',
+      model_type: 'chat',
+    });
+    const embedding = await createModelOk(user.cookie, {
+      service_id: created.id,
+      name: 'multi-embedding',
+      model_type: 'embedding',
+    });
+
+    // 默认对话端点为 openai-chat：对话测试与拉取模型走它。
+    const chatOkResponse = await testService(user.cookie, created.id, { model_id: chat.id });
+    expect(chatOkResponse.status).toBe(200);
+    expect((await chatOkResponse.json()) as ConnectionResultBody).toMatchObject({
+      ok: true,
+      error_code: null,
+    });
+    const fetchOk = await fetchServiceModels(user.cookie, created.id);
+    expect(fetchOk.status).toBe(200);
+    expect(((await fetchOk.json()) as { fetched_count: number }).fetched_count).toBe(2);
+
+    // 全量替换端点：把 anthropic 设为默认对话端点（携带现有 id 原地更新，不新增行）。
+    const switchedResponse = await patchService(user.cookie, created.id, {
+      endpoints: [
+        {
+          id: openaiEndpoint?.id,
+          type: 'openai-chat',
+          base_url: provider.baseUrl,
+          is_default_chat: false,
+        },
+        {
+          id: anthropicEndpoint?.id,
+          type: 'anthropic',
+          base_url: 'https://anthropic.example.test/v1',
+          is_default_chat: true,
+        },
+      ],
+    });
+    expect(switchedResponse.status).toBe(200);
+    const switched = (await switchedResponse.json()) as ServiceBody;
+    expect(switched.endpoints).toHaveLength(2);
+    expect(switched.endpoints.find((item) => item.type === 'anthropic')).toMatchObject({
+      id: anthropicEndpoint?.id,
+      base_url: 'https://anthropic.example.test/v1',
+      is_default_chat: true,
+    });
+    expect(switched.endpoints.find((item) => item.type === 'openai-chat')).toMatchObject({
+      id: openaiEndpoint?.id,
+      is_default_chat: false,
+    });
+    const rowsAfterSwitch = await pool.query<{
+      type: string;
+      base_url: string;
+      is_default_chat: boolean;
+    }>(
+      'SELECT type, base_url, is_default_chat FROM model_service_endpoints WHERE service_id = $1 ORDER BY created_at, id',
+      [created.id],
+    );
+    expect(rowsAfterSwitch.rows).toHaveLength(2);
+
+    // 对话测试按默认对话端点路由到 anthropic：协议未适配直接拒绝且不回落到 openai-chat。
+    const hitsBeforeAnthropic = provider.hits();
+    const anthropicTestResponse = await testService(user.cookie, created.id, {
+      model_id: chat.id,
+    });
+    expect(anthropicTestResponse.status).toBe(200);
+    const anthropicTest = (await anthropicTestResponse.json()) as ConnectionResultBody;
+    expect(anthropicTest).toMatchObject({ ok: false, error_code: 'MODEL_CONFIG_INVALID' });
+    expect(anthropicTest.message).toContain('Anthropic 端点暂未接入协议适配');
+    expect(provider.hits()).toBe(hitsBeforeAnthropic);
+
+    // 嵌入模型仍走 OpenAI Chat 端点（不受默认对话端点切换影响）。
+    const embeddingTestResponse = await testService(user.cookie, created.id, {
+      model_id: embedding.id,
+    });
+    expect(embeddingTestResponse.status).toBe(200);
+    expect((await embeddingTestResponse.json()) as ConnectionResultBody).toMatchObject({
+      ok: true,
+      error_code: null,
+    });
+    expect(provider.hits()).toBeGreaterThan(hitsBeforeAnthropic);
+    // 拉取模型同样固定走 openai-chat 端点。
+    expect((await fetchServiceModels(user.cookie, created.id)).status).toBe(200);
+
+    // 非法输入：未知端点 id、重复类型、多默认、空列表与 base_url+endpoints 同时出现都拒绝。
+    await expectError(
+      await patchService(user.cookie, created.id, {
+        endpoints: [{ id: randomUUID(), type: 'openai-chat', base_url: provider.baseUrl }],
+      }),
+      400,
+      'MODEL_CONFIG_INVALID',
+    );
+    await expectError(
+      await patchService(user.cookie, created.id, {
+        endpoints: [
+          { type: 'openai-chat', base_url: provider.baseUrl },
+          { type: 'openai-chat', base_url: 'https://other.example.test/v1' },
+        ],
+      }),
+      400,
+      'MODEL_CONFIG_INVALID',
+    );
+    await expectError(
+      await patchService(user.cookie, created.id, {
+        endpoints: [
+          { type: 'openai-chat', base_url: provider.baseUrl, is_default_chat: true },
+          { type: 'anthropic', base_url: 'https://anthropic.example.test', is_default_chat: true },
+        ],
+      }),
+      400,
+      'MODEL_CONFIG_INVALID',
+    );
+    await expectError(
+      await patchService(user.cookie, created.id, { endpoints: [] }),
+      400,
+      'MODEL_CONFIG_INVALID',
+    );
+    await expectError(
+      await patchService(user.cookie, created.id, {
+        base_url: provider.baseUrl,
+        endpoints: [{ type: 'openai-chat', base_url: provider.baseUrl }],
+      }),
+      400,
+      'MODEL_CONFIG_INVALID',
+    );
+
+    // 删除端点：仅保留 anthropic 时，嵌入测试与拉取模型返回缺少 OpenAI Chat 端点错误。
+    const deleteEndpointResponse = await patchService(user.cookie, created.id, {
+      endpoints: [
+        {
+          id: anthropicEndpoint?.id,
+          type: 'anthropic',
+          base_url: 'https://anthropic.example.test/v1',
+          is_default_chat: true,
+        },
+      ],
+    });
+    expect(deleteEndpointResponse.status).toBe(200);
+    const singleEndpoint = (await deleteEndpointResponse.json()) as ServiceBody;
+    expect(singleEndpoint.endpoints.map((item) => item.type)).toEqual(['anthropic']);
+    const rowsAfterDelete = await pool.query<{ count: number }>(
+      'SELECT count(*)::int AS count FROM model_service_endpoints WHERE service_id = $1',
+      [created.id],
+    );
+    expect(rowsAfterDelete.rows[0]?.count).toBe(1);
+
+    const hitsBeforeMissingOpenAi = provider.hits();
+    const embedMissingResponse = await testService(user.cookie, created.id, {
+      model_id: embedding.id,
+    });
+    expect(embedMissingResponse.status).toBe(200);
+    const embedMissing = (await embedMissingResponse.json()) as ConnectionResultBody;
+    expect(embedMissing).toMatchObject({ ok: false, error_code: 'MODEL_CONFIG_INVALID' });
+    expect(embedMissing.message).toContain('尚未配置 OpenAI Chat 端点');
+    expect(provider.hits()).toBe(hitsBeforeMissingOpenAi);
+    const fetchMissing = await fetchServiceModels(user.cookie, created.id);
+    await expectError(fetchMissing, 400, 'MODEL_CONFIG_INVALID');
+
+    // 旧客户端 PATCH base_url：等价于更新当前默认对话端点地址。
+    const legacyPatch = await patchService(user.cookie, created.id, {
+      base_url: provider.baseUrl,
+    });
+    expect(legacyPatch.status).toBe(200);
+    const afterLegacy = (await legacyPatch.json()) as ServiceBody;
+    expect(afterLegacy.endpoints).toHaveLength(1);
+    expect(afterLegacy.endpoints[0]).toMatchObject({
+      id: anthropicEndpoint?.id,
+      type: 'anthropic',
+      base_url: provider.baseUrl,
+      is_default_chat: true,
+    });
+
+    // 新增端点（不带 id）与旧 base_url 镜像保持同步。
+    const addResponse = await patchService(user.cookie, created.id, {
+      endpoints: [
+        {
+          id: anthropicEndpoint?.id,
+          type: 'anthropic',
+          base_url: provider.baseUrl,
+          is_default_chat: false,
+        },
+        { type: 'openai-chat', base_url: provider.baseUrl, is_default_chat: true },
+        { type: 'gemini', base_url: 'https://gemini.example.test' },
+      ],
+    });
+    expect(addResponse.status).toBe(200);
+    const added = (await addResponse.json()) as ServiceBody;
+    expect(added.endpoints.map((item) => item.type).sort()).toEqual([
+      'anthropic',
+      'gemini',
+      'openai-chat',
+    ]);
+    expect(added.endpoints.find((item) => item.type === 'openai-chat')).toMatchObject({
+      base_url: provider.baseUrl,
+      is_default_chat: true,
+    });
+    expect(added.endpoints.find((item) => item.type === 'anthropic')).toMatchObject({
+      id: anthropicEndpoint?.id,
+      base_url: provider.baseUrl,
+      is_default_chat: false,
+    });
+    const mirror = await pool.query<{ base_url: string }>(
+      'SELECT base_url FROM model_services WHERE id = $1',
+      [created.id],
+    );
+    expect(mirror.rows[0]?.base_url).toBe(provider.baseUrl);
+  });
+
   it('manages service keys, api options and fetched model lists through real endpoints', async () => {
     const provider = await startProvider();
     const user = await login('model-cherry-options@example.test', { firstLogin: true });
     const created = await createServiceOk(user.cookie, {
       provider_key: 'live',
       display_name: 'Live Provider',
-      base_url: provider.baseUrl,
-      interface_type: 'custom',
+      endpoints: [{ type: 'openai-chat', base_url: provider.baseUrl, is_default_chat: true }],
       request_timeout_seconds: 45,
       stream_enabled: false,
       custom_headers: { 'X-Trace': 'ragbase' },
     });
     expect(created).toMatchObject({
-      interface_type: 'custom',
+      endpoints: [
+        expect.objectContaining({
+          type: 'openai-chat',
+          base_url: provider.baseUrl,
+          is_default_chat: true,
+        }),
+      ],
       request_timeout_seconds: 45,
       stream_enabled: false,
       custom_headers: { 'X-Trace': 'ragbase' },

@@ -40,7 +40,9 @@ describe('model validation', () => {
     expect(parsed).toEqual({
       provider_key: 'amd',
       display_name: 'AMD 官方',
-      base_url: 'https://ai.example.test/v1',
+      endpoints: [
+        { type: 'openai-chat', base_url: 'https://ai.example.test/v1', is_default_chat: true },
+      ],
       api_key: 'synthetic-key-1234',
     });
     expect(normalizeBaseUrl('http://127.0.0.1:9000/v1/')).toBe('http://127.0.0.1:9000/v1');
@@ -284,8 +286,14 @@ describe('model validation', () => {
       parseCreateModelService({
         provider_key: 'live',
         display_name: 'Live',
-        base_url: 'https://api.example.test/v1',
-        interface_type: 'anthropic',
+        endpoints: [
+          {
+            type: 'anthropic',
+            base_url: 'https://api.example.test/anthropic/',
+            is_default_chat: true,
+          },
+          { type: 'openai-chat', base_url: 'https://api.example.test/v1' },
+        ],
         request_timeout_seconds: 120,
         stream_enabled: false,
         custom_headers: { 'X-Trace': 'ragbase' },
@@ -293,20 +301,154 @@ describe('model validation', () => {
     ).toEqual({
       provider_key: 'live',
       display_name: 'Live',
-      base_url: 'https://api.example.test/v1',
-      interface_type: 'anthropic',
+      endpoints: [
+        {
+          type: 'anthropic',
+          base_url: 'https://api.example.test/anthropic',
+          is_default_chat: true,
+        },
+        { type: 'openai-chat', base_url: 'https://api.example.test/v1', is_default_chat: false },
+      ],
       request_timeout_seconds: 120,
       stream_enabled: false,
       custom_headers: { 'X-Trace': 'ragbase' },
+    });
+    // 存在对话类端点但未指定默认时，自动取第一条对话类端点。
+    expect(
+      parseCreateModelService({
+        provider_key: 'live',
+        display_name: 'Live',
+        endpoints: [
+          { type: 'image-gen', base_url: 'https://api.example.test/v1' },
+          { type: 'openai-responses', base_url: 'https://api.example.test/v1' },
+        ],
+      }),
+    ).toMatchObject({
+      endpoints: [
+        { type: 'image-gen', is_default_chat: false },
+        { type: 'openai-responses', is_default_chat: true },
+      ],
     });
     expectCode(
       () =>
         parseCreateModelService({ provider_key: 'live', custom_headers: { 'bad header': 'x' } }),
       'MODEL_CONFIG_INVALID',
     );
+    // 不再接受 interface_type（严格校验拒绝未知字段）。
     expectCode(
-      () => parseCreateModelService({ provider_key: 'live', interface_type: 'azure' }),
+      () =>
+        parseCreateModelService({
+          provider_key: 'live',
+          display_name: 'Live',
+          base_url: 'https://api.example.test/v1',
+          interface_type: 'anthropic',
+        }),
+      'VALIDATION_FAILED',
+    );
+    // base_url 与 endpoints 互斥。
+    expectCode(
+      () =>
+        parseCreateModelService({
+          provider_key: 'live',
+          display_name: 'Live',
+          base_url: 'https://api.example.test/v1',
+          endpoints: [{ type: 'openai-chat', base_url: 'https://api.example.test/v1' }],
+        }),
       'MODEL_CONFIG_INVALID',
+    );
+    // 二者都缺失。
+    expectCode(
+      () => parseCreateModelService({ provider_key: 'live', display_name: 'Live' }),
+      'MODEL_CONFIG_INVALID',
+    );
+    // 端点类型重复、多个默认、非对话类设默认、未知类型、空列表均拒绝。
+    expectCode(
+      () =>
+        parseCreateModelService({
+          provider_key: 'live',
+          display_name: 'Live',
+          endpoints: [
+            { type: 'openai-chat', base_url: 'https://a.example.test/v1' },
+            { type: 'openai-chat', base_url: 'https://b.example.test/v1' },
+          ],
+        }),
+      'MODEL_CONFIG_INVALID',
+    );
+    expectCode(
+      () =>
+        parseCreateModelService({
+          provider_key: 'live',
+          display_name: 'Live',
+          endpoints: [
+            { type: 'openai-chat', base_url: 'https://a.example.test/v1', is_default_chat: true },
+            { type: 'anthropic', base_url: 'https://b.example.test/v1', is_default_chat: true },
+          ],
+        }),
+      'MODEL_CONFIG_INVALID',
+    );
+    expectCode(
+      () =>
+        parseCreateModelService({
+          provider_key: 'live',
+          display_name: 'Live',
+          endpoints: [
+            { type: 'image-gen', base_url: 'https://a.example.test/v1', is_default_chat: true },
+          ],
+        }),
+      'MODEL_CONFIG_INVALID',
+    );
+    expectCode(
+      () =>
+        parseCreateModelService({
+          provider_key: 'live',
+          display_name: 'Live',
+          endpoints: [{ type: 'azure', base_url: 'https://a.example.test/v1' }],
+        }),
+      'MODEL_CONFIG_INVALID',
+    );
+    expectCode(
+      () => parseCreateModelService({ provider_key: 'live', display_name: 'Live', endpoints: [] }),
+      'MODEL_CONFIG_INVALID',
+    );
+    // PATCH：endpoints 与 base_url 互斥；带 id 的端点更新与旧 base_url 兼容均可用；空端点列表拒绝。
+    expectCode(() => parseUpdateModelServicePatch({ endpoints: [] }), 'MODEL_CONFIG_INVALID');
+    expect(
+      parseUpdateModelServicePatch({
+        endpoints: [
+          {
+            id: '11111111-1111-4111-8111-111111111111',
+            type: 'openai-chat',
+            base_url: 'https://api.example.test/v1/',
+          },
+          { type: 'anthropic', base_url: 'https://api.example.test/anthropic' },
+        ],
+      }),
+    ).toEqual({
+      endpoints: [
+        {
+          id: '11111111-1111-4111-8111-111111111111',
+          type: 'openai-chat',
+          base_url: 'https://api.example.test/v1',
+          is_default_chat: true,
+        },
+        {
+          type: 'anthropic',
+          base_url: 'https://api.example.test/anthropic',
+          is_default_chat: false,
+        },
+      ],
+    });
+    expectCode(
+      () =>
+        parseUpdateModelServicePatch({
+          base_url: 'https://a.example.test/v1',
+          endpoints: [{ type: 'openai-chat', base_url: 'https://a.example.test/v1' }],
+        }),
+      'MODEL_CONFIG_INVALID',
+    );
+    expectCode(
+      () => parseUpdateModelServicePatch({ interface_type: 'anthropic' }),
+      'VALIDATION_FAILED',
     );
     expectCode(
       () => parseCreateModelService({ provider_key: 'live', request_timeout_seconds: 0 }),

@@ -211,6 +211,13 @@
       "when": 1798934400000,
       "tag": "0029_embedding_dimension_and_model_kinds",
       "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1799020800000,
+      "tag": "0030_model_service_endpoints",
+      "breakpoints": true
     }
   ]
 }

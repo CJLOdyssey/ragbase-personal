@@ -1,5 +1,15 @@
 import { z } from 'zod';
 import { AppError } from '@/lib/errors/app_error';
+import {
+  MAX_SERVICE_ENDPOINTS,
+  MODEL_ENDPOINT_TYPES,
+  findEndpointInputIssues,
+  legacyEndpointInput,
+  normalizeEndpointDefaults,
+  type ModelEndpointType,
+  type ModelServiceEndpointInput,
+  type NormalizedEndpointInput,
+} from './endpoints';
 
 export type ModelType = 'chat' | 'embedding' | 'image' | 'rerank';
 
@@ -11,7 +21,7 @@ export type ModelType = 'chat' | 'embedding' | 'image' | 'rerank';
 export type StoredModelType = ModelType | 'audio' | 'video' | 'speech' | 'transcription';
 export type ModelServiceStatus = 'active' | 'disabled';
 export type ModelLastTestStatus = 'untested' | 'testing' | 'ok' | 'failed';
-export type ModelServiceInterfaceType = 'openai' | 'anthropic' | 'custom';
+export type { ModelEndpointType, ModelServiceEndpointInput };
 export const MODEL_KINDS = [
   'text',
   'image',
@@ -56,12 +66,20 @@ export interface ModelServiceKeyDto {
   updated_at: string;
 }
 
+export interface ModelServiceEndpointDto {
+  id: string;
+  type: ModelEndpointType;
+  base_url: string;
+  is_default_chat: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface ModelServiceDto {
   id: string;
   provider_key: string;
   display_name: string;
-  base_url: string;
-  interface_type: ModelServiceInterfaceType;
+  endpoints: ModelServiceEndpointDto[];
   request_timeout_seconds: number | null;
   stream_enabled: boolean;
   custom_headers: Record<string, string>;
@@ -105,9 +123,9 @@ export interface ConnectionTestResultDto {
 export interface CreateModelServiceInput {
   provider_key: string;
   display_name: string;
-  base_url: string;
+  /** 规范化后的端点列表（旧客户端仅传 base_url 时等价于一条默认对话 OpenAI Chat 端点）。 */
+  endpoints: NormalizedEndpointInput[];
   api_key?: string;
-  interface_type?: ModelServiceInterfaceType;
   request_timeout_seconds?: number | null;
   stream_enabled?: boolean;
   custom_headers?: Record<string, string>;
@@ -115,10 +133,12 @@ export interface CreateModelServiceInput {
 
 export interface UpdateModelServicePatch {
   display_name?: string;
+  /** 兼容旧客户端：等价于修改默认对话端点地址；与 endpoints 互斥。 */
   base_url?: string;
+  /** 端点全量替换列表（携带 id 更新、不带 id 新增、缺省删除）。 */
+  endpoints?: NormalizedEndpointInput[];
   api_key?: string;
   status?: ModelServiceStatus;
-  interface_type?: ModelServiceInterfaceType;
   request_timeout_seconds?: number | null;
   stream_enabled?: boolean;
   custom_headers?: Record<string, string>;
@@ -191,7 +211,6 @@ const API_KEY_FORBIDDEN_PATTERN = /[\u0000-\u0020\u007f]/;
 const CAPABILITY_KEY_PATTERN = /^[a-z][a-z0-9_]{0,39}$/;
 const HEADER_NAME_PATTERN = /^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,64}$/;
 const HEADER_VALUE_FORBIDDEN_PATTERN = /[\r\n\u0000]/;
-const interfaceTypeSchema = z.enum(['openai', 'anthropic', 'custom']);
 const requestTimeoutSchema = z.number().int('超时必须为整数').min(1).max(600).nullable();
 const modelKindsSchema = z
   .array(z.enum(MODEL_KINDS))
@@ -249,6 +268,18 @@ const baseUrlSchema = z
   .trim()
   .min(1, 'Base URL 不能为空')
   .max(MAX_BASE_URL_LENGTH, `Base URL 不能超过 ${MAX_BASE_URL_LENGTH} 个字符`);
+const endpointInputSchema = z
+  .object({
+    id: uuidSchema.optional(),
+    type: z.enum(MODEL_ENDPOINT_TYPES, { message: '端点类型不受支持' }),
+    base_url: baseUrlSchema,
+    is_default_chat: z.boolean().optional(),
+  })
+  .strict();
+const endpointsSchema = z
+  .array(endpointInputSchema)
+  .min(1, '至少配置一个端点')
+  .max(MAX_SERVICE_ENDPOINTS, `端点数量不能超过 ${MAX_SERVICE_ENDPOINTS} 个`);
 const apiKeySchema = z
   .string()
   .trim()
@@ -284,9 +315,9 @@ const createModelServiceSchema = z
   .object({
     provider_key: providerKeySchema,
     display_name: displayNameSchema,
-    base_url: baseUrlSchema,
+    base_url: baseUrlSchema.optional(),
+    endpoints: endpointsSchema.optional(),
     api_key: apiKeySchema.optional(),
-    interface_type: interfaceTypeSchema.optional(),
     request_timeout_seconds: requestTimeoutSchema.optional(),
     stream_enabled: z.boolean().optional(),
     custom_headers: customHeadersSchema.optional(),
@@ -297,9 +328,9 @@ const updateModelServiceSchema = z
   .object({
     display_name: displayNameSchema.optional(),
     base_url: baseUrlSchema.optional(),
+    endpoints: endpointsSchema.optional(),
     api_key: apiKeySchema.optional(),
     status: z.enum(['active', 'disabled']).optional(),
-    interface_type: interfaceTypeSchema.optional(),
     request_timeout_seconds: requestTimeoutSchema.optional(),
     stream_enabled: z.boolean().optional(),
     custom_headers: customHeadersSchema.optional(),
@@ -361,13 +392,13 @@ const MODEL_CONFIG_FIELDS = new Set([
   'provider_key',
   'display_name',
   'base_url',
+  'endpoints',
   'api_key',
   'status',
   'name',
   'model_type',
   'capabilities',
   'enabled',
-  'interface_type',
   'request_timeout_seconds',
   'stream_enabled',
   'custom_headers',
@@ -449,11 +480,11 @@ function assertValidProviderKey(value: string): string {
  * fragments are accepted. Trailing slashes are removed so duplicate provider
  * entries cannot bypass uniqueness by cosmetic URL differences.
  */
-export function normalizeBaseUrl(raw: string): string {
+export function normalizeBaseUrl(raw: string, field = 'base_url'): string {
   const value = raw.trim();
   if (value.length === 0 || value.length > MAX_BASE_URL_LENGTH) {
     throw validationError(
-      [{ field: 'base_url', message: `Base URL 长度必须在 1 到 ${MAX_BASE_URL_LENGTH} 之间` }],
+      [{ field, message: `Base URL 长度必须在 1 到 ${MAX_BASE_URL_LENGTH} 之间` }],
       'MODEL_CONFIG_INVALID',
     );
   }
@@ -461,55 +492,113 @@ export function normalizeBaseUrl(raw: string): string {
   try {
     parsed = new URL(value);
   } catch {
-    throw validationError(
-      [{ field: 'base_url', message: 'Base URL 必须为合法 URL' }],
-      'MODEL_CONFIG_INVALID',
-    );
+    throw validationError([{ field, message: 'Base URL 必须为合法 URL' }], 'MODEL_CONFIG_INVALID');
   }
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
     throw validationError(
-      [{ field: 'base_url', message: 'Base URL 仅支持 http 或 https 协议' }],
+      [{ field, message: 'Base URL 仅支持 http 或 https 协议' }],
       'MODEL_CONFIG_INVALID',
     );
   }
   if (parsed.username || parsed.password) {
     throw validationError(
-      [{ field: 'base_url', message: 'Base URL 不能包含用户名或密码' }],
+      [{ field, message: 'Base URL 不能包含用户名或密码' }],
       'MODEL_CONFIG_INVALID',
     );
   }
   if (parsed.search || parsed.hash) {
     throw validationError(
-      [{ field: 'base_url', message: 'Base URL 不能包含查询参数或片段' }],
+      [{ field, message: 'Base URL 不能包含查询参数或片段' }],
       'MODEL_CONFIG_INVALID',
     );
   }
   if (!parsed.hostname) {
-    throw validationError(
-      [{ field: 'base_url', message: 'Base URL 必须包含主机名' }],
-      'MODEL_CONFIG_INVALID',
-    );
+    throw validationError([{ field, message: 'Base URL 必须包含主机名' }], 'MODEL_CONFIG_INVALID');
   }
   const normalized = parsed.toString().replace(/\/+$/, '');
   if (normalized.length > MAX_BASE_URL_LENGTH) {
     throw validationError(
-      [{ field: 'base_url', message: `Base URL 不能超过 ${MAX_BASE_URL_LENGTH} 个字符` }],
+      [{ field, message: `Base URL 不能超过 ${MAX_BASE_URL_LENGTH} 个字符` }],
       'MODEL_CONFIG_INVALID',
     );
   }
   return normalized;
 }
 
+function normalizeEndpointInputs(
+  rawEndpoints: z.infer<typeof endpointsSchema>,
+  options: { keepIds: boolean },
+): NormalizedEndpointInput[] {
+  const normalizedEntries: ModelServiceEndpointInput[] = [];
+  for (const [index, item] of rawEndpoints.entries()) {
+    let baseUrl: string;
+    try {
+      baseUrl = normalizeBaseUrl(item.base_url, `endpoints.${index}.base_url`);
+    } catch (error) {
+      if (error instanceof AppError) {
+        const detailIssues = (
+          error.details as { issues?: { field: string; message: string }[] } | undefined
+        )?.issues;
+        throw validationError(
+          detailIssues?.length
+            ? detailIssues
+            : [{ field: `endpoints.${index}.base_url`, message: error.message }],
+          'MODEL_CONFIG_INVALID',
+        );
+      }
+      throw error;
+    }
+    normalizedEntries.push({
+      ...(item.id ? { id: item.id } : {}),
+      type: item.type,
+      base_url: baseUrl,
+      ...(item.is_default_chat !== undefined ? { is_default_chat: item.is_default_chat } : {}),
+    });
+  }
+  const issues = findEndpointInputIssues(normalizedEntries);
+  if (issues.length > 0) {
+    throw validationError(issues, 'MODEL_CONFIG_INVALID');
+  }
+  return normalizeEndpointDefaults(normalizedEntries, { keepIds: options.keepIds });
+}
+
+function resolveCreateEndpoints(values: {
+  base_url?: string;
+  endpoints?: z.infer<typeof endpointsSchema>;
+}): NormalizedEndpointInput[] {
+  const hasLegacy = values.base_url !== undefined;
+  const hasEndpoints = values.endpoints !== undefined;
+  if (hasLegacy && hasEndpoints) {
+    throw validationError(
+      [{ field: 'endpoints', message: 'base_url 与 endpoints 只能二选一' }],
+      'MODEL_CONFIG_INVALID',
+    );
+  }
+  if (hasEndpoints) {
+    return normalizeEndpointInputs(values.endpoints ?? [], { keepIds: false });
+  }
+  if (hasLegacy) {
+    return [legacyEndpointInput(normalizeBaseUrl(values.base_url ?? ''))];
+  }
+  throw validationError(
+    [{ field: 'base_url', message: '必须提供 base_url 或 endpoints' }],
+    'MODEL_CONFIG_INVALID',
+  );
+}
+
 /** Validates and normalizes a model service creation request body. */
 export function parseCreateModelService(raw: unknown): CreateModelServiceInput {
   const parsed = parseWithSchema(raw, createModelServiceSchema, { configCode: true });
+  const endpoints = resolveCreateEndpoints({
+    ...(parsed.base_url !== undefined ? { base_url: parsed.base_url } : {}),
+    ...(parsed.endpoints !== undefined ? { endpoints: parsed.endpoints } : {}),
+  });
   const input: CreateModelServiceInput = {
     provider_key: assertValidProviderKey(parsed.provider_key),
     display_name: parsed.display_name,
-    base_url: normalizeBaseUrl(parsed.base_url),
+    endpoints,
   };
   if (parsed.api_key !== undefined) input.api_key = parsed.api_key;
-  if (parsed.interface_type !== undefined) input.interface_type = parsed.interface_type;
   if (parsed.request_timeout_seconds !== undefined) {
     input.request_timeout_seconds = parsed.request_timeout_seconds;
   }
@@ -525,17 +614,24 @@ export function parseUpdateModelServicePatch(raw: unknown): UpdateModelServicePa
   if (parsed.display_name !== undefined) {
     patch.display_name = parsed.display_name;
   }
-  if (parsed.base_url !== undefined) {
-    patch.base_url = normalizeBaseUrl(parsed.base_url);
+  if (parsed.base_url !== undefined || parsed.endpoints !== undefined) {
+    if (parsed.base_url !== undefined && parsed.endpoints !== undefined) {
+      throw validationError(
+        [{ field: 'endpoints', message: 'base_url 与 endpoints 只能二选一' }],
+        'MODEL_CONFIG_INVALID',
+      );
+    }
+    if (parsed.endpoints !== undefined) {
+      patch.endpoints = normalizeEndpointInputs(parsed.endpoints, { keepIds: true });
+    } else if (parsed.base_url !== undefined) {
+      patch.base_url = normalizeBaseUrl(parsed.base_url);
+    }
   }
   if (parsed.api_key !== undefined) {
     patch.api_key = parsed.api_key;
   }
   if (parsed.status !== undefined) {
     patch.status = parsed.status;
-  }
-  if (parsed.interface_type !== undefined) {
-    patch.interface_type = parsed.interface_type;
   }
   if (parsed.request_timeout_seconds !== undefined) {
     patch.request_timeout_seconds = parsed.request_timeout_seconds;

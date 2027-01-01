@@ -6,6 +6,7 @@ import {
   auditLogs,
   knowledgeBases,
   models,
+  modelServiceEndpoints,
   modelServiceKeys,
   modelServices,
   userRetrievalSettings,
@@ -14,6 +15,16 @@ import {
 import { AppError } from '@/lib/errors/app_error';
 import { recordUsageEvent } from '@/lib/usage/record';
 import { decryptApiKey, encryptApiKey, getApiKeyLast4 } from './encryption';
+import {
+  endpointProtocolNotAdaptedMessage,
+  isEndpointProtocolReady,
+  planEndpointReplacement,
+  primaryEndpointBaseUrl,
+  selectDefaultChatEndpoint,
+  selectEndpointForModelType,
+  selectOpenAiChatEndpoint,
+  type ModelEndpointType,
+} from './endpoints';
 import { listProviderModels, testProviderConnection } from './provider_client';
 import type {
   ConnectionTestResultDto,
@@ -24,7 +35,7 @@ import type {
   ModelDto,
   ModelKind,
   ModelServiceDto,
-  ModelServiceInterfaceType,
+  ModelServiceEndpointDto,
   ModelServiceKeyDto,
   ModelServiceStatus,
   ModelType,
@@ -46,6 +57,15 @@ type ModelTx = Parameters<Parameters<Database['transaction']>[0]>[0];
 type ModelServiceRow = typeof modelServices.$inferSelect;
 type ModelRow = typeof models.$inferSelect;
 type ModelServiceKeyRow = typeof modelServiceKeys.$inferSelect;
+type ModelServiceEndpointRow = typeof modelServiceEndpoints.$inferSelect;
+
+/** 运行时端点视图：真实持久化行带 id，旧 base_url 回落合成端点 id 为 null。 */
+interface ServiceEndpointView {
+  id: string | null;
+  type: ModelEndpointType;
+  base_url: string;
+  is_default_chat: boolean;
+}
 
 const modelSelection = {
   id: models.id,
@@ -157,6 +177,58 @@ export function toModelServiceKeyDto(row: ModelServiceKeyRow): ModelServiceKeyDt
   };
 }
 
+/** Maps a service endpoint row to its public DTO. */
+export function toModelServiceEndpointDto(row: ModelServiceEndpointRow): ModelServiceEndpointDto {
+  return {
+    id: row.id,
+    type: row.type as ModelEndpointType,
+    base_url: row.baseUrl,
+    is_default_chat: row.isDefaultChat,
+    created_at: row.createdAt.toISOString(),
+    updated_at: row.updatedAt.toISOString(),
+  };
+}
+
+function endpointRowsToViews(rows: ModelServiceEndpointRow[]): ServiceEndpointView[] {
+  return rows.map((row) => ({
+    id: row.id,
+    type: row.type as ModelEndpointType,
+    base_url: row.baseUrl,
+    is_default_chat: row.isDefaultChat,
+  }));
+}
+
+/**
+ * Runtime endpoints: persisted rows when present; legacy rows inserted before
+ * migration 0030 (or directly by old tooling) fall back to `base_url` as an
+ * implicit OpenAI Chat default chat endpoint so routing keeps working.
+ */
+function resolveServiceEndpointViews(
+  legacyBaseUrl: string,
+  rows: ModelServiceEndpointRow[],
+): ServiceEndpointView[] {
+  if (rows.length > 0) return endpointRowsToViews(rows);
+  return [{ id: null, type: 'openai-chat', base_url: legacyBaseUrl, is_default_chat: true }];
+}
+
+function endpointSelectionErrorMessage(modelType: string): string {
+  if (modelType === 'embedding' || modelType === 'rerank') {
+    return '该服务商尚未配置 OpenAI Chat 端点，无法调用嵌入或重排模型';
+  }
+  return '该服务商尚未配置可用的对话端点，请先在高级请求配置中添加端点';
+}
+
+async function loadServiceEndpoints(
+  tx: Pick<Database, 'select'>,
+  serviceId: string,
+): Promise<ModelServiceEndpointRow[]> {
+  return tx
+    .select()
+    .from(modelServiceEndpoints)
+    .where(eq(modelServiceEndpoints.serviceId, serviceId))
+    .orderBy(asc(modelServiceEndpoints.createdAt), asc(modelServiceEndpoints.id));
+}
+
 function normalizeCustomHeaders(value: unknown): Record<string, string> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     return {};
@@ -183,13 +255,13 @@ function normalizeModelKinds(value: unknown, modelType: ModelType): ModelKind[] 
 export function toModelServiceDto(
   row: ModelServiceRow,
   keys: ModelServiceKeyRow[] = [],
+  endpoints: ModelServiceEndpointRow[] = [],
 ): ModelServiceDto {
   return {
     id: row.id,
     provider_key: row.providerKey,
     display_name: row.displayName,
-    base_url: row.baseUrl,
-    interface_type: (row.interfaceType ?? 'openai') as ModelServiceInterfaceType,
+    endpoints: endpoints.map(toModelServiceEndpointDto),
     request_timeout_seconds: row.requestTimeoutSeconds ?? null,
     stream_enabled: row.streamEnabled ?? true,
     custom_headers: normalizeCustomHeaders(row.customHeaders),
@@ -330,17 +402,12 @@ export async function listModelServices(userId: string): Promise<ModelServiceDto
     .where(and(eq(modelServices.userId, userId), isNull(modelServices.deletedAt)))
     .orderBy(asc(modelServices.createdAt), asc(modelServices.id));
   if (rows.length === 0) return [];
+  const serviceIds = rows.map((row) => row.id);
   const keyRows = await db
     .select()
     .from(modelServiceKeys)
     .where(
-      and(
-        eq(modelServiceKeys.userId, userId),
-        inArray(
-          modelServiceKeys.serviceId,
-          rows.map((row) => row.id),
-        ),
-      ),
+      and(eq(modelServiceKeys.userId, userId), inArray(modelServiceKeys.serviceId, serviceIds)),
     )
     .orderBy(asc(modelServiceKeys.createdAt), asc(modelServiceKeys.id));
   const byService = new Map<string, ModelServiceKeyRow[]>();
@@ -349,7 +416,25 @@ export async function listModelServices(userId: string): Promise<ModelServiceDto
     if (list) list.push(key);
     else byService.set(key.serviceId, [key]);
   }
-  return rows.map((row) => toModelServiceDto(row, byService.get(row.id) ?? []));
+  const endpointRows = await db
+    .select()
+    .from(modelServiceEndpoints)
+    .where(
+      and(
+        eq(modelServiceEndpoints.userId, userId),
+        inArray(modelServiceEndpoints.serviceId, serviceIds),
+      ),
+    )
+    .orderBy(asc(modelServiceEndpoints.createdAt), asc(modelServiceEndpoints.id));
+  const endpointsByService = new Map<string, ModelServiceEndpointRow[]>();
+  for (const endpoint of endpointRows) {
+    const list = endpointsByService.get(endpoint.serviceId);
+    if (list) list.push(endpoint);
+    else endpointsByService.set(endpoint.serviceId, [endpoint]);
+  }
+  return rows.map((row) =>
+    toModelServiceDto(row, byService.get(row.id) ?? [], endpointsByService.get(row.id) ?? []),
+  );
 }
 
 /** Creates an encrypted model service while enforcing ownership quota and uniqueness. */
@@ -372,14 +457,18 @@ export async function createModelService(
       const hasKey = Boolean(input.api_key);
       const ciphertext = hasKey ? encryptApiKey(input.api_key as string) : '';
       const last4 = hasKey ? getApiKeyLast4(input.api_key as string) : '';
+      const primaryEndpoint = selectDefaultChatEndpoint(input.endpoints) ?? input.endpoints[0];
+      if (!primaryEndpoint) {
+        throw modelConfigInvalid('至少配置一个端点');
+      }
       const [created] = await tx
         .insert(modelServices)
         .values({
           userId,
           providerKey: input.provider_key,
           displayName: input.display_name,
-          baseUrl: input.base_url,
-          interfaceType: input.interface_type ?? 'openai',
+          // 兼容镜像列：始终同步为默认对话端点（无对话端点时取第一条端点）地址。
+          baseUrl: primaryEndpoint.base_url,
           requestTimeoutSeconds: input.request_timeout_seconds ?? null,
           streamEnabled: input.stream_enabled ?? true,
           customHeaders: input.custom_headers ?? {},
@@ -392,6 +481,18 @@ export async function createModelService(
       if (!created) {
         throw new Error('Failed to create model service');
       }
+      const createdEndpoints = await tx
+        .insert(modelServiceEndpoints)
+        .values(
+          input.endpoints.map((endpoint) => ({
+            userId,
+            serviceId: created.id,
+            type: endpoint.type,
+            baseUrl: endpoint.base_url,
+            isDefaultChat: endpoint.is_default_chat,
+          })),
+        )
+        .returning();
       let createdKey: ModelServiceKeyRow | null = null;
       if (hasKey) {
         const [keyRow] = await tx
@@ -415,7 +516,7 @@ export async function createModelService(
           ipHash: options.ipHash,
         });
       }
-      return toModelServiceDto(created, createdKey ? [createdKey] : []);
+      return toModelServiceDto(created, createdKey ? [createdKey] : [], createdEndpoints);
     });
   } catch (error) {
     if (isUniqueConstraintViolation(error, ['model_services_user_provider_url_unique'])) {
@@ -462,6 +563,12 @@ export async function updateModelService(
         );
       }
 
+      const existingEndpoints = await tx
+        .select()
+        .from(modelServiceEndpoints)
+        .where(eq(modelServiceEndpoints.serviceId, serviceId))
+        .orderBy(asc(modelServiceEndpoints.createdAt), asc(modelServiceEndpoints.id))
+        .for('update');
       const updates: Partial<typeof modelServices.$inferInsert> = {};
       const changedFields: string[] = [];
       let keyRotated = false;
@@ -469,16 +576,98 @@ export async function updateModelService(
         updates.displayName = patch.display_name;
         changedFields.push('display_name');
       }
-      if (patch.base_url !== undefined && patch.base_url !== existing.baseUrl) {
-        updates.baseUrl = patch.base_url;
-        changedFields.push('base_url');
+      let endpointsChanged = false;
+      let endpointRowsAfter = existingEndpoints;
+      if (patch.endpoints !== undefined) {
+        const plan = planEndpointReplacement(
+          existingEndpoints.map((row) => ({
+            id: row.id,
+            type: row.type as ModelEndpointType,
+            base_url: row.baseUrl,
+            is_default_chat: row.isDefaultChat,
+          })),
+          patch.endpoints,
+        );
+        if (plan.unknownIds.length > 0) {
+          throw modelConfigInvalid('端点不存在或不属于当前服务商，请刷新后重试', {
+            unknown_endpoint_ids: plan.unknownIds,
+          });
+        }
+        if (plan.changed) {
+          if (plan.deletes.length > 0) {
+            await tx
+              .delete(modelServiceEndpoints)
+              .where(
+                and(
+                  eq(modelServiceEndpoints.serviceId, serviceId),
+                  inArray(modelServiceEndpoints.id, plan.deletes),
+                ),
+              );
+          }
+          for (const update of plan.updates) {
+            await tx
+              .update(modelServiceEndpoints)
+              .set({
+                type: update.type,
+                baseUrl: update.base_url,
+                isDefaultChat: update.is_default_chat,
+              })
+              .where(
+                and(
+                  eq(modelServiceEndpoints.id, update.id),
+                  eq(modelServiceEndpoints.serviceId, serviceId),
+                ),
+              );
+          }
+          if (plan.creates.length > 0) {
+            await tx.insert(modelServiceEndpoints).values(
+              plan.creates.map((item) => ({
+                userId,
+                serviceId,
+                type: item.type,
+                baseUrl: item.base_url,
+                isDefaultChat: item.is_default_chat,
+              })),
+            );
+          }
+          endpointRowsAfter = await loadServiceEndpoints(tx, serviceId);
+          endpointsChanged = true;
+          changedFields.push('endpoints');
+        }
+      } else if (patch.base_url !== undefined) {
+        // 兼容旧客户端：base_url 等价于修改默认对话端点地址（无端点时补建 OpenAI Chat 默认端点）。
+        const views = resolveServiceEndpointViews(existing.baseUrl, existingEndpoints);
+        const target = selectDefaultChatEndpoint(views) ?? views[0] ?? null;
+        if (!target || target.base_url !== patch.base_url) {
+          if (target?.id) {
+            await tx
+              .update(modelServiceEndpoints)
+              .set({ baseUrl: patch.base_url })
+              .where(eq(modelServiceEndpoints.id, target.id));
+          } else {
+            await tx.insert(modelServiceEndpoints).values({
+              userId,
+              serviceId,
+              type: 'openai-chat',
+              baseUrl: patch.base_url,
+              isDefaultChat: true,
+            });
+          }
+          endpointRowsAfter = await loadServiceEndpoints(tx, serviceId);
+          endpointsChanged = true;
+          changedFields.push('base_url');
+        }
+      }
+      if (endpointsChanged) {
+        const mirrorUrl = primaryEndpointBaseUrl(
+          resolveServiceEndpointViews(existing.baseUrl, endpointRowsAfter),
+        );
+        if (mirrorUrl && mirrorUrl !== existing.baseUrl) {
+          updates.baseUrl = mirrorUrl;
+        }
         updates.lastTestStatus = 'untested';
         updates.lastTestAt = null;
         updates.lastTestError = null;
-      }
-      if (patch.interface_type !== undefined && patch.interface_type !== existing.interfaceType) {
-        updates.interfaceType = patch.interface_type;
-        changedFields.push('interface_type');
       }
       if (
         patch.request_timeout_seconds !== undefined &&
@@ -517,7 +706,7 @@ export async function updateModelService(
           .from(modelServiceKeys)
           .where(eq(modelServiceKeys.serviceId, serviceId))
           .orderBy(asc(modelServiceKeys.createdAt), asc(modelServiceKeys.id));
-        return toModelServiceDto(existing, existingKeys);
+        return toModelServiceDto(existing, existingKeys, endpointRowsAfter);
       }
       const [updated] = await tx
         .update(modelServices)
@@ -557,7 +746,10 @@ export async function updateModelService(
         .from(modelServiceKeys)
         .where(eq(modelServiceKeys.serviceId, serviceId))
         .orderBy(asc(modelServiceKeys.createdAt), asc(modelServiceKeys.id));
-      return toModelServiceDto(updated, nextKeys);
+      const finalEndpoints = endpointsChanged
+        ? await loadServiceEndpoints(tx, serviceId)
+        : existingEndpoints;
+      return toModelServiceDto(updated, nextKeys, finalEndpoints);
     });
   } catch (error) {
     if (isUniqueConstraintViolation(error, ['model_services_user_provider_url_unique'])) {
@@ -962,7 +1154,11 @@ export async function createModelServiceKey(
       metadataJson: { operation: 'add', provider_key: updated.providerKey },
       ipHash: options.ipHash,
     });
-    return toModelServiceDto(updated, await loadServiceKeys(tx, serviceId));
+    return toModelServiceDto(
+      updated,
+      await loadServiceKeys(tx, serviceId),
+      await loadServiceEndpoints(tx, serviceId),
+    );
   });
 }
 
@@ -1011,7 +1207,11 @@ export async function updateModelServiceKey(
       });
     }
     const updated = await syncPrimaryKey(tx, serviceId);
-    return toModelServiceDto(updated, await loadServiceKeys(tx, serviceId));
+    return toModelServiceDto(
+      updated,
+      await loadServiceKeys(tx, serviceId),
+      await loadServiceEndpoints(tx, serviceId),
+    );
   });
 }
 
@@ -1041,7 +1241,11 @@ export async function deleteModelServiceKey(
     }
     await tx.delete(modelServiceKeys).where(eq(modelServiceKeys.id, keyId));
     const updated = await syncPrimaryKey(tx, serviceId);
-    return toModelServiceDto(updated, await loadServiceKeys(tx, serviceId));
+    return toModelServiceDto(
+      updated,
+      await loadServiceKeys(tx, serviceId),
+      await loadServiceEndpoints(tx, serviceId),
+    );
   });
 }
 
@@ -1088,12 +1292,18 @@ export async function fetchProviderModels(
   if (!service.apiKeyCiphertext) {
     throw modelConfigInvalid('该服务商尚未配置 API 密钥，请先新增密钥再拉取模型');
   }
-  if (service.interfaceType === 'anthropic') {
-    throw modelConfigInvalid('Anthropic 接口类型暂未接入协议适配，请改用 OpenAI 兼容或自定义');
+  const endpointRows = await loadServiceEndpoints(db, serviceId);
+  const endpoints = resolveServiceEndpointViews(service.baseUrl, endpointRows);
+  const target = selectOpenAiChatEndpoint(endpoints);
+  if (!target) {
+    throw modelConfigInvalid('该服务商尚未配置 OpenAI Chat 端点，无法拉取模型');
+  }
+  if (!isEndpointProtocolReady(target.type)) {
+    throw modelConfigInvalid(endpointProtocolNotAdaptedMessage(target.type));
   }
   const outcome = await listProviderModels({
-    baseUrl: service.baseUrl,
-    apiKey: decryptApiKey(service.apiKeyCiphertext),
+    baseUrl: target.base_url,
+    apiKey: resolveServiceKey(service.apiKeyCiphertext, target.type),
     providerKey: service.providerKey,
     timeoutMs:
       (service.requestTimeoutSeconds ?? undefined)
@@ -1277,9 +1487,11 @@ export interface ResolvedModelConfig {
   service_id: string;
   provider_key: string;
   display_name: string;
+  /** 按模型类型选中的端点路由结果（对话=默认对话端点，嵌入/重排=OpenAI Chat 端点）。 */
+  endpoint_id: string | null;
+  endpoint_type: ModelEndpointType;
   base_url: string;
   api_key: string;
-  interface_type: ModelServiceInterfaceType;
   request_timeout_seconds: number | null;
   stream_enabled: boolean;
   custom_headers: Record<string, string>;
@@ -1306,7 +1518,6 @@ export async function resolveModelById(
       providerKey: modelServices.providerKey,
       displayName: modelServices.displayName,
       baseUrl: modelServices.baseUrl,
-      interfaceType: modelServices.interfaceType,
       requestTimeoutSeconds: modelServices.requestTimeoutSeconds,
       streamEnabled: modelServices.streamEnabled,
       customHeaders: modelServices.customHeaders,
@@ -1336,6 +1547,12 @@ export async function resolveModelById(
       status: 503,
     });
   }
+  const endpointRows = await loadServiceEndpoints(getDb(), row.serviceId);
+  const endpoints = resolveServiceEndpointViews(row.baseUrl, endpointRows);
+  const target = selectEndpointForModelType(expectedType, endpoints);
+  if (!target) {
+    throw modelConfigInvalid(endpointSelectionErrorMessage(expectedType));
+  }
   return {
     model_id: row.modelId,
     model_name: row.modelName,
@@ -1346,9 +1563,10 @@ export async function resolveModelById(
     service_id: row.serviceId,
     provider_key: row.providerKey,
     display_name: row.displayName,
-    base_url: row.baseUrl,
-    api_key: resolveServiceKey(row.apiKeyCiphertext, row.interfaceType),
-    interface_type: (row.interfaceType ?? 'openai') as ModelServiceInterfaceType,
+    endpoint_id: target.id,
+    endpoint_type: target.type,
+    base_url: target.base_url,
+    api_key: resolveServiceKey(row.apiKeyCiphertext, target.type),
     request_timeout_seconds: row.requestTimeoutSeconds ?? null,
     stream_enabled: row.streamEnabled ?? true,
     custom_headers: normalizeCustomHeaders(row.customHeaders),
@@ -1366,13 +1584,13 @@ export interface ModelConnectionTestOutcome {
 }
 
 /**
- * Decrypts the active service key and enforces the provider interface boundary:
- * empty key or the not-yet-implemented Anthropic protocol raise a clear config error
+ * Decrypts the active service key and enforces the endpoint protocol boundary:
+ * empty key or a not-yet-adapted endpoint protocol raise a clear config error
  * instead of silently calling the wrong wire format.
  */
-function resolveServiceKey(ciphertext: string, interfaceType: string): string {
-  if (interfaceType === 'anthropic') {
-    throw modelConfigInvalid('Anthropic 接口类型暂未接入协议适配，请改用 OpenAI 兼容或自定义');
+function resolveServiceKey(ciphertext: string, endpointType: ModelEndpointType): string {
+  if (!isEndpointProtocolReady(endpointType)) {
+    throw modelConfigInvalid(endpointProtocolNotAdaptedMessage(endpointType));
   }
   if (!ciphertext) {
     throw modelConfigInvalid('该服务商尚未配置 API 密钥，请先在密钥列表新增密钥');
@@ -1471,12 +1689,18 @@ export async function testModelConnection(
         isNull(modelServices.deletedAt),
       ),
     );
+  const endpointRows = await loadServiceEndpoints(db, serviceId);
 
   let result: ConnectionTestResultDto;
   try {
-    const apiKey = resolveServiceKey(service.apiKeyCiphertext, service.interfaceType);
+    const endpoints = resolveServiceEndpointViews(service.baseUrl, endpointRows);
+    const target = selectEndpointForModelType(model.modelType, endpoints);
+    if (!target) {
+      throw modelConfigInvalid(endpointSelectionErrorMessage(model.modelType));
+    }
+    const apiKey = resolveServiceKey(service.apiKeyCiphertext, target.type);
     const outcome = await testProviderConnection({
-      baseUrl: service.baseUrl,
+      baseUrl: target.base_url,
       apiKey,
       modelName: model.name,
       modelType: model.modelType as ModelType,
@@ -1505,11 +1729,13 @@ export async function testModelConnection(
         );
     }
   } catch (error) {
+    // 端点未适配/未配置等配置类错误保留明确错误码；其余按历史口径统一记为 ENCRYPTION_FAILED。
+    const isConfigError = error instanceof AppError && error.code === 'MODEL_CONFIG_INVALID';
     result = {
       ok: false,
       latency_ms: 0,
-      error_code: 'ENCRYPTION_FAILED',
-      message: error instanceof AppError ? error.message : '密钥解密失败，请重新保存 API Key',
+      error_code: isConfigError ? 'MODEL_CONFIG_INVALID' : 'ENCRYPTION_FAILED',
+      message: isConfigError ? error.message : '密钥解密失败，请重新保存 API Key',
     };
   }
 

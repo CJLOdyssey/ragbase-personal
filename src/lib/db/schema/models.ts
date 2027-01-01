@@ -25,11 +25,12 @@ export const modelServices = pgTable(
       .references(() => users.id, { onDelete: 'restrict' }),
     providerKey: varchar('provider_key', { length: 40 }).notNull(),
     displayName: varchar('display_name', { length: 80 }).notNull(),
+    /** 已废弃（迁移 0030）：端点迁至 model_service_endpoints，本列仅作默认对话端点兼容镜像。 */
     baseUrl: text('base_url').notNull(),
     apiKeyCiphertext: text('api_key_ciphertext').notNull(),
     apiKeyLast4: varchar('api_key_last4', { length: 4 }).notNull(),
     status: varchar('status', { length: 20 }).notNull().default('active'),
-    /** Wire protocol label chosen in the provider drawer (openai | anthropic | custom). */
+    /** 已废弃（迁移 0030）：类型改由各端点 type 表达，不再对外暴露或接受写入。 */
     interfaceType: varchar('interface_type', { length: 20 }).notNull().default('openai'),
     /** Per-request timeout in seconds; null falls back to the client default. */
     requestTimeoutSeconds: integer('request_timeout_seconds'),
@@ -72,6 +73,50 @@ export const modelServices = pgTable(
     check(
       'model_services_request_timeout_check',
       sql`${table.requestTimeoutSeconds} IS NULL OR (${table.requestTimeoutSeconds} BETWEEN 1 AND 600)`,
+    ),
+  ],
+);
+
+/** One endpoint belonging to a model service; each service has at most one per type. */
+export const modelServiceEndpoints = pgTable(
+  'model_service_endpoints',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'restrict' }),
+    serviceId: uuid('service_id')
+      .notNull()
+      .references(() => modelServices.id, { onDelete: 'cascade' }),
+    /** Wire protocol / capability kind: openai-chat | openai-responses | anthropic | gemini | image-gen | image-edit. */
+    type: varchar('type', { length: 20 }).notNull(),
+    baseUrl: text('base_url').notNull(),
+    /** Preferred chat endpoint of the service (only chat-capable types may set it). */
+    isDefaultChat: boolean('is_default_chat').notNull().default(false),
+    createdAt: createdAtColumn(),
+    updatedAt: updatedAtColumn(),
+  },
+  (table) => [
+    uniqueIndex('model_service_endpoints_service_type_unique').on(table.serviceId, table.type),
+    uniqueIndex('model_service_endpoints_default_chat_unique')
+      .on(table.serviceId)
+      .where(sql`${table.isDefaultChat} = true`),
+    index('model_service_endpoints_service_created_idx').on(
+      table.serviceId,
+      table.createdAt,
+      table.id,
+    ),
+    check(
+      'model_service_endpoints_type_check',
+      sql`${table.type} IN ('openai-chat', 'openai-responses', 'anthropic', 'gemini', 'image-gen', 'image-edit')`,
+    ),
+    check(
+      'model_service_endpoints_base_url_not_blank_check',
+      sql`char_length(btrim(${table.baseUrl})) > 0`,
+    ),
+    check(
+      'model_service_endpoints_default_chat_type_check',
+      sql`${table.isDefaultChat} = false OR ${table.type} IN ('openai-chat', 'openai-responses', 'anthropic', 'gemini')`,
     ),
   ],
 );

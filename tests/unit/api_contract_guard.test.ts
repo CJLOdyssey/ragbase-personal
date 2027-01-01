@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { MODEL_ENDPOINT_TYPES } from '@/lib/model/endpoints';
 import { RETRIEVAL_SETTINGS_FIELDS } from '@/lib/settings/retrieval';
 
 /**
@@ -292,5 +293,109 @@ describe('应用级检索配置契约与实现一致', () => {
     expect(patchBlock).toContain('MODEL_CONFIG_INVALID');
     expect(existsSync(join(ROOT, 'src/app/(app)/settings/retrieval'))).toBe(false);
     expect(existsSync(join(ROOT, 'src/app/(app)/settings/retrieval/page.tsx'))).toBe(false);
+  });
+});
+
+describe('模型服务多端点契约与实现一致', () => {
+  it('ModelServiceEndpoint 契约字段与 ModelServiceEndpointDto 双向一致', () => {
+    const contractFields = contractSchemaFields('ModelServiceEndpoint');
+    const implFields = interfaceFields('src/lib/model/validation.ts', 'ModelServiceEndpointDto');
+    expect(contractFields).toEqual([
+      'id',
+      'type',
+      'base_url',
+      'is_default_chat',
+      'created_at',
+      'updated_at',
+    ]);
+    expect(implFields).toEqual(contractFields);
+  });
+
+  it('ModelService 契约字段与 DTO 双向一致，且不再暴露 base_url / interface_type', () => {
+    const contractFields = contractSchemaFields('ModelService');
+    const implFields = interfaceFields('src/lib/model/validation.ts', 'ModelServiceDto');
+    expect(contractFields.length).toBeGreaterThan(0);
+    expect(implFields.length).toBeGreaterThan(0);
+    expect(contractFields).not.toContain('base_url');
+    expect(contractFields).not.toContain('interface_type');
+    expect(implFields).not.toContain('base_url');
+    expect(implFields).not.toContain('interface_type');
+    expect(contractFields).toContain('endpoints');
+    expect(implFields).toContain('endpoints');
+
+    const problems: string[] = [];
+    const missingInContract = implFields.filter((field) => !contractFields.includes(field));
+    const missingInImpl = contractFields.filter((field) => !implFields.includes(field));
+    if (missingInContract.length > 0)
+      problems.push(`实现有字段但契约缺：${missingInContract.join(', ')}`);
+    if (missingInImpl.length > 0)
+      problems.push(`契约有字段但实现未返回：${missingInImpl.join(', ')}`);
+    expect(problems, problems.join('\n')).toEqual([]);
+  });
+
+  it('端点类型枚举与领域常量一致，契约不再出现 interface_type 三选一', () => {
+    expect(MODEL_ENDPOINT_TYPES).toEqual([
+      'openai-chat',
+      'openai-responses',
+      'anthropic',
+      'gemini',
+      'image-gen',
+      'image-edit',
+    ]);
+    const contract = readFileSync(join(ROOT, CONTRACT), 'utf8');
+    const enumText = `enum: [${MODEL_ENDPOINT_TYPES.join(', ')}]`;
+    const occurrences = contract.split(enumText).length - 1;
+    expect(occurrences, '端点契约 schema 应同时声明响应端点与输入端点枚举').toBeGreaterThanOrEqual(
+      2,
+    );
+    expect(contract).not.toMatch(/^\s+interface_type:\s*$/m);
+    expect(contract).not.toContain('enum: [openai, anthropic, custom]');
+    expect(contract).not.toContain('interface_type');
+    const validation = readFileSync(join(ROOT, 'src/lib/model/validation.ts'), 'utf8');
+    expect(validation).toContain('MODEL_ENDPOINT_TYPES');
+    expect(validation).not.toContain('interface_type');
+    expect(validation).not.toContain('interfaceType');
+  });
+
+  it('创建与更新服务契约声明 endpoints、移除 interface_type，并与校验白名单一致', () => {
+    const postBlock = contractOperationBlock('/model-services', 'post');
+    const patchBlock = contractOperationBlock('/model-services/{id}', 'patch');
+    expect(postBlock).toContain('endpoints');
+    expect(patchBlock).toContain('endpoints');
+    expect(postBlock).not.toContain('interface_type');
+    expect(patchBlock).not.toContain('interface_type');
+    const postSchemaFields =
+      /endpoints:\s*\n\s+type: array\s*\n[\s\S]*?items:\s*\n\s+\$ref: '#\/components\/schemas\/ModelServiceEndpointInput'/.test(
+        postBlock,
+      );
+    expect(
+      postSchemaFields,
+      'POST /model-services 请求体应引用 ModelServiceEndpointInput 数组',
+    ).toBe(true);
+    const validation = readFileSync(join(ROOT, 'src/lib/model/validation.ts'), 'utf8');
+    const configFieldsBlock =
+      /const MODEL_CONFIG_FIELDS = new Set\(\[([\s\S]*?)\]\)/.exec(validation)?.[1] ?? '';
+    expect(configFieldsBlock).toContain("'endpoints'");
+    expect(configFieldsBlock).not.toContain("'interface_type'");
+    expect(interfaceFields('src/lib/model/validation.ts', 'CreateModelServiceInput')).toContain(
+      'endpoints',
+    );
+    expect(interfaceFields('src/lib/model/validation.ts', 'UpdateModelServicePatch')).toEqual(
+      expect.arrayContaining(['endpoints', 'base_url']),
+    );
+  });
+
+  it('拉取模型与连接测试契约声明端点路由且不含旧接口类型话术', () => {
+    const fetchBlock = contractOperationBlock('/model-services/{id}/fetch-models', 'post');
+    expect(fetchBlock).toContain('OpenAI Chat 端点');
+    expect(fetchBlock).toContain('MODEL_CONFIG_INVALID');
+    const testBlock = contractOperationBlock('/model-services/{id}/test', 'post');
+    expect(testBlock).toContain('默认对话端点');
+    expect(testBlock).toContain('暂未接入协议适配');
+    expect(testBlock).toContain('MODEL_CONFIG_INVALID');
+    expect(testBlock).not.toContain('接口类型不支持');
+    expect(fetchBlock).not.toContain('接口类型');
+    const contract = readFileSync(join(ROOT, CONTRACT), 'utf8');
+    expect(contract).not.toContain('尚未配置密钥或接口类型不支持');
   });
 });

@@ -25,7 +25,16 @@ const service: ModelServiceDto = {
   id: '11111111-1111-4111-8111-111111111111',
   provider_key: 'siliconflow',
   display_name: '硅基流动',
-  base_url: 'https://api.siliconflow.cn/v1',
+  endpoints: [
+    {
+      id: '55555555-5555-4555-8555-555555555555',
+      type: 'openai-chat',
+      base_url: 'https://api.siliconflow.cn/v1',
+      is_default_chat: true,
+      created_at: '2026-12-20T04:00:00.000Z',
+      updated_at: '2026-12-20T04:00:00.000Z',
+    },
+  ],
   api_key_last4: 'a9f2',
   status: 'active',
   last_test_status: 'ok',
@@ -112,7 +121,9 @@ describe('model service UI helpers', () => {
     expect(buildCreateServicePayload(newDraft)).toEqual({
       provider_key: 'deepseek',
       display_name: 'DeepSeek',
-      base_url: 'https://api.deepseek.com/v1',
+      endpoints: [
+        { type: 'openai-chat', base_url: 'https://api.deepseek.com/v1', is_default_chat: true },
+      ],
       api_key: 'sk-real-key-value',
     });
 

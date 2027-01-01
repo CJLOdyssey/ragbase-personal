@@ -1,3 +1,7 @@
+import { primaryEndpointBaseUrl, type ModelEndpointType } from '@/lib/model/endpoints';
+
+export type { ModelEndpointType };
+
 export type ModelType = 'chat' | 'embedding' | 'image' | 'rerank';
 export type StoredModelType = ModelType | 'audio' | 'video' | 'speech' | 'transcription';
 
@@ -9,12 +13,20 @@ export interface ModelServiceKeyDto {
   updated_at: string;
 }
 
+export interface ModelServiceEndpointDto {
+  id: string;
+  type: ModelEndpointType;
+  base_url: string;
+  is_default_chat: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface ModelServiceDto {
   id: string;
   provider_key: string;
   display_name: string;
-  base_url: string;
-  interface_type?: 'openai' | 'anthropic' | 'custom' | string;
+  endpoints: ModelServiceEndpointDto[];
   request_timeout_seconds?: number | null;
   stream_enabled?: boolean;
   custom_headers?: Record<string, string>;
@@ -26,6 +38,19 @@ export interface ModelServiceDto {
   keys?: ModelServiceKeyDto[];
   created_at: string;
   updated_at: string;
+}
+
+/** 兼容旧测试夹具/旧响应：只提供 endpoints 或仅提供 base_url 时都可解析出主地址。 */
+export interface ServiceAddressLike {
+  endpoints?: readonly ModelServiceEndpointDto[];
+  base_url?: string;
+}
+
+/** 服务商详情页「API 地址」与品牌识别使用的主地址：默认对话端点优先，其次第一条端点。 */
+export function getServiceBaseUrl(service: ServiceAddressLike): string {
+  const endpoints = service.endpoints ?? [];
+  if (endpoints.length > 0) return primaryEndpointBaseUrl(endpoints);
+  return typeof service.base_url === 'string' ? service.base_url : '';
 }
 
 export interface ModelDto {
@@ -285,13 +310,13 @@ export function getBrandKeyForProvider(name: string, baseUrl?: string | null): s
 }
 
 export function getBrandKeyForService(
-  service: Pick<ModelServiceDto, 'provider_key' | 'display_name' | 'base_url'>,
+  service: Pick<ModelServiceDto, 'provider_key' | 'display_name'> & ServiceAddressLike,
 ): string {
   const direct = getBrandKeyForProvider(service.provider_key);
   if (direct) return direct;
   return getBrandKeyForProvider(
     `${service.display_name} ${service.provider_key}`,
-    service.base_url,
+    getServiceBaseUrl(service),
   );
 }
 
@@ -326,13 +351,14 @@ export function formatPresetOptionLabel(preset: ProviderPreset): string {
 }
 
 export function findPresetByService(
-  service: Pick<ModelServiceDto, 'provider_key' | 'display_name' | 'base_url'>,
+  service: Pick<ModelServiceDto, 'provider_key' | 'display_name'> & ServiceAddressLike,
 ): ProviderPreset | null {
   const direct = getPresetByKey(service.provider_key);
   if (direct) return direct;
-  const byBase = getPresetKeyByBaseUrl(service.base_url);
+  const baseUrl = getServiceBaseUrl(service);
+  const byBase = getPresetKeyByBaseUrl(baseUrl);
   if (byBase) return getPresetByKey(byBase);
-  const brand = getBrandKeyForProvider(service.display_name, service.base_url);
+  const brand = getBrandKeyForProvider(service.display_name, baseUrl);
   return getPresetByKey(brand);
 }
 
@@ -458,13 +484,15 @@ export function buildCreateServicePayload(values: ServiceFormValues) {
   return {
     provider_key: preset?.key ?? 'custom',
     display_name: name,
-    base_url: draft.normalizedBaseUrl,
+    endpoints: [
+      { type: 'openai-chat' as const, base_url: draft.normalizedBaseUrl, is_default_chat: true },
+    ],
     api_key: draft.apiKey,
   };
 }
 
 export function buildUpdateServicePayload(
-  original: Pick<ModelServiceDto, 'display_name' | 'base_url'>,
+  original: Pick<ModelServiceDto, 'display_name'> & ServiceAddressLike,
   values: ServiceFormValues,
   existingLast4?: string | null,
 ) {
@@ -474,7 +502,7 @@ export function buildUpdateServicePayload(
   if (name !== original.display_name) patch.display_name = name;
   if (
     draft.normalizedBaseUrl &&
-    draft.normalizedBaseUrl !== normalizeBaseUrlInput(original.base_url)
+    draft.normalizedBaseUrl !== normalizeBaseUrlInput(getServiceBaseUrl(original))
   ) {
     patch.base_url = draft.normalizedBaseUrl;
   }
@@ -564,7 +592,7 @@ export function filterModels(
 }
 
 export function getMissingPresetModels(
-  service: Pick<ModelServiceDto, 'id' | 'provider_key' | 'display_name' | 'base_url'>,
+  service: Pick<ModelServiceDto, 'id' | 'provider_key' | 'display_name'> & ServiceAddressLike,
   models: readonly ModelDto[],
 ): PresetModel[] {
   const preset = findPresetByService(service);
@@ -684,12 +712,6 @@ export const MODEL_CAP_OPTIONS = [
   { value: 'vision', label: '视觉' },
   { value: 'video', label: '视频' },
   { value: 'free', label: '免费' },
-] as const;
-
-export const SERVICE_INTERFACE_OPTIONS = [
-  { value: 'openai', label: 'OpenAI 兼容' },
-  { value: 'anthropic', label: 'Anthropic' },
-  { value: 'custom', label: '自定义' },
 ] as const;
 
 export function getModelKindLabel(kind: string): string {
@@ -824,13 +846,6 @@ export function getServiceAvatarText(name: string): string {
   if (/[\u4e00-\u9fff]/.test(first)) return first;
   const ascii = trimmed.replace(/[^A-Za-z0-9]/g, '');
   return (ascii.slice(0, 2) || first).toUpperCase();
-}
-
-/** 服务商配置的接口类型（缺省视为 openai）。 */
-export function getServiceInterfaceType(service: Pick<ModelServiceDto, 'interface_type'>): string {
-  return service.interface_type === 'anthropic' || service.interface_type === 'custom'
-    ? service.interface_type
-    : 'openai';
 }
 
 /** 按 model.group 分组，保持模型原有相对顺序。 */

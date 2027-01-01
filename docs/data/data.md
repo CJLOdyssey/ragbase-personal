@@ -26,7 +26,7 @@
 
 数据库：PostgreSQL 19.0 + pgvector 1.0.0（版本核验日期 2026-12-22）。ORM：Drizzle。所有表主键默认 `uuid`（`gen_random_uuid()`），时间默认 `timestamptz`。字段名使用 `snake_case`，接口 JSON 也保持 `snake_case`。
 
-实现与迁移基线（2026-12-28 复核）：Drizzle schema 位于 `src/lib/db/schema/`（按 domain 分模块，由 `index.ts` 聚合），迁移文件位于 `src/lib/db/migrations/`，Drizzle 配置为 `drizzle.config.ts`。当前已落地 **24 个迁移**（`0000_enable_pgvector` … `0023_index_enrichment_versions_confidence`），在全新 PostgreSQL 19.0 + pgvector 1.0.0 上创建 **28 张表**（`pg_tables` 实测，含 `audit_logs`、`index_versions`）、**59 个显式索引**（`pg_indexes` 排除主键实测）、全部命名 CHECK 约束与 20 个 `updated_at` 触发器。Better Auth 1.7.31 认证表与独立的注销验证码表 `account_deletion_codes` 已在 T03 随迁移落地；`0005` 修正文件夹同父目录唯一索引，物理字段与逻辑契约的映射见第 2 节及第 9 节。历史基线快照：迁移 `0026` 已删除 `model_bindings` 表，长期记忆相关表/字段已随功能体系 §9 移出当前个人版并待清理；后续迁移以 `src/lib/db/migrations/` 为准。
+实现与迁移基线（2026-12-28 复核）：Drizzle schema 位于 `src/lib/db/schema/`（按 domain 分模块，由 `index.ts` 聚合），迁移文件位于 `src/lib/db/migrations/`，Drizzle 配置为 `drizzle.config.ts`。当前已落地 **31 个迁移**（`0000_enable_pgvector` … `0030_model_service_endpoints`），在全新 PostgreSQL 19.0 + pgvector 1.0.0 上创建 **30 张表**（`pg_tables` 实测）、**94 个索引**（`pg_indexes` 含主键实测）、全部命名 CHECK 约束与 21 个 `updated_at` 触发器（2027-01-01 迁移集成测试实测）。Better Auth 1.7.31 认证表与独立的注销验证码表 `account_deletion_codes` 已在 T03 随迁移落地；`0005` 修正文件夹同父目录唯一索引，物理字段与逻辑契约的映射见第 2 节及第 9 节。历史基线快照：迁移 `0026` 已删除 `model_bindings` 表，长期记忆相关表/字段已随功能体系 §9 移出当前个人版并待清理；后续迁移以 `src/lib/db/migrations/` 为准。
 
 ### 1. 通用约束
 
@@ -293,7 +293,7 @@
 | user_id | uuid | NOT NULL | |
 | provider_key | varchar(40) | NOT NULL | 如 `amd`、`teleai`、`custom` |
 | display_name | varchar(80) | NOT NULL | 用户可见名称 |
-| base_url | text | NOT NULL | 服务地址，服务端校验 URL 合法性 |
+| base_url | text | NOT NULL | 已废弃（迁移 0030）：端点迁至 `model_service_endpoints`，本列仅作默认对话端点兼容镜像；服务端校验 URL 合法性 |
 | api_key_ciphertext | text | NOT NULL | AES-256-GCM 密文，实现格式 `v1.<iv base64url>.<tag base64url>.<ciphertext base64url>`（12 字节随机 IV、16 字节 tag，AAD `ragbase:model_api_key:v1`）；主密钥来自 KMS/`APP_ENCRYPTION_KEY`（base64 32 字节）；任何接口/日志不返回密文或明文 |
 | api_key_last4 | varchar(4) | NOT NULL | 仅用于展示掩码（API Key 最后 4 个字符）；接口仅返回该字段 |
 | status | varchar(20) | NOT NULL DEFAULT 'active' | `active` / `disabled` |
@@ -302,8 +302,25 @@
 | last_test_error | text | NULL | 固定映射后的脱敏中文错误摘要，最多 500 字符；不保存上游响应体、请求头或密钥；成功测试清空，更新 `base_url` 或 `api_key` 时连同 `last_test_status`/`last_test_at` 重置 |
 | created_at / updated_at | timestamptz | NOT NULL | |
 | deleted_at | timestamptz | NULL | |
+| request_timeout_seconds / stream_enabled / custom_headers | int / bool / jsonb | 见迁移 0024 | 单次上游请求超时、流式开关与自定义请求头 |
 
 索引：`INDEX(user_id, created_at)`、`UNIQUE(user_id, provider_key, base_url) WHERE deleted_at IS NULL`。
+
+说明：迁移 0030 起 `interface_type` 列不再对外暴露（仅保留为兼容镜像，已加废弃注释）；服务商端点改由 `model_service_endpoints` 表达，旧 `base_url` 列仅作默认对话端点地址的兼容镜像（写入端点时同步回写）。
+
+#### model_service_endpoints
+
+| 字段 | 类型 | 约束 | 说明 |
+|---|---|---|---|
+| id | uuid | PK | |
+| user_id | uuid | FK users.id NOT NULL | `ON DELETE RESTRICT` |
+| service_id | uuid | FK model_services.id NOT NULL | `ON DELETE CASCADE` |
+| type | varchar(20) | NOT NULL, CHECK | `openai-chat` / `openai-responses` / `anthropic` / `gemini` / `image-gen` / `image-edit`；同一 `service_id` 每类型至多一条 |
+| base_url | text | NOT NULL, CHECK 非空白 | 端点根地址（去末尾斜杠，仅 http/https，无用户信息/查询串/片段） |
+| is_default_chat | boolean | NOT NULL DEFAULT false, CHECK | 仅对话类端点（`openai-chat` / `openai-responses` / `anthropic` / `gemini`）可设为 true；同一 `service_id` 至多一条默认对话端点 |
+| created_at / updated_at | timestamptz | NOT NULL | `updated_at` 由 `trg_model_service_endpoints_updated_at` 维护 |
+
+索引：`UNIQUE(service_id, type)`、`UNIQUE(service_id) WHERE is_default_chat = true`、`INDEX(service_id, created_at, id)`。迁移 0030 将既有非空 `model_services.base_url` 回填为一条 `openai-chat` 默认对话端点（不按旧 `interface_type` 映射）；无端点行的旧数据在服务层读取时回落合成一条 `openai-chat` 默认端点，写入时始终落真实行。
 
 #### models
 
@@ -325,7 +342,7 @@
 
 原账户级默认模型绑定表已随迁移 `0026_remove_model_bindings_and_auto_model` 删除并回填知识库 `embedding_model_id`；旧 `/api/v1/model-bindings`、`fallback_chat` 与 `resolveBoundModel` 已移除，不再存在。
 
-实现语义补充（历史）：`model_services` 活跃记录上限 20、`models` 活跃记录上限 100（超限 `QUOTA_EXCEEDED`）；`model_services` 的 `(provider_key, base_url)` 部分唯一约束与 `models` 的 `(service_id, name, model_type)` 部分唯一约束仅约束未删除记录。`api_key_ciphertext` 使用 `encryption.ts` 的 AES-256-GCM envelope；解密或加密失败统一 `ENCRYPTION_FAILED`（500）。`models`/`model_services` 删除均为软删除且不提供恢复；被未删除知识库 `embedding_model_id` 或数据集引用时禁止删除或停用并返回 `MODEL_IN_USE`（409，`details.knowledge_base_ids`）。首次登录预设写入复用已存在 `(user_id, provider_key, base_url)` 服务商。
+实现语义补充（历史）：`model_services` 活跃记录上限 20、`models` 活跃记录上限 100（超限 `QUOTA_EXCEEDED`）；`model_services` 的 `(provider_key, base_url)` 部分唯一约束与 `models` 的 `(service_id, name, model_type)` 部分唯一约束仅约束未删除记录；迁移 0030 起服务层唯一性按「`provider_key` + 默认对话端点地址」判断（旧列 `base_url` 镜像保持同步）。`api_key_ciphertext` 使用 `encryption.ts` 的 AES-256-GCM envelope；解密或加密失败统一 `ENCRYPTION_FAILED`（500）。`models`/`model_services` 删除均为软删除且不提供恢复；被未删除知识库 `embedding_model_id` 或数据集引用时禁止删除或停用并返回 `MODEL_IN_USE`（409，`details.knowledge_base_ids`）。首次登录预设写入复用已存在 `(user_id, provider_key, base_url)` 服务商。
 
 ### 6. 对话与检索
 
@@ -600,6 +617,7 @@ API 语义：`GET/PATCH /api/v1/settings/retrieval` 仅读写当前用户行；�
 | `import_jobs` | `import_jobs_user_kb_created_idx`、`import_jobs_user_status_idx` |
 | `index_versions` | `index_versions_document_version_unique`、`index_versions_user_document_idx` |
 | `model_services` | `model_services_user_created_idx`、`model_services_user_provider_url_unique`（partial） |
+| `model_service_endpoints` | `model_service_endpoints_service_type_unique`、`model_service_endpoints_default_chat_unique`（partial: `WHERE is_default_chat = true`）、`model_service_endpoints_service_created_idx` |
 | `models` | `models_service_name_type_unique`（partial）、`models_user_service_idx` |
 | `model_bindings` | `model_bindings_user_binding_unique` |
 | `chat_sessions` | `chat_sessions_user_updated_idx`（partial） |
@@ -625,6 +643,7 @@ API 语义：`GET/PATCH /api/v1/settings/retrieval` 仅读写当前用户行；�
 | `chunks` | `chunks_chunk_index_check`（≥0）、`chunks_token_count_check`（NULL 或 ≥0）、`chunks_index_status_check`（`pending`/`indexed`/`stale`/`failed`）、`chunks_content_hash_not_blank_check`（长度 64） |
 | `import_jobs` | `import_jobs_source_type_check`、`import_jobs_status_check`、`import_jobs_stage_check`、`import_jobs_progress_check`（0–100）、`import_jobs_retry_count_check`（0–2） |
 | `model_services` | `model_services_status_check`、`model_services_last_test_status_check`、`model_services_provider_key_not_blank_check`、`model_services_display_name_not_blank_check`、`model_services_base_url_not_blank_check` |
+| `model_service_endpoints` | `model_service_endpoints_type_check`（六种端点类型）、`model_service_endpoints_base_url_not_blank_check`、`model_service_endpoints_default_chat_type_check`（`is_default_chat = false` 或对话类端点） |
 | `models` | `models_model_type_check`（`chat`/`embedding`/`image`/`rerank`）、`models_name_not_blank_check` |
 | `model_bindings` | `model_bindings_binding_key_check`（`chat`/`embedding`/`fallback_chat`） |
 | `chat_sessions` | `chat_sessions_status_check`、`chat_sessions_title_not_blank_check` |
@@ -642,13 +661,13 @@ API 语义：`GET/PATCH /api/v1/settings/retrieval` 仅读写当前用户行；�
 #### 9.4 外键与删除行为
 
 - `user_id` 外键：除 `users`、`accounts`、`sessions`、`verifications`、`site_config`、`audit_logs` 外，所有业务表均以 `ON DELETE RESTRICT` 引用 `users(id)`（包括 `memory_settings`、`user_settings` 的 `user_id` 主键、`account_deletion_codes.user_id` 与 `cleanup_jobs.user_id`）；`accounts.user_id` 与 `sessions.user_id` 为 `ON DELETE CASCADE`（认证库会话/账号记录随用户行清理）；`site_config.updated_by` 为 `ON DELETE SET NULL`。账号注销走应用层匿名化/软删除与后台清理，不依赖级联物理删除用户行。
-- 资源层级：`collections.kb_id`、`documents.kb_id`、`collections.parent_id`、`chunks.document_id`、`chat_runs.session_id`、`models.service_id` 为 `ON DELETE CASCADE`；`documents.collection_id`、`import_jobs.document_id`、`knowledge_bases.embedding_model_id`、`site_config.updated_by` 为 `ON DELETE SET NULL`；`model_bindings.model_id` 为 `ON DELETE RESTRICT`。
+- 资源层级：`collections.kb_id`、`documents.kb_id`、`collections.parent_id`、`chunks.document_id`、`chat_runs.session_id`、`models.service_id`、`model_service_endpoints.service_id` 为 `ON DELETE CASCADE`；`model_service_endpoints.user_id` 为 `ON DELETE RESTRICT`；`documents.collection_id`、`import_jobs.document_id`、`knowledge_bases.embedding_model_id`、`site_config.updated_by` 为 `ON DELETE SET NULL`；`model_bindings.model_id` 为 `ON DELETE RESTRICT`。
 - 历史/审计快照列不设外键：`chat_runs.model_id`、`retrieval_logs.session_id`、`retrieval_logs.run_id`、`memories.source_run_id`、`feedbacks.run_id`、`audit_logs.actor_user_id`、`audit_logs.target_user_id` 保持可空 UUID 快照，避免源记录物理删除后丢失历史证据。
 
 #### 9.5 `updated_at` 触发器
 
 - 函数：`set_updated_at()`（`NEW.updated_at := now(); RETURN NEW;`）。
-- 触发器（20 个）：`trg_users_updated_at`、`trg_site_config_updated_at`、`trg_knowledge_bases_updated_at`、`trg_collections_updated_at`、`trg_documents_updated_at`、`trg_chunks_updated_at`、`trg_import_jobs_updated_at`、`trg_cleanup_jobs_updated_at`、`trg_model_services_updated_at`、`trg_models_updated_at`、`trg_model_bindings_updated_at`、`trg_chat_sessions_updated_at`、`trg_chat_runs_updated_at`、`trg_memories_updated_at`、`trg_memory_settings_updated_at`、`trg_user_settings_updated_at`、`trg_feedbacks_updated_at`、`trg_accounts_updated_at`、`trg_sessions_updated_at`、`trg_verifications_updated_at`。
+- 触发器（21 个）：`trg_users_updated_at`、`trg_site_config_updated_at`、`trg_knowledge_bases_updated_at`、`trg_collections_updated_at`、`trg_documents_updated_at`、`trg_chunks_updated_at`、`trg_import_jobs_updated_at`、`trg_cleanup_jobs_updated_at`、`trg_model_services_updated_at`、`trg_model_service_endpoints_updated_at`、`trg_models_updated_at`、`trg_model_bindings_updated_at`、`trg_chat_sessions_updated_at`、`trg_chat_runs_updated_at`、`trg_memories_updated_at`、`trg_memory_settings_updated_at`、`trg_user_settings_updated_at`、`trg_feedbacks_updated_at`、`trg_accounts_updated_at`、`trg_sessions_updated_at`、`trg_verifications_updated_at`。
 - 无 `updated_at` 列的表（`retrieval_logs`、`usage_events`、`backup_jobs`、`idempotency_keys`、`audit_logs`）不建该触发器。
 <!-- source: docs/data/data.md -->
 ## 2. 数据库变更与数据访问（原 database_change_standards.md）
@@ -760,12 +779,13 @@ API 语义：`GET/PATCH /api/v1/settings/retrieval` 仅读写当前用户行；�
   13. `0023_index_enrichment_versions_confidence.sql`：`chat_runs` 新增 `confidence_json`（回答置信度快照，可空）；新增 `index_versions` 表（文档级索引版本快照：`version_no` 文档内唯一、`restored_from_version`、`chunk_count`、`parse_config_json`、`chunks_json`，含 `chunk_index/text/token_count/tags/metadata_json/enabled/content_hash/embedding_text/index_status`）及 `(user_id, document_id, version_no DESC)` 索引；新增部分索引 `chunks_auto_index_source_idx` 加速索引增强行按 `auto_index_source_chunk` 回链。`chunks_json` 保存 `embedding::text`（halfvec 字面量），回滚时以 `::halfvec(2048)` 参数化回写，保证检索分数可复现。
   14. `0024_model_service_cherry_fields.sql`：模型服务回流字段——`model_services` 增 `interface_type`（CHECK openai/anthropic/custom）、`request_timeout_seconds`、`stream_enabled`、`custom_headers`；`models` 增 `model_group`、`display_name`、`model_kinds`、`context_window`、`max_output_tokens`；新增 `model_service_keys` 表（多 API 密钥，含 `trg_model_service_keys_updated_at` 触发器与 `model_service_keys_service_idx` 索引）并回填旧单密钥。
   15. `0028_user_retrieval_settings.sql`：新增 `user_retrieval_settings` 表（11 项应用级检索字段 + `updated_at`，`user_id` 主键、两个可空模型外键 `ON DELETE SET NULL` 与 7 个 CHECK 约束），缺省无行时由服务层回落 `config.rag`；属新建空表 Expand 变更，回滚优先保留空表或应用代码忽略，必要时备份后 `DROP TABLE user_retrieval_settings`。
+  16. `0030_model_service_endpoints.sql`：新增 `model_service_endpoints` 表（多端点：`service_id`、`type`、`base_url`、`is_default_chat`，含 3 个 CHECK、3 个显式索引与 `trg_model_service_endpoints_updated_at` 触发器），将既有非空 `model_services.base_url` 回填为 `openai-chat` 默认对话端点；旧 `base_url`/`interface_type` 列暂保留作兼容镜像并加废弃注释（Expand 变更，不锁旧表已有行；回滚优先回退应用代码并保留新表）。
 - `npm run db:migrate` 读取 `config/.env.local`（非生产环境，或 `CONFIG_ENV_FILE` 指定文件）中的校验后配置；连接后校验 PostgreSQL 主版本必须为 19，获取会话级 advisory lock `842736251` 防止并发迁移竞争，调用 Drizzle 迁移器记录到 `drizzle.__drizzle_migrations`，最后校验 `vector` 扩展版本为 `1.0.0`。重复执行由迁移表保护，不重复建对象。
 - 每个迁移文件头部均写有目的、影响对象、锁风险、回滚/前滚说明、验证查询与数据字典更新说明；已提交或已应用迁移不可修改/删除，只能追加前向迁移（即使是注释变更也会改变迁移哈希，禁止对已发布文件做“只改注释”的修改）。
 
 #### 9.2 验证、回滚与前滚
 
-- 全新环境验证：准备 PostgreSQL 19 空库并安装 pgvector 1.0.0，执行 `npm run db:migrate`，应输出 `25/25 applied`（29 张表、60 个显式索引、21 个 `updated_at` 触发器）；再次执行仍输出 `24/24 applied` 且对象数量不变。
+- 全新环境验证：准备 PostgreSQL 19 空库并安装 pgvector 1.0.0，执行 `npm run db:migrate`，应输出 `31/31 applied`（30 张表、94 个 `pg_indexes`（含主键）、21 个 `updated_at` 触发器）；再次执行仍输出 `31/31 applied` 且对象数量不变。
 - 独立集成测试：`TEST_DATABASE_URL` 必须指向数据库名包含 `test` 的专用测试库；`npm run test:integration` 会清理专用库后验证迁移、表/索引/触发器目录（含 T03 认证表与注销验证码表）、约束/部分唯一索引、`updated_at` 触发器、2048 维 `halfvec` 读写与 HNSW/GIN 查询计划、重复迁移幂等；认证集成测试另在同一测试库验证真实迁移、Redis 限流与本地 SMTP sink 的完整验证码登录链路。测试前需由管理员在测试库预先 `CREATE EXTENSION vector`。
 - 前滚（首选）：对已运行环境的修正，使用新序号迁移文件，先备份，再执行 `npm run db:migrate`；结构加列/加索引优先可空/带默认值/非阻塞方式，长回填拆后台任务。
 - 回滚：禁止直接删除已写入业务数据来逆向迁移；优先回滚应用代码并保留兼容结构，或恢复迁移前备份并评估数据丢失范围。仅在一次性开发/测试环境可按 `docs/data/data.md` 第 9 节清理 public 对象与 `drizzle` schema 后重跑完整迁移链。

@@ -2,7 +2,7 @@ import 'server-only';
 import { eq } from 'drizzle-orm';
 import { getServerConfig } from '@/lib/config/server';
 import { getDb } from '@/lib/db/client';
-import { auditLogs, models, modelServices, users } from '@/lib/db/schema';
+import { auditLogs, models, modelServiceEndpoints, modelServices, users } from '@/lib/db/schema';
 import { encryptApiKey, getApiKeyLast4 } from './encryption';
 import type { ModelType } from './validation';
 import { normalizeBaseUrl } from './validation';
@@ -158,6 +158,13 @@ export async function initializeDefaultModelsForNewUser(
         if (!created) {
           throw new Error('Failed to initialize preset model service');
         }
+        await tx.insert(modelServiceEndpoints).values({
+          userId,
+          serviceId: created.id,
+          type: 'openai-chat',
+          baseUrl: spec.baseUrl,
+          isDefaultChat: true,
+        });
         service = {
           id: created.id,
           providerKey: spec.providerKey,

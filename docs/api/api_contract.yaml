@@ -346,11 +346,57 @@ components:
           type: string
           format: date-time
           nullable: true
+    ModelServiceEndpoint:
+      type: object
+      additionalProperties: false
+      required: [id, type, base_url, is_default_chat, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        type:
+          type: string
+          enum: [openai-chat, openai-responses, anthropic, gemini, image-gen, image-edit]
+          description: 端点协议/类型；同一服务商每类型至多一个端点
+        base_url:
+          type: string
+          format: uri
+          maxLength: 500
+          description: 端点根地址，仅允许 http/https，不含用户名密码、查询串或片段，返回时去除末尾斜杠
+        is_default_chat:
+          type: boolean
+          description: 是否为默认可对话端点（仅对话类端点可设为 true，同一服务商至多一个）
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    ModelServiceEndpointInput:
+      type: object
+      additionalProperties: false
+      required: [type, base_url]
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: 更新服务商端点时携带现有端点 id 表示原地更新；缺省表示新增端点
+        type:
+          type: string
+          enum: [openai-chat, openai-responses, anthropic, gemini, image-gen, image-edit]
+        base_url:
+          type: string
+          format: uri
+          maxLength: 500
+          description: 端点根地址，仅允许 http/https，不含用户名密码、查询串或片段
+        is_default_chat:
+          type: boolean
+          description: 设为默认对话端点；缺省且存在对话类端点时自动把第一条对话类端点设为默认
     ModelService:
       type: object
       additionalProperties: false
       required:
-        [id, provider_key, display_name, base_url, interface_type, request_timeout_seconds, stream_enabled, custom_headers, api_key_last4, status, last_test_status, last_test_at, last_test_error, keys, created_at, updated_at]
+        [id, provider_key, display_name, endpoints, request_timeout_seconds, stream_enabled, custom_headers, api_key_last4, status, last_test_status, last_test_at, last_test_error, keys, created_at, updated_at]
       properties:
         id:
           type: string
@@ -364,15 +410,12 @@ components:
           type: string
           minLength: 1
           maxLength: 80
-        base_url:
-          type: string
-          format: uri
-          maxLength: 500
-          description: 仅允许 http/https，不含用户名密码、查询串或片段，返回时去除末尾斜杠
-        interface_type:
-          type: string
-          enum: [openai, anthropic, custom]
-          description: 接口类型
+        endpoints:
+          type: array
+          maxItems: 6
+          items:
+            $ref: '#/components/schemas/ModelServiceEndpoint'
+          description: 多端点列表（按创建时间升序）；旧数据迁移后为一条默认对话的 openai-chat 端点
         request_timeout_seconds:
           type: integer
           nullable: true
@@ -4411,7 +4454,7 @@ paths:
     post:
       tags: [model]
       summary: 添加模型服务商
-      description: 请求体字段严格校验并拒绝未知字段；同一用户未删除记录中 (provider_key, base_url) 唯一，重复返回 409 CONFLICT；最多 20 个服务商，越过上限返回 409 QUOTA_EXCEEDED；Key 使用 AES-256-GCM 加密入库，响应与日志仅包含 api_key_last4。
+      description: 请求体字段严格校验并拒绝未知字段；必须提供 endpoints 或兼容旧客户端的 base_url（二选一：base_url 等价于一条默认对话的 openai-chat 端点；同时提供返回 400 MODEL_CONFIG_INVALID）；端点类型不可重复、至多一个 is_default_chat 且仅对话类端点可设，存在对话类端点但未指定默认时自动取第一条对话类端点；同一用户未删除记录中 (provider_key, 默认对话端点地址) 唯一，重复返回 409 CONFLICT；最多 20 个服务商，越过上限返回 409 QUOTA_EXCEEDED；Key 使用 AES-256-GCM 加密入库，响应与日志仅包含 api_key_last4；不再接受已废弃的接口类型字段。
       requestBody:
         required: true
         content:
@@ -4419,7 +4462,7 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              required: [provider_key, display_name, base_url]
+              required: [provider_key, display_name]
               properties:
                 provider_key:
                   type: string
@@ -4430,22 +4473,25 @@ paths:
                   type: string
                   minLength: 1
                   maxLength: 80
+                endpoints:
+                  type: array
+                  minItems: 1
+                  maxItems: 6
+                  items:
+                    $ref: '#/components/schemas/ModelServiceEndpointInput'
+                  description: 多端点列表（首版至少一条；每类型至多一条）
                 base_url:
                   type: string
                   format: uri
                   maxLength: 500
-                  description: 仅允许 http/https，拒绝用户名密码、查询串与片段，保存时去除末尾斜杠
+                  deprecated: true
+                  description: 兼容旧客户端：省略 endpoints 时等价于一条默认对话的 openai-chat 端点；与 endpoints 互斥
                 api_key:
                   type: string
                   writeOnly: true
                   minLength: 8
                   maxLength: 512
                   description: 可省略（服务商先建后补密钥）；提供时不可包含空白字符，响应、审计与日志均不回显完整值
-                interface_type:
-                  type: string
-                  enum: [openai, anthropic, custom]
-                  default: openai
-                  description: 接口类型；anthropic 仅保存配置，协议适配接入前调用会返回 MODEL_CONFIG_INVALID
                 request_timeout_seconds:
                   type: integer
                   minimum: 1
@@ -4488,7 +4534,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '409':
-          description: provider_key + base_url 已存在（CONFLICT）或服务商数量已达上限（QUOTA_EXCEEDED）
+          description: provider_key + 默认对话端点地址已存在（CONFLICT）或服务商数量已达上限（QUOTA_EXCEEDED）
           content:
             application/json:
               schema:
@@ -4498,8 +4544,8 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     patch:
       tags: [model]
-      summary: 编辑服务商（密钥可选更新）
-      description: 至少提供一个可修改字段，拒绝未知字段与 provider_key；更新 base_url 或 api_key 会重置连接测试状态为 untested 并清空测试时间/错误；仅 api_key 变化时写 model.api_key_update 审计（operation=rotate），不含密钥；将 status 设为 disabled 前会校验其模型未被知识库引用，存在引用返回 409 MODEL_IN_USE。
+      summary: 编辑服务商（密钥/端点可选更新）
+      description: 至少提供一个可修改字段，拒绝未知字段与 provider_key；endpoints 传数组时按全量替换处理（携带现有端点 id 原地更新、不带 id 新增、未出现的现有端点删除，未知 id 返回 400 MODEL_CONFIG_INVALID）；兼容旧客户端的 base_url 等价于修改默认对话端点地址（与 endpoints 互斥）；端点或 base_url 变化会同步更新兼容镜像列并重置连接测试状态为 untested、清空测试时间/错误；仅 api_key 变化时写 model.api_key_update 审计（operation=rotate），不含密钥；将 status 设为 disabled 前会校验其模型未被知识库引用，存在引用返回 409 MODEL_IN_USE。
       requestBody:
         required: true
         content:
@@ -4513,11 +4559,19 @@ paths:
                   type: string
                   minLength: 1
                   maxLength: 80
+                endpoints:
+                  type: array
+                  minItems: 1
+                  maxItems: 6
+                  items:
+                    $ref: '#/components/schemas/ModelServiceEndpointInput'
+                  description: 端点全量替换列表（带 id 更新、不带 id 新增、缺省删除；类型唯一、至多一个默认对话端点）
                 base_url:
                   type: string
                   format: uri
                   maxLength: 500
-                  description: 仅允许 http/https，拒绝用户名密码、查询串与片段
+                  deprecated: true
+                  description: 兼容旧客户端：等价于修改默认对话端点地址（无端点时补建 openai-chat 默认端点）；与 endpoints 互斥
                 api_key:
                   type: string
                   writeOnly: true
@@ -4527,9 +4581,6 @@ paths:
                 status:
                   type: string
                   enum: [active, disabled]
-                interface_type:
-                  type: string
-                  enum: [openai, anthropic, custom]
                 request_timeout_seconds:
                   type: integer
                   minimum: 1
@@ -4784,7 +4835,7 @@ paths:
     post:
       tags: [model]
       summary: 拉取上游模型列表
-      description: 使用当前主密钥请求上游 GET {base_url}/models（遵循服务商的超时与自定义请求头），把尚未登记的模型以文本/对话类型（按模型 ID 前缀分组）导入；服务商未配置密钥或接口类型为 anthropic 时返回 400 MODEL_CONFIG_INVALID；上游失败返回 503 MODEL_UNAVAILABLE；超过模型上限返回 409 QUOTA_EXCEEDED。
+      description: 使用当前主密钥向服务商的 OpenAI Chat 端点请求上游 GET {base_url}/models（遵循服务商的超时与自定义请求头），把尚未登记的模型以文本/对话类型（按模型 ID 前缀分组）导入；服务商未配置密钥或未配置 OpenAI Chat 端点时返回 400 MODEL_CONFIG_INVALID；上游失败返回 503 MODEL_UNAVAILABLE；超过模型上限返回 409 QUOTA_EXCEEDED。
       responses:
         '200':
           description: 拉取结果
@@ -4810,7 +4861,7 @@ paths:
                       type: string
                       format: uuid
         '400':
-          description: 尚未配置密钥或接口类型不支持（MODEL_CONFIG_INVALID / VALIDATION_FAILED）
+          description: 尚未配置密钥或未配置 OpenAI Chat 端点（MODEL_CONFIG_INVALID）
           content:
             application/json:
               schema:
@@ -4849,7 +4900,7 @@ paths:
     post:
       tags: [model]
       summary: 测试服务商连接
-      description: 直接向对应上游发起单次 OpenAI 兼容请求，不自动重试，默认总超时 30 秒；对话模型发送 max_tokens=16（teleai 使用 max_completion_tokens=16），Embedding 发送 dimensions=2048 并校验向量维度与数值，Rerank 发送 POST /rerank（query=ping、documents=[ping]、top_n=1）并校验 results 中的 index 与 relevance_score。提供 model_id 时测试指定模型（可测试已禁用的模型，但服务商须归属当前用户且未删除）；省略 model_id 时按 model_type 自动选择该服务商下首个已启用对应类型模型；两者都提供时类型必须一致；两者都未提供返回 400。上游业务失败以 HTTP 200 返回 ok=false 与固定脱敏 error_code/message，并持久化 last_test_status=failed 与 ≤500 字符的 last_test_error；成功持久化 last_test_status=ok 并清空错误；接口与日志不回显密钥、上游响应体或请求头。
+      description: 按模型类型路由到所选端点后直接向上游发起单次 OpenAI 兼容请求，不自动重试，默认总超时 30 秒（对话/图片理解走默认对话端点，嵌入/重排走 OpenAI Chat 端点；所选端点非 openai-chat 协议时返回 ok=false、error_code=MODEL_CONFIG_INVALID「暂未接入协议适配」，不回落到其它端点）；对话模型发送 max_tokens=16（teleai 使用 max_completion_tokens=16），Embedding 发送 dimensions=2048 并校验向量维度与数值，Rerank 发送 POST /rerank（query=ping、documents=[ping]、top_n=1）并校验 results 中的 index 与 relevance_score。提供 model_id 时测试指定模型（可测试已禁用的模型，但服务商须归属当前用户且未删除）；省略 model_id 时按 model_type 自动选择该服务商下首个已启用对应类型模型；两者都提供时类型必须一致；两者都未提供返回 400。上游业务失败以 HTTP 200 返回 ok=false 与固定脱敏 error_code/message，并持久化 last_test_status=failed 与 ≤500 字符的 last_test_error；成功持久化 last_test_status=ok 并清空错误；接口与日志不回显密钥、上游响应体或请求头。
       parameters:
         - $ref: '#/components/parameters/ResourceId'
       requestBody:

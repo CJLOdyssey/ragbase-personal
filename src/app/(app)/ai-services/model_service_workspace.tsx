@@ -14,6 +14,7 @@ import {
   getModelCaps,
   getModelKindLabel,
   getModelKinds,
+  getServiceBaseUrl,
   groupModelsByGroup,
   isServiceActive,
   modelReferenceBlockedMessage,
@@ -144,6 +145,7 @@ export function ModelServiceWorkspace({
     () => services.find((service) => service.id === selectedServiceId) ?? null,
     [services, selectedServiceId],
   );
+  const selectedBaseUrl = selectedService ? getServiceBaseUrl(selectedService) : '';
 
   const serviceModels = useMemo(
     () => (selectedService ? models.filter((item) => item.service_id === selectedService.id) : []),
@@ -158,13 +160,13 @@ export function ModelServiceWorkspace({
   useEffect(() => {
     queueMicrotask(() => {
       setRevealKey(false);
-      setHostDraft(selectedService?.base_url ?? '');
+      setHostDraft(selectedBaseUrl);
       setSearchOpen(false);
       setMQuery('');
       setFilterOpen(false);
       setFilterTab('all');
     });
-  }, [selectedService?.id, selectedService?.base_url]);
+  }, [selectedService?.id, selectedBaseUrl]);
 
   useEffect(() => {
     if (!pendingEditModelId) return;
@@ -377,19 +379,19 @@ export function ModelServiceWorkspace({
   async function commitHost() {
     if (!selectedService || hostBusy) return;
     const raw = hostDraft.trim();
-    if (!raw || raw === selectedService.base_url) {
-      setHostDraft(selectedService.base_url);
+    if (!raw || raw === selectedBaseUrl) {
+      setHostDraft(selectedBaseUrl);
       return;
     }
     const validation = validateBaseUrlInput(raw);
     if (validation) {
-      setHostDraft(selectedService.base_url);
+      setHostDraft(selectedBaseUrl);
       showToast(validation, 'error');
       return;
     }
     const normalized = normalizeBaseUrlInput(raw);
-    if (normalized === selectedService.base_url) {
-      setHostDraft(selectedService.base_url);
+    if (normalized === selectedBaseUrl) {
+      setHostDraft(selectedBaseUrl);
       return;
     }
     setHostBusy(true);
@@ -401,7 +403,7 @@ export function ModelServiceWorkspace({
       await refreshAll();
       showToast('API 地址已保存', 'success');
     } catch (error) {
-      setHostDraft(selectedService.base_url);
+      setHostDraft(selectedBaseUrl);
       showToast(modelServiceErrorText(error, '保存 API 地址失败'), 'error');
     } finally {
       setHostBusy(false);

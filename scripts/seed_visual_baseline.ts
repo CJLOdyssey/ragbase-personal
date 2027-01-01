@@ -155,6 +155,11 @@ async function main(): Promise<void> {
       ],
     );
     await client.query(
+      `INSERT INTO model_service_endpoints (id, user_id, service_id, type, base_url, is_default_chat, created_at, updated_at)
+       VALUES (gen_random_uuid(), $1, $2, 'openai-chat', 'https://api.deepseek.com/v1', true, $3, $4)`,
+      [userId, VISUAL_IDS.service, iso(hoursBefore(anchor, 72)), anchorIso],
+    );
+    await client.query(
       `INSERT INTO model_service_keys (id, user_id, service_id, api_key_ciphertext, api_key_last4, enabled, created_at, updated_at)
        VALUES (gen_random_uuid(), $1, $2, $3, 'a9f2', true, $4, $5)`,
       [userId, VISUAL_IDS.service, apiKeyCiphertext, iso(hoursBefore(anchor, 72)), anchorIso],

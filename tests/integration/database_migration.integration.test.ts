@@ -35,6 +35,7 @@ const EXPECTED_TABLES = [
   'knowledge_bases',
   'memories',
   'memory_settings',
+  'model_service_endpoints',
   'model_service_keys',
   'model_services',
   'models',
@@ -93,6 +94,9 @@ const EXPECTED_EXPLICIT_INDEXES = [
   'knowledge_bases_user_name_unique',
   'knowledge_bases_user_updated_at_idx',
   'memories_user_updated_idx',
+  'model_service_endpoints_default_chat_unique',
+  'model_service_endpoints_service_created_idx',
+  'model_service_endpoints_service_type_unique',
   'model_service_keys_service_idx',
   'model_services_user_created_idx',
   'model_services_user_provider_url_unique',
@@ -175,7 +179,7 @@ describe('database migrations on fresh PostgreSQL 19 + pgvector 1.0.0', () => {
   });
 
   it('creates the full P0 table, index, and trigger catalog', async () => {
-    expect(firstRun).toEqual({ appliedMigrations: 30, totalMigrations: 30 });
+    expect(firstRun).toEqual({ appliedMigrations: 31, totalMigrations: 31 });
 
     const tables = await client.query<{ tablename: string }>(
       "SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename",
@@ -186,7 +190,7 @@ describe('database migrations on fresh PostgreSQL 19 + pgvector 1.0.0', () => {
       "SELECT indexname FROM pg_indexes WHERE schemaname = 'public' ORDER BY indexname",
     );
     const indexNames = indexes.rows.map((row) => row.indexname);
-    expect(indexNames).toHaveLength(90);
+    expect(indexNames).toHaveLength(94);
     expect(indexNames).toEqual(expect.arrayContaining(EXPECTED_EXPLICIT_INDEXES));
 
     const triggers = await client.query<{ count: number }>(
@@ -198,7 +202,7 @@ describe('database migrations on fresh PostgreSQL 19 + pgvector 1.0.0', () => {
          AND NOT t.tgisinternal
          AND t.tgname LIKE 'trg_%_updated_at'`,
     );
-    expect(triggers.rows[0]?.count).toBe(20);
+    expect(triggers.rows[0]?.count).toBe(21);
 
     const embeddingColumn = await client.query<{ column_type: string }>(
       `SELECT format_type(a.atttypid, a.atttypmod) AS column_type
@@ -248,7 +252,9 @@ describe('database migrations on fresh PostgreSQL 19 + pgvector 1.0.0', () => {
            'users_email_lower_unique',
            'backup_jobs_user_active_unique',
            'collections_kb_parent_name_unique',
-           'cleanup_jobs_active_resource_unique'
+           'cleanup_jobs_active_resource_unique',
+           'model_service_endpoints_default_chat_unique',
+           'model_service_endpoints_service_type_unique'
          )`,
     );
     const definitions = new Map(specialIndexes.rows.map((row) => [row.indexname, row.indexdef]));
@@ -265,6 +271,13 @@ describe('database migrations on fresh PostgreSQL 19 + pgvector 1.0.0', () => {
     expect(definitions.get('collections_kb_parent_name_unique')).toContain('lower(');
     expect(definitions.get('cleanup_jobs_active_resource_unique')).toContain('UNIQUE INDEX');
     expect(definitions.get('cleanup_jobs_active_resource_unique')).toContain('WHERE');
+    expect(definitions.get('model_service_endpoints_default_chat_unique')).toContain(
+      'UNIQUE INDEX',
+    );
+    expect(definitions.get('model_service_endpoints_default_chat_unique')).toContain('WHERE');
+    expect(definitions.get('model_service_endpoints_service_type_unique')).toContain(
+      'UNIQUE INDEX',
+    );
   });
 
   it('enforces constraints, partial unique indexes, and updated_at triggers', async () => {
@@ -469,7 +482,7 @@ describe('database migrations on fresh PostgreSQL 19 + pgvector 1.0.0', () => {
       'SELECT count(*)::int AS count FROM users',
     );
     const secondRun = await runMigrations(testDatabaseUrl);
-    expect(secondRun).toEqual({ appliedMigrations: 30, totalMigrations: 30 });
+    expect(secondRun).toEqual({ appliedMigrations: 31, totalMigrations: 31 });
     const countAfter = await client.query<{ count: number }>(
       'SELECT count(*)::int AS count FROM users',
     );
@@ -484,6 +497,6 @@ describe('database migrations on fresh PostgreSQL 19 + pgvector 1.0.0', () => {
          AND NOT t.tgisinternal
          AND t.tgname LIKE 'trg_%_updated_at'`,
     );
-    expect(triggers.rows[0]?.count).toBe(20);
+    expect(triggers.rows[0]?.count).toBe(21);
   });
 });

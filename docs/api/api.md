@@ -267,11 +267,12 @@
 
 #### 8.1 模型服务接口
 
-- 所有模型写接口（`POST/PATCH/DELETE`）要求登录并校验显式同源 `Origin` / `Sec-Fetch-Site`；请求体严格拒绝未知字段，`provider_key` 归一为小写并匹配 `^[a-z0-9][a-z0-9_-]*$`，`base_url` 仅允许 `http/https`、拒绝用户名密码/查询串/片段并去除末尾斜杠（最长 500 字符），模型 Key 为 8–512 个非空白字符。
+- 所有模型写接口（`POST/PATCH/DELETE`）要求登录并校验显式同源 `Origin` / `Sec-Fetch-Site`；请求体严格拒绝未知字段，`provider_key` 归一为小写并匹配 `^[a-z0-9][a-z0-9_-]*$`。服务商端点采用多端点模型（迁移 `0030`）：`POST /model-services` 与 `PATCH /model-services/{id}` 通过 `endpoints[]`（`type` ∈ `openai-chat/openai-responses/anthropic/gemini/image-gen/image-edit`、`base_url`、`is_default_chat`，更新时可带 `id`）提交，端点 `base_url` 仅允许 `http/https`、拒绝用户名密码/查询串/片段并去除末尾斜杠（最长 500 字符）；旧 `base_url` 字段保留为兼容入参（等价于一条 `openai-chat` 默认对话端点；PATCH 时更新默认对话端点），与 `endpoints` 同时出现返回 400 `MODEL_CONFIG_INVALID`；不再接受并已移除对用户开放的「接口类型」字段；模型 Key 为 8–512 个非空白字符。
 - 响应只返回 `api_key_last4`；`api_key_ciphertext` 永不返回。密文使用 AES-256-GCM `v1.<iv>.<tag>.<ciphertext>`（base64url，12 字节随机 IV、16 字节 tag，AAD 固定 `ragbase:model_api_key:v1`），任何格式/主密钥/篡改失败统一映射 `ENCRYPTION_FAILED` 且不记录明文。
-- 服务商/模型列表只返回当前用户未删除记录；服务商数量上限 20、模型上限 100，超限返回 `QUOTA_EXCEEDED`（`details={resource,limit,used}`）；同用户 `(provider_key, base_url)` 与同服务商 `(name, model_type)` 仅在未删除记录中唯一，重复返回 `CONFLICT`。
+- 服务商/模型列表只返回当前用户未删除记录；服务商数量上限 20、模型上限 100，超限返回 `QUOTA_EXCEEDED`（`details={resource,limit,used}`）；同用户 `(provider_key, 默认对话端点地址)` 与同服务商 `(name, model_type)` 仅在未删除记录中唯一，重复返回 `CONFLICT`。
 - 删除/停用约束：服务商停用或其下任一模型被未删除知识库 `embedding_model_id` 或 `settings.dataset_text_model_id`/`settings.dataset_image_model_id` 引用时返回 `409 MODEL_IN_USE`（`details` 含 `knowledge_base_ids` 与 `retrieval_settings`）；模型改为禁用同样检查引用；仅改名/编辑 capabilities 不受引用限制。更换知识库的模型配置或删除被引用的知识库后再执行删除/停用。
 - 默认选模：账户级默认模型绑定已下线（`/model-bindings` 与 `model_bindings` 表已删除）。对话、知识库文本理解等需要缺省对话模型的场景统一使用确定性自动选模 helper：按服务商创建时间/ID、模型创建时间/ID 排序，取首个启用服务商下首个启用且匹配类型的模型；无可用模型返回带 `guide_path=/ai-services` 的 `503 MODEL_NOT_CONFIGURED`。
+- 端点路由：拉取模型 `POST /model-services/{id}/fetch-models` 固定走 `openai-chat` 端点（`GET {base_url}/models`）；连接测试与运行期调用按模型类型路由——对话/图片理解走默认对话端点，嵌入/重排走 `openai-chat` 端点；当前里程碑仅 `openai-chat` 已接入协议适配，所选端点为其它类型时直接返回明确错误（`MODEL_CONFIG_INVALID`，文案含「端点暂未接入协议适配」）且不回落到其它端点；服务商缺失所需端点同样返回 `MODEL_CONFIG_INVALID`。
 - 连接测试 `POST /model-services/{id}/test` 为单次上游探测（不自动重试，默认总预算 30 秒；对话走 `/chat/completions`、Embedding 走 `/embeddings` 并校验 2048 维、Rerank 走 `/rerank` 发送 `query=ping`、`documents=[ping]`、`top_n=1` 并校验 `results` 的 `index`/`relevance_score`），对上游 HTTP 错误、超时、网络错误、非法响应与维度错误统一以 HTTP 200 返回 `ok=false`、固定脱敏中文 `message` 和 `error_code`，并持久化 `last_test_status`/`last_test_at`/`last_test_error`（≤500 字符）；上游业务失败不等于 API 调用失败。
 - 首次登录预设初始化：仅首次邮箱验证成功且用户不存在任何 `model_services`（含软删除）时，在登录事务提交后以独立事务按环境变量创建默认服务商/模型（不再创建账户级绑定）；预设四项（provider/base_url/model/key）不齐不创建，缺项不生成假模型；共享同一 provider+归一 Base URL 的预设要求 API Key 一致（启动配置校验阻塞）；初始化异常仅记录 `model.preset_init` 失败日志，不阻断登录，页面按未配置处理。
 
