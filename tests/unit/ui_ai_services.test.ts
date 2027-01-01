@@ -1,18 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
-  AI_PROVIDER_PRESETS,
-  QUICK_PROVIDER_LIMIT,
   buildCreateServicePayload,
   buildUpdateServicePayload,
   filterModels,
   findPresetByService,
   formatServiceOptionLabel,
-  getBrandKeyForProvider,
-  getMissingPresetModels,
+  getBrandKeyForService,
   getPresetKeyByBaseUrl,
   getProviderTone,
   getServiceVerificationLabel,
-  getVisibleProviderPresets,
   maskApiKeyTail,
   pickServiceTestTarget,
   validateModelForm,
@@ -20,6 +16,12 @@ import {
   type ModelDto,
   type ModelServiceDto,
 } from '@/lib/ui/ai_services';
+import {
+  PROVIDER_PRESETS,
+  filterProviderPresets,
+  getProviderPreset,
+  matchProviderPresetByBaseUrl,
+} from '@/lib/model/provider_presets';
 
 const service: ModelServiceDto = {
   id: '11111111-1111-4111-8111-111111111111',
@@ -78,31 +80,43 @@ const fallbackModel: ModelDto = {
 };
 
 describe('model service UI helpers', () => {
-  it('keeps quick provider presets at five plus search and expand access to all', () => {
-    expect(QUICK_PROVIDER_LIMIT).toBe(5);
-    expect(getVisibleProviderPresets(false, '')).toHaveLength(5);
-    expect(getVisibleProviderPresets(true, '')).toHaveLength(AI_PROVIDER_PRESETS.length);
-    expect(getVisibleProviderPresets(false, 'kimi').map((preset) => preset.key)).toEqual([
-      'moonshot',
-    ]);
-    for (const preset of AI_PROVIDER_PRESETS) {
-      expect(() => new URL(preset.baseUrl)).not.toThrow();
-      expect(preset.models.every((item) => item.type === 'chat' || item.type === 'embedding')).toBe(
-        true,
-      );
+  it('exposes the curated prototype presets with searchable metadata', () => {
+    expect(PROVIDER_PRESETS).toHaveLength(13);
+    expect(filterProviderPresets('')).toHaveLength(PROVIDER_PRESETS.length);
+    expect(filterProviderPresets('kimi').map((preset) => preset.id)).toEqual(['moonshot']);
+    for (const preset of PROVIDER_PRESETS) {
+      expect(() => new URL(preset.host)).not.toThrow();
+      expect(preset.id).toBeTruthy();
+      expect(getProviderPreset(preset.id)?.name).toBe(preset.name);
     }
   });
 
-  it('masks keys to tail only and resolves presets by base URL or service metadata', () => {
+  it('masks keys to tail only and resolves presets by explicit key or exact base URL', () => {
     expect(maskApiKeyTail('a9f2')).toBe('••••••a9f2');
     expect(maskApiKeyTail('')).toBe('未填写 API Key');
     expect(maskApiKeyTail('a9f2')).not.toContain('sk-');
     expect(formatServiceOptionLabel(service)).toBe('硅基流动 · ••••••a9f2');
     expect(getPresetKeyByBaseUrl('https://api.siliconflow.cn/v1/')).toBe('siliconflow');
-    expect(getBrandKeyForProvider('我的 DeepSeek 账号', 'https://api.deepseek.com/v1')).toBe(
-      'deepseek',
-    );
-    expect(findPresetByService({ ...service, provider_key: 'custom' })?.key).toBe('siliconflow');
+    expect(getPresetKeyByBaseUrl('https://proxy.example.com/v1')).toBe('');
+    expect(matchProviderPresetByBaseUrl('https://api.deepseek.com/v1')).toBeTruthy();
+    expect(getBrandKeyForService(service)).toBe('siliconflow');
+    expect(getBrandKeyForService({ ...service, provider_key: 'google' })).toBe('gemini');
+    expect(
+      getBrandKeyForService({
+        ...service,
+        provider_key: 'custom',
+        display_name: '我的 DeepSeek 账号',
+      }),
+    ).toBe('');
+    expect(findPresetByService({ ...service, provider_key: 'custom' })?.id).toBe('siliconflow');
+    expect(
+      findPresetByService({
+        ...service,
+        provider_key: 'custom',
+        display_name: 'DeepSeek 中转',
+        endpoints: [{ ...service.endpoints![0]!, base_url: 'https://proxy.example.com/v1' }],
+      }),
+    ).toBeNull();
     expect(getProviderTone('硅基流动')).toBe(getProviderTone('硅基流动'));
     expect(getProviderTone('硅基流动')).toBeLessThan(6);
   });
@@ -235,16 +249,12 @@ describe('model service UI helpers', () => {
     ).toEqual([fallbackModel.id]);
   });
 
-  it('derives verification/status summaries and preset gaps without rerank placeholders', () => {
+  it('derives verification/status summaries without preset placeholders', () => {
     expect(getServiceVerificationLabel(service)).toBe('已验证');
     expect(getServiceVerificationLabel({ ...service, last_test_status: 'failed' })).toBe(
       '验证失败',
     );
     expect(getServiceVerificationLabel({ ...service, last_test_status: 'testing' })).toBe('测试中');
-    expect(
-      getMissingPresetModels(service, [chatModel]).map((model) => `${model.type}:${model.name}`),
-    ).toEqual(['embedding:BAAI/bge-m3']);
-    expect(getMissingPresetModels(service, [chatModel, embeddingModel])).toEqual([]);
   });
 });
 

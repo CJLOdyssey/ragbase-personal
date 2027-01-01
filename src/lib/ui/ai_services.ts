@@ -1,4 +1,9 @@
 import { primaryEndpointBaseUrl, type ModelEndpointType } from '@/lib/model/endpoints';
+import {
+  getProviderPreset,
+  matchProviderPresetByBaseUrl,
+  providerKeyForPresetId,
+} from '@/lib/model/provider_presets';
 
 export type { ModelEndpointType };
 
@@ -83,147 +88,15 @@ export interface ConnectionTestResultDto {
   message?: string | null;
 }
 
-export interface PresetModel {
-  readonly type: ModelType;
-  readonly name: string;
-}
+import type { ProviderPreset } from '@/lib/model/provider_presets';
 
-export interface ProviderPreset {
-  readonly key: string;
-  readonly label: string;
-  readonly name: string;
-  readonly baseUrl: string;
-  readonly keywords: string;
-  readonly models: readonly PresetModel[];
-}
+export type { ProviderPreset } from '@/lib/model/provider_presets';
 
-export const QUICK_PROVIDER_LIMIT = 5;
 export const SERVICE_NAME_MAX_LENGTH = 80;
 export const MODEL_NAME_MAX_LENGTH = 160;
 export const BASE_URL_MAX_LENGTH = 500;
 export const API_KEY_MIN_LENGTH = 8;
 export const API_KEY_MAX_LENGTH = 512;
-
-export const AI_PROVIDER_PRESETS: readonly ProviderPreset[] = [
-  {
-    key: 'deepseek',
-    label: 'DeepSeek',
-    name: 'DeepSeek',
-    baseUrl: 'https://api.deepseek.com/v1',
-    keywords: 'ds deepseek',
-    models: [{ type: 'chat', name: 'deepseek-flash' }],
-  },
-  {
-    key: 'qwen',
-    label: '通义千问',
-    name: '通义千问',
-    baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
-    keywords: 'qwen 通义 千问 阿里 dashscope',
-    models: [
-      { type: 'chat', name: 'qwen4-max' },
-      { type: 'chat', name: 'qwen3.7-plus' },
-      { type: 'chat', name: 'qwen3.8-flash' },
-      { type: 'embedding', name: 'qwen3.7-text-embedding' },
-    ],
-  },
-  {
-    key: 'siliconflow',
-    label: '硅基流动',
-    name: '硅基流动',
-    baseUrl: 'https://api.siliconflow.cn/v1',
-    keywords: 'siliconflow 硅基流动',
-    models: [
-      { type: 'chat', name: 'Qwen/Qwen2.5-7B-Instruct' },
-      { type: 'embedding', name: 'BAAI/bge-m3' },
-    ],
-  },
-  {
-    key: 'openai',
-    label: 'OpenAI',
-    name: 'OpenAI',
-    baseUrl: 'https://api.openai.com/v1',
-    keywords: 'gpt chatgpt openai',
-    models: [
-      { type: 'chat', name: 'gpt-4o-mini' },
-      { type: 'embedding', name: 'text-embedding-3-small' },
-    ],
-  },
-  {
-    key: 'ollama',
-    label: 'Ollama',
-    name: 'Ollama',
-    baseUrl: 'http://localhost:11434/v1',
-    keywords: 'ollama local 本地',
-    models: [
-      { type: 'chat', name: 'qwen2.5:7b' },
-      { type: 'embedding', name: 'nomic-embed-text' },
-    ],
-  },
-  {
-    key: 'zhipu',
-    label: '智谱 AI',
-    name: '智谱 AI',
-    baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
-    keywords: 'zhipu 智谱 glm',
-    models: [
-      { type: 'chat', name: 'glm-5.4' },
-      { type: 'chat', name: 'glm-5.3' },
-      { type: 'chat', name: 'glm-5.3-flash' },
-      { type: 'embedding', name: 'embedding-3' },
-    ],
-  },
-  {
-    key: 'moonshot',
-    label: '月之暗面',
-    name: '月之暗面',
-    baseUrl: 'https://api.moonshot.cn/v1',
-    keywords: 'moonshot kimi 月之暗面',
-    models: [
-      { type: 'chat', name: 'kimi-k2.6' },
-      { type: 'chat', name: 'kimi-k2.5' },
-      { type: 'chat', name: 'kimi-k2-thinking' },
-    ],
-  },
-  {
-    key: 'volcengine',
-    label: '火山方舟',
-    name: '火山方舟',
-    baseUrl: 'https://ark.cn-beijing.volces.com/api/v3',
-    keywords: 'volcengine 火山 方舟 豆包 doubao ark',
-    models: [
-      { type: 'chat', name: 'doubao-seed-evolving' },
-      { type: 'chat', name: 'doubao-seed-2-2-turbo-261215' },
-      { type: 'chat', name: 'doubao-seed-2-1-pro-260915' },
-      { type: 'chat', name: 'doubao-seed-2-1-lite-260915' },
-    ],
-  },
-  {
-    key: 'gemini',
-    label: 'Google Gemini',
-    name: 'Google Gemini',
-    baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
-    keywords: 'gemini google 谷歌',
-    models: [
-      { type: 'chat', name: 'gemini-4-argon' },
-      { type: 'chat', name: 'gemini-3.8-flash' },
-      { type: 'chat', name: 'gemini-3.5-flash-lite' },
-      { type: 'embedding', name: 'gemini-embedding-2' },
-    ],
-  },
-  {
-    key: 'openrouter',
-    label: 'OpenRouter',
-    name: 'OpenRouter',
-    baseUrl: 'https://openrouter.ai/api/v1',
-    keywords: 'openrouter',
-    models: [
-      { type: 'chat', name: 'anthropic/claude-sonnet-5.5' },
-      { type: 'chat', name: 'openai/gpt-6.3-astra' },
-      { type: 'chat', name: 'google/gemini-4-neon' },
-      { type: 'chat', name: 'deepseek/deepseek-v4.1-flash' },
-    ],
-  },
-];
 
 export interface GroupedServices {
   readonly enabled: readonly ModelServiceDto[];
@@ -245,8 +118,7 @@ export function groupServicesByEnabled(services: readonly ModelServiceDto[]): Gr
 }
 
 export function getPresetByKey(key: string | null | undefined): ProviderPreset | null {
-  if (!key) return null;
-  return AI_PROVIDER_PRESETS.find((preset) => preset.key === key) ?? null;
+  return getProviderPreset(key);
 }
 
 export function normalizeBaseUrlInput(raw: string): string {
@@ -274,50 +146,26 @@ export function validateBaseUrlInput(raw: string): string | null {
   return null;
 }
 
+/** 按端点地址精确匹配精选预设 ID；不做品牌词推断。 */
 export function getPresetKeyByBaseUrl(baseUrl: string | null | undefined): string {
-  const normalized = normalizeBaseUrlInput(baseUrl ?? '');
-  if (!normalized) return '';
-  let origin = '';
-  try {
-    origin = new URL(normalized).origin;
-  } catch {
-    return '';
-  }
-  for (const preset of AI_PROVIDER_PRESETS) {
-    try {
-      if (new URL(preset.baseUrl).origin === origin) return preset.key;
-    } catch {
-      // Ignore malformed preset URLs; the constant list is validated by unit tests.
-    }
-  }
-  return '';
+  return matchProviderPresetByBaseUrl(baseUrl)?.id ?? '';
 }
 
-export function getBrandKeyForProvider(name: string, baseUrl?: string | null): string {
-  const text = `${name} ${baseUrl ?? ''}`.toLowerCase();
-  if (!text.replace(/\s+/g, '')) return '';
-  if (/deepseek/.test(text)) return 'deepseek';
-  if (/silicon|硅基/.test(text)) return 'siliconflow';
-  if (/qwen|通义|千问|dashscope|aliyuncs/.test(text)) return 'qwen';
-  if (/openai|chatgpt|\bgpt\b/.test(text)) return 'openai';
-  if (/ollama|localhost:11434/.test(text)) return 'ollama';
-  if (/zhipu|智谱|glm|bigmodel/.test(text)) return 'zhipu';
-  if (/moonshot|kimi|月之暗面/.test(text)) return 'moonshot';
-  if (/volc|火山|方舟|doubao|豆包|ark\.cn/.test(text)) return 'volcengine';
-  if (/gemini|google|谷歌/.test(text)) return 'gemini';
-  if (/openrouter/.test(text)) return 'openrouter';
-  return '';
-}
+/** 历史数据里仍可能存在的品牌 key（无精选预设但已有官方字形）。 */
+const LEGACY_BRAND_KEY_BY_PROVIDER_KEY: Readonly<Record<string, string>> = {
+  gemini: 'gemini',
+  volcengine: 'volcengine',
+};
 
+/** 服务商头像品牌 key：只看显式 provider_key 对应的精选预设/历史别名，不按名称推断。 */
 export function getBrandKeyForService(
   service: Pick<ModelServiceDto, 'provider_key' | 'display_name'> & ServiceAddressLike,
 ): string {
-  const direct = getBrandKeyForProvider(service.provider_key);
-  if (direct) return direct;
-  return getBrandKeyForProvider(
-    `${service.display_name} ${service.provider_key}`,
-    getServiceBaseUrl(service),
-  );
+  const key = (service.provider_key || '').trim().toLowerCase();
+  if (!key) return '';
+  const preset = getProviderPreset(key);
+  if (preset) return preset.brandKey;
+  return LEGACY_BRAND_KEY_BY_PROVIDER_KEY[key] ?? '';
 }
 
 export function getProviderInitial(name: string): string {
@@ -346,32 +194,13 @@ export function formatServiceOptionLabel(
   return `${service.display_name || '未命名服务'} · ${maskApiKeyTail(service.api_key_last4)}`;
 }
 
-export function formatPresetOptionLabel(preset: ProviderPreset): string {
-  return `${preset.label} · ${preset.baseUrl}`;
-}
-
+/** 服务商 → 精选预设：先按显式 provider_key，再按端点地址 origin 精确匹配；不按名称推断。 */
 export function findPresetByService(
   service: Pick<ModelServiceDto, 'provider_key' | 'display_name'> & ServiceAddressLike,
 ): ProviderPreset | null {
   const direct = getPresetByKey(service.provider_key);
   if (direct) return direct;
-  const baseUrl = getServiceBaseUrl(service);
-  const byBase = getPresetKeyByBaseUrl(baseUrl);
-  if (byBase) return getPresetByKey(byBase);
-  const brand = getBrandKeyForProvider(service.display_name, baseUrl);
-  return getPresetByKey(brand);
-}
-
-export function getVisibleProviderPresets(expanded: boolean, query: string): ProviderPreset[] {
-  const normalizedQuery = query.trim().toLowerCase();
-  if (normalizedQuery) {
-    return AI_PROVIDER_PRESETS.filter((preset) =>
-      `${preset.label} ${preset.name} ${preset.keywords} ${preset.baseUrl}`
-        .toLowerCase()
-        .includes(normalizedQuery),
-    );
-  }
-  return expanded ? [...AI_PROVIDER_PRESETS] : AI_PROVIDER_PRESETS.slice(0, QUICK_PROVIDER_LIMIT);
+  return matchProviderPresetByBaseUrl(getServiceBaseUrl(service));
 }
 
 export function getServiceModels(models: readonly ModelDto[], serviceId: string): ModelDto[] {
@@ -479,10 +308,9 @@ export function resolveServiceDisplayName(
 
 export function buildCreateServicePayload(values: ServiceFormValues) {
   const draft = validateServiceForm(values, { editing: false });
-  const preset = getPresetByKey(values.presetKey);
   const name = resolveServiceDisplayName(values);
   return {
-    provider_key: preset?.key ?? 'custom',
+    provider_key: providerKeyForPresetId(values.presetKey),
     display_name: name,
     endpoints: [
       { type: 'openai-chat' as const, base_url: draft.normalizedBaseUrl, is_default_chat: true },
@@ -589,17 +417,6 @@ export function filterModels(
       .toLowerCase()
       .includes(query);
   });
-}
-
-export function getMissingPresetModels(
-  service: Pick<ModelServiceDto, 'id' | 'provider_key' | 'display_name'> & ServiceAddressLike,
-  models: readonly ModelDto[],
-): PresetModel[] {
-  const preset = findPresetByService(service);
-  if (!preset) return [];
-  const serviceModels = getServiceModels(models, service.id);
-  const existing = new Set(serviceModels.map((model) => model.name));
-  return preset.models.filter((presetModel) => !existing.has(presetModel.name));
 }
 
 export function isServiceActive(service: Pick<ModelServiceDto, 'status'>): boolean {

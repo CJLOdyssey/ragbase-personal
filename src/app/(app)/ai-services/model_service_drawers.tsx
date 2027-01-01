@@ -42,12 +42,16 @@ import {
   type ModelServiceEndpointInput,
 } from '@/lib/model/endpoints';
 import {
+  filterProviderPresets,
+  getProviderPreset,
+  providerKeyForPresetId,
+  type ProviderPreset,
+} from '@/lib/model/provider_presets';
+import {
   formatCustomHeadersInput,
-  getBrandKeyForProvider,
   getBrandKeyForService,
   getModelCaps,
   getModelKinds,
-  getPresetKeyByBaseUrl,
   getServiceBaseUrl,
   guessModelGroupFromName,
   legacyModelTypeFromKinds,
@@ -55,6 +59,7 @@ import {
   parseCustomHeadersInput,
   validateBaseUrlInput,
 } from '@/lib/ui/ai_services';
+import { resolveModelBrandKey as resolveKbModelBrandKey } from '@/lib/ui/kb_models';
 import type { ModelDto, ModelServiceDto } from '@/lib/ui/ai_services';
 
 type ShowToast = (message: string, tone?: ToastTone) => void;
@@ -252,9 +257,18 @@ function isCustomProvider(service: Pick<ModelServiceDto, 'provider_key' | 'displ
 }
 
 export function resolveModelBrandKey(model: ModelDto, service: ModelServiceDto): string {
-  const byName = getBrandKeyForProvider(`${model.name} ${model.display_name ?? ''}`);
-  if (byName) return byName;
-  return isCustomProvider(service) ? '' : getBrandKeyForService(service);
+  return resolveKbModelBrandKey(
+    { name: `${model.name} ${model.display_name ?? ''}`, service_id: service.id },
+    [
+      {
+        id: service.id,
+        display_name: service.display_name,
+        provider_key: service.provider_key,
+        base_url: getServiceBaseUrl(service),
+        status: service.status,
+      },
+    ],
+  );
 }
 
 export function modelInitialText(model: ModelDto): string {
@@ -316,7 +330,11 @@ export interface ProviderAddModalProps {
   showToast: ShowToast;
 }
 
+/** 预设选择 → 预填表单（锁定原型「添加自定义服务商」抽屉字段不变），provider_key 显式取预设 ID。 */
 export function ProviderAddModal({ onClose, onDone, showToast }: ProviderAddModalProps) {
+  const [step, setStep] = useState<'presets' | 'form'>('presets');
+  const [query, setQuery] = useState('');
+  const [presetId, setPresetId] = useState('');
   const [name, setName] = useState('');
   const [apiKey, setApiKey] = useState('');
   const [showKey, setShowKey] = useState(false);
@@ -326,6 +344,38 @@ export function ProviderAddModal({ onClose, onDone, showToast }: ProviderAddModa
   const [headers, setHeaders] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const selectedPreset = presetId ? getProviderPreset(presetId) : null;
+
+  function choosePreset(preset: ProviderPreset | null) {
+    setError('');
+    setPresetId(preset ? preset.id : '');
+    setApiKey('');
+    setShowKey(false);
+    setHeaders('');
+    setMoreOpen(false);
+    if (preset) {
+      setName(preset.name);
+      if (preset.endpointType === 'anthropic') {
+        setHost('');
+        setHostAnthropic(preset.host);
+      } else {
+        setHost(preset.host);
+        setHostAnthropic('');
+      }
+    } else {
+      setName('');
+      setHost('');
+      setHostAnthropic('');
+    }
+    setStep('form');
+  }
+
+  function backToPresets() {
+    if (saving) return;
+    setError('');
+    setQuery('');
+    setStep('presets');
+  }
 
   async function save() {
     if (saving) return;
@@ -353,7 +403,6 @@ export function ProviderAddModal({ onClose, onDone, showToast }: ProviderAddModa
         return;
       }
     }
-    const baseUrl = openaiHost || anthropicHost;
     const trimmedKey = apiKey.trim();
     if (trimmedKey && (trimmedKey.length < 8 || trimmedKey.length > 512 || /\s/.test(trimmedKey))) {
       setError('API 密钥至少 8 位且不能包含空白字符');
@@ -364,11 +413,12 @@ export function ProviderAddModal({ onClose, onDone, showToast }: ProviderAddModa
       setError(parsedHeaders.message);
       return;
     }
-    const providerKey =
-      getPresetKeyByBaseUrl(baseUrl) || getBrandKeyForProvider(trimmedName, baseUrl) || 'custom';
+    // provider_key 显式取所选预设 ID；自定义服务商固定 'custom'（不再按品牌词/URL 正则推断）。
+    const providerKey = providerKeyForPresetId(presetId);
     const endpoints: ModelServiceEndpointInput[] = [];
     if (openaiHost) {
-      endpoints.push({ type: 'openai-chat', base_url: openaiHost, is_default_chat: true });
+      const openaiType = selectedPreset?.endpointType === 'gemini' ? 'gemini' : 'openai-chat';
+      endpoints.push({ type: openaiType, base_url: openaiHost, is_default_chat: true });
     }
     if (anthropicHost) {
       endpoints.push({
@@ -400,27 +450,107 @@ export function ProviderAddModal({ onClose, onDone, showToast }: ProviderAddModa
     }
   }
 
+  if (step === 'presets') {
+    const presets = filterProviderPresets(query);
+    return (
+      <ModalShell
+        className="msc-modal--lg"
+        title="添加服务商"
+        onClose={onClose}
+        foot={
+          <div className="msc-modal__foot-right">
+            <button type="button" className="msc-btn" onClick={onClose}>
+              取消
+            </button>
+            <button type="button" className="msc-btn" onClick={() => choosePreset(null)}>
+              自定义服务商
+            </button>
+          </div>
+        }
+      >
+        <div className="msc-preset-search">
+          <input
+            className="msc-inp"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="搜索服务商"
+            aria-label="搜索服务商"
+            autoComplete="off"
+          />
+        </div>
+        {presets.length === 0 ? (
+          <div className="msc-empty" style={{ minHeight: 90 }}>
+            没有匹配的服务商预设
+          </div>
+        ) : (
+          <div className="msc-preset-list" id="mscPresetList">
+            {presets.map((preset) => (
+              <button
+                key={preset.id}
+                type="button"
+                className="msc-preset-row"
+                data-msc-preset={preset.id}
+                onClick={() => choosePreset(preset)}
+              >
+                <span className={`msc-preset-row__ico${preset.brandKey ? ' has-brand' : ''}`}>
+                  {preset.brandKey ? (
+                    <ProviderBrandIcon
+                      brandKey={preset.brandKey}
+                      size={20}
+                      fallbackText={initialOf(preset.name)}
+                    />
+                  ) : (
+                    initialOf(preset.name)
+                  )}
+                </span>
+                <span className="msc-preset-row__txt">
+                  <b>{preset.name}</b>
+                  <small>{preset.desc || preset.host}</small>
+                </span>
+                <span className="msc-help-inline">选择</span>
+              </button>
+            ))}
+          </div>
+        )}
+      </ModalShell>
+    );
+  }
+
+  const title = selectedPreset ? `添加 ${selectedPreset.name}` : '添加自定义服务商';
+
   return (
     <ModalShell
       className="msc-modal--lg"
-      title="添加自定义服务商"
+      title={title}
       onClose={() => {
         if (!saving) onClose();
       }}
       foot={
-        <div className="msc-modal__foot-right">
-          <button type="button" className="msc-btn" disabled={saving} onClick={onClose}>
-            取消
-          </button>
-          <button
-            type="button"
-            className="msc-btn msc-btn--primary"
-            disabled={saving}
-            onClick={() => void save()}
-          >
-            {saving ? '保存中…' : '添加'}
-          </button>
-        </div>
+        <>
+          {selectedPreset ? (
+            <button
+              type="button"
+              className="msc-btn msc-btn--ghost"
+              disabled={saving}
+              onClick={backToPresets}
+            >
+              ← 重新选择预设
+            </button>
+          ) : null}
+          <div className="msc-modal__foot-right">
+            <button type="button" className="msc-btn" disabled={saving} onClick={onClose}>
+              取消
+            </button>
+            <button
+              type="button"
+              className="msc-btn msc-btn--primary"
+              disabled={saving}
+              onClick={() => void save()}
+            >
+              {saving ? '保存中…' : '添加'}
+            </button>
+          </div>
+        </>
       }
     >
       <div className="msc-field">

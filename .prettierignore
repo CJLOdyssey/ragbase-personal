@@ -9,3 +9,5 @@ assets/
 node_modules/
 coverage/
 .tmp-tool-results/
+# 生成产物：由 scripts/generate_provider_catalog.mjs --check 校验格式与内容
+src/lib/model/provider_catalog.json
