@@ -1,5 +1,6 @@
 import {
   defaultChunkOverlap,
+  normalizeImportParams,
   resolveEffectiveChunkParams,
   type ImportParams,
 } from '@/lib/shared/import_params';
@@ -353,6 +354,66 @@ export const DEFAULT_IMPORT_UI_PARAMS: ImportUiParams = {
   preTrimEmpty: true,
   customPdfParse: false,
 };
+
+/**
+ * 重训弹窗回填：把资料已存的 parse_config 归一化为导入参数表单初值
+ * （未知/缺省字段按共享默认值补齐，与导入向导同一模型）。
+ */
+export function importUiParamsFromParseConfig(raw: unknown): ImportUiParams {
+  const params = normalizeImportParams(raw);
+  return {
+    trainingType: params.training_type,
+    chunkSettingMode: params.chunk_setting_mode,
+    chunkSize: params.chunk_size,
+    chunkOverlap: params.chunk_overlap,
+    triggerType: params.chunk_trigger_type,
+    conditionLength: params.chunk_trigger_min_size,
+    includeTitle: params.index_prefix_title,
+    autoIndexes: params.auto_indexes,
+    imageIndex: params.image_index,
+    chunkSplitMode: params.chunk_split_mode,
+    chunkSplitter: params.chunk_splitter,
+    preCleanSpace: params.pre_clean_space,
+    preRemoveUrl: params.pre_remove_url,
+    preTrimEmpty: params.pre_trim_empty,
+    customPdfParse: params.custom_pdf_parse,
+  };
+}
+
+/** 重训弹窗提交前校验（与后端 parseReindexDocumentInput / 导入校验同一口径）。 */
+export function validateRetrainParams(ui: ImportUiParams): string | null {
+  if (ui.trainingType !== 'chunk' && ui.trainingType !== 'qa') {
+    return '请选择有效的处理方式';
+  }
+  if (ui.trainingType === 'chunk') {
+    if (
+      !Number.isInteger(ui.conditionLength) ||
+      ui.conditionLength < 100 ||
+      ui.conditionLength > 100_000
+    ) {
+      return '分块条件阈值必须为 100 到 100000 的整数';
+    }
+  }
+  if (ui.chunkSettingMode === 'custom') {
+    if (
+      !Number.isInteger(ui.chunkSize) ||
+      ui.chunkSize < IMPORT_MIN_CHUNK_SIZE ||
+      ui.chunkSize > IMPORT_MAX_CHUNK_SIZE
+    ) {
+      return `分块大小必须为 ${IMPORT_MIN_CHUNK_SIZE} 到 ${IMPORT_MAX_CHUNK_SIZE} 的整数`;
+    }
+    if (!Number.isInteger(ui.chunkOverlap) || ui.chunkOverlap < 0 || ui.chunkOverlap > 400) {
+      return '分块重叠必须为 0 到 400 的整数';
+    }
+    if (ui.chunkOverlap >= ui.chunkSize) {
+      return '分块重叠必须小于分块大小';
+    }
+    if (ui.chunkSplitMode === 'char' && !ui.chunkSplitter.trim()) {
+      return '请填写分隔符';
+    }
+  }
+  return null;
+}
 
 /** Maps UI params to shared 对齐参考实现 ImportParams. */
 export function importUiToImportParams(ui: ImportUiParams): ImportParams {

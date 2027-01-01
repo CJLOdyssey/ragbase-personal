@@ -46,17 +46,12 @@ export async function POST(
     const rawBody = await parseOptionalReindexBody(request);
     const input = parseReindexDocumentInput(rawBody);
     const idempotencyKey = parseIdempotencyKey(request.headers.get('idempotency-key'));
-    const requestHash = buildReindexRequestHash({
-      documentId,
-      chunkSize: input.chunk_size,
-      chunkOverlap: input.chunk_overlap,
-    });
+    const requestHash = buildReindexRequestHash({ documentId, params: input.params });
     const result = await createDocumentReindex({
       requestId,
       userId: session.user.id,
       documentId,
-      chunkSize: input.chunk_size,
-      chunkOverlap: input.chunk_overlap,
+      params: input.params,
       idempotencyKey,
       requestHash,
     });

@@ -7,6 +7,9 @@ import { Modal } from '@/components/ui/modal';
 import { useToast } from '@/components/ui/toast';
 import { apiRequest, buildQuery, getApiErrorMessage } from '@/lib/ui/api_client';
 import {
+  buildChunkIndexDrafts,
+  buildNewChunkIndexPayload,
+  diffChunkIndexDrafts,
   documentChunkCount,
   documentLayerCounts,
   documentProcessingModeLabel,
@@ -19,8 +22,24 @@ import {
   isSupplementalIndexMetadata,
   parseChunkPage,
   supplementalIndexKindLabel,
+  supplementalIndexSourceChunk,
+  validateChunkIndexDrafts,
 } from '@/lib/ui/kb_detail';
-import type { ChunkItem, DocumentItem, KnowledgeBaseDetailItem } from '@/lib/ui/kb_detail';
+import type {
+  ChunkIndexDraft,
+  ChunkItem,
+  DocumentItem,
+  KnowledgeBaseDetailItem,
+} from '@/lib/ui/kb_detail';
+import {
+  IMPORT_MAX_IMAGE_BYTES,
+  buildImportPayload,
+  importUiParamsFromParseConfig,
+  validateRetrainParams,
+} from '@/lib/ui/kb_import';
+import type { ImportUiParams } from '@/lib/ui/kb_import';
+import { MAX_CHUNK_IMAGE_FILES, MAX_CHUNK_INDEXES_PER_CHUNK } from '@/lib/shared/chunk_limits';
+import { RetrainParamsForm } from './retrain_params_form';
 import styles from './item_detail_client.module.css';
 
 interface ItemDetailClientProps {
@@ -38,11 +57,34 @@ interface DocumentDetail extends DocumentItem {
 
 type EditTab = 'chunk' | 'qa';
 
+interface ChunkCreateResult {
+  items: ChunkItem[];
+  indexes: ChunkItem[];
+  chunk_count: number;
+}
+
+interface ChunkDeleteResult {
+  chunk_count: number;
+}
+
+interface ImageDraft {
+  id: string;
+  file: File;
+  url: string;
+}
+
 const CHUNK_STATUS_META: Record<ChunkItem['index_status'], { label: string; className: string }> = {
   indexed: { label: '已索引', className: 'indexed' },
   pending: { label: '索引中', className: 'indexing' },
   stale: { label: '待重建', className: 'rebuild' },
   failed: { label: '索引失败', className: 'error' },
+};
+
+const INDEX_TYPE_LABELS: Record<string, string> = {
+  default: '默认索引',
+  custom: '自定义索引',
+  summary: '摘要索引',
+  question: '推测问题索引',
 };
 
 const PAGE_SIZE = 100;
@@ -71,6 +113,14 @@ function docStatusClass(status: DocumentItem['status']): string {
   return 'indexed';
 }
 
+function splitQaText(text: string): [string, string] {
+  const newline = text.indexOf('\n');
+  if (newline > 0) {
+    return [text.slice(0, newline), text.slice(newline + 1)];
+  }
+  return [text, ''];
+}
+
 /** Document detail view aligned with prototype #/knowledge-bases/:id/items/:itemId. */
 export function ItemDetailClient({
   kbId,
@@ -91,15 +141,29 @@ export function ItemDetailClient({
   const [query, setQuery] = useState('');
   const [focusChunk] = useState<string | null>(initialChunk);
 
-  // Edit chunk modal
+  // Data edit / create modal
   const [editOpen, setEditOpen] = useState(false);
   const [editChunkId, setEditChunkId] = useState<string | null>(null);
   const [editTab, setEditTab] = useState<EditTab>('chunk');
   const [editText, setEditText] = useState('');
   const [editQuestion, setEditQuestion] = useState('');
   const [editAnswer, setEditAnswer] = useState('');
+  const [editDrafts, setEditDrafts] = useState<ChunkIndexDraft[]>([]);
+  const [editFolded, setEditFolded] = useState<Record<string, boolean>>({});
   const [editSaving, setEditSaving] = useState(false);
   const [editError, setEditError] = useState<string | null>(null);
+
+  // Inline chunk delete confirm
+  const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+
+  // Image insert modal
+  const [imageOpen, setImageOpen] = useState(false);
+  const [imageItems, setImageItems] = useState<ImageDraft[]>([]);
+  const [imageError, setImageError] = useState<string | null>(null);
+  const [imageBusy, setImageBusy] = useState(false);
+  const imageInputRef = useRef<HTMLInputElement | null>(null);
+  const imageSeqRef = useRef(0);
 
   // Raw content modal
   const [rawOpen, setRawOpen] = useState(false);
@@ -107,10 +171,14 @@ export function ItemDetailClient({
   const [retrainOpen, setRetrainOpen] = useState(false);
   const [retrainBusy, setRetrainBusy] = useState(false);
   const [retrainError, setRetrainError] = useState<string | null>(null);
+  const [retrainParams, setRetrainParams] = useState<ImportUiParams>(() =>
+    importUiParamsFromParseConfig({}),
+  );
 
   const listRef = useRef<HTMLDivElement | null>(null);
   const focusDoneRef = useRef(false);
   const editDoneRef = useRef(false);
+  const draftSeqRef = useRef(0);
 
   const load = useCallback(async () => {
     setStatus('loading');
@@ -161,6 +229,16 @@ export function ItemDetailClient({
     void load();
   }, [load]);
 
+  // Revoke pending image object URLs when leaving the page.
+  useEffect(() => {
+    return () => {
+      setImageItems((items) => {
+        for (const item of items) URL.revokeObjectURL(item.url);
+        return items;
+      });
+    };
+  }, []);
+
   const filteredChunks = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return chunks;
@@ -177,7 +255,8 @@ export function ItemDetailClient({
     supplementalTotal ?? supplementalIndexes.length,
   );
   const editChunk = editChunkId ? (chunks.find((chunk) => chunk.id === editChunkId) ?? null) : null;
-  const editIndexes = editChunk ? (indexesByChunk[editChunk.id] ?? []) : [];
+  const editOriginalIndexes = editChunk ? (indexesByChunk[editChunk.id] ?? []) : [];
+  const editIndexCount = editChunkId ? 1 + editDrafts.length : editDrafts.length;
 
   // Scroll to and highlight the ?chunk=<id> target once chunks are rendered.
   useEffect(() => {
@@ -202,17 +281,47 @@ export function ItemDetailClient({
     }
     setEditChunkId(chunk.id);
     setEditText(chunk.text);
-    const newline = chunk.text.indexOf('\n');
-    if (newline > 0) {
-      setEditQuestion(chunk.text.slice(0, newline));
-      setEditAnswer(chunk.text.slice(newline + 1));
-    } else {
-      setEditQuestion(chunk.text);
-      setEditAnswer('');
-    }
+    const [question, answer] = splitQaText(chunk.text);
+    setEditQuestion(question);
+    setEditAnswer(answer);
+    setEditDrafts(buildChunkIndexDrafts(indexesByChunk[chunk.id] ?? []));
+    setEditFolded({});
     setEditTab('chunk');
     setEditError(null);
     setEditOpen(true);
+  };
+
+  const openCreateChunk = () => {
+    if (doc && doc.status !== 'indexed') {
+      showToast('资料处理中，暂不可新增数据', 'error');
+      return;
+    }
+    setEditChunkId(null);
+    setEditText('');
+    setEditQuestion('');
+    setEditAnswer('');
+    setEditDrafts([]);
+    setEditFolded({});
+    setEditTab('chunk');
+    setEditError(null);
+    setEditOpen(true);
+  };
+
+  const openImageInsert = () => {
+    if (doc && doc.status !== 'indexed') {
+      showToast('资料处理中，暂不可新增图片', 'error');
+      return;
+    }
+    setImageItems([]);
+    setImageError(null);
+    setImageOpen(true);
+  };
+
+  const closeImageInsert = () => {
+    if (imageBusy) return;
+    for (const item of imageItems) URL.revokeObjectURL(item.url);
+    setImageItems([]);
+    setImageOpen(false);
   };
 
   // 搜索结果「编辑数据」带 ?chunk=<id>&edit=1 进入时，定位后直接打开该分块编辑弹窗。
@@ -226,16 +335,46 @@ export function ItemDetailClient({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialEdit, status, chunks, focusChunk]);
 
+  const addIndexDraft = () => {
+    if (editDrafts.length >= MAX_CHUNK_INDEXES_PER_CHUNK) {
+      setEditError(`每个分块最多 ${MAX_CHUNK_INDEXES_PER_CHUNK} 个自定义索引`);
+      return;
+    }
+    draftSeqRef.current += 1;
+    setEditError(null);
+    setEditDrafts((prev) => [
+      ...prev,
+      {
+        key: `draft-${draftSeqRef.current}`,
+        id: null,
+        type: 'custom',
+        text: '',
+      },
+    ]);
+  };
+
+  const removeIndexDraft = (key: string) => {
+    setEditDrafts((prev) => prev.filter((draft) => draft.key !== key));
+  };
+
+  const updateIndexDraft = (key: string, text: string) => {
+    setEditDrafts((prev) => prev.map((draft) => (draft.key === key ? { ...draft, text } : draft)));
+  };
+
+  const toggleIndexFold = (key: string) => {
+    setEditFolded((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+
   const saveChunk = async () => {
-    if (editSaving || !editChunkId) return;
+    if (editSaving || !doc) return;
     let nextText = '';
-    if (editTab === 'chunk') {
+    if (isImage) {
       nextText = editText.trim();
       if (!nextText) {
-        setEditError('请填写内容');
+        setEditError('请填写图片描述');
         return;
       }
-    } else {
+    } else if (editTab === 'qa') {
       const q = editQuestion.trim();
       const a = editAnswer.trim();
       if (!q) {
@@ -247,21 +386,107 @@ export function ItemDetailClient({
         return;
       }
       nextText = `${q}\n${a}`;
+    } else {
+      nextText = editText.trim();
+      if (!nextText) {
+        setEditError('请填写内容');
+        return;
+      }
     }
+
+    if (editChunkId) {
+      const draftError = validateChunkIndexDrafts(editOriginalIndexes, editDrafts);
+      if (draftError) {
+        setEditError(draftError);
+        return;
+      }
+      if (!editChunk) {
+        setEditError('数据不存在或已被删除');
+        return;
+      }
+    }
+
     setEditSaving(true);
     setEditError(null);
     try {
-      const updated = await apiRequest<ChunkItem>(
-        `/api/v1/chunks/${encodeURIComponent(editChunkId)}`,
-        { method: 'PATCH', body: { text: nextText } },
-      );
-      setChunks((prev) =>
-        prev.map((chunk) =>
-          chunk.id === editChunkId
-            ? { ...chunk, ...updated, text: updated.text ?? nextText }
-            : chunk,
-        ),
-      );
+      if (!editChunkId) {
+        const indexes = buildNewChunkIndexPayload(editDrafts);
+        const result = await apiRequest<ChunkCreateResult>(
+          `/api/v1/documents/${encodeURIComponent(doc.id)}/chunks`,
+          {
+            method: 'POST',
+            body: { text: nextText, indexes },
+          },
+        );
+        if (result.items.length > 0) {
+          setChunks((prev) => [...prev, ...result.items]);
+        }
+        if (result.indexes.length > 0) {
+          setSupplementalIndexes((prev) => [...prev, ...result.indexes]);
+        }
+        setDataTotal((prev) => (prev ?? chunks.length) + result.items.length);
+        setSupplementalTotal(
+          (prev) => (prev ?? supplementalIndexes.length) + result.indexes.length,
+        );
+        setDoc((prev) => (prev ? { ...prev, chunk_count: result.chunk_count } : prev));
+        setEditOpen(false);
+        showToast('新增成功', 'success');
+        return;
+      }
+
+      const diff = diffChunkIndexDrafts(editOriginalIndexes, editDrafts);
+      if (editChunk && nextText !== editChunk.text) {
+        const updated = await apiRequest<ChunkItem>(
+          `/api/v1/chunks/${encodeURIComponent(editChunkId)}`,
+          { method: 'PATCH', body: { text: nextText } },
+        );
+        setChunks((prev) =>
+          prev.map((chunk) =>
+            chunk.id === editChunkId
+              ? { ...chunk, ...updated, text: updated.text ?? nextText }
+              : chunk,
+          ),
+        );
+      }
+      const deletedIds = new Set<string>();
+      for (const indexId of diff.deletes) {
+        await apiRequest<ChunkDeleteResult>(
+          `/api/v1/chunks/${encodeURIComponent(editChunkId)}/indexes/${encodeURIComponent(indexId)}`,
+          { method: 'DELETE' },
+        );
+        deletedIds.add(indexId);
+      }
+      const updatedIndexes = new Map<string, ChunkItem>();
+      for (const item of diff.updates) {
+        const updated = await apiRequest<ChunkItem>(
+          `/api/v1/chunks/${encodeURIComponent(editChunkId)}/indexes/${encodeURIComponent(item.id)}`,
+          { method: 'PATCH', body: { text: item.text } },
+        );
+        updatedIndexes.set(item.id, updated);
+      }
+      const createdIndexes: ChunkItem[] = [];
+      for (const item of diff.creates) {
+        const created = await apiRequest<ChunkItem>(
+          `/api/v1/chunks/${encodeURIComponent(editChunkId)}/indexes`,
+          { method: 'POST', body: { type: item.type, text: item.text } },
+        );
+        createdIndexes.push(created);
+      }
+      if (deletedIds.size > 0 || updatedIndexes.size > 0 || createdIndexes.length > 0) {
+        setSupplementalIndexes((prev) => {
+          const next: ChunkItem[] = [];
+          for (const index of prev) {
+            if (deletedIds.has(index.id)) continue;
+            next.push(updatedIndexes.get(index.id) ?? index);
+          }
+          next.push(...createdIndexes);
+          return next;
+        });
+        setSupplementalTotal((prev) => {
+          const base = prev ?? supplementalIndexes.length;
+          return Math.max(0, base - deletedIds.size + createdIndexes.length);
+        });
+      }
       setEditOpen(false);
       showToast('更新成功', 'success');
     } catch (error) {
@@ -271,14 +496,120 @@ export function ItemDetailClient({
     }
   };
 
+  const deleteChunk = async (chunk: ChunkItem) => {
+    if (deletingId) return;
+    setDeletingId(chunk.id);
+    try {
+      const result = await apiRequest<ChunkDeleteResult>(
+        `/api/v1/chunks/${encodeURIComponent(chunk.id)}`,
+        { method: 'DELETE' },
+      );
+      const removedIndexes = supplementalIndexes.filter(
+        (item) => supplementalIndexSourceChunk(item.metadata) === chunk.chunk_index,
+      ).length;
+      setChunks((prev) => prev.filter((item) => item.id !== chunk.id));
+      setSupplementalIndexes((prev) =>
+        prev.filter((item) => supplementalIndexSourceChunk(item.metadata) !== chunk.chunk_index),
+      );
+      setDataTotal((prev) => Math.max(0, (prev ?? chunks.length) - 1));
+      setSupplementalTotal((prev) =>
+        Math.max(0, (prev ?? supplementalIndexes.length) - removedIndexes),
+      );
+      setDoc((prev) => (prev ? { ...prev, chunk_count: result.chunk_count } : prev));
+      setDeleteConfirmId(null);
+      if (editOpen && editChunkId === chunk.id) setEditOpen(false);
+      showToast('删除成功', 'success');
+    } catch (error) {
+      showToast(getApiErrorMessage(error, '删除失败，请稍后重试'), 'error');
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
+  const handleImagePick = (fileList: FileList | null) => {
+    if (!fileList || fileList.length === 0) return;
+    setImageError(null);
+    const next: ImageDraft[] = [];
+    for (const file of Array.from(fileList)) {
+      if (!/\.(jpe?g|png)$/i.test(file.name)) {
+        setImageError('支持 .jpg, .jpeg, .png 类型文件');
+        continue;
+      }
+      if (file.size > IMPORT_MAX_IMAGE_BYTES) {
+        setImageError('单张图片不能超过 10 MB');
+        continue;
+      }
+      if (imageItems.length + next.length >= MAX_CHUNK_IMAGE_FILES) {
+        setImageError(`单次最多新增 ${MAX_CHUNK_IMAGE_FILES} 张图片`);
+        break;
+      }
+      imageSeqRef.current += 1;
+      next.push({
+        id: `img-${imageSeqRef.current}`,
+        file,
+        url: URL.createObjectURL(file),
+      });
+    }
+    if (next.length > 0) setImageItems((prev) => [...prev, ...next]);
+  };
+
+  const removeImageDraft = (id: string) => {
+    setImageItems((prev) => {
+      const target = prev.find((item) => item.id === id);
+      if (target) URL.revokeObjectURL(target.url);
+      return prev.filter((item) => item.id !== id);
+    });
+  };
+
+  const confirmInsertImages = async () => {
+    if (imageBusy || !doc || imageItems.length === 0) return;
+    setImageBusy(true);
+    setImageError(null);
+    try {
+      const form = new FormData();
+      for (const item of imageItems) {
+        form.append('files', item.file, item.file.name);
+      }
+      const result = await apiRequest<ChunkCreateResult>(
+        `/api/v1/documents/${encodeURIComponent(doc.id)}/chunks`,
+        { method: 'POST', body: form },
+      );
+      if (result.items.length > 0) {
+        setChunks((prev) => [...prev, ...result.items]);
+      }
+      setDataTotal((prev) => (prev ?? chunks.length) + result.items.length);
+      setDoc((prev) => (prev ? { ...prev, chunk_count: result.chunk_count } : prev));
+      for (const item of imageItems) URL.revokeObjectURL(item.url);
+      setImageItems([]);
+      setImageOpen(false);
+      showToast('图片已插入', 'success');
+    } catch (error) {
+      setImageError(getApiErrorMessage(error, '新增图片失败，请稍后重试'));
+    } finally {
+      setImageBusy(false);
+    }
+  };
+
+  const openRetrain = () => {
+    if (!doc) return;
+    setRetrainParams(importUiParamsFromParseConfig(doc.parse_config));
+    setRetrainError(null);
+    setRetrainOpen(true);
+  };
+
   const submitRetrain = async () => {
     if (retrainBusy) return;
+    const validation = validateRetrainParams(retrainParams);
+    if (validation) {
+      setRetrainError(validation);
+      return;
+    }
     setRetrainBusy(true);
     setRetrainError(null);
     try {
       await apiRequest<unknown>(`/api/v1/documents/${encodeURIComponent(itemId)}/reindex`, {
         method: 'POST',
-        body: {},
+        body: buildImportPayload(retrainParams),
       });
       setRetrainOpen(false);
       showToast('已加入重新索引队列', 'success');
@@ -326,6 +657,11 @@ export function ItemDetailClient({
   }
 
   const statusMeta = documentStatusMeta(doc.status);
+  const defaultIndexText = isImage
+    ? editText
+    : editTab === 'qa'
+      ? `${editQuestion}${editAnswer ? `\n${editAnswer}` : ''}`
+      : editText;
 
   return (
     <div className="fg-item-detail">
@@ -360,33 +696,14 @@ export function ItemDetailClient({
               <Icon name="download" size={14} />
               <span>导出分块</span>
             </a>
-            <button
-              type="button"
-              className="fgd-btn"
-              onClick={() => {
-                setRetrainError(null);
-                setRetrainOpen(true);
-              }}
-            >
+            <button type="button" className="fgd-btn" onClick={openRetrain}>
               <Icon name="settings" size={14} />
               <span>调整训练参数</span>
             </button>
             <button
               type="button"
               className="fgd-btn primary"
-              title={
-                isImage
-                  ? '当前版本暂不支持在资料详情中新增图片'
-                  : '当前版本暂不支持在资料详情中新增分块'
-              }
-              onClick={() =>
-                showToast(
-                  isImage
-                    ? '当前版本暂不支持在资料详情中新增图片，请在知识库中上传'
-                    : '当前版本暂不支持在资料详情中新增分块，请在知识库中上传资料',
-                  'error',
-                )
-              }
+              onClick={() => (isImage ? openImageInsert() : openCreateChunk())}
             >
               <Icon name="plus" size={14} />
               <span>{isImage ? '新增图片' : '插入'}</span>
@@ -448,17 +765,49 @@ export function ItemDetailClient({
                   <div className="fgd-card-content">
                     {chunk.text ? chunk.text : <span>（空内容）</span>}
                   </div>
-                  <div className="fgd-card-foot">
-                    <span className="fgd-card-token">
-                      <Icon name="file-text" size={12} /> {chunk.text.length}
-                    </span>
-                  </div>
                 </button>
+                <div className="fgd-card-foot">
+                  <span className="fgd-card-token">
+                    <Icon name="file-text" size={12} /> {chunk.text.length}
+                  </span>
+                  <button
+                    type="button"
+                    className="fgd-card-del"
+                    title="删除"
+                    aria-label="删除"
+                    disabled={deletingId === chunk.id}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      setDeleteConfirmId(chunk.id);
+                    }}
+                  >
+                    <Icon name="trash" size={14} />
+                  </button>
+                </div>
+                {deleteConfirmId === chunk.id ? (
+                  <div className="fgd-delpop" onClick={(event) => event.stopPropagation()}>
+                    <span>确认删除该数据？</span>
+                    <button
+                      type="button"
+                      className="danger"
+                      disabled={deletingId === chunk.id}
+                      onClick={() => void deleteChunk(chunk)}
+                    >
+                      确认
+                    </button>
+                    <button
+                      type="button"
+                      disabled={deletingId === chunk.id}
+                      onClick={() => setDeleteConfirmId(null)}
+                    >
+                      取消
+                    </button>
+                  </div>
+                ) : null}
                 {supplemental.length > 0 ? (
                   <details className={`${styles.indexes} fgd-card-indexes`}>
                     <summary className={`${styles.indexesSummary} fgd-card-indexes-summary`}>
                       补充索引 {supplemental.length} 组
-                      <span className={styles.readonlyTag}>只读</span>
                     </summary>
                     <div className={styles.indexesBody}>
                       {supplemental.map((item) => (
@@ -467,7 +816,6 @@ export function ItemDetailClient({
                             <span className="fgd-index-title">
                               {supplementalIndexKindLabel(item.metadata) ?? '补充索引'}
                             </span>
-                            <span className={styles.readonlyTag}>只读</span>
                           </div>
                           <p className={styles.readonlyText}>{item.text}</p>
                         </div>
@@ -572,14 +920,9 @@ export function ItemDetailClient({
               className={`fgd-tab${editTab === 'qa' ? ' active' : ''}`}
               onClick={() => {
                 if (editTab === 'chunk') {
-                  const nl = editText.indexOf('\n');
-                  if (nl > 0) {
-                    setEditQuestion(editText.slice(0, nl));
-                    setEditAnswer(editText.slice(nl + 1));
-                  } else {
-                    setEditQuestion(editText);
-                    setEditAnswer('');
-                  }
+                  const [q, a] = splitQaText(editText);
+                  setEditQuestion(q);
+                  setEditAnswer(a);
                   setEditError(null);
                 }
                 setEditTab('qa');
@@ -658,12 +1001,17 @@ export function ItemDetailClient({
           </div>
           <div className="fgd-right">
             <div className="fgd-right-head">
-              <span>数据索引({editChunkId ? 1 + editIndexes.length : 0})</span>
+              <span>数据索引({editIndexCount})</span>
               <button
                 type="button"
                 className="fgd-add"
-                disabled
-                title="当前版本暂不支持新增自定义索引"
+                disabled={editDrafts.length >= MAX_CHUNK_INDEXES_PER_CHUNK}
+                title={
+                  editDrafts.length >= MAX_CHUNK_INDEXES_PER_CHUNK
+                    ? `每个分块最多 ${MAX_CHUNK_INDEXES_PER_CHUNK} 个自定义索引`
+                    : '新增索引'
+                }
+                onClick={addIndexDraft}
               >
                 <Icon name="plus" size={14} />
                 <span>新增</span>
@@ -673,39 +1021,156 @@ export function ItemDetailClient({
               {editChunkId ? (
                 <div className="fgd-index-card">
                   <div className="fgd-index-head">
-                    <span className="fgd-index-title">默认</span>
+                    <span className="fgd-index-title">默认索引</span>
+                    {editIndexCount > 1 ? (
+                      <span className="fgd-index-actions">
+                        <button
+                          type="button"
+                          className="fgd-index-btn fold"
+                          title={editFolded.default ? '展开' : '折叠'}
+                          aria-label={editFolded.default ? '展开' : '折叠'}
+                          onClick={() => toggleIndexFold('default')}
+                        >
+                          <Icon
+                            name={editFolded.default ? 'chevron-down' : 'chevron-up'}
+                            size={14}
+                          />
+                        </button>
+                      </span>
+                    ) : null}
                   </div>
-                  <textarea
-                    readOnly
-                    value={
-                      editTab === 'qa'
-                        ? `${editQuestion}${editAnswer ? `\n${editAnswer}` : ''}`
-                        : editText
-                    }
-                  />
+                  {editFolded.default ? null : <textarea readOnly value={defaultIndexText} />}
                 </div>
-              ) : (
+              ) : null}
+              {editDrafts.map((draft) => {
+                const folded = Boolean(editFolded[draft.key]);
+                const label = INDEX_TYPE_LABELS[draft.type] ?? '自定义索引';
+                return (
+                  <div className="fgd-index-card" key={draft.key}>
+                    <div className="fgd-index-head">
+                      <span className="fgd-index-title">{label}</span>
+                      <span className="fgd-index-actions">
+                        {editIndexCount > 1 ? (
+                          <button
+                            type="button"
+                            className="fgd-index-btn fold"
+                            title={folded ? '展开' : '折叠'}
+                            aria-label={folded ? '展开' : '折叠'}
+                            onClick={() => toggleIndexFold(draft.key)}
+                          >
+                            <Icon name={folded ? 'chevron-down' : 'chevron-up'} size={14} />
+                          </button>
+                        ) : null}
+                        <button
+                          type="button"
+                          className="fgd-index-btn"
+                          title="删除"
+                          aria-label="删除索引"
+                          onClick={() => removeIndexDraft(draft.key)}
+                        >
+                          <Icon name="trash" size={14} />
+                        </button>
+                      </span>
+                    </div>
+                    {folded ? null : (
+                      <textarea
+                        placeholder="输入索引文本内容"
+                        value={draft.text}
+                        onChange={(event) => updateIndexDraft(draft.key, event.target.value)}
+                      />
+                    )}
+                  </div>
+                );
+              })}
+              {!editChunkId && editDrafts.length === 0 ? (
                 <div
                   style={{ fontSize: 12, color: 'var(--color-text-subtle)', padding: '8px 2px' }}
                 >
-                  暂无索引
+                  暂无索引，点击「新增」添加自定义索引
                 </div>
-              )}
-              {editChunkId
-                ? editIndexes.map((item) => (
-                    <div className={`fgd-index-card ${styles.readonlyIndex}`} key={item.id}>
-                      <div className="fgd-index-head">
-                        <span className="fgd-index-title">
-                          {supplementalIndexKindLabel(item.metadata) ?? '补充索引'}
-                        </span>
-                        <span className={styles.readonlyTag}>只读</span>
-                      </div>
-                      <p className={styles.readonlyText}>{item.text}</p>
-                    </div>
-                  ))
-                : null}
+              ) : null}
             </div>
           </div>
+        </div>
+      </Modal>
+
+      <Modal
+        open={imageOpen}
+        title="新增图片"
+        panelClassName={`fg-modal ${styles.insertModal}`}
+        onClose={closeImageInsert}
+        hideClose={imageBusy}
+        footer={
+          <>
+            <button
+              type="button"
+              className="fg-btn-default"
+              disabled={imageBusy}
+              onClick={closeImageInsert}
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              className="fg-btn-primary"
+              disabled={imageBusy || imageItems.length === 0}
+              onClick={() => void confirmInsertImages()}
+            >
+              {imageBusy ? '上传中…' : '确认'}
+            </button>
+          </>
+        }
+      >
+        <div className={styles.insertBody}>
+          <label
+            className={styles.dropzone}
+            htmlFor="fgdInsertImagesInput"
+            onDragOver={(event) => event.preventDefault()}
+            onDrop={(event) => {
+              event.preventDefault();
+              handleImagePick(event.dataTransfer.files);
+            }}
+          >
+            <Icon name="upload" size={26} />
+            <b className={styles.dropText}>点击或拖动文件到此处上传</b>
+            <span className={styles.dropHint}>支持 .jpg, .jpeg, .png 类型文件</span>
+          </label>
+          <input
+            ref={imageInputRef}
+            id="fgdInsertImagesInput"
+            type="file"
+            accept=".jpg,.jpeg,.png"
+            multiple
+            hidden
+            onChange={(event) => {
+              handleImagePick(event.target.files);
+              event.target.value = '';
+            }}
+          />
+          {imageItems.length > 0 ? (
+            <div className={styles.thumbs}>
+              {imageItems.map((item) => (
+                <div className={styles.thumb} key={item.id}>
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={item.url} alt={item.file.name} />
+                  <button
+                    type="button"
+                    className={styles.thumbRemove}
+                    title="移除"
+                    aria-label="移除"
+                    onClick={() => removeImageDraft(item.id)}
+                  >
+                    <Icon name="x" size={12} />
+                  </button>
+                </div>
+              ))}
+            </div>
+          ) : null}
+          {imageError ? (
+            <p className="kb-form-error" role="alert" style={{ marginTop: 8 }}>
+              {imageError}
+            </p>
+          ) : null}
         </div>
       </Modal>
 
@@ -738,7 +1203,7 @@ export function ItemDetailClient({
       <Modal
         open={retrainOpen}
         title="调整训练参数"
-        panelClassName="fg-modal fg-modal-sm"
+        panelClassName="fg-modal fg-modal-lg"
         onClose={() => !retrainBusy && setRetrainOpen(false)}
         footer={
           <>
@@ -761,13 +1226,11 @@ export function ItemDetailClient({
           </>
         }
       >
-        <div className="fg-modal-plain">
-          <p className="fg-confirm-text">
-            当前版本资料解析与分块参数由系统统一配置，暂不支持按资料单独调整。
+        <div className={styles.retrainBody}>
+          <p className="fg-confirm-text" style={{ marginBottom: 12 }}>
+            按当前资料已保存的解析与分块参数回填，可修改后重新索引；已有分块在重建完成前仍可检索。
           </p>
-          <p className="fg-del-warn">
-            如需按最新配置重新生成分块与向量索引，可对当前资料执行重新索引；已有分块在重建完成前仍可检索。
-          </p>
+          <RetrainParamsForm params={retrainParams} onChange={setRetrainParams} />
           {retrainError ? (
             <p className="kb-form-error" role="alert" style={{ marginTop: 8 }}>
               {retrainError}

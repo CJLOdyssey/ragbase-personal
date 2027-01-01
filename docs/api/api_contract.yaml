@@ -597,8 +597,8 @@ components:
           description: 检索结果质量分＝0.80×相关度分（融合分/重排分）+0.12×来源结构完整度+0.08×关键词/向量双路一致性
         matched_via:
           type: string
-          enum: [chunk, auto_index_question, auto_index_summary]
-          description: 命中源分块本身（chunk）还是其索引增强生成的潜在问题/摘要行回链（auto_index_question/auto_index_summary）
+          enum: [chunk, auto_index_question, auto_index_summary, auto_index_custom]
+          description: 命中源分块本身（chunk）还是其索引增强/自定义索引行回链（auto_index_question/auto_index_summary/auto_index_custom）
         text:
           type: string
         metadata:
@@ -632,7 +632,7 @@ components:
           description: 检索结果质量分（0–1）；历史日志未记录时回退为 similarity
         matched_via:
           type: string
-          enum: [chunk, auto_index_question, auto_index_summary]
+          enum: [chunk, auto_index_question, auto_index_summary, auto_index_custom]
           description: 命中来源；历史日志未记录时为 chunk
         metadata:
           type: object
@@ -3431,7 +3431,7 @@ paths:
     post:
       tags: [document]
       summary: 重新处理资料（重建分块与向量，返回 ImportJob 且 source_type=reindex）
-      description: 需登录并携带同源 Origin 或 Sec-Fetch-Site。请求体省略或空对象时使用默认 chunk_size=1000、chunk_overlap=200（20%），未知字段、非整数或越界返回 400 VALIDATION_FAILED。单事务内锁定用户/资料、保存旧资料状态与旧分块状态快照、将资料置 processing、旧分块置 stale 并从检索排除，再创建 queued 的 ImportJob（stage=parse）并记录可选 Idempotency-Key（24h，请求哈希覆盖 document_id/chunk_size/chunk_overlap）。成功时 Worker 原子替换分块、写新分块配置并恢复 indexed；失败或取消时按快照恢复原分块状态（原资料 indexed 则恢复可检索，无原索引则资料保持 failed），保留任务失败/取消状态与安全错误摘要。资料已有 queued/running 导入或重建任务时返回 409 CONFLICT；同 key 同请求体重放首次 202 响应，不同请求体返回 409 IDEMPOTENCY_CONFLICT；入队失败返回 503 QUEUE_UNAVAILABLE 但保留 queued 行供恢复扫描。
+      description: 需登录并携带同源 Origin 或 Sec-Fetch-Site。请求体可携带完整导入参数（training_type / chunk_setting_mode / chunk_size / chunk_overlap / chunk_trigger_type / chunk_trigger_min_size / index_prefix_title / auto_indexes / image_index / chunk_split_mode / chunk_splitter / pre_clean_space / pre_remove_url / pre_trim_empty / custom_pdf_parse），省略或空对象时按默认导入参数（chunk 模式、auto 分块 1000/200）归一化，未知字段、非法枚举、非整数或越界返回 400 VALIDATION_FAILED。单事务内锁定用户/资料、保存旧资料状态与旧分块状态快照、将目标导入参数合并写入 parse_config_json、将资料置 processing、旧分块置 stale 并从检索排除，再创建 queued 的 ImportJob（stage=parse）并记录可选 Idempotency-Key（24h，请求哈希覆盖 document_id 与完整归一化导入参数）。成功时 Worker 按新 parse_config 原子替换分块、重新分块/向量化并恢复 indexed；失败或取消时按快照恢复原分块与原 parse_config 状态（原资料 indexed 则恢复可检索，无原索引则资料保持 failed），保留任务失败/取消状态与安全错误摘要。资料已有 queued/running 导入或重建任务时返回 409 CONFLICT；同 key 同请求体重放首次 202 响应，不同请求体返回 409 IDEMPOTENCY_CONFLICT；入队失败返回 503 QUEUE_UNAVAILABLE 但保留 queued 行供恢复扫描。
       parameters:
         - $ref: '#/components/parameters/ResourceId'
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -3453,6 +3453,40 @@ paths:
                   minimum: 0
                   maximum: 400
                   default: 200
+                training_type:
+                  type: string
+                  enum: [chunk, qa]
+                chunk_setting_mode:
+                  type: string
+                  enum: [auto, custom]
+                chunk_trigger_type:
+                  type: string
+                  enum: [minSize, forceChunk]
+                chunk_trigger_min_size:
+                  type: integer
+                  minimum: 100
+                  maximum: 100000
+                index_prefix_title:
+                  type: boolean
+                auto_indexes:
+                  type: boolean
+                image_index:
+                  type: boolean
+                chunk_split_mode:
+                  type: string
+                  enum: [auto, paragraph, size, char, sentence, heading]
+                chunk_splitter:
+                  type: string
+                  minLength: 1
+                  maxLength: 100
+                pre_clean_space:
+                  type: boolean
+                pre_remove_url:
+                  type: boolean
+                pre_trim_empty:
+                  type: boolean
+                custom_pdf_parse:
+                  type: boolean
       responses:
         '202':
           description: 已提交重建任务
@@ -3583,7 +3617,7 @@ paths:
     get:
       tags: [document]
       summary: 资料分块列表
-      description: 登录后仅可查看本人 active 知识库内未删除资料的分块；仅返回主数据分块（不含 metadata.auto_index_kind 为 question/summary 的补充索引行），按 chunk_index 升序稳定分页；pagination.total 为主数据分块数且与资料 chunk_count 一致。补充索引通过 indexes 返回当前页主数据对应的只读行，index_total 为资料全部补充索引行数；因此资料详情「数据 N 组 / 索引 M 组」= pagination.total + index_total。跨用户/不存在统一 404 DOCUMENT_NOT_FOUND，不返回已软删除分块。重建期间旧分块仍可列出但 index_status=stale。
+      description: 登录后仅可查看本人 active 知识库内未删除资料的分块；仅返回主数据分块（不含 metadata.auto_index_kind 为 question/summary/custom 的补充索引行），按 chunk_index 升序稳定分页；pagination.total 为主数据分块数且与资料 chunk_count 一致。补充索引通过 indexes 返回当前页主数据对应的只读行，index_total 为资料全部补充索引行数；因此资料详情「数据 N 组 / 索引 M 组」= pagination.total + index_total。跨用户/不存在统一 404 DOCUMENT_NOT_FOUND，不返回已软删除分块。重建期间旧分块仍可列出但 index_status=stale。
       parameters:
         - $ref: '#/components/parameters/ResourceId'
         - $ref: '#/components/parameters/Page'
@@ -3603,7 +3637,7 @@ paths:
                       $ref: '#/components/schemas/Chunk'
                   indexes:
                     type: array
-                    description: 当前页主数据对应的补充索引行（metadata.auto_index_kind=question|summary，只读，不参与编辑与导出）
+                    description: 当前页主数据对应的补充索引行（metadata.auto_index_kind=question|summary|custom，不参与导出，可通过索引接口编辑/删除）
                     items:
                       $ref: '#/components/schemas/Chunk'
                   index_total:
@@ -3625,6 +3659,112 @@ paths:
                 $ref: '#/components/schemas/Error'
         '404':
           description: 资料不存在、已删除或属于他人（DOCUMENT_NOT_FOUND）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    post:
+      tags: [document]
+      summary: 新增一条资料数据（JSON）或为图片资料追加图片（multipart）
+      description: 需登录并携带同源 Origin 或 Sec-Fetch-Site，仅允许资料 status=indexed 时写入，否则 409 DOCUMENT_NOT_READY。JSON 请求体字段 text（去首尾空白 1–10000 字符，必填）与 indexes（可选，最多 5 个自定义索引，每项 type 默认 custom，可选 custom/summary/question，text 1–10000 字符）；同步调用知识库索引模型生成向量，成功后写入主分块（新 chunk_index）与紧随的补充索引行并重算 documents.chunk_count（等于主数据分块总数）。multipart/form-data 仅对 doc_type=image 的资料开放，字段 files 可重复（1–5 张 jpg/jpeg/png，单张 ≤ 配额图片上限），逐张校验魔数并存入私有对象存储，各生成一条 text=文件名 的主分块（metadata 记录 image_key/image_name/image_size/mime_type）并重算 chunk_count；非图片资料返回 400 VALIDATION_FAILED。响应 items 为新主分块、indexes 为新补充索引行、chunk_count 为最新主分块总数。
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [text]
+              properties:
+                text:
+                  type: string
+                  minLength: 1
+                  maxLength: 10000
+                indexes:
+                  type: array
+                  maxItems: 5
+                  items:
+                    type: object
+                    additionalProperties: false
+                    required: [text]
+                    properties:
+                      type:
+                        type: string
+                        enum: [custom, summary, question]
+                      text:
+                        type: string
+                        minLength: 1
+                        maxLength: 10000
+          multipart/form-data:
+            schema:
+              type: object
+              required: [files]
+              properties:
+                files:
+                  type: array
+                  minItems: 1
+                  maxItems: 5
+                  items:
+                    type: string
+                    format: binary
+      responses:
+        '201':
+          description: 已新增
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Chunk'
+                  indexes:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Chunk'
+                  chunk_count:
+                    type: integer
+        '400':
+          description: ID、请求体或文件非法（VALIDATION_FAILED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: 未登录（UNAUTHENTICATED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 写请求来源校验失败（FORBIDDEN）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: 资料不存在、已删除或属于他人（DOCUMENT_NOT_FOUND）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: 资料尚未索引或正在重建（DOCUMENT_NOT_READY）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '413':
+          description: 文件超过配额上限（DOCUMENT_TOO_LARGE）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: 索引模型不可用（MODEL_CONFIG_INVALID / MODEL_NOT_CONFIGURED）
           content:
             application/json:
               schema:
@@ -3730,6 +3870,223 @@ paths:
                 $ref: '#/components/schemas/Error'
         '503':
           description: 任务队列暂不可用但 queued 重建任务已保留（QUEUE_UNAVAILABLE）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    delete:
+      tags: [document]
+      summary: 软删除分块或补充索引并重算资料分块数
+      description: 需登录并携带同源 Origin 或 Sec-Fetch-Site，仅允许资料 status=indexed 时删除，否则 409 DOCUMENT_NOT_READY。目标为主数据分块时，同一事务内以同一 deleted_at 软删除该分块及其全部补充索引行（metadata.auto_index_kind=question|summary|custom 且来源分块序号匹配），并重算 documents.chunk_count（等于未删除主数据分块总数）；目标为补充索引行时仅软删除该索引行，不改变主数据分块数。跨用户/不存在/已删除统一 404 CHUNK_NOT_FOUND。响应返回最新 chunk_count。
+      responses:
+        '200':
+          description: 已删除并返回最新主数据分块数
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  chunk_count:
+                    type: integer
+        '400':
+          description: ID 非法（VALIDATION_FAILED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: 未登录（UNAUTHENTICATED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 写请求来源校验失败（FORBIDDEN）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: 分块不存在、已删除或属于他人（CHUNK_NOT_FOUND）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: 资料尚未索引或正在重建（DOCUMENT_NOT_READY）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /chunks/{id}/indexes:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    post:
+      tags: [document]
+      summary: 为分块新增一条补充索引
+      description: 需登录并携带同源 Origin 或 Sec-Fetch-Site；{id} 必须是主数据分块，资料 status=indexed，否则 404 CHUNK_NOT_FOUND / 409 DOCUMENT_NOT_READY。请求体 type 默认 custom（可选 custom/summary/question）、text 去首尾空白 1–10000 字符；同一源分块下未删除补充索引最多 5 个，超限返回 400 VALIDATION_FAILED。同步向量化后写入新补充索引行（metadata.auto_index_kind=type、auto_index_source_chunk=源分块序号），不改变 documents.chunk_count。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [text]
+              properties:
+                type:
+                  type: string
+                  enum: [custom, summary, question]
+                text:
+                  type: string
+                  minLength: 1
+                  maxLength: 10000
+      responses:
+        '201':
+          description: 索引已创建
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Chunk'
+        '400':
+          description: ID、请求体非法或索引数量超限（VALIDATION_FAILED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: 未登录（UNAUTHENTICATED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 写请求来源校验失败（FORBIDDEN）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: 分块不存在、已删除、属于他人或非主数据分块（CHUNK_NOT_FOUND）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: 资料尚未索引或正在重建（DOCUMENT_NOT_READY）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: 索引模型不可用（MODEL_CONFIG_INVALID / MODEL_NOT_CONFIGURED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /chunks/{id}/indexes/{indexId}:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    patch:
+      tags: [document]
+      summary: 修改补充索引文本并重新向量化
+      description: 需登录并携带同源 Origin 或 Sec-Fetch-Site；{id} 为主数据分块、{indexId} 必须是其下未删除补充索引行（否则 404 CHUNK_NOT_FOUND），资料 status=indexed（否则 409 DOCUMENT_NOT_READY）。请求体 text 去首尾空白 1–10000 字符，同步重新向量化并更新 content_hash（kind 与 text 拼接）与 index_status=indexed；文本未变化直接返回当前行。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [text]
+              properties:
+                text:
+                  type: string
+                  minLength: 1
+                  maxLength: 10000
+      responses:
+        '200':
+          description: 索引已更新
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Chunk'
+        '400':
+          description: ID 或请求体非法（VALIDATION_FAILED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: 未登录（UNAUTHENTICATED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 写请求来源校验失败（FORBIDDEN）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: 分块或索引不存在、已删除或不属于该分块（CHUNK_NOT_FOUND）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: 资料尚未索引或正在重建（DOCUMENT_NOT_READY）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: 索引模型不可用（MODEL_CONFIG_INVALID / MODEL_NOT_CONFIGURED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    delete:
+      tags: [document]
+      summary: 软删除一条补充索引
+      description: 需登录并携带同源 Origin 或 Sec-Fetch-Site；{id} 为主数据分块、{indexId} 必须属于该分块，资料 status=indexed，否则 404 CHUNK_NOT_FOUND / 409 DOCUMENT_NOT_READY。软删除该索引行并重算 documents.chunk_count（主数据分块数不变），响应返回最新 chunk_count。
+      responses:
+        '200':
+          description: 已删除并返回最新主数据分块数
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  chunk_count:
+                    type: integer
+        '400':
+          description: ID 非法（VALIDATION_FAILED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: 未登录（UNAUTHENTICATED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 写请求来源校验失败（FORBIDDEN）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: 分块或索引不存在、已删除或不属于该分块（CHUNK_NOT_FOUND）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: 资料尚未索引或正在重建（DOCUMENT_NOT_READY）
           content:
             application/json:
               schema:

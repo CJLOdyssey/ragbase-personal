@@ -473,14 +473,20 @@ describe('chunk edit and reindex input validation', () => {
     expectAppError(() => parseUpdateChunkPatch({ tags: [''] }), 'VALIDATION_FAILED', 400);
     expectAppError(() => parseUpdateChunkPatch('no'), 'VALIDATION_FAILED', 400);
 
-    expect(parseReindexDocumentInput({})).toEqual({ chunk_size: 1000, chunk_overlap: 200 });
-    expect(parseReindexDocumentInput({ chunk_size: 400, chunk_overlap: 20 })).toEqual({
+    const defaultReindex = parseReindexDocumentInput({});
+    expect(defaultReindex.chunk_size).toBe(1000);
+    expect(defaultReindex.chunk_overlap).toBe(200);
+    expect(defaultReindex.params.training_type).toBe('chunk');
+    expect(defaultReindex.params.chunk_setting_mode).toBe('auto');
+    expect(parseReindexDocumentInput({ chunk_size: 400, chunk_overlap: 20 })).toMatchObject({
       chunk_size: 400,
       chunk_overlap: 20,
+      params: { chunk_size: 400, chunk_overlap: 20, chunk_setting_mode: 'custom' },
     });
-    expect(parseReindexDocumentInput({ chunk_size: 200, chunk_overlap: 0 })).toEqual({
+    expect(parseReindexDocumentInput({ chunk_size: 200, chunk_overlap: 0 })).toMatchObject({
       chunk_size: 200,
       chunk_overlap: 0,
+      params: { chunk_size: 200, chunk_overlap: 0 },
     });
     expectAppError(() => parseReindexDocumentInput({ chunk_size: 199 }), 'VALIDATION_FAILED', 400);
     expectAppError(() => parseReindexDocumentInput({ chunk_size: 4001 }), 'VALIDATION_FAILED', 400);

@@ -54,7 +54,9 @@ function normalizeSources(value: unknown): RetrievalSourceSummary[] {
           ? item.quality_score
           : Number(item.similarity ?? 0),
       matched_via:
-        item.matched_via === 'auto_index_question' || item.matched_via === 'auto_index_summary'
+        item.matched_via === 'auto_index_question' ||
+        item.matched_via === 'auto_index_summary' ||
+        item.matched_via === 'auto_index_custom'
           ? item.matched_via
           : 'chunk',
       document_deleted: Boolean(item.document_deleted),

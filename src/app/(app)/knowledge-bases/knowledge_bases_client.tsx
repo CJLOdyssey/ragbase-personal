@@ -23,6 +23,7 @@ import {
   validateKnowledgeBaseForm,
 } from '@/lib/ui/kb_list';
 import { avatarFromSettings, fileToAvatarDataUrl } from '@/lib/ui/kb_avatar';
+import { KB_FORM_VISIBLE_LIMITS } from '@/lib/shared/kb_limits';
 import { buildKbModelOptions, kbModelOptionsByType } from '@/lib/ui/kb_models';
 import type { KbModelOption, ModelServiceLike } from '@/lib/ui/kb_models';
 
@@ -1140,7 +1141,11 @@ export function KnowledgeBasesClient() {
                   id="kbNameInput"
                   className="fg-input"
                   value={formModal.name}
-                  maxLength={formModal.mode === 'edit' ? 100 : 30}
+                  maxLength={
+                    formModal.mode === 'edit'
+                      ? KB_FORM_VISIBLE_LIMITS.editName
+                      : KB_FORM_VISIBLE_LIMITS.createName
+                  }
                   placeholder="给知识库取一个名字"
                   aria-invalid={Boolean(formModal.touched && formValidation?.errors.name)}
                   aria-describedby={
@@ -1169,7 +1174,7 @@ export function KnowledgeBasesClient() {
                   className="fg-textarea"
                   style={{ minHeight: 90 }}
                   value={formModal.description}
-                  maxLength={200}
+                  maxLength={KB_FORM_VISIBLE_LIMITS.description}
                   placeholder="请输入介绍（选填）"
                   aria-invalid={Boolean(formModal.touched && formValidation?.errors.description)}
                   aria-describedby={

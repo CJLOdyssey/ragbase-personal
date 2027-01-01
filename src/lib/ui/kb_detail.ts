@@ -12,6 +12,8 @@ import {
 
 export { isSupplementalIndexMetadata, supplementalIndexKindLabel, supplementalIndexSourceChunk };
 
+import { MAX_CHUNK_INDEXES_PER_CHUNK, type ChunkIndexType } from '@/lib/shared/chunk_limits';
+
 export type DocumentUiStatus = 'pending' | 'processing' | 'indexed' | 'failed';
 /** 搜索配置里的搜索方式（对齐原型 v43：语义检索 / 全文检索 / 混合检索）。 */
 export type SearchModeKey = 'local' | 'embedding' | 'mixed';
@@ -924,4 +926,106 @@ export function buildFolderTree(
   };
   walk(null, 0);
   return result;
+}
+
+/* ---------- 分块索引编辑草稿（T79：新增数据 / 索引增删改） ---------- */
+
+export interface ChunkIndexDraft {
+  /** 本地列表 key：已有索引用 id，新建索引用 local-* 唯一值。 */
+  key: string;
+  /** 已有补充索引行的 chunk id；新建时为 null。 */
+  id: string | null;
+  type: ChunkIndexType;
+  text: string;
+}
+
+export interface ChunkIndexDraftPayload {
+  type: ChunkIndexType;
+  text: string;
+}
+
+export interface ChunkIndexDraftDiff {
+  creates: ChunkIndexDraftPayload[];
+  updates: Array<{ id: string; text: string }>;
+  deletes: string[];
+}
+
+/** 从 metadata.auto_index_kind 读取索引类型，缺省按 custom 处理。 */
+export function chunkIndexTypeOf(metadata: unknown): ChunkIndexType {
+  const record =
+    metadata && typeof metadata === 'object' && !Array.isArray(metadata)
+      ? (metadata as Record<string, unknown>)
+      : null;
+  const kind = record?.auto_index_kind;
+  if (kind === 'summary' || kind === 'question') return kind;
+  return 'custom';
+}
+
+/** 把已有补充索引行转换为可编辑草稿（保持原顺序）。 */
+export function buildChunkIndexDrafts(indexes: readonly ChunkItem[]): ChunkIndexDraft[] {
+  return indexes.map((item) => ({
+    key: item.id,
+    id: item.id,
+    type: chunkIndexTypeOf(item.metadata),
+    text: item.text,
+  }));
+}
+
+/** 新建数据弹窗提交时使用的索引载荷：忽略空白草稿。 */
+export function buildNewChunkIndexPayload(
+  drafts: readonly ChunkIndexDraft[],
+): ChunkIndexDraftPayload[] {
+  const payload: ChunkIndexDraftPayload[] = [];
+  for (const draft of drafts) {
+    const text = draft.text.trim();
+    if (!text) continue;
+    payload.push({ type: draft.type, text });
+  }
+  return payload;
+}
+
+/** 校验编辑草稿：已有索引不允许清空文本，生效索引总数不得超过 5 个。 */
+export function validateChunkIndexDrafts(
+  original: readonly ChunkItem[],
+  drafts: readonly ChunkIndexDraft[],
+): string | null {
+  const effective = drafts.filter((draft) => draft.id !== null || draft.text.trim().length > 0);
+  if (effective.length > MAX_CHUNK_INDEXES_PER_CHUNK) {
+    return `每个分块最多 ${MAX_CHUNK_INDEXES_PER_CHUNK} 个自定义索引`;
+  }
+  for (const draft of drafts) {
+    if (draft.id !== null && draft.text.trim().length === 0) {
+      return '索引内容不能为空';
+    }
+  }
+  return null;
+}
+
+/** 计算编辑保存时需要执行的索引增删改操作（增量对齐 FastGPT dataId 差异保存）。 */
+export function diffChunkIndexDrafts(
+  original: readonly ChunkItem[],
+  drafts: readonly ChunkIndexDraft[],
+): ChunkIndexDraftDiff {
+  const originalById = new Map(original.map((item) => [item.id, item]));
+  const keptIds = new Set<string>();
+  const creates: ChunkIndexDraftPayload[] = [];
+  const updates: Array<{ id: string; text: string }> = [];
+  for (const draft of drafts) {
+    const text = draft.text.trim();
+    if (draft.id === null) {
+      if (text) creates.push({ type: draft.type, text });
+      continue;
+    }
+    keptIds.add(draft.id);
+    const before = originalById.get(draft.id);
+    if (!before) continue;
+    if (text && text !== before.text.trim()) {
+      updates.push({ id: draft.id, text });
+    }
+  }
+  const deletes: string[] = [];
+  for (const item of original) {
+    if (!keptIds.has(item.id)) deletes.push(item.id);
+  }
+  return { creates, updates, deletes };
 }

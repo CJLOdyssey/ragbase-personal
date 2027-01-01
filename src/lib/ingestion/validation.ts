@@ -1,7 +1,12 @@
 import { z } from 'zod';
 import { AppError } from '@/lib/errors/app_error';
+import {
+  CHUNK_INDEX_TYPES,
+  MAX_CHUNK_INDEXES_PER_CHUNK,
+  MAX_CHUNK_TEXT_LENGTH as SHARED_MAX_CHUNK_TEXT_LENGTH,
+  type ChunkIndexType,
+} from '@/lib/shared/chunk_limits';
 import { SUPPORTED_DOCUMENT_FORMATS, type DocumentFormat } from './file_validation';
-import { DEFAULT_CHUNK_SIZE } from './chunking';
 import {
   MAX_CHUNK_TRIGGER_SIZE,
   MIN_CHUNK_TRIGGER_SIZE,
@@ -91,9 +96,30 @@ export interface UpdateChunkPatch {
   tags?: string[];
 }
 
+export interface ChunkIndexDraft {
+  type: ChunkIndexType;
+  text: string;
+}
+
+export interface CreateChunkInput {
+  text: string;
+  indexes: ChunkIndexDraft[];
+}
+
+export interface CreateChunkIndexInput {
+  type: ChunkIndexType;
+  text: string;
+}
+
+export interface UpdateChunkIndexInput {
+  text: string;
+}
+
 export interface ReindexDocumentInput {
   chunk_size: number;
   chunk_overlap: number;
+  /** 归一化后的完整导入参数（重训回填与重建共用同一口径）。 */
+  params: ImportParams;
 }
 
 export interface ImportUrlInput {
@@ -170,7 +196,7 @@ export const MIN_CHUNK_SIZE = 200;
 export const MAX_CHUNK_SIZE = 4000;
 export const MAX_CHUNK_OVERLAP = 400;
 export const MAX_IDEMPOTENCY_KEY_LENGTH = 128;
-export const MAX_CHUNK_TEXT_LENGTH = 10_000;
+export const MAX_CHUNK_TEXT_LENGTH = SHARED_MAX_CHUNK_TEXT_LENGTH;
 
 const ALLOWED_UPLOAD_FIELDS = new Set([
   'files',
@@ -682,38 +708,104 @@ export function parseUpdateChunkPatch(raw: unknown): UpdateChunkPatch {
   return patch;
 }
 
-const reindexDocumentSchema = z
+const chunkTextSchema = z
+  .string()
+  .trim()
+  .min(1, '分块文本不能为空')
+  .max(MAX_CHUNK_TEXT_LENGTH, `分块文本不能超过 ${MAX_CHUNK_TEXT_LENGTH} 个字符`);
+
+const chunkIndexSchema = z
   .object({
-    chunk_size: z
-      .number()
-      .int('分块大小必须为整数')
-      .min(MIN_CHUNK_SIZE, `分块大小不能小于 ${MIN_CHUNK_SIZE}`)
-      .max(MAX_CHUNK_SIZE, `分块大小不能超过 ${MAX_CHUNK_SIZE}`)
-      .optional(),
-    chunk_overlap: z
-      .number()
-      .int('分块重叠必须为整数')
-      .min(0, '分块重叠不能小于 0')
-      .max(MAX_CHUNK_OVERLAP, `分块重叠不能超过 ${MAX_CHUNK_OVERLAP}`)
+    type: z.enum(CHUNK_INDEX_TYPES).optional(),
+    text: chunkTextSchema,
+  })
+  .strict();
+
+const createChunkSchema = z
+  .object({
+    text: chunkTextSchema,
+    indexes: z
+      .array(chunkIndexSchema)
+      .max(MAX_CHUNK_INDEXES_PER_CHUNK, `每个分块最多 ${MAX_CHUNK_INDEXES_PER_CHUNK} 个自定义索引`)
       .optional(),
   })
   .strict();
 
-/** Validates optional reindex chunk parameters and applies documented defaults. */
+/** Validates a POST /documents/{id}/chunks body (new data + optional custom indexes). */
+export function parseCreateChunkInput(raw: unknown): CreateChunkInput {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw validationError([{ field: '', message: '请求体必须为对象' }]);
+  }
+  const input = parseWithSchema(createChunkSchema, raw);
+  return {
+    text: input.text,
+    indexes: (input.indexes ?? []).map((item) => ({
+      type: item.type ?? 'custom',
+      text: item.text,
+    })),
+  };
+}
+
+const createChunkIndexSchema = z
+  .object({
+    type: z.enum(CHUNK_INDEX_TYPES).optional(),
+    text: chunkTextSchema,
+  })
+  .strict();
+
+/** Validates a POST /chunks/{id}/indexes body. */
+export function parseCreateChunkIndexInput(raw: unknown): CreateChunkIndexInput {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw validationError([{ field: '', message: '请求体必须为对象' }]);
+  }
+  const input = parseWithSchema(createChunkIndexSchema, raw);
+  return { type: input.type ?? 'custom', text: input.text };
+}
+
+const updateChunkIndexSchema = z
+  .object({
+    text: chunkTextSchema,
+  })
+  .strict();
+
+/** Validates a PATCH /chunks/{id}/indexes/{indexId} body. */
+export function parseUpdateChunkIndexInput(raw: unknown): UpdateChunkIndexInput {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw validationError([{ field: '', message: '请求体必须为对象' }]);
+  }
+  return parseWithSchema(updateChunkIndexSchema, raw);
+}
+
+const reindexDocumentSchema = z
+  .object({
+    ...importParamFields,
+  })
+  .strict();
+
+/**
+ * Validates optional reindex parameters (full import params accepted so the
+ * retrain dialog can persist modified settings) and applies documented defaults.
+ */
 export function parseReindexDocumentInput(raw: unknown): ReindexDocumentInput {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     throw validationError([{ field: '', message: '请求体必须为对象' }]);
   }
   const input = parseWithSchema(reindexDocumentSchema, raw);
-  const chunkSize = input.chunk_size ?? DEFAULT_CHUNK_SIZE;
-  const chunkOverlap =
-    input.chunk_overlap ?? Math.min(MAX_CHUNK_OVERLAP, Math.round(chunkSize * 0.2));
-  if (chunkOverlap >= chunkSize) {
+  if (
+    input.chunk_size !== undefined &&
+    input.chunk_overlap !== undefined &&
+    input.chunk_overlap >= input.chunk_size
+  ) {
     throw validationError([
       { field: 'chunk_overlap', message: 'chunk_overlap 必须小于 chunk_size' },
     ]);
   }
-  return { chunk_size: chunkSize, chunk_overlap: chunkOverlap };
+  const params = resolveImportParams(input);
+  return {
+    chunk_size: params.chunk_size,
+    chunk_overlap: params.chunk_overlap,
+    params,
+  };
 }
 
 const importUrlSchema = z

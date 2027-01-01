@@ -47,7 +47,7 @@ export interface RetrievalCitation {
   /** 检索结果质量分（0–1）：相关度、来源结构完整度与双路一致性的加权合成。 */
   quality_score: number;
   /** 命中的是源分块本身（chunk），还是其知识增强索引行回链（auto_index_question/summary）。 */
-  matched_via: 'chunk' | 'auto_index_question' | 'auto_index_summary';
+  matched_via: 'chunk' | 'auto_index_question' | 'auto_index_summary' | 'auto_index_custom';
   text: string;
   metadata: Record<string, unknown>;
   document_deleted: boolean;
@@ -61,7 +61,7 @@ export interface RetrievalSourceSummary {
   chunk_index: number;
   similarity: number;
   quality_score: number;
-  matched_via: 'chunk' | 'auto_index_question' | 'auto_index_summary';
+  matched_via: 'chunk' | 'auto_index_question' | 'auto_index_summary' | 'auto_index_custom';
   metadata: Record<string, unknown>;
   document_deleted: boolean;
 }
@@ -161,7 +161,7 @@ interface CandidateRow {
   documentName: string;
   keywordScore?: number;
   vectorScore?: number;
-  matchedVia?: 'chunk' | 'auto_index_question' | 'auto_index_summary';
+  matchedVia?: 'chunk' | 'auto_index_question' | 'auto_index_summary' | 'auto_index_custom';
 }
 
 const MAX_CANDIDATE_POOL = 200;
@@ -210,7 +210,7 @@ function retrievalScopeCondition(userId: string, kbIds: readonly string[]) {
  * 在 SQL 内过滤，保证别名与源分块各自取 top-N 候选，不让别名占用源分块名额。
  */
 function autoIndexAliasCondition() {
-  return sql`(COALESCE(${chunks.metadataJson}->>'auto_index_kind', '') IN ('question', 'summary') AND COALESCE(${chunks.metadataJson}->>'auto_index_source_chunk', '') ~ '^[0-9]+$')`;
+  return sql`(COALESCE(${chunks.metadataJson}->>'auto_index_kind', '') IN ('question', 'summary', 'custom') AND COALESCE(${chunks.metadataJson}->>'auto_index_source_chunk', '') ~ '^[0-9]+$')`;
 }
 
 function autoIndexSourceCondition() {
@@ -502,13 +502,13 @@ export type MergedCandidateRow = CandidateRow & {
   keywordScore: number;
   vectorScore: number;
   rankingScore?: number;
-  matchedVia: 'chunk' | 'auto_index_question' | 'auto_index_summary';
+  matchedVia: 'chunk' | 'auto_index_question' | 'auto_index_summary' | 'auto_index_custom';
 };
 
-function autoIndexKind(metadata: unknown): 'question' | 'summary' | null {
+function autoIndexKind(metadata: unknown): 'question' | 'summary' | 'custom' | null {
   const meta = metadataObject(metadata);
   const kind = meta.auto_index_kind;
-  if (kind === 'question' || kind === 'summary') {
+  if (kind === 'question' || kind === 'summary' || kind === 'custom') {
     const sourceChunk = meta.auto_index_source_chunk;
     if (typeof sourceChunk === 'number' && Number.isInteger(sourceChunk) && sourceChunk >= 0) {
       return kind;
@@ -565,7 +565,12 @@ export function resolveAutoIndexAliases(input: {
       existing.rankingScore = Math.max(existing.rankingScore ?? 0, aliasScore);
     }
     if (aliasScore > baseScore) {
-      existing.matchedVia = kind === 'summary' ? 'auto_index_summary' : 'auto_index_question';
+      existing.matchedVia =
+        kind === 'summary'
+          ? 'auto_index_summary'
+          : kind === 'custom'
+            ? 'auto_index_custom'
+            : 'auto_index_question';
     }
   }
   return appliedCount;

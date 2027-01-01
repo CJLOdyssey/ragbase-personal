@@ -1,10 +1,13 @@
 /**
- * 主数据分块与补充索引（metadata.auto_index_kind=question|summary）的分层判定。
+ * 主数据分块与补充索引（metadata.auto_index_kind=question|summary|custom）的分层判定。
  *
  * 判定口径必须与检索侧 `src/lib/retrieval/service.ts` 的补充索引过滤保持一致：
- * kind 属于 question/summary 且 `auto_index_source_chunk` 为纯数字来源分块序号。
+ * kind 属于 question/summary/custom 且 `auto_index_source_chunk` 为纯数字来源分块序号。
  * 这里保持纯函数，供后端查询、导出、前端解析与单元测试共用。
  */
+
+export const SUPPLEMENTAL_INDEX_KINDS = ['question', 'summary', 'custom'] as const;
+export type SupplementalIndexKind = (typeof SUPPLEMENTAL_INDEX_KINDS)[number];
 
 export type ChunkMetadataRecord = Record<string, unknown>;
 
@@ -25,7 +28,7 @@ export function isSupplementalIndexMetadata(metadata: unknown): boolean {
   const record = asMetadataRecord(metadata);
   if (!record) return false;
   const kind = record.auto_index_kind;
-  if (kind !== 'question' && kind !== 'summary') return false;
+  if (kind !== 'question' && kind !== 'summary' && kind !== 'custom') return false;
   const source = record.auto_index_source_chunk;
   if (typeof source === 'number') return Number.isInteger(source) && source >= 0;
   if (typeof source === 'string') return /^[0-9]+$/.test(source);
@@ -48,6 +51,7 @@ export function supplementalIndexKindLabel(metadata: unknown): string | null {
   const kind = record?.auto_index_kind;
   if (kind === 'question') return '潜在问题';
   if (kind === 'summary') return '摘要';
+  if (kind === 'custom') return '自定义索引';
   return null;
 }
 

@@ -4,6 +4,8 @@
  * validation, sorting, labels and selection rules.
  */
 
+import { MAX_KB_DESCRIPTION_LENGTH, MAX_KB_NAME_LENGTH } from '@/lib/shared/kb_limits';
+
 export interface KnowledgeBaseListItem {
   id: string;
   name: string;
@@ -120,11 +122,11 @@ export function validateKnowledgeBaseForm(
   const errors: KnowledgeBaseFormValidation['errors'] = {};
   if (!name) {
     errors.name = '请输入知识库名称';
-  } else if (name.length > 80) {
-    errors.name = '名称不能超过 80 个字符';
+  } else if (name.length > MAX_KB_NAME_LENGTH) {
+    errors.name = `名称不能超过 ${MAX_KB_NAME_LENGTH} 个字符`;
   }
-  if (description.length > 500) {
-    errors.description = '介绍不能超过 500 个字符';
+  if (description.length > MAX_KB_DESCRIPTION_LENGTH) {
+    errors.description = `介绍不能超过 ${MAX_KB_DESCRIPTION_LENGTH} 个字符`;
   }
   return {
     valid: Object.keys(errors).length === 0,

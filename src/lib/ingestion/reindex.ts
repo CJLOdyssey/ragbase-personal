@@ -16,7 +16,11 @@ import { assertKbEmbeddingConfigured } from '@/lib/model/kb_models';
 import { toImportJobDto } from './documents';
 import { enqueueQueuedImportJobs } from './queue';
 import type { ChunkIndexStatus, ImportJobDto } from './validation';
-import { normalizeImportParams, resolveEffectiveChunkParams } from '@/lib/shared/import_params';
+import {
+  importParamsToParseConfig,
+  normalizeImportParams,
+  type ImportParams,
+} from '@/lib/shared/import_params';
 
 type ReindexTx = Parameters<Parameters<Database['transaction']>[0]>[0];
 type DocumentRow = typeof documents.$inferSelect;
@@ -79,15 +83,13 @@ function queueUnavailable(cause?: unknown): AppError {
 /** Builds the stable fingerprint used to validate Idempotency-Key replay. */
 export function buildReindexRequestHash(input: {
   documentId: string;
-  chunkSize: number;
-  chunkOverlap: number;
+  params: ImportParams;
 }): string {
   return createHash('sha256')
     .update(
       JSON.stringify({
         document_id: input.documentId,
-        chunk_size: input.chunkSize,
-        chunk_overlap: input.chunkOverlap,
+        params: importParamsToParseConfig(input.params),
       }),
     )
     .digest('hex');
@@ -299,8 +301,7 @@ export async function createDocumentReindex(input: {
   requestId: string;
   userId: string;
   documentId: string;
-  chunkSize: number;
-  chunkOverlap: number;
+  params: ImportParams;
   idempotencyKey: string | null;
   requestHash: string;
 }): Promise<CreateDocumentReindexResult> {
@@ -374,9 +375,7 @@ export async function createDocumentReindex(input: {
         !Array.isArray(doc.parseConfigJson)
           ? (doc.parseConfigJson as Record<string, unknown>)
           : {}),
-        chunk_size: input.chunkSize,
-        chunk_overlap: input.chunkOverlap,
-        chunk_setting_mode: 'custom',
+        ...importParamsToParseConfig(input.params),
       },
       previous_error_code: doc.errorCode ?? null,
       previous_error_message: doc.errorMessage ?? null,
@@ -613,15 +612,13 @@ export async function scheduleKbEmbeddingRebuild(
       !Array.isArray(doc.parseConfigJson)
         ? (doc.parseConfigJson as Record<string, unknown>)
         : {};
-    const base = normalizeImportParams(raw);
-    const effective = resolveEffectiveChunkParams(base);
+    const params = normalizeImportParams(raw);
     try {
       await createDocumentReindex({
         requestId,
         userId,
         documentId: doc.id,
-        chunkSize: effective.chunkSize,
-        chunkOverlap: effective.chunkOverlap,
+        params,
         idempotencyKey: null,
         requestHash: createHash('sha256').update(`${kbId}:${doc.id}:${Date.now()}`).digest('hex'),
       });

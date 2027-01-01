@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { AppError } from '@/lib/errors/app_error';
+import { MAX_KB_DESCRIPTION_LENGTH, MAX_KB_NAME_LENGTH } from '@/lib/shared/kb_limits';
 
 /** Knowledge base lifecycle values stored in `knowledge_bases.status`. */
 export type KnowledgeBaseStatus = 'active' | 'deleting' | 'deleted';
@@ -81,8 +82,7 @@ export interface UpdateCollectionPatch {
   parent_id?: string | null;
 }
 
-export const MAX_KB_NAME_LENGTH = 80;
-export const MAX_KB_DESCRIPTION_LENGTH = 500;
+export { MAX_KB_DESCRIPTION_LENGTH, MAX_KB_NAME_LENGTH } from '@/lib/shared/kb_limits';
 export const MAX_COLLECTION_NAME_LENGTH = 120;
 export const MAX_SETTINGS_BYTES = 16_384;
 export const MAX_QUERY_LENGTH = 80;

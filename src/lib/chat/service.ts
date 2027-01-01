@@ -116,7 +116,7 @@ export interface ChatCitationSnapshot {
   chunk_index: number;
   similarity: number;
   quality_score?: number;
-  matched_via?: 'chunk' | 'auto_index_question' | 'auto_index_summary';
+  matched_via?: 'chunk' | 'auto_index_question' | 'auto_index_summary' | 'auto_index_custom';
   text: string;
   metadata: Record<string, unknown>;
   document_deleted: boolean;

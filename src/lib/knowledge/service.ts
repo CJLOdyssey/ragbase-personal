@@ -72,7 +72,7 @@ const kbSelection = {
       AND c.deleted_at IS NULL
       AND c.enabled = true
       AND NOT (
-        COALESCE(c.metadata_json->>'auto_index_kind', '') IN ('question', 'summary')
+        COALESCE(c.metadata_json->>'auto_index_kind', '') IN ('question', 'summary', 'custom')
         AND COALESCE(c.metadata_json->>'auto_index_source_chunk', '') ~ '^[0-9]+$'
       )
   )`,

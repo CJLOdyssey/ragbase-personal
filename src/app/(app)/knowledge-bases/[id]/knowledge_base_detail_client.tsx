@@ -43,6 +43,8 @@ import {
 import { buildKbModelOptions, kbModelOptionsByType } from '@/lib/ui/kb_models';
 import type { KbModelOption, ModelServiceLike } from '@/lib/ui/kb_models';
 import { avatarFromSettings, fileToAvatarDataUrl } from '@/lib/ui/kb_avatar';
+import { validateKnowledgeBaseForm } from '@/lib/ui/kb_list';
+import { KB_FORM_VISIBLE_LIMITS } from '@/lib/shared/kb_limits';
 import { IMAGE_INDEX_HINT } from '@/lib/ui/kb_import';
 import type {
   CollectionItem,
@@ -818,19 +820,13 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
   const submitEdit = async (event: FormEvent) => {
     event.preventDefault();
     if (!kb) return;
-    const name = editName.trim();
-    if (!name) {
-      setEditFieldError('请输入知识库名称');
+    const validation = validateKnowledgeBaseForm({ name: editName, description: editDesc });
+    if (!validation.valid) {
+      setEditFieldError(validation.errors.name ?? validation.errors.description ?? '');
       return;
     }
-    if (name.length > 120) {
-      setEditFieldError('名称不能超过 120 个字符');
-      return;
-    }
-    if (editDesc.trim().length > 2000) {
-      setEditFieldError('介绍不能超过 2000 个字符');
-      return;
-    }
+    const name = validation.name;
+    const description = validation.description;
     setBusy(true);
     setModalError(null);
     try {
@@ -840,7 +836,7 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
       else delete nextSettings.avatar;
       const updated = await apiRequest<KnowledgeBaseDetailItem>(`/api/v1/knowledge-bases/${kbId}`, {
         method: 'PATCH',
-        body: { name, description: editDesc.trim(), settings: nextSettings },
+        body: { name, description, settings: nextSettings },
       });
       setKb(updated);
       setModal({ type: 'none' });
@@ -2430,7 +2426,7 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
                 id="kb-detail-edit-name"
                 className="fg-input"
                 value={editName}
-                maxLength={100}
+                maxLength={KB_FORM_VISIBLE_LIMITS.editName}
                 placeholder="给知识库取一个名字"
                 onChange={(event) => setEditName(event.target.value)}
               />
@@ -2444,7 +2440,7 @@ export function KnowledgeBaseDetailClient({ kbId }: KnowledgeBaseDetailClientPro
               id="kb-detail-edit-desc"
               className="fg-textarea"
               value={editDesc}
-              maxLength={200}
+              maxLength={KB_FORM_VISIBLE_LIMITS.description}
               placeholder="请输入介绍（选填）"
               onChange={(event) => setEditDesc(event.target.value)}
             />
