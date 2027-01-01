@@ -108,18 +108,18 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 | 05 模型服务 > 前后端 > 密钥 > 密钥列表管理补全 | T93 | pending | 密钥仅掩码+启停+删除；缺标签、显隐/复制完整值、编辑、单条检查；停用最后一把才报错（前端开关未禁用） | T92 |
 | 05 模型服务 > 前后端 > 模型检测 > 检测弹窗与批量检测接口 | T94 | pending | 仅自动测 1 个模型；image 模型走 /embeddings 校验必失败；空密钥/协议错误归类 ENCRYPTION_FAILED；无逐模型逐 Key 结果 | T88,T93 |
 | 05 模型服务 > 前后端 > 模型同步 > 同步模型预览抽屉与增量应用 | T95 | pending | 「拉取模型」盲导全部缺失模型（一律 chat 类型），无预览/勾选/清理失效/引用保护；超 100 配额整包失败；不支持各协议模型列表 | T89,T90 |
-| 05 模型服务 > 前后端 > 模型类型 > model_kinds 与 model_type 单一真相 | T96 | pending | kinds 只做徽标筛选；编辑 kinds 不改 model_type；创建时 rerank/audio/video/speech/transcription 全部落成 chat；与运行时校验不一致 | T88,T67 |
+| 05 模型服务 > 前后端 > 模型类型 > model_kinds 与 model_type 单一真相 | T96 | done | 2027-01-01 W2 完成（提交 3262659，含本任务实现与测试） | T88,T67 |
 | 05 模型服务 > 前后端 > 模型字段 > 编辑抽屉补全字段并真实消费 | T97 | pending | 缺最大输入、端点类型、模型用途、自定义参数、增量输出、默认推理强度、描述、文档链接；上下文窗口/最大输出/capabilities 只存不用 | T96,T89 |
 | 05 模型服务 > 前后端 > 模型定价 > 多币种/阶梯/缓存/图片计价与用量成本 | T98 | pending | 仅人民币输入/输出单价；缺币种、阶梯档、缓存读写、图片按张计价；成本折算无法表达 | T97 |
 | 05 模型服务 > 前后端 > 服务商动作 > 恢复默认地址仅对预设官方端点生效 | T99 | pending | 按名称品牌词匹配 preset，自定义/中转代理会被「恢复默认地址」改成官方域名 | T90 |
 | 05 模型服务 > 前端 > 图标 > 服务商与模型品牌图标 | T100 | pending | 服务商头像与模型行用字母缩写，非品牌/模型官方图标（原型与 KB 已用 ProviderBrandIcon） | T90 |
 | 05 模型服务 > 前端 > 服务商列表 > 启用分组、搜模型名、筛选与拖拽排序 | T101 | pending | 无启用/未启用分组与计数、搜索不含模型名、无启用筛选、无拖拽排序持久化、模型分组无批量删除 | T88 |
 | 05 模型服务 > 前端 > 服务商动作 > 获取 API 密钥/模型文档真实外链与添加端点入口 | T102 | pending | 「获取 API 密钥」「模型文档」是说明 toast；「添加端点」是 toast；对齐 Cherry 打开服务商网站链接与端点管理 | T90,T88 |
-| 05 模型服务 > 前后端 > 引用保护 > 删除/停用前展示占用并打通 references | T103 | pending | `/model-services/{id}/references`、`/models/{id}/references` 仅测试调用，前端零调用；B19 v44 仅同步模型禁用被引用项，缺占用知识库列表弹窗，需在现有抽屉/确认弹窗增量补并落后端停用检查 | 无 |
+| 05 模型服务 > 前后端 > 引用保护 > 删除/停用前展示占用并打通 references | T103 | done | 2027-01-01 W2 完成（提交 3262659，含本任务实现与测试） | 无 |
 | 05 模型服务 > 前端 > 样式 > 清理 fg-ai/fg-cs 字面量与重复声明 | T105 | pending | globals.css 模型服务段 592 行：53 处相邻重复声明、字面 px/rgba、#f0f0f1 灰导航底，违反设计令牌与用色规则；legacy 样式随 T119 删除 | T119 |
 | 05 模型服务 > 前后端 > 模型编辑 > 显示名称留空后端 400 | T106 | pending | 前端占位「留空则同模型 ID」却提交 `display_name:''`，后端复用服务商 `displayNameSchema`（min(1)、文案「服务商名称不能为空」）必 400；编辑清空同样失败 | T96 |
 | 05 模型服务 > 前后端 > 模型定价 > 未配置与免费 0 状态失真 | T107 | pending | 编辑保存始终发 0 单价，`updateModel` 见单价即 `priceConfigured=true`，只改名称也变「已定价 0 元」；表单用 `>0` 回填，无法区分未配置与免费 0 | T98 |
-| 05 模型服务 > 前后端 > 嵌入模型 > 向量维度写死 2048 | T108 | pending | `EMBEDDING_DIMENSION=2048` 贯穿请求 `dimensions`、响应校验与 `chunks.embedding halfvec(2048)`；1024/1536 维模型测试与入库报维度错误，拒收 `dimensions` 的服务商直接 400 | T97,T121 |
+| 05 模型服务 > 前后端 > 嵌入模型 > 向量维度写死 2048 | T108 | done | 2027-01-01 W2 完成（提交 3262659，含本任务实现与测试） | T97,T121 |
 | 05 模型服务 > 前后端 > 服务商认证 > 服务商专属设置与 OAuth/云凭证缺失 | T109 | pending | 无 Azure API 版本/api-key 头、Vertex 项目区域、Bedrock 区域凭证、CherryIn/Copilot/Claude Code OAuth、豆包引导、本地运行时专属设置；运行时仅 teleai 特判 | T88,T89,T90 |
 | 05 模型服务 > 前后端 > 服务商协议 > 端点路径规则与完整端点/重定向 | T110 | pending | 机械拼 `/chat/completions` 等，不按预设自动补 `/v1`，不支持完整端点（禁 `#`），301 因 `redirect:'manual'` 直接失败；路径预览未与请求共用生成函数 | T88,T89 |
 | 05 模型服务 > 前后端 > 模型编辑 > 批量添加模型与输入约束 | T112 | pending | 对齐 Cherry 添加模型：模型 ID 支持逗号分隔批量添加；B19 v44 模型 ID 当前 maxlength=600 且无批量，需统一为后端常量 160 并补批量与逐条结果 | T96,T106 |
@@ -1202,3 +1202,7 @@ RRULE:FREQ=DAILY;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,
 - 根因：CI run `53057148829`（`b7c15f7`）`visual` job 在 base 构建采集阶段失败（6 错 6 缺图），来自 `scripts/visual_states.mjs` 三条过期触发：① `chat_sources_modal` 仍只找 `.source-item` / 「查看第 1 条参考资料」，T126 起正文引用编号为 `aria-label="查看第 N 条引用"`；② `ai_services_default_models` 的默认模型视图已随 T119 删除；③ `settings_data_export_modal` 的「导出加密备份」弹窗在设置中心 v7 已改为直接点击「导出备份」创建备份任务（无弹窗）。
 - 修复：`visual_states.mjs` 的 `chat_sources_modal` 改点 `button[aria-label^="查看第 "]` 并等引用详情抽屉（role=dialog）；删除 `ai_services_default_models`、`settings_data_export_modal` 两个失效状态及 `tests/fixtures/ui/screens.json` 对应项；`visual_screens_guard` 与采集/校验/签署脚本注释、`docs/engineering/visual_testing_strategy.md`、`docs/ui/ui.md` 张数口径由 22 状态 / 74 张同步为 20 状态 / 70 张。
 - 验证：`npm run test:visual:structure` 通过；`vitest run tests/unit/visual_screens_guard.test.ts` 9 用例通过；`docs_structure_guard` + `docs_legacy_terms_guard` 11 用例通过；改动文件 prettier/eslint 通过。未改业务源码、锁定原型 sha256 不变。
+
+### 2027-01-01 B26 前置：W2 收口补记（T108 / T103 / T96）
+- 结果：T108/T103/T96 done（提交 `3262659`，35 个文件，含迁移 `0029`、`scripts/local/` 脚本与迁移说明）；主表状态与执行记录补齐。
+- 遗留归属：`knowledge/service.ts` stale 判定与 API 契约同步已由 W1/B23 在 `48e5607` 完成。
