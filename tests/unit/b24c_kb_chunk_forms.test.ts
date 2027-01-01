@@ -83,6 +83,19 @@ describe('T83 知识库名称/介绍长度口径统一', () => {
     expect(html).toMatch(/id="fgKbEditName"[^>]*maxlength="100"/);
     expect(html).toMatch(/id="fgKbEditName"[^>]*maxlength="100"[\s\S]*?maxlength="200"/);
   });
+
+  it('模型选择器不可用提示走选择器状态与 tooltip，不向模型行塞入行内错误文本', () => {
+    const source = readFileSync(
+      join(process.cwd(), 'src/app/(app)/knowledge-bases/knowledge_bases_client.tsx'),
+      'utf8',
+    );
+    expect(source).not.toMatch(
+      /<span className="kb-field-error" role="alert">\s*\{embeddingFormError\}/,
+    );
+    expect(source).toMatch(/config\.options\.length === 0\s*\?\s*'未配置相关模型'/);
+    expect(source).toMatch(/title=\{\s*config\.field === 'embedding' && embeddingFormError/);
+    expect(source).toMatch(/title=\{embeddingFormError \?\? undefined\}/);
+  });
 });
 
 describe('T78 重训参数回填与提交', () => {

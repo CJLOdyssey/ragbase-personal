@@ -1086,22 +1086,24 @@ export function KnowledgeBasesClient() {
               >
                 {formModal.mode === 'edit' ? '取消' : '关闭'}
               </button>
-              <button
-                type="button"
-                className="fg-btn-primary"
-                onClick={() => void submitForm()}
-                disabled={
-                  !formValidation?.valid || Boolean(embeddingFormError) || formModal.submitting
-                }
-              >
-                {formModal.submitting
-                  ? formModal.mode === 'edit'
-                    ? '保存中…'
-                    : '创建中…'
-                  : formModal.mode === 'edit'
-                    ? '确认'
-                    : '创建'}
-              </button>
+              <span title={embeddingFormError ?? undefined} style={{ display: 'inline-flex' }}>
+                <button
+                  type="button"
+                  className="fg-btn-primary"
+                  onClick={() => void submitForm()}
+                  disabled={
+                    !formValidation?.valid || Boolean(embeddingFormError) || formModal.submitting
+                  }
+                >
+                  {formModal.submitting
+                    ? formModal.mode === 'edit'
+                      ? '保存中…'
+                      : '创建中…'
+                    : formModal.mode === 'edit'
+                      ? '确认'
+                      : '创建'}
+                </button>
+              </span>
             </>
           ) : null
         }
@@ -1248,7 +1250,9 @@ export function KnowledgeBasesClient() {
               const open = formModelMenu === config.field;
               const placeholder =
                 config.field === 'embedding'
-                  ? '请选择索引模型'
+                  ? config.options.length === 0
+                    ? '未配置相关模型'
+                    : '请选择索引模型'
                   : config.field === 'text'
                     ? '自动选择'
                     : '不设置';
@@ -1284,6 +1288,11 @@ export function KnowledgeBasesClient() {
                         id={config.inputId}
                         className="v13-mpick-btn"
                         aria-expanded={open}
+                        title={
+                          config.field === 'embedding' && embeddingFormError
+                            ? embeddingFormError
+                            : undefined
+                        }
                         onClick={(event) => {
                           event.stopPropagation();
                           setFormModelMenu(open ? null : config.field);
@@ -1390,11 +1399,6 @@ export function KnowledgeBasesClient() {
                       ) : null}
                     </div>
                   </div>
-                  {config.field === 'embedding' && embeddingFormError ? (
-                    <span className="kb-field-error" role="alert">
-                      {embeddingFormError}
-                    </span>
-                  ) : null}
                 </div>
               );
             })}
